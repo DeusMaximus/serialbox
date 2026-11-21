@@ -47,6 +47,11 @@ TOKEN_REVOKED = "auth.token_revoked"
 #: client was never updated — either way worth a row (upstream §5.6, log and audit).
 TOKEN_USE_AFTER_REVOKE = "auth.token_use_after_revoke"
 
+# --- instance settings ------------------------------------------------------------
+#: A `PATCH /settings` that changed the instance settings: who, through which
+#: credential, and which fields — the names, never the values (#2; rule 17).
+SETTINGS_UPDATED = "settings.updated"
+
 # --- ingress and maintenance vocabulary (upstream #193) ---------------------------------
 HOST_REJECTED = "ingress.host_rejected"
 ORIGIN_REJECTED = "ingress.origin_rejected"

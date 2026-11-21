@@ -352,3 +352,77 @@ def test_every_wire_code_is_raised_or_handler_emitted():
     raised = {code for _, code, _ in _raise_sites()}
     assert raised | _HANDLER_CODES == set(_FIXTURE)
     assert raised & _HANDLER_CODES == set()
+
+
+# --- a 422 never echoes a credential (rule 20; Codex on PR #7, finding 1) --------
+
+_SECRET = "hunter2-credential-value"
+
+
+@pytest.mark.parametrize(
+    ("path", "body", "field"),
+    [
+        # A missing field: pydantic echoes the whole body, password included.
+        ("/auth/login", {"password": _SECRET}, "login_name"),
+        ("/auth/setup", {"token": _SECRET, "password": _SECRET}, "login_name"),
+        # A constrained field over its bound: pydantic echoes the value itself.
+        ("/auth/login", {"login_name": "admin", "password": _SECRET * 300}, "password"),
+        ("/auth/setup", {"login_name": "a", "token": _SECRET * 30, "password": "x"}, "token"),
+        ("/auth/oidc/start", {"setup_token": _SECRET * 30}, "setup_token"),
+        # The wrong type for a credential field.
+        ("/auth/login", {"login_name": "admin", "password": [_SECRET]}, "password"),
+        # Not an object at all: the echoed input is the bare body, named by no field.
+        ("/auth/login", _SECRET, ""),
+    ],
+)
+async def test_a_credential_route_s_422_names_the_field_and_echoes_no_value(
+    anon_client, path, body, field
+):
+    resp = await anon_client.post(path, json=body, headers={"Origin": "http://test"})
+    # The OIDC start is the other mode's 404 before it parses; the parse still
+    # happens first on this app, so the 422 is what answers.
+    assert resp.status_code == 422, resp.text
+    assert _SECRET not in resp.text
+    body_out = resp.json()
+    assert body_out["code"] == "request.validation"
+    assert field in {entry["field"] for entry in body_out["params"]["errors"]}
+    assert all("input" not in finding for finding in body_out["detail"])
+
+
+async def test_an_ordinary_422_still_echoes_its_input(http_client):
+    """The redaction is the credential's, not every refusal's: a settings 422
+    still echoes what was sent, so a client can see what it got wrong."""
+    resp = await http_client.patch("/settings", json={"date_style": "sideways"})
+    assert resp.status_code == 422
+    assert [finding.get("input") for finding in resp.json()["detail"]] == ["sideways"]
+
+
+async def test_a_credential_field_on_any_route_echoes_no_value():
+    """Off the auth actions, a finding on a field named like a credential, or
+    one whose echoed object holds one, still loses its input."""
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+    from pydantic import BaseModel, Field
+
+    from app.main import create_app
+
+    class Probe(BaseModel):
+        name: str
+        client_secret: str = Field(max_length=4)
+
+    probe: FastAPI = create_app()
+
+    @probe.post("/probe-credential")
+    async def probe_credential(body: Probe) -> dict:
+        return {}
+
+    async with AsyncClient(
+        transport=ASGITransport(app=probe, raise_app_exceptions=False), base_url="http://test"
+    ) as client:
+        long_secret = await client.post(
+            "/probe-credential", json={"name": "n", "client_secret": _SECRET}
+        )
+        missing_name = await client.post("/probe-credential", json={"client_secret": _SECRET})
+    for resp in (long_secret, missing_name):
+        assert resp.status_code == 422
+        assert _SECRET not in resp.text

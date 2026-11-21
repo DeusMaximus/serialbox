@@ -204,7 +204,15 @@ mechanism.
     record. Domain events record what happened to the hardware. They are separate
     tables, and neither stands in for the other. A write path with no audit row is a
     defect. A deliberate exception is declared in this rule, by name, with its reason.
-    (brief → *Architecture carried over*.)
+    Declared (#2): protocol bookkeeping no person decides, which records no row of
+    its own — the in-flight OIDC login transactions (`oidc_login`), the MCP OAuth
+    proxy's state store (client registrations, consent transactions, authorization
+    codes, token mappings: registration is anonymous by protocol, so a row per
+    registration would let anyone fill the table; the grants issued and ended are
+    audited), and the `last_used_at` touches on sessions and tokens. Until the audit
+    log of record writes exists (#3 designs it), the security-event log
+    (`audit_event`) carries the template's writes: claims, sign-ins, tokens and
+    instance settings. (brief → *Architecture carried over*.)
     *Prevents:* an agent's write that nobody can review afterwards.
 18. **Read-decide-write operations take the write gate first.** An operation that
     decides from the current state of several rows (install, remove, move, move

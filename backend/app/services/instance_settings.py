@@ -15,12 +15,15 @@ validation, never the mutation path.
 import re
 
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.requests import Request
 
 from app import error_codes
+from app.auth.principal import Principal
 from app.exceptions import InvalidInputError
 from app.models.enums import DateStyle, HourCycle
 from app.models.settings import SINGLETON_ROW_ID, InstanceSettings
 from app.schemas.settings import InstanceSettingsUpdate
+from app.services import audit
 from app.services.write_gate import acquire_write_gate
 
 #: Interface languages this build can actually render. `en-AU` is the canonical
@@ -119,18 +122,27 @@ async def get_instance_settings(session: AsyncSession) -> InstanceSettings:
 
 
 async def update_instance_settings(
-    session: AsyncSession, data: InstanceSettingsUpdate
+    session: AsyncSession,
+    data: InstanceSettingsUpdate,
+    *,
+    principal: Principal | None = None,
+    request: Request | None = None,
 ) -> InstanceSettings:
     """Apply the supplied fields to the singleton row.
 
     Gate before the locked read (rule 18), and the row itself `FOR UPDATE`:
     two concurrent PATCHes serialize, and the second works from what
     the first committed rather than overwriting it with a stale copy.
+
+    Audited in the same transaction (rule 17): who changed it — the principal,
+    its credential and its tenant — and which fields, the names only. A PATCH
+    that changes nothing writes nothing and records nothing.
     """
     await acquire_write_gate(session)
     row = await session.get(InstanceSettings, SINGLETON_ROW_ID, with_for_update=True)
     if row is None:
         raise RuntimeError(_MISSING_ROW)
+    changed: list[str] = []
     for field in data.model_fields_set:
         value = getattr(data, field)
         if value is None:
@@ -152,7 +164,18 @@ async def update_instance_settings(
                     code=error_codes.SETTINGS_VALUE_INVALID,
                     params={"field": field},
                 ) from exc
+        if getattr(row, field) != value:
+            changed.append(field)
         setattr(row, field, value)
+    if changed:
+        await audit.record_event(
+            session,
+            audit.SETTINGS_UPDATED,
+            principal=principal,
+            request=request,
+            target="/settings",
+            detail="fields=" + ",".join(sorted(changed)),
+        )
     await session.flush()
     # The UPDATE's server-side onupdate expires `updated_at`; load it here, while
     # we can still await, or response serialization trips a sync lazy-load.

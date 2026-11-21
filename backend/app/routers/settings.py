@@ -1,5 +1,6 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 
+from app.auth.dependency import REQUEST_PRINCIPAL_ATTR
 from app.db import SessionDep
 from app.schemas.settings import InstanceSettingsRead, InstanceSettingsUpdate
 from app.services import instance_settings as settings_service
@@ -14,7 +15,12 @@ async def read_settings(session: SessionDep):
 
 
 @router.patch("", response_model=InstanceSettingsRead)
-async def update_settings(session: SessionDep, payload: InstanceSettingsUpdate):
+async def update_settings(request: Request, session: SessionDep, payload: InstanceSettingsUpdate):
     """Update only the supplied fields. Values are validated and canonicalised by
     the service; concurrent updates serialize on the write gate."""
-    return await settings_service.update_instance_settings(session, payload)
+    return await settings_service.update_instance_settings(
+        session,
+        payload,
+        principal=getattr(request.state, REQUEST_PRINCIPAL_ATTR, None),
+        request=request,
+    )

@@ -39,7 +39,7 @@ from app.auth.mcp_oauth import (
 )
 from app.auth.mode import OIDC_PROVIDER_ATTR, auth_mode_of
 from app.auth.prerouting import DispatchTable, PreRoutingAuthMiddleware
-from app.auth.registry import build_route_index
+from app.auth.registry import AUTH_BODY_ROUTES, build_route_index
 from app.config import Settings, get_settings
 from app.db import SessionDep, get_sessionmaker
 from app.exceptions import (
@@ -182,11 +182,39 @@ class _EchoResponse(JSONResponse):
             ).encode("ascii")
 
 
+#: Request fields that carry a credential: a 422 never echoes their value (rule 20).
+CREDENTIAL_FIELDS = frozenset({"password", "token", "setup_token", "secret", "client_secret"})
+
+
+def _without_credentials(request: Request, finding: dict) -> dict:
+    """A 422 finding with its echoed `input` removed wherever it could hold a
+    credential (rule 20: a refusal never echoes a credential or a secret value).
+    On the family-3 actions that take a credential in their body, every finding
+    loses its input — a missing `login_name` echoes the whole body, password
+    included, and an over-long password echoes itself. Elsewhere, a finding on a
+    credential field, or one whose input is an object holding one, loses it too.
+    The finding still names the field and the rule; only the value goes."""
+    if "input" not in finding:
+        return finding
+    loc = finding.get("loc") or []
+    echoed = finding["input"]
+    holds_credential = (
+        request.url.path in AUTH_BODY_ROUTES
+        or (bool(loc) and str(loc[-1]) in CREDENTIAL_FIELDS)
+        or (isinstance(echoed, dict) and not CREDENTIAL_FIELDS.isdisjoint(echoed))
+    )
+    if not holds_credential:
+        return finding
+    return {key: value for key, value in finding.items() if key != "input"}
+
+
 async def request_validation_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
     """FastAPI's 422, in the envelope. `detail` stays the default list body —
     its list-vs-string shape against a service 422 is load-bearing for clients
     and tests — while `code`/`params` make it machine-readable (upstream #25)."""
-    findings = jsonable_encoder(exc.errors())
+    findings = [
+        _without_credentials(request, finding) for finding in jsonable_encoder(exc.errors())
+    ]
     return _EchoResponse(
         status_code=422,
         content={

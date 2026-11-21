@@ -272,3 +272,48 @@ async def test_an_update_waits_its_turn_on_the_write_gate():
     async with session_scope() as session:
         row = await instance_settings.get_instance_settings(session)
         assert row.hour_cycle == "h12"
+
+
+# --- every change is audited (rule 17; Codex on PR #7, finding 2) --------------------
+
+
+async def _settings_events():
+    from sqlalchemy import select
+
+    from app.models import AuditEvent
+
+    async with get_sessionmaker()() as session:
+        rows = await session.execute(
+            select(AuditEvent)
+            .where(AuditEvent.event_type == "settings.updated")
+            .order_by(AuditEvent.occurred_at)
+        )
+        return list(rows.scalars())
+
+
+async def test_a_settings_change_is_audited_with_who_and_which_fields(client, admin):
+    resp = await client.patch("/settings", json={"date_style": "long", "hour_cycle": "h23"})
+    assert resp.status_code == 200, resp.text
+    (event,) = await _settings_events()
+    assert event.detail == "fields=date_style,hour_cycle"
+    assert event.target == "/settings"
+    assert event.principal_kind == "session"
+    # The administrator who changed it, in its tenant (rules 15 and 17).
+    assert (event.principal_id, event.tenant_id) == (admin.principal_id, admin.tenant_id)
+    # Names only, never the values.
+    assert "long" not in event.detail and "h23" not in event.detail
+
+
+async def test_restating_or_refusing_records_nothing(client, http_client, admin):
+    assert (await client.patch("/settings", json={"date_style": "locale"})).status_code == 200
+    assert (await client.patch("/settings", json={})).status_code == 200
+    refused = await http_client.patch("/settings", json={"date_style": None})
+    assert refused.status_code == 422
+    assert await _settings_events() == []
+
+
+async def test_only_the_fields_that_changed_are_named(client, admin):
+    resp = await client.patch("/settings", json={"date_style": "locale", "hour_cycle": "h12"})
+    assert resp.status_code == 200
+    (event,) = await _settings_events()
+    assert event.detail == "fields=hour_cycle"
