@@ -13,8 +13,10 @@ here: the tables are, and what each one must refuse.
 
 **How to read it.** [Conventions](#conventions) holds what every table shares, and is
 not repeated per table. Sections 3 to 17 give the tables by area, each table followed
-by the reasoning for the choices in it. [The rule map](#the-rule-map) is the index from
-`AGENTS.md`'s rules to mechanisms and tests. [The worked examples](#the-worked-examples-row-by-row)
+by the reasoning for the choices in it. [The invariants the service holds](#the-invariants-the-service-holds) lists every
+rule that no constraint can hold, with the operations that check it.
+[The rule map](#the-rule-map) is the index from `AGENTS.md`'s rules to mechanisms and
+tests. [The worked examples](#the-worked-examples-row-by-row)
 trace the brief's six examples through the tables. [Questions for the
 owner](#questions-for-the-owner) lists every place this document disagrees with the
 brief or had to choose where the brief is silent in a way the owner may want to
@@ -27,11 +29,13 @@ says which:
 - **A constraint or index.** The database refuses the violation whoever writes it.
   Revision 001's tests prove each one against the database directly.
 - **A service check under the write gate.** A rule about several rows that a constraint
-  cannot express (a loop, a sum, a fact in two tables) is checked by the one service
-  function that performs the operation, after it has taken the write gate (rule 18)
-  and before it reads the rows it decides from. Every writer reaches that function
-  (rule 16), so the check has one implementation. M1's tests prove each one through
-  every writer.
+  cannot express (a loop, a sum, a fact in two tables) is an invariant on the stored
+  state, checked by every operation that can break it, after the operation has taken
+  the write gate (rule 18) and before it reads the rows it decides from. Every writer
+  reaches those operations (rule 16), so each invariant has one implementation.
+  [The invariants the service holds](#the-invariants-the-service-holds) lists them
+  all, each with its operations. M1's tests prove each one through every writer and
+  in each order.
 - **Structure.** Some defects are impossible because there is nowhere to put them:
   there is no systems table to shadow a device, and no `is_draft` column to forget.
 
@@ -58,13 +62,14 @@ without the write gate it could not see a concurrent writer's uncommitted row an
 15. [External references](#external-references)
 16. [Attachments](#attachments)
 17. [Attention, notifications and the audit log](#attention-notifications-and-the-audit-log)
-18. [The rule map](#the-rule-map)
-19. [The worked examples, row by row](#the-worked-examples-row-by-row)
-20. [Later milestones](#later-milestones)
-21. [What M1's tables leave out](#what-m1s-tables-leave-out)
-22. [Questions for the owner](#questions-for-the-owner)
-23. [Appendix A: vocabularies](#appendix-a-vocabularies)
-24. [Appendix B: table lists and foreign keys](#appendix-b-table-lists-and-foreign-keys)
+18. [The invariants the service holds](#the-invariants-the-service-holds)
+19. [The rule map](#the-rule-map)
+20. [The worked examples, row by row](#the-worked-examples-row-by-row)
+21. [Later milestones](#later-milestones)
+22. [What M1's tables leave out](#what-m1s-tables-leave-out)
+23. [Questions for the owner](#questions-for-the-owner)
+24. [Appendix A: vocabularies](#appendix-a-vocabularies)
+25. [Appendix B: table lists and foreign keys](#appendix-b-table-lists-and-foreign-keys)
 
 ## Conventions
 
@@ -1512,9 +1517,9 @@ Only an item that is not installed has a placement of its own:
   same as "nowhere", and it is a data-debt entry.
 
 `uq_placements_one_open` holds one place at a time. That an item never has an open
-installation and an open placement together is a service check under the write gate:
-`install` closes the item's open placement in the same transaction, and `remove` opens
-one if the caller says where the item went.
+installation and an open placement together is invariant S2, checked from both sides:
+`install` closes the item's open placement in the same transaction, `place` refuses an
+installed item, and `remove` opens a placement if the caller says where the item went.
 
 *Rejected: one table for installations and placements, with "in an item or in a
 place" as a check.* It would let one index hold both "one open installation" and
@@ -1647,19 +1652,24 @@ expansion's contents are installed in the expansion, not in the host, so they an
 their history travel with it.
 
 The index refuses a second attachment. It cannot refuse an attachment beside an
-installation, because that is two tables, so three service checks under the write
-gate complete it, in `install`, `attach` and `re-attach`:
+installation, because that is two tables, so two invariants on the stored state
+complete it. Each is checked by every operation that could break it, from either end
+([The invariants the service holds](#the-invariants-the-service-holds), S4 and S5):
 
-- **Attached or installed, never both.** An item with an open *attached to* link from
-  it has no open installation, and the other way round. Without this an enclosure
-  installed in one system and attached to another would be in the first system's core
-  hardware and in the second's expansion subtotal.
-- **The host is a root.** The `to` item of an open *attached to* link has no open
-  installation, and `install` refuses an item that something is attached to. A system
-  page sums the expansions attached to the system itself, so one attached to a part
-  inside it would be on no page.
-- **No chains.** The `to` item of an open *attached to* link is not itself attached to
-  something. An expansion on an expansion would be on no system page either.
+- **No item at either end of an open *attached to* link has an open installation.**
+  `install` refuses an item that is an expansion, and one that is a host. `attach` and
+  `re-attach` refuse an expansion that is installed, and a host that is installed.
+  Without this an enclosure installed in one system and attached to another would be
+  in the first system's core hardware and in the second's expansion subtotal, and an
+  expansion attached to a part inside a system would be on no page.
+- **No item is an expansion and a host at once.** `attach` and `re-attach` refuse a
+  host that is itself attached to something, and refuse an expansion that something is
+  attached to. The second half is what stops a chain made in the other order:
+  enclosure B attached to a loose enclosure A, and A then attached to a system, which
+  would leave B on no system page.
+
+A system page sums the expansions attached to the system itself, each as its own
+tree. These two invariants are what make that sum complete and free of overlap.
 
 **Reserved for.** A part with an open `reserved_for` link is not a free spare: the
 spares list excludes it. A part is reserved for at most one build at a time, held by
@@ -1701,8 +1711,9 @@ What the database holds, and what the service holds:
   the type because one port legitimately carries two links from one device: an access
   point's uplink and its power, on the same PoE port.
 - That a port is not taken by an installation and by another item's link at once, or
-  by links from two different items, is a service check under the write gate. It
-  spans two tables, so no index can hold it.
+  by links from two different items, is invariant S6. It spans two tables, so no index
+  can hold it, and it is checked by `install` and `move` into a slot as well as by
+  `link` and `re-attach` naming a port.
 
 ## Lineage and cost
 
@@ -1923,8 +1934,9 @@ A system page shows three levels, each from the same walk:
 - **Each attached expansion:** for each open `attached_to` link whose `to` item is the
   system, the total of the expansion's own tree, as its own subtotal. Moving the
   expansion moves its subtotal, because the subtotal belongs to the expansion. An
-  expansion is never also installed, and is attached only to a root
-  ([Typed links](#typed-links)), so its tree is in no other system's total.
+  expansion is never also installed, is attached only to a root, and is never itself
+  a host ([Typed links](#typed-links)), so its tree is in no other system's total and
+  nothing attached to the system is missing from this list.
 - **As connected:** the sum of the two, over distinct origin rows.
 
 ***Used with* equipment** is listed with each item's own attributed cost and joins no
@@ -2167,7 +2179,7 @@ closes one row and opens the next, and the new owner is who it went to.
   same person being assigned twice.
 - **Installed items inherit.** An installed item's assignment is its root's, found by
   the walk up. It has no rows of its own while installed: `install` closes them in the
-  same transaction. A loose part may have an assignment and need not (the owner's
+  same transaction, and assigning an installed item is refused (S3). A loose part may have an assignment and need not (the owner's
   answer to Q4).
 - **Lending is an assignment.** There is no lending feature and no table for one. To
   lend something, record the borrower as a person and assign the item to them. The
@@ -3218,6 +3230,43 @@ The M1 work that builds them owes rule 17 their names.
 `entity_id` is not a foreign key, and `entity_type` is a name: an audit row has to
 outlive a row that a correction removed or a discard deleted.
 
+## The invariants the service holds
+
+A rule that spans two tables, or several rows of one, cannot be an index. Each such
+rule is stated here once, **as an invariant on the stored state**, with every operation
+that has to check it. An invariant has two sides, and an operation can break it from
+either: an item can become installed while attached, or become attached while
+installed. A check written only into the operation that came to mind first lets the
+other order through. So each operation in a row checks the invariant, whichever side
+of it that operation writes, under the write gate and before it reads the rows it
+decides from.
+
+M1 implements each invariant as one predicate that the listed operations share (rule
+16), and tests each row through every operation in it, in each order.
+
+| | Invariant | Every operation that checks it | Rule |
+| --- | --- | --- | --- |
+| S1 | Open installations form no loop. | `install`, `move`, `move contents`, `replace`, `harvest`, `split` where a new item is installed, and changeset confirm through each of these. | 1 |
+| S2 | An item has an open installation or an open placement, never both. | `install` closes the placement. `place` refuses an installed item. `remove` closes the installation before it opens a placement. | 2 |
+| S3 | An installed item has no open assignment and no open support period of its own. | `install` closes them. `assign` and `start support` refuse an installed item. | None numbered |
+| S4 | No item at either end of an open *attached to* link has an open installation. | `install` refuses an item that is an expansion or a host. `attach` and `re-attach` refuse an expansion that is installed, and refuse a host that is installed. | 1, 8 |
+| S5 | No item is an expansion and a host at once: nothing is the `from` of one open *attached to* link and the `to` of another. | `attach` and `re-attach`, on both ends: refuse a host that is itself attached to something, and refuse an expansion that something is attached to. | 8 |
+| S6 | A slot is used by one item: not by an installation and another item's link, and not by links from two items. | `install` and `move` into a slot. `link` and `re-attach` naming a port, at either end. | 1 |
+| S7 | The known date ranges of one item's installations do not overlap, and neither do those of one slot's. | Every operation that opens, closes or backdates an installation, and a correction to the events that bound one. | 1 |
+| S8 | Explicit shares funded by a line add up to no more than the line. Explicit shares carved from a row add up to no more than that row's share. No explicit share sits under an unknown whole, or is carved from a row a warranty-replacement line funds. | Every write to a share or to a line's amount: recording an acquisition, editing a line, allocating, `split`, starting to track a harvested part, and a correction to any of them. | 8 |
+| S9 | A share is carved at the origin: on the origin's line, from the origin. | `split`, and starting to track a harvested part. Recording a replacement's predecessor afterwards moves the null-share rows that were waiting for it. | 7, 8 |
+| S10 | *Replacement for* forms no loop. | Recording a replacement, and a correction to a `lineage` row. | 8 |
+| S11 | Only an `item` line funds items. An assembly is never funded. A warranty replacement's `item` lines are 0. | Recording an acquisition, editing a line or its kind, linking an item to a line, changing an acquisition's kind, and changing an item's form. | 8, 13 |
+| S12 | A device or assembly that is not installed has exactly one open primary assignee. Every item has an open ownership. | Creating an item. Ending or changing an assignment. `remove`, when what comes out is a device or an assembly. Transferring ownership. | None numbered |
+| S13 | Every membership has a person. | Creating a membership: claiming, and creating a user in M3. Unlinking or archiving a person. | 6, 15 |
+| S14 | The place tree has no loop. | Moving a place under another. | 15 |
+
+What is not in this table is held by a constraint, and the [rule map](#the-rule-map)
+says which. The table has no row for a rule about one operation alone, such as "no
+writer supplies a recorded time" or "an audit row quotes nothing from a draft": those
+are in the sections that own them.
+
+
 ## The rule map
 
 One row per rule the schema holds or supports: rules 1 to 15, and 17, 18 and 19. Rule 7
@@ -3231,14 +3280,14 @@ and a service part, both are listed, and both are tested.
 
 | Rule | Held by | Proved by |
 | --- | --- | --- |
-| **1. Containment is a tree** | **Constraints:** `uq_installations_one_open` (one open installation per item). `ck_installations_not_in_itself`. `uq_installations_slot_open` and `fk_installations_slot_id_item_slots` (a slot holds one item, and is the parent's own). `uq_links_one_open_attachment` (one open *attached to* per expansion) and `uq_links_one_open_reservation` (one open *reserved for* per part). **Service checks under the write gate:** the walk up from the proposed parent refuses a loop ([The loop check](#the-loop-check)). An item is attached or installed, never both, an attachment's host is a root, and attachments do not chain ([Typed links](#typed-links)). Two installations in one slot with overlapping known dates are refused. **Structure:** *used with* is a row of `links`, not of `installations`. Every walk carries a `CYCLE` clause and hands back `is_cycle`, and the service raises on it. | **001:** a second open installation of one item is refused. An item installed in itself is refused. A second item in an occupied slot is refused. A slot of another item is refused. A second open *attached to* link is refused, and so is a second open *reserved for* link. Each is red with its constraint removed. **M1:** a loop three deep (a part in a part in a system, then the system into the innermost part) is refused through each writer, and the refusal names the loop. Two concurrent installs that would close a loop together leave one refused. "What's in X?" on a tree three deep returns each item once. With a two-row loop written straight into the database, every walk raises an integrity error and returns no rows. Installing an item that has an open *attached to* link, attaching an item that is installed, attaching to an installed item, and attaching to an expansion are each refused through each writer. |
+| **1. Containment is a tree** | **Constraints:** `uq_installations_one_open` (one open installation per item). `ck_installations_not_in_itself`. `uq_installations_slot_open` and `fk_installations_slot_id_item_slots` (a slot holds one item, and is the parent's own). `uq_links_one_open_attachment` (one open *attached to* per expansion) and `uq_links_one_open_reservation` (one open *reserved for* per part). **Service checks under the write gate:** the walk up from the proposed parent refuses a loop ([The loop check](#the-loop-check)). Invariants S1, S4, S5, S6, S7 and S14 ([The invariants the service holds](#the-invariants-the-service-holds)): no loop, nothing at either end of an attachment is installed, nothing is an expansion and a host at once, a slot is used by one item, and known date ranges do not overlap. **Structure:** *used with* is a row of `links`, not of `installations`. Every walk carries a `CYCLE` clause and hands back `is_cycle`, and the service raises on it. | **001:** a second open installation of one item is refused. An item installed in itself is refused. A second item in an occupied slot is refused. A slot of another item is refused. A second open *attached to* link is refused, and so is a second open *reserved for* link. Each is red with its constraint removed. **M1:** a loop three deep (a part in a part in a system, then the system into the innermost part) is refused through each writer, and the refusal names the loop. Two concurrent installs that would close a loop together leave one refused. "What's in X?" on a tree three deep returns each item once. With a two-row loop written straight into the database, every walk raises an integrity error and returns no rows. Each invariant is driven from both ends and in each order. For S4: installing an expansion, installing a host, attaching an installed item, attaching to an installed item. For S5: attaching to something that is itself attached, and attaching something that already has an expansion attached to it, which is the chain made in reverse order. |
 | **2. Moves are atomic** | **One transaction per operation,** in one service function that takes the write gate first ([Moves are single transactions](#moves-are-single-transactions-rule-2)). **Constraints as the backstop:** the one-open indexes on `installations`, `placements` and `links` refuse a second open row even if the service were wrong. `uq_installations_opened_event` and `uq_installations_closed_event`. **Structure:** an operation's events share `operation_id`. | **M1:** for each of install, remove, move, move contents, replace, harvest, split a kit while installed, and attach and re-attach: a fault injected after the first write leaves every table as it was, and the completed operation leaves exactly one open installation or placement per item touched. The assertion names the row, not "somewhere in the tree". A half-applied move of contents (some parts chosen to move, some to spares, some to stay) either lands whole or not at all. **001:** the two event-uniqueness constraints. |
 | **3. Condition, placement and claim progress are independent, and lifecycle is a fourth** | **Structure:** four places and no shared column: `items.condition`, `items.stage` (with `items.disposition`), an open `installations` or `placements` row, `claims.status`. **Constraint:** `ck_items_disposition_matches_stage` is the only coupling, and it is inside lifecycle. | **001:** an item that is `failed`, has an open installation, and has a case with a claim `waiting_on_supplier` is accepted, and no column of `items` is named `status`. A disposed item with no disposition is refused. **M1:** recording a failure changes `condition` and nothing else. Removing the part with no new stage given changes placement and nothing else. Removing it "to spares" also writes one `stage_changed` event in the same operation, and no operation changes a stage it was not asked to. Updating the claim changes `claims` and nothing else. |
 | **4. History is fact** | **Constraints:** every foreign key is `ON DELETE RESTRICT` except the cascades listed in [Appendix B](#cascades), so a referenced item, product, party or acquisition cannot be deleted. **Structure:** `corrections` is a table of its own, and a correction writes no event. Drafts live in `changesets.manifest`, and no table has an `is_draft` column. `ck_audit_log_no_draft_images` keeps a draft's contents out of the permanent audit log, and `fk_audit_log_changeset_id_changesets` lets an audit row name a confirmed changeset only, so nothing permanent points at a draft. **Service:** no delete operation exists for items, products, parties, acquisitions, people, places or sections. | **001:** deleting an item an event refers to, a party an acquisition names, a product an item uses, and an acquisition with lines are each refused. The database's cascading foreign keys are exactly the literal list. No table has an `is_draft` column. Deleting a draft changeset removes its reserved tags and staged files and nothing else. An audit row about a changeset that carries an image or a `changeset_id` is refused. An audit row whose `changeset_id` names a draft is refused at commit. A draft with audit rows about it can be deleted, and a confirmed changeset that audit rows name cannot be deleted or made a draft again. **M1:** a correction leaves a `corrections` row with before and after, an audit row, and no new row in `events`. A discarded draft leaves no row in any live table, and a distinctive string placed in its manifest, its source notes, a staged file's name and a reserved tag is found in no table afterwards, `audit_log` included. The test drives a draft that was created, edited and then discarded, not only one discarded untouched. |
 | **5. Every event has two dates** | **Constraints:** `events.occurred_at`, `occurred_at_latest` and `occurred_precision`, held to three shapes by `ck_events_occurred_date_shape`. `events.recorded_at` is not null and defaults to the database clock. `case_entries` has the same pair. **Service:** no writer supplies a recorded time, so the default is the only value it gets. Every other dated fact has the same triple ([Appendix B](#dated-fact-columns)). | **001:** each precision is accepted in its shape. An exact date with no date, an unknown date with a date, and an approximate date whose ends are equal or reversed are each refused. `recorded_at` cannot be null. **M1:** a backdated event keeps today's `recorded_at`, and writes no correction. No request model, MCP tool or CSV column accepts a recorded time, for `events`, `case_entries`, `corrections` or `audit_log`: each writer is driven with one and it is refused or ignored, never stored. "Late 2025" is stored and returned as a range, and sorts after a date in February 2025. A drafted event's `recorded_at` is its confirmation. |
 | **6. Unknown is not zero** | **Constraints:** no `…_minor` column has a default, and each is nullable where unknown is possible ([Appendix B](#money-columns)). `items.condition`, `acquisitions.seller_type`, `acquisitions.condition` and every `…_precision` default to `unknown`. `ck_acquisition_lines_amount_known_unless_item_or_coverage`. **Structure:** no coverage row means unknown coverage. No value row means an unrecorded specification. **Service:** every total reports its unknowns. "Expired" means `ends_on_latest` is before today. | **001:** no money column has a default. A new item's condition is `unknown`. A shipping line with no amount is refused. **M1:** a total over a tree with one unknown share reports the share as unknown and does not add 0 for it. An item with no coverage is in the data-debt view and not in "expired". Coverage with an unknown end is never expired. Each is driven with the null and with the default value. |
 | **7. Money is stored once, as entered** | **Constraints:** every amount is `bigint` minor units ([Appendix B](#money-columns)). Currency codes are checked against `^[A-Z]{3}$`. Amount and currency pairs are null together, and so is every snapshot with its own currency (`ck_acquisition_lines_ref_pair`, `ck_acquisition_line_items_allocated_ref_pair`, and the pairs on `case_costs` and `disposals`). Amounts are not negative. The only `numeric` or floating-point columns are the three listed in [Conventions → Money](#money). **Structure:** an acquisition's currency is on the acquisition once. A snapshot is a stored pair with its own currency, and no code path writes one except entry and correction. Amounts never travel: a carved share is on the same line as the share it divides (`fk_acquisition_line_items_carved_from`), and an inherited cost is read through lineage, never copied. **Service checks under the write gate:** a share is carved at the origin, never from a row a warranty-replacement line funds. A carved share's snapshot takes its parent snapshot's currency. Correcting an acquisition's currency clears the snapshots under it. An audit image or a correction's image of a line or a share includes the acquisition's currency at the write. | **001:** the columns named `…_minor` are exactly the literal list and are all `bigint`. The `numeric` and floating-point columns are exactly the literal list, each with its type. A lower-case or four-letter code is refused. A negative amount is refused. A snapshot without its currency, or a currency without its snapshot, is refused on each of the four tables that hold one. **M1:** changing the reference currency changes no stored row. A kit bought in one currency with a snapshot in a second, replaced under warranty after the reference currency became a third, then split: each unit's share is in the first currency and its snapshot in the second, a total in the third lists both as not converted, and no amount is stored under the replacement's acquisition. Driven with the snapshot present and absent. After an acquisition's currency is corrected, the audit image of an earlier write to one of its lines still shows the old currency beside the amount. A total then lists the old amounts as not converted. An amount is rendered in the currency stored with it. |
-| **8. Nothing is counted twice** | **Structure:** inventory spending reads `acquisition_lines` and system cost reads `installations`, `acquisition_line_items` and `lineage`, and the two sum different amount columns: `acquisition_lines.amount_minor` and `acquisition_line_items.allocated_minor` ([Two totals that share nothing](#two-totals-that-share-nothing-rule-8)). **Constraints:** `uq_acquisition_line_items_item` (an item is funded once). `fk_acquisition_line_items_carved_from` (a share divides its own line). `uq_lineage_item_type` and `uq_lineage_one_replacement` (a cost is carried by one chain). `uq_acquisition_lines_one_untracked`. `uq_links_one_open_attachment` (an expansion has one host). **Service checks under the write gate:** an item is attached or installed, never both, and its host is a root, which is what makes an expansion count towards one system. explicit shares add up to no more than their line, or than the share of the row they are carved from. A share is carved at the origin. A *replacement for* loop is refused. A warranty replacement's item lines are 0. A system total sums distinct origin rows. | **001:** a second funding row for one item, a second replacement for one predecessor, a share carved from another line, a second untracked line and a second open attachment are each refused. **M1:** the pve02 fixture: AUD 1,767.00 before and after the replacement, with inventory spending counting AUD 379.00 once. A replacement of a replacement still carries the original share. A warranty-replacement kit that is then split: its units' rows are on the origin's line, the system holding them costs the same before and after, a unit that is itself replaced carries its share, and shares that would exceed the origin's are refused. The same for a part harvested from a replacement device. A bundle whose shares would exceed its line is refused. A dock moved between two systems moves its subtotal and is never in both. An enclosure installed in one system cannot be attached to another, so its cost cannot be in one system's core and another's expansion subtotal. *Used with* equipment is in no system total. A kit split leaves inventory spending unchanged. |
+| **8. Nothing is counted twice** | **Structure:** inventory spending reads `acquisition_lines` and system cost reads `installations`, `acquisition_line_items` and `lineage`, and the two sum different amount columns: `acquisition_lines.amount_minor` and `acquisition_line_items.allocated_minor` ([Two totals that share nothing](#two-totals-that-share-nothing-rule-8)). **Constraints:** `uq_acquisition_line_items_item` (an item is funded once). `fk_acquisition_line_items_carved_from` (a share divides its own line). `uq_lineage_item_type` and `uq_lineage_one_replacement` (a cost is carried by one chain). `uq_acquisition_lines_one_untracked`. `uq_links_one_open_attachment` (an expansion has one host). **Service, invariants S4, S5 and S8 to S11:** nothing at either end of an attachment is installed and nothing is an expansion and a host at once, which is what makes an expansion count towards one system and leaves none out. explicit shares add up to no more than their line, or than the share of the row they are carved from. A share is carved at the origin. A *replacement for* loop is refused. A warranty replacement's item lines are 0. A system total sums distinct origin rows. | **001:** a second funding row for one item, a second replacement for one predecessor, a share carved from another line, a second untracked line and a second open attachment are each refused. **M1:** the pve02 fixture: AUD 1,767.00 before and after the replacement, with inventory spending counting AUD 379.00 once. A replacement of a replacement still carries the original share. A warranty-replacement kit that is then split: its units' rows are on the origin's line, the system holding them costs the same before and after, a unit that is itself replaced carries its share, and shares that would exceed the origin's are refused. The same for a part harvested from a replacement device. A bundle whose shares would exceed its line is refused. A dock moved between two systems moves its subtotal and is never in both. An enclosure installed in one system cannot be attached to another, so its cost cannot be in one system's core and another's expansion subtotal. An enclosure with another attached to it cannot be attached to a system, in either order, so nothing attached is left off the system's as-connected total. *Used with* equipment is in no system total. A kit split leaves inventory spending unchanged. |
 | **9. Derived values show their basis** | **Constraints:** `coverages.end_basis`, with `ck_coverages_basis_when_end_known`, `ck_coverages_calculated_matches_inputs` and `ck_coverages_confirmed_has_note`. **Structure:** a system's specification and every total are computed on read, never stored. **Service:** a total returns its working: the items it counted and where each amount came from, the items it could not price, and the amounts it could not convert. A derived specification names the parts. | **001:** a calculated end that is not the start plus the term is refused. An end date with no basis is refused. A provider-confirmed date with no note is refused. **M1:** a total over a tree with an unknown share, a carved part with no allocation and an unconvertible amount names all three. A derived specification lists the parts it came from, and changes when a part is replaced. |
 | **10. Archived is hidden, never gone** | **Structure:** archived means `stage` is `retired` or `disposed`, and the predicate is written once, in the visibility rule. An archived item keeps every row that points at it, because nothing is deleted (rule 4). **Constraint:** `ck_items_disposition_matches_stage`, so an archived result can say why. | **001:** the disposition check, in each stage. **M1:** a disposed item is absent from the default list and the attention view, and present with the archive toggle, in history and in an export. Its installations, acquisition and owner are intact. The result says "disposed: sold to" and the new owner. |
 | **11. Visibility is decided in one place** | **Service:** one visibility rule, given a principal and its tenant. **What the schema gives it:** `tenant_id` on every tenant-owned row. `membership.role`. Token scopes. `items.stage` and `items.visible_early`. `assignments` and `ownerships`. `attachments.kind`, reached only through `attachment_links`. **Where a cost or an acquisition can be read**, which is every place the rule has to cover: `acquisitions`, `acquisition_lines`, `acquisition_line_items`, `case_costs`, `disposals` (proceeds), `coverages.acquisition_line_id`, the before and after images in `corrections` and `audit_log`, `changesets.manifest` and `result`, and attachments of kind `evidence`. | **M1:** the visibility suite, with a second tenant: nothing of tenant B in tenant A's lists, search, item and system pages, exports, MCP answers, notifications or digests, including through a link from a visible record. A token without the sensitive scope gets no evidence attachment. The user-role cases are M3's, and they are driven over each place in the list of where a cost can be read: an archive reason shows no proceeds, and a correction or a changeset shown to a user shows no amount. |
