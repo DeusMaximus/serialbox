@@ -32,3 +32,4 @@ createRoot(document.getElementById("root")!).render(
     </QueryClientProvider>
   </StrictMode>,
 );
+// Scratch for #5: a frontend-only change (not for merge).
