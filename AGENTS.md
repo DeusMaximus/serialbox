@@ -400,6 +400,7 @@ AGENTS.md            # this file; CLAUDE.md is a symlink to it
 HANDOFF.md           # session hand-off log: the five newest entries only
 LICENSE              # MIT
 docs/brief.md        # the frozen project brief (revision 12)
+docs/schema.md       # the M0 schema spec: every table, the rule map, the worked examples
 .agents/             # process material for agents, not user docs (README inside)
 .dev/                # gitignored scratch: review briefs, reviews, drafts, hand-overs
 ```
