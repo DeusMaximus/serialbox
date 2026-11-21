@@ -227,7 +227,8 @@ def _backend_reads() -> dict[str, set[str]]:
     for source in SOURCES:
         if not source.startswith("backend/") or not source.endswith(".py"):
             continue
-        if Path(source).name in own:
+        # An unstaged deletion is still in the index; it reads nothing any more.
+        if Path(source).name in own or not (ROOT / source).exists():
             continue
         tree = ast.parse((ROOT / source).read_text(encoding="utf-8"))
         for literal in _literal_paths(tree):
