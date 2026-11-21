@@ -245,8 +245,11 @@ mechanism.
     *Prevents:* anything that can reach the container logging in by setting a
     header.
 23. **Placeholder domains only**, in code, docs, tests, fixtures, commits, issues
-    and PRs: `example.com`, `home.arpa`, `.test`. (brief → *Architecture carried
-    over*, *Ways of working*.)
+    and PRs: `example.com`, `home.arpa`, `.test`. The one exception is `serialbox.dev`,
+    the project's own registered domain. It may appear in docs, the README and config
+    examples wherever the project's public site is meant, and nowhere else. Every other
+    domain is a placeholder. (brief → *Architecture carried over*, *Ways of working*;
+    *Open decisions*, Name and licence.)
     *Prevents:* a real domain or home-network detail in a history that becomes
     public at the first alpha.
 
@@ -395,6 +398,7 @@ lands there is nothing to run.
 ```
 AGENTS.md            # this file; CLAUDE.md is a symlink to it
 HANDOFF.md           # session hand-off log: the five newest entries only
+LICENSE              # MIT
 docs/brief.md        # the frozen project brief (revision 12)
 .agents/             # process material for agents, not user docs (README inside)
 .dev/                # gitignored scratch: review briefs, reviews, drafts, hand-overs

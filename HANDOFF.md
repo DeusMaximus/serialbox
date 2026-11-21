@@ -42,21 +42,30 @@ Template:
 
 ---
 
-## 2026-11-21 — Claude Code (Opus 5.5) — bootstrap: process documents and agent rules on `0-bootstrap`; M0 drafted, not filed
+## 2026-11-21 — Claude Code (Opus 5.5) — bootstrap: process documents, agent rules and four brief fixes on `0-bootstrap` (PR #1); M0 drafted, not filed
 
 - **Done:**
-  - Branch `0-bootstrap`, cut from `main` at `6560779` (the brief alone). It holds `AGENTS.md` (with `CLAUDE.md` symlinked to it), this file, `.gitignore`, and `.agents/README.md`, `orchestration.md`, `review-brief.md`, `testing-and-review.md` and `lessons.md` (header only). It is open as [PR #1](https://github.com/DeusMaximus/serialbox/pull/1) for the owner to merge. No application code was written.
-  - The process is adapted from plamotrack's `main` at `e256f8e`, with parts from TLG-IPAM's `main` at `0291ce4`. Everything specific to either sibling (their rules, issue numbers, case histories, reviewer records) was left out. The stack in `AGENTS.md` was confirmed against plamotrack at `e256f8e`.
-  - `AGENTS.md` → Rules: 1–15 are the brief's invariants, numbered as the brief numbers them, and 16–23 are the architecture carried over. Each rule names the class of defect it prevents.
+  - [PR #1](https://github.com/DeusMaximus/serialbox/pull/1) on `0-bootstrap`, cut from `main` at `6560779`, is open for the owner to merge. It holds:
+    - `AGENTS.md`, with `CLAUDE.md` symlinked to it;
+    - this file, `LICENSE` (MIT, holder line as plamotrack's, 2026) and `.gitignore`;
+    - `.agents/README.md`, `orchestration.md`, `review-brief.md`, `testing-and-review.md`, and `lessons.md` (header only);
+    - four edits to `docs/brief.md`, listed in the PR's Deliberate calls.
+  - No application code was written.
+  - The process is adapted from plamotrack's `main` at `e256f8e`, with parts from TLG-IPAM's `main` at `0291ce4`. Everything specific to either sibling was left out. The stack in `AGENTS.md` was confirmed against plamotrack at `e256f8e`.
+  - `AGENTS.md` → Rules: 1–15 are the brief's invariants, numbered as the brief numbers them, and 16–23 are the architecture carried over. Rule 23 allows `serialbox.dev`, the project's own domain, wherever the public site is meant.
   - M0 is drafted in `.dev/bootstrap/m0-issues.md` (gitignored, in the main checkout): the labels, the milestone descriptions for M0–M4, and four issues in readiness shape: *Starter template*, *Schema design*, *Migration 001* and *CI*.
-- **Decisions:**
-  - The roster is the owner's, dated 2026-11-21, with one lane. A design-seat issue runs in the order the bootstrap prompt gave (`orchestration.md` → "A design-seat issue").
-  - The drafts propose that the template ship its tables in a provisional revision, which *Migration 001* replaces with the real 001 (drafts → "Sequencing note"). This is the owner's to confirm.
-- **State:** documents only, so there are no tests and no CI. `.agents/testing-and-review.md` cites M0 issues by title until they are filed. Replace each title with its number then.
+- **Decisions (the owner's, 2026-11-21, relayed on PR #1):**
+  - The template copies **plamotrack's** MCP OAuth. TLG-IPAM's built-in OAuth server is specified in its v0.2 but not built, so there was nothing to copy. The first draft's comparison-and-stop step is gone. Per-user MCP grants are M3's work, and TLG-IPAM's design is worth reading then.
+  - The brief now says "Docker images run with Compose" in both places, and the Action1 row gives a reason that isn't about the author's own setup. The sibling mentions in the brief stay for now.
+  - The template's tables go in a provisional revision. Their design (tenants, principals, memberships, tokens) belongs to *Schema design*, and *Migration 001* folds them into revision 001.
+  - *Schema design* states that a draft touching a live record is checked against that record's live state at confirm, under the write gate, and that the preview shows the change.
+  - Whether the write gate is per tenant stays a question in the template issue: one global gate is fine, provided callers reach it through a function that could take a tenant.
+  - The roster is the owner's, dated 2026-11-21, with one lane.
+- **State:** documents only, so there are no tests and no CI. `.agents/testing-and-review.md` cites M0 issues by title; replace each title with its number once the issues are filed.
 - **Waiting on the owner:**
   - Merge PR #1.
-  - Approve and create the labels `briefed-review` and `owner`, the milestones M0–M4, and the four M0 issues.
+  - Create the labels `briefed-review` and `owner`, and the milestones M0–M4.
+  - File the four M0 issues.
   - Enable the Codex connector and Greptile on this repository.
   - Decide whether `main` gets a ruleset. On a private repository that needs a paid plan, so check the account's plan.
-  - Answer the sequencing note.
-- **Next:** once the issues are filed, an orchestrator session (Fable 5.2) from `.agents/orchestration.md` step 1. *Starter template* goes first, on the implementer seat, and stops early for the owner's pick of MCP OAuth design. *Schema design* follows it on the design seat. It is docs-only, so it can run beside the template, but only if the owner raises the lane count to two.
+- **Next:** once the issues are filed, an orchestrator session (Fable 5.2) from `.agents/orchestration.md` step 1. *Starter template* goes first, on the implementer seat. *Schema design* follows it on the design seat. It is docs-only, so it could run beside the template, but only if the owner raises the lane count to two.
