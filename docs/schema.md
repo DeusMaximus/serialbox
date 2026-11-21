@@ -166,16 +166,33 @@ Rule 7, as columns:
 - **No money column has a default.** A null amount is unknown, and is never read as 0
   (rule 6). A zero is a fact that somebody entered: a warranty replacement cost 0.
 - **An acquisition's currency is stored once, on the acquisition.** Its lines and
-  allocations are amounts in that currency. One receipt has one currency, and storing
+  shares are amounts in that currency. One receipt has one currency, and storing
   it once means a line cannot disagree with its receipt. Amounts that stand alone
   (`case_costs`, `disposals`) carry their own code.
-- **A conversion is a snapshot.** Where an amount was entered in a currency other than
-  the tenant's reference currency of the day, the converted figure is stored beside it
-  (`ref_minor`, with the snapshot's currency) and never recalculated. A snapshot is
-  written when the amount is entered, and changed only by a correction.
+- **Amounts never travel.** An amount is stored only on a row under the acquisition
+  whose receipt it was entered from. Nothing copies an amount, or a figure derived
+  from one, onto another acquisition. A cost an item inherits from the item it
+  replaced is read through lineage, never written on the inheritor
+  ([Lineage and cost](#lineage-and-cost)).
+- **A conversion is a snapshot, and carries its own currency.** Where an amount was
+  entered in a currency other than the tenant's reference currency of the day, the
+  converted figure is stored beside it as a pair on the same row: the snapshot and
+  the snapshot's own currency code, null together by a check. It is never
+  recalculated, and because its code is on its own row it cannot be read under any
+  other.
+- **An amount that is copied out of its row takes its currency with it.** An audit
+  image or a correction's before and after of a line or a share includes the
+  acquisition's `currency` as it was at that write. An amount in a changeset manifest
+  has its currency in the same arguments. An export has a currency beside every
+  amount. Otherwise a later correction to an acquisition's currency would silently
+  relabel the history of what the row used to say.
+- **A label is never changed under an amount.** Correcting an acquisition's `currency`
+  (the receipt was in USD, not AUD) is a correction to every amount under it, and it
+  clears the snapshots taken from the wrong currency unless the correction re-enters
+  them. A snapshot's currency is corrected only together with its figure.
 - **A total names its currency and what it left out.** An amount joins a total in
-  reporting currency R when its own currency is R, or when its snapshot's currency is
-  R. Anything else is listed as not converted. Changing the reference currency
+  reporting currency R when its own currency is R, or when its snapshot's own currency
+  is R. Anything else is listed as not converted. Changing the reference currency
   therefore changes no stored row. It only changes which amounts a total can include,
   and the total says so (rule 9).
 
@@ -1482,12 +1499,12 @@ installed in a board. One module has died:
 2. Write `split` on K. It closes K's installation and any other open row of K.
 3. Set K's stage to `retired` and its disposition to `split` (`stage_changed`).
 4. For each new item: create the `items` row; a `lineage` row (*split from* K); an
-   `acquisition_line_items` row on K's own line, `via = 'split'`, carved from K, with
-   its share or null; an ownership; a `coverage_items` row for each coverage that
+   `acquisition_line_items` row, `via = 'split'`, with its share or null, on K's own
+   line and carved from K, or on the line of K's origin and carved from the origin
+   when K is a warranty replacement; an ownership; a `coverage_items` row for each coverage that
    covered K.
-5. Check the shares: the explicit ones add up to no more than K's cost. If K is
-   itself a warranty replacement, that is the cost K carries from the kit it replaced,
-   not the 0 on K's own line ([Lineage and cost](#lineage-and-cost)).
+5. Check the shares: the explicit ones add up to no more than the share of the row
+   they are carved from ([Lineage and cost](#lineage-and-cost)).
 6. For each new item, as chosen: an installation in the same parent, in the slot
    chosen; or a placement in spares; or a placement at the supplier, with a case and a
    claim.
@@ -1640,34 +1657,55 @@ Three tables say what was paid, and for what
 - `acquisition_lines.amount_minor` is what a receipt line cost.
 - `acquisition_line_items` links a line to each item it funded, with that item's
   **share** (`allocated_minor`), which is explicit or unknown.
-- A share can be **carved** from another item on the same line: a unit split out of a
-  kit, or a factory part taken out of a complete device. A carved share is a share of
-  **that item's cost**, whatever the line's own amount is.
+- A share can be **carved** from another item's share on the same line: a unit split
+  out of a kit, or a factory part taken out of a complete device. A carved share is
+  part of the share it is carved from: an amount of the same receipt.
+
+**Amounts never travel.** Every amount in these tables is stored once, on a row under
+the acquisition whose receipt it was entered from, and is read in that acquisition's
+`currency`. Every conversion snapshot carries its own currency on its own row. No
+amount, and no figure derived from one, is ever written under another acquisition. A
+cost that an item inherits (a replacement, from the item it replaced) is **read**
+through lineage every time it is wanted, and is never written down on the inheritor.
+So there is no second copy of an amount to drift (rule 8), and no amount that can be
+read under a currency or a snapshot it was not entered with (rule 7).
 
 From those, one definition:
 
-> **An item's attributed cost is its base cost, less what has been carved out of it.**
+> **An item's attributed cost** is found in three steps.
 >
-> 1. **Its base cost** depends on its row in `acquisition_line_items`:
->    - **carved** (`via` is `split` or `harvest`): its own share. That share was
->      taken out of the cost of the item it came from, so nothing more is followed.
->    - **funded by a `warranty_replacement` line:** the attributed cost of the item it
->      is a *replacement for*, found the same way. A replacement with no predecessor
->      recorded has an unknown cost.
->    - **funded by any other line:** its own share.
->    - **no row, or a null share:** unknown.
-> 2. **Less the explicit shares of the rows carved from it.** A carved row with an
+> 1. **Find its origin.** While the item's own row is funded by a
+>    `warranty_replacement` line, go to the item it is a *replacement for*. The item
+>    where that stops is the origin: an item that was paid for, or a carved item. A
+>    replacement with no predecessor recorded has no origin, and its cost is unknown.
+> 2. **Take the origin's share,** from its row in `acquisition_line_items`, in the
+>    currency of the acquisition that row is on. No row, or a null share, means the
+>    cost is unknown.
+> 3. **Subtract the explicit shares carved from the origin.** A carved row with an
 >    unknown share subtracts nothing, and marks the figure "includes a removed part
 >    with no allocation".
 >
 > An assembly has no cost of its own. That is "nothing to count", not "unknown".
 
-Unrolled, that is one walk: from the item, follow *replacement for* for as long as
-the item's own row is funded by a warranty-replacement line. The last item reached is
-the **origin**. The attributed cost is the origin's share, less every explicit share
-carved from any item along the way. A replacement therefore carries its predecessor's
-cost **net of** what was already taken out of the predecessor, and anything later
-taken out of the replacement comes off that.
+**A share is always carved at the origin.** When the kit being split, or the device
+being harvested from, is itself a warranty replacement, its own line is 0 and holds
+nothing to divide. The new items' rows are written on its **origin's** line, carved
+from the origin. Three things follow:
+
+- The shares are amounts of the receipt that was actually paid, in its currency and
+  under its snapshot. Nothing is copied to the replacement's acquisition.
+- The replacement's own cost falls by the same amounts without being touched, because
+  step 3 subtracts them from the origin it reads.
+- What the new items physically came out of is recorded where physical facts live: a
+  split unit's `lineage` row names the kit it was split from, and a harvested part has
+  a closed installation in the device it was taken out of.
+
+The share check is what holds this. Explicit shares carved from an item add up to no
+more than that item's own share, on the same line. A replacement's own share is 0, so
+nothing can be carved from it. A replacement whose predecessor is not recorded has no
+origin to carve at: its split or harvested items go on its own line with null shares,
+and the operation that later records the predecessor moves those rows to the origin's
+line. They hold no amount, so nothing is relabelled by the move.
 
 **Why the walk terminates.** Each step follows the one *replacement for* row an item
 can have (`uq_lineage_item_type`), so there is no branching. The chain is finite and
@@ -1679,18 +1717,20 @@ corrupt chain ends in an integrity error and not in a loop.
 kit K0 was bought for AUD 339.00. It failed and was replaced under warranty by kit K1.
 Later K1 is split into two modules.
 
-| Row in `acquisition_line_items` | `via` | Carved from | Share | Base cost | Attributed cost |
-| --- | --- | --- | ---: | ---: | ---: |
-| K0, on its purchase line (339.00) | `funded` | | 339.00 | 339.00 | 339.00 |
-| K1, on its replacement line (0.00) | `funded` | | 0.00 | 339.00, carried from K0 | 339.00 before the split, 0.00 after |
-| Module 1, on K1's line | `split` | K1 | 170.00 | 170.00 | 170.00 |
-| Module 2, on K1's line | `split` | K1 | 169.00 | 169.00 | 169.00 |
+| Row in `acquisition_line_items` | `via` | Carved from | Share | Attributed cost |
+| --- | --- | --- | ---: | ---: |
+| K0, on its purchase line (339.00) | `funded` | | 339.00 | 339.00 before the split, 0.00 after |
+| K1, on its replacement line (0.00) | `funded` | | 0.00 | K0's: 339.00 before the split, 0.00 after |
+| Module 1, on K0's purchase line | `split` | K0 | 170.00 | 170.00 |
+| Module 2, on K0's purchase line | `split` | K0 | 169.00 | 169.00 |
 
-The modules' shares divide the AUD 339.00 that K1 carries, although K1's own line is
-0. A system holding both modules shows 339.00 before and after the split. If the
-shares are left null, each module's cost is unknown and K1's figure is marked: the
-cost is never invented and never silently lost. Inventory spending is 339.00
-throughout: it reads the two lines, 339.00 and 0.
+Each module also has a `lineage` row, *split from* K1. The modules' shares divide the
+AUD 339.00 that K0 cost and K1 carried. A system holding both modules shows 339.00
+before and after the split. If one module later fails and is replaced under warranty,
+its replacement's origin is the module, and it carries 170.00. If the shares are left
+null, each module's cost is unknown and the kit's figure is marked: the cost is never
+invented and never silently lost. Inventory spending is 339.00 throughout: it reads
+the lines, 339.00 and 0.
 
 ### Two totals that share nothing (rule 8)
 
@@ -1751,22 +1791,21 @@ SELECT installed_item, cursor_item, hops FROM origin;
 ```
 
 Each installed item's origin row is then read from `acquisition_line_items`, and the
-explicit shares carved from every item on its chain are subtracted, as the definition
-says. **The total is a sum over distinct origin rows,** so if a failed drive and its
-replacement were ever both in one tree, the cost they have in common would count once,
-at the newer item's figure. The total is returned with its working (rule 9): one line
-per item with its amount and where it came from ("own acquisition", "its share of the
-item it came from", "carried from the item it replaced", "includes a removed part with
-no allocation"), the items whose cost is unknown, and any amount that could not be
-converted.
+explicit shares carved from the origin are subtracted, as the definition says. **The
+total is a sum over distinct origin rows,** so if a failed drive and its replacement
+were ever both in one tree, the cost they have in common would count once. The total
+is returned with its working (rule 9): one line per item with its amount, its currency
+and where it came from ("own acquisition", "its share of the item it came from",
+"carried from the item it replaced", "includes a removed part with no allocation"),
+the items whose cost is unknown, and any amount that could not be converted.
 
 Consequences worth stating:
 
 - **A no-charge replacement leaves the system's cost unchanged.** pve02's failed drive
   comes out and its replacement goes in: the replacement's origin is the failed
   drive, whose share is AUD 379.00.
-- **Splitting or harvesting from a replacement loses nothing.** The shares divide the
-  cost the replacement carries, as in the kit above.
+- **Splitting or harvesting from a replacement loses nothing,** and moves no amount:
+  the shares are carved at the origin, as in the kit above.
 - **An empty slot costs nothing.** Between the removal and the replacement, the drive
   is not in pve02, and pve02's total is lower by its share. The total describes what
   is installed now, as the brief defines it.
@@ -1801,15 +1840,31 @@ It is a third calculation, and shares nothing with the other two.
 
 ### Reference currency
 
-Totals follow [Conventions → Money](#money). An attributed share joins a total in
-reporting currency R at `allocated_minor` when the acquisition's `currency` is R, at
-`allocated_ref_minor` when its `ref_currency` is R, and otherwise is listed as not
-converted. `allocated_ref_minor` is written when the share is set, as the share's
-proportion of the snapshot of what it divides: the line's snapshot for a funded row,
-and the snapshot of the base cost of the item it is carved from for a carved one. It
-is rounded down, with the remainder given to the largest shares, so that explicit
-shares that add up to the whole also add up to its snapshot. It is never derived from
-a later rate.
+Totals follow [Conventions → Money](#money). An attributed cost is always read from an
+origin row, and joins a total in reporting currency R in one of three ways:
+
+- at `allocated_minor`, when the `currency` of the acquisition that row is on is R;
+- at `allocated_ref_minor`, when that row's own `allocated_ref_currency` is R;
+- otherwise it is listed as not converted, with the amount and currency it does have.
+
+`allocated_ref_minor` and its currency are written when the share is set, as the
+share's proportion of the snapshot of what it divides. That snapshot is always on the
+same line: the line's `ref_minor` and `ref_currency` for a funded row, and the parent
+row's `allocated_ref_minor` and `allocated_ref_currency` for a carved one. If the
+parent has no snapshot, neither has the share. The figure is rounded down, with the
+remainder given to the largest shares, so that explicit shares that add up to the
+whole also add up to its snapshot. It is never derived from a later rate, and never
+given a currency other than the one its parent snapshot has.
+
+**The case that tests it.** A kit is bought for USD 100.00 while the reference currency
+is AUD, with a snapshot of AUD 150.00. The reference currency is later changed to EUR.
+The kit is then replaced under warranty, and the replacement is split into two equal
+modules. The modules' rows go on the **USD purchase line**, carved from the original
+kit: `allocated_minor = 5000` under an acquisition whose `currency` is USD, and
+`allocated_ref_minor = 7500` with `allocated_ref_currency = 'AUD'`. A total in USD
+counts 50.00 each. A total in AUD counts 75.00 each. A total in EUR lists both as not
+converted. Nothing anywhere reads 75.00 as EUR: the replacement's acquisition holds a
+zero line and no share of anyone's money.
 
 ### Kit splits and shares
 
@@ -1823,18 +1878,18 @@ A share is explicit or unknown, never invented:
 - **A split** carves the new items' shares out of the kit's share, each explicit or
   null.
 
-Two sums are service checks under the write gate, on every write that touches a share:
+Three service checks under the write gate, on every write that touches a share:
 
 - the explicit shares funded directly by a line add up to no more than the line's
   amount;
-- the explicit shares carved from an item add up to no more than that item's **base
-  cost**. For a kit or device bought outright that is its own share. For a warranty
-  replacement it is the cost it carries, found by the walk above, and not the 0 on
-  its own line.
+- the explicit shares carved from an item add up to no more than that item's own
+  share. Both sides of each sum are on one line, so each is a sum in one currency;
+- no explicit share is accepted under an unknown amount or an unknown parent share, or
+  carved from a row that a warranty-replacement line funds: a part cannot be a known
+  fraction of an unknown whole, or any fraction of a zero.
 
-Under an unknown amount or an unknown base cost, no explicit share is accepted: a part
-cannot be a known fraction of an unknown whole. A carve is also checked to lead back
-to a funded row, so two rows cannot be carved from each other.
+A carve is also checked to lead back to a funded row, so two rows cannot be carved
+from each other.
 
 ## Ownership, assignment, support and roles
 
@@ -2019,8 +2074,7 @@ row is there so the fact is not lost.
 | `seller_type` | text, `seller_type`, default `'unknown'` | no | A business or a private individual, as it was for this sale. Unknown is the default, and is never read as private. |
 | `marketplace_party_id` | uuid | yes | The marketplace it went through. Null: none recorded. → `parties`. |
 | `order_reference` | text | yes | The seller's order number. Null: none recorded. |
-| `currency` | text | no | ISO 4217 code of every amount on this acquisition's lines and allocations. Stored once, here. |
-| `ref_currency` | text | yes | The currency of this acquisition's conversion snapshots. Null: no snapshot was taken, usually because the receipt was already in the reference currency. |
+| `currency` | text | no | ISO 4217 code of every amount on this acquisition's lines and shares. Stored once, here. No amount entered on another receipt is ever stored under it. |
 | `source_item_id` | uuid | yes | `harvest` only: the machine the parts came out of. Null: not a harvest, or the machine is not a record. → `items`. |
 | `claim_id` | uuid | yes | `warranty_replacement` only: the claim that produced it. Null: not a replacement, or no claim was recorded. → `claims`. |
 | `notes` | text | yes | Null: none. |
@@ -2029,8 +2083,7 @@ Standard columns: `id`, `tenant_id`, `created_at`, `updated_at`.
 
 Keys and constraints, beyond the standard ones:
 
-- `ck_acquisitions_currency_code`: `currency ~ '^[A-Z]{3}$' AND ref_currency ~ '^[A-Z]{3}$'`. ISO 4217 codes.
-- `ck_acquisitions_ref_currency_differs`: `ref_currency <> currency`. A snapshot converts to another currency.
+- `ck_acquisitions_currency_code`: `currency ~ '^[A-Z]{3}$'`. An ISO 4217 code.
 - `ck_acquisitions_source_item_for_harvest`: `source_item_id IS NULL OR kind = 'harvest'`. Only a harvest names a source machine.
 - `ck_acquisitions_claim_for_replacement`: `claim_id IS NULL OR kind = 'warranty_replacement'`. Only a warranty replacement names a claim.
 
@@ -2047,7 +2100,8 @@ Indexes: `ix_acquisitions_acquired` (`tenant_id`, `acquired_on`); `ix_acquisitio
 | `kind` | text, `acquisition_line_kind` | no | `item`: funds one or more items. `coverage`: buys coverage. `shipping`: delivery and handling. `discount`: an amount taken off. `untracked`: things bought that are not inventory. |
 | `description` | text | yes | The line as the receipt words it. Null: none. |
 | `amount_minor` | bigint | yes | The line total in the acquisition's currency, in minor units. A discount is stored positive. Null: unknown, allowed on `item` and `coverage` lines only. Zero is a fact: a warranty replacement's line is 0. |
-| `ref_minor` | bigint | yes | The line total in the acquisition's `ref_currency`, snapshotted at entry and never recalculated. Null: no snapshot. |
+| `ref_minor` | bigint | yes | The line total converted to the reference currency of the day, snapshotted at entry and never recalculated. Null: no snapshot was taken, usually because the receipt was already in the reference currency. |
+| `ref_currency` | text | yes | The snapshot's own currency. Null exactly when the snapshot is. It is on the row, so a snapshot can never be read under another label. |
 
 Standard columns: `id`, `tenant_id`, `created_at`, `updated_at`.
 
@@ -2055,6 +2109,8 @@ Keys and constraints, beyond the standard ones:
 
 - `uq_acquisition_lines_position`: unique (`tenant_id`, `acquisition_id`, `position`). Lines are ordered.
 - `uq_acquisition_lines_one_untracked`: unique (`tenant_id`, `acquisition_id`) where `kind = 'untracked'`. An acquisition has one untracked amount.
+- `ck_acquisition_lines_ref_pair`: `(ref_minor IS NULL) = (ref_currency IS NULL)`. A snapshot and its currency travel together.
+- `ck_acquisition_lines_ref_currency_code`: `ref_currency ~ '^[A-Z]{3}$'`. An ISO 4217 code.
 - `ck_acquisition_lines_amount_non_negative`: `amount_minor >= 0 AND ref_minor >= 0`. Amounts are not negative.
 - `ck_acquisition_lines_amount_known_unless_item_or_coverage`: `kind IN ('item', 'coverage') OR amount_minor IS NOT NULL`. A shipping, discount or untracked line exists only to hold an amount.
 - `ck_acquisition_lines_ref_needs_amount`: `ref_minor IS NULL OR amount_minor IS NOT NULL`. A snapshot is of an amount.
@@ -2070,9 +2126,10 @@ Indexes: `ix_acquisition_lines_acquisition` (`tenant_id`, `acquisition_id`).
 | `line_id` | uuid | no | The line. → `acquisition_lines`. |
 | `item_id` | uuid | no | The item. → `items`. |
 | `via` | text, `line_item_via` | no | `funded`: the line bought the item. `split`: the item was split from a kit the line bought. `harvest`: the item was taken out of a device the line bought. |
-| `carved_from_item_id` | uuid | yes | The kit or device, on the same line, whose share this one divides. Null: the item is funded by the line directly. |
-| `allocated_minor` | bigint | yes | The item's share, in the acquisition's currency: of the line's amount when funded, and of the cost of the item it is carved from otherwise. Null: unknown. Never invented, and never read as 0. |
-| `allocated_ref_minor` | bigint | yes | The share in the acquisition's `ref_currency`, derived from the line's snapshot when the share is set, then left alone. Null: no snapshot. |
+| `carved_from_item_id` | uuid | yes | The item, on the same line, whose share this one divides: the kit or device it came out of, or, when that was a warranty replacement, the origin its cost comes from. Null: the item is funded by the line directly. |
+| `allocated_minor` | bigint | yes | The item's share, in the acquisition's currency: of the line's amount when funded, and of the share of the item it is carved from otherwise. Null: unknown. Never invented, and never read as 0. |
+| `allocated_ref_minor` | bigint | yes | The share's part of the snapshot of what it divides (the line's, or the share's it is carved from), set when the share is set and then left alone. Null: no snapshot. |
+| `allocated_ref_currency` | text | yes | The snapshot's own currency, copied from the snapshot it is part of. Null exactly when the snapshot is. |
 
 Standard columns: `id`, `tenant_id`, `created_at`, `updated_at`.
 
@@ -2080,11 +2137,13 @@ Keys and constraints, beyond the standard ones:
 
 - `uq_acquisition_line_items_item`: unique (`tenant_id`, `item_id`). An item is funded once (rule 8).
 - `uq_acquisition_line_items_line_item`: unique (`tenant_id`, `line_id`, `item_id`). The target of the carve key below.
-- `fk_acquisition_line_items_carved_from`: (`tenant_id`, `line_id`, `carved_from_item_id`) → `acquisition_line_items` (`tenant_id`, `line_id`, `item_id`). A share is carved from an item on the same line, so it always divides the cost of an item that line itself funded.
+- `fk_acquisition_line_items_carved_from`: (`tenant_id`, `line_id`, `carved_from_item_id`) → `acquisition_line_items` (`tenant_id`, `line_id`, `item_id`). A share is carved from an item on the same line. So it is an amount of the same receipt as the share it divides, in the same currency.
 - `ck_acquisition_line_items_carved_unless_funded`: `(via = 'funded') = (carved_from_item_id IS NULL)`. A funded item is carved from nothing. A split or harvested item is carved from something.
 - `ck_acquisition_line_items_not_carved_from_itself`: `carved_from_item_id <> item_id`. The one-row loop.
 - `ck_acquisition_line_items_allocated_non_negative`: `allocated_minor >= 0 AND allocated_ref_minor >= 0`. Amounts are not negative.
 - `ck_acquisition_line_items_allocated_ref_needs_amount`: `allocated_ref_minor IS NULL OR allocated_minor IS NOT NULL`. A snapshot is of an amount.
+- `ck_acquisition_line_items_allocated_ref_pair`: `(allocated_ref_minor IS NULL) = (allocated_ref_currency IS NULL)`. A snapshot and its currency travel together.
+- `ck_acquisition_line_items_allocated_ref_currency_code`: `allocated_ref_currency ~ '^[A-Z]{3}$'`. An ISO 4217 code.
 
 Indexes: `ix_acquisition_line_items_line` (`tenant_id`, `line_id`).
 
@@ -2136,9 +2195,9 @@ header total to disagree with the lines.
 
 - **An item is funded once:** `uq_acquisition_line_items_item`. An item has one row
   here in its life.
-- **A carved share divides one item's cost:** a carved row points at another row *on
-  the same line* (`fk_acquisition_line_items_carved_from`), so it always divides the
-  cost of an item that line itself funded, and of no other.
+- **A carved share is part of another share on the same receipt:** a carved row points
+  at another row *on the same line* (`fk_acquisition_line_items_carved_from`). So no
+  share can be taken from one receipt and counted, or labelled, under another.
 - **Shares never add to a total:** inventory spending does not read this table.
 - **Only an `item` line funds items,** and never an assembly. Both are service checks,
   since the line's kind and the item's form are on other tables.
@@ -2148,8 +2207,8 @@ header total to disagree with the lines.
 | `via` | Meaning | `carved_from_item_id` |
 | --- | --- | --- |
 | `funded` | The line bought the item | Null |
-| `split` | The item was split from a kit the line bought | The kit |
-| `harvest` | The item was taken out of a complete device the line bought, and is now tracked separately | The device |
+| `split` | The item was split from a kit whose cost comes from this line | The kit, or its origin when the kit was a warranty replacement |
+| `harvest` | The item was taken out of a complete device whose cost comes from this line, and is now tracked separately | The device, or its origin likewise |
 
 **Harvest, in both of the brief's senses.**
 
@@ -2158,7 +2217,8 @@ header total to disagree with the lines.
   keeps its acquisition. Nothing in this section changes.
 - **Starting to track a part that came inside a complete device** (pve02's factory
   drive) gives the part a `harvest` row carved from the device, on the device's own
-  purchase line. Its share is whatever the owner allocates, or null. Null leaves the
+  purchase line, and a closed installation in the device, which is where "it came out
+  of pve02" is recorded. Its share is whatever the owner allocates, or null. Null leaves the
   device's own cost whole and marked "includes a removed part with no allocation",
   which is the brief's wording for pve02.
 - **A part harvested from a machine that has no purchase in the inventory** has nothing
@@ -2171,10 +2231,8 @@ header total to disagree with the lines.
 claim, with an `item` line of amount 0 and the replacement funded by it at 0. The zero
 is a fact. A fee charged for the exchange is a `shipping` line on it, or a row in
 `case_costs`. That a replacement's `item` lines are 0 is a service check, since the
-kind is on another table. So is its currency: when the *replacement for* row is
-written, the replacement's acquisition must be in the currency of the acquisition its
-cost comes from, so that every share along a chain is in one currency. A fee charged
-in another currency belongs in `case_costs`, which carries its own.
+kind is on another table. A replacement's acquisition can be in any currency: it
+holds only its own zeros and fees, and nobody else's amount is ever stored under it.
 
 **Bought coverage** is a `coverage` line, and `coverages.acquisition_line_id` points
 at it.
@@ -2908,6 +2966,10 @@ Indexes: `ix_audit_log_recorded` (`tenant_id`, `recorded_at`); `ix_audit_log_ent
   created.
 - **Never a secret:** secret field values (M2) and target URLs are left out of
   `before` and `after`.
+- **Never an amount without its currency.** The image of an `acquisition_lines` or
+  `acquisition_line_items` row includes its acquisition's `currency` as it was at
+  the write, because that row's own columns do not hold it (rule 7). The same goes
+  for `corrections.before` and `after`.
 - **Never a draft's contents.** A draft can be discarded completely (rule 4), and this
   log is never pruned, so nothing a draft holds may be copied into it. An audit row
   whose `entity_type` is `changesets` or `changeset_files` has null `before` and
@@ -2963,8 +3025,8 @@ and a service part, both are listed, and both are tested.
 | **4. History is fact** | **Constraints:** every foreign key is `NO ACTION` except the cascades listed in [Appendix B](#cascades), so a referenced item, product, party or acquisition cannot be deleted. **Structure:** `corrections` is a table of its own, and a correction writes no event. Drafts live in `changesets.manifest`, and no table has an `is_draft` column. `ck_audit_log_no_draft_images` keeps a draft's contents out of the permanent audit log. **Service:** no delete operation exists for items, products, parties, acquisitions, people, places or sections. | **001:** deleting an item an event refers to, a party an acquisition names, a product an item uses, and an acquisition with lines are each refused. The database's cascading foreign keys are exactly the literal list. No table has an `is_draft` column. Deleting a draft changeset removes its reserved tags and staged files and nothing else. An audit row about a changeset or a staged file that carries an image is refused. **M1:** a correction leaves a `corrections` row with before and after, an audit row, and no new row in `events`. A discarded draft leaves no row in any live table, and a distinctive string placed in its manifest, its source notes, a staged file's name and a reserved tag is found in no table afterwards, `audit_log` included. The test drives a draft that was created, edited and then discarded, not only one discarded untouched. |
 | **5. Every event has two dates** | **Constraints:** `events.occurred_at`, `occurred_at_latest` and `occurred_precision`, held to three shapes by `ck_events_occurred_date_shape`. `events.recorded_at` is not null and defaults to the database clock. `case_entries` has the same pair. Every other dated fact has the same triple ([Appendix B](#dated-fact-columns)). | **001:** each precision is accepted in its shape. An exact date with no date, an unknown date with a date, and an approximate date whose ends are equal or reversed are each refused. `recorded_at` cannot be null. **M1:** a backdated event keeps today's `recorded_at`, and writes no correction. "Late 2025" is stored and returned as a range, and sorts after a date in February 2025. A drafted event's `recorded_at` is its confirmation. |
 | **6. Unknown is not zero** | **Constraints:** no `…_minor` column has a default, and each is nullable where unknown is possible ([Appendix B](#money-columns)). `items.condition`, `acquisitions.seller_type`, `acquisitions.condition` and every `…_precision` default to `unknown`. `ck_acquisition_lines_amount_known_unless_item_or_coverage`. **Structure:** no coverage row means unknown coverage. No value row means an unrecorded specification. **Service:** every total reports its unknowns. "Expired" means `ends_on_latest` is before today. | **001:** no money column has a default. A new item's condition is `unknown`. A shipping line with no amount is refused. **M1:** a total over a tree with one unknown share reports the share as unknown and does not add 0 for it. An item with no coverage is in the data-debt view and not in "expired". Coverage with an unknown end is never expired. Each is driven with the null and with the default value. |
-| **7. Money is stored once, as entered** | **Constraints:** every amount is `bigint` minor units ([Appendix B](#money-columns)). Currency codes are checked against `^[A-Z]{3}$`. Amount and currency pairs are null together. Amounts are not negative. The only `numeric` columns are the listed measurements. **Structure:** an acquisition's currency is on the acquisition once. A snapshot is a stored column, and no code path writes one except entry and correction. | **001:** the columns named `…_minor` are exactly the literal list and are all `bigint`. The `numeric` columns are exactly the literal list. A lower-case or four-letter code is refused. A negative amount is refused. A snapshot without its currency is refused. **M1:** changing the reference currency changes no stored row. A total then lists the old amounts as not converted. An amount is rendered in the currency stored with it. |
-| **8. Nothing is counted twice** | **Structure:** inventory spending reads `acquisition_lines` and system cost reads `installations`, `acquisition_line_items` and `lineage`, and the two sum different amount columns: `acquisition_lines.amount_minor` and `acquisition_line_items.allocated_minor` ([Two totals that share nothing](#two-totals-that-share-nothing-rule-8)). **Constraints:** `uq_acquisition_line_items_item` (an item is funded once). `fk_acquisition_line_items_carved_from` (a share divides its own line). `uq_lineage_item_type` and `uq_lineage_one_replacement` (a cost is carried by one chain). `uq_acquisition_lines_one_untracked`. `uq_links_one_open_attachment` (an expansion counts towards one system). **Service checks under the write gate:** explicit shares add up to no more than their line, or than the base cost of the item they are carved from. A replacement's acquisition is in the currency of the acquisition its cost comes from. A *replacement for* loop is refused. A warranty replacement's item lines are 0. A system total sums distinct origin rows. | **001:** a second funding row for one item, a second replacement for one predecessor, a share carved from another line, a second untracked line and a second open attachment are each refused. **M1:** the pve02 fixture: AUD 1,767.00 before and after the replacement, with inventory spending counting AUD 379.00 once. A replacement of a replacement still carries the original share. A warranty-replacement kit that is then split: its units' shares divide the cost the kit carried, the system holding them costs the same before and after, and shares that would exceed that cost are refused. A bundle whose shares would exceed its line is refused. A dock moved between two systems moves its subtotal and is never in both. *Used with* equipment is in no system total. A kit split leaves inventory spending unchanged. |
+| **7. Money is stored once, as entered** | **Constraints:** every amount is `bigint` minor units ([Appendix B](#money-columns)). Currency codes are checked against `^[A-Z]{3}$`. Amount and currency pairs are null together, and so is every snapshot with its own currency (`ck_acquisition_lines_ref_pair`, `ck_acquisition_line_items_allocated_ref_pair`, and the pairs on `case_costs` and `disposals`). Amounts are not negative. The only `numeric` columns are the listed measurements. **Structure:** an acquisition's currency is on the acquisition once. A snapshot is a stored pair with its own currency, and no code path writes one except entry and correction. Amounts never travel: a carved share is on the same line as the share it divides (`fk_acquisition_line_items_carved_from`), and an inherited cost is read through lineage, never copied. **Service checks under the write gate:** a share is carved at the origin, never from a row a warranty-replacement line funds. A carved share's snapshot takes its parent snapshot's currency. Correcting an acquisition's currency clears the snapshots under it. An audit image or a correction's image of a line or a share includes the acquisition's currency at the write. | **001:** the columns named `…_minor` are exactly the literal list and are all `bigint`. The `numeric` columns are exactly the literal list. A lower-case or four-letter code is refused. A negative amount is refused. A snapshot without its currency, or a currency without its snapshot, is refused on each of the four tables that hold one. **M1:** changing the reference currency changes no stored row. A kit bought in one currency with a snapshot in a second, replaced under warranty after the reference currency became a third, then split: each unit's share is in the first currency and its snapshot in the second, a total in the third lists both as not converted, and no amount is stored under the replacement's acquisition. Driven with the snapshot present and absent. After an acquisition's currency is corrected, the audit image of an earlier write to one of its lines still shows the old currency beside the amount. A total then lists the old amounts as not converted. An amount is rendered in the currency stored with it. |
+| **8. Nothing is counted twice** | **Structure:** inventory spending reads `acquisition_lines` and system cost reads `installations`, `acquisition_line_items` and `lineage`, and the two sum different amount columns: `acquisition_lines.amount_minor` and `acquisition_line_items.allocated_minor` ([Two totals that share nothing](#two-totals-that-share-nothing-rule-8)). **Constraints:** `uq_acquisition_line_items_item` (an item is funded once). `fk_acquisition_line_items_carved_from` (a share divides its own line). `uq_lineage_item_type` and `uq_lineage_one_replacement` (a cost is carried by one chain). `uq_acquisition_lines_one_untracked`. `uq_links_one_open_attachment` (an expansion counts towards one system). **Service checks under the write gate:** explicit shares add up to no more than their line, or than the share of the row they are carved from. A share is carved at the origin. A *replacement for* loop is refused. A warranty replacement's item lines are 0. A system total sums distinct origin rows. | **001:** a second funding row for one item, a second replacement for one predecessor, a share carved from another line, a second untracked line and a second open attachment are each refused. **M1:** the pve02 fixture: AUD 1,767.00 before and after the replacement, with inventory spending counting AUD 379.00 once. A replacement of a replacement still carries the original share. A warranty-replacement kit that is then split: its units' rows are on the origin's line, the system holding them costs the same before and after, a unit that is itself replaced carries its share, and shares that would exceed the origin's are refused. The same for a part harvested from a replacement device. A bundle whose shares would exceed its line is refused. A dock moved between two systems moves its subtotal and is never in both. *Used with* equipment is in no system total. A kit split leaves inventory spending unchanged. |
 | **9. Derived values show their basis** | **Constraints:** `coverages.end_basis`, with `ck_coverages_basis_when_end_known`, `ck_coverages_calculated_matches_inputs` and `ck_coverages_confirmed_has_note`. **Structure:** a system's specification and every total are computed on read, never stored. **Service:** a total returns its working: the items it counted and where each amount came from, the items it could not price, and the amounts it could not convert. A derived specification names the parts. | **001:** a calculated end that is not the start plus the term is refused. An end date with no basis is refused. A provider-confirmed date with no note is refused. **M1:** a total over a tree with an unknown share, a carved part with no allocation and an unconvertible amount names all three. A derived specification lists the parts it came from, and changes when a part is replaced. |
 | **10. Archived is hidden, never gone** | **Structure:** archived means `stage` is `retired` or `disposed`, and the predicate is written once, in the visibility rule. An archived item keeps every row that points at it, because nothing is deleted (rule 4). **Constraint:** `ck_items_disposition_matches_stage`, so an archived result can say why. | **001:** the disposition check, in each stage. **M1:** a disposed item is absent from the default list and the attention view, and present with the archive toggle, in history and in an export. Its installations, acquisition and owner are intact. The result says "disposed: sold to" and the new owner. |
 | **11. Visibility is decided in one place** | **Service:** one visibility rule, given a principal and its tenant. **What the schema gives it:** `tenant_id` on every tenant-owned row. `memberships.role`. Token scopes. `items.stage` and `items.visible_early`. `assignments` and `ownerships`. `attachments.kind`, reached only through `attachment_links`. Costs and acquisitions are in their own tables, so hiding them is leaving out whole tables. | **M1:** the visibility suite, with a second tenant: nothing of tenant B in tenant A's lists, search, item and system pages, exports, MCP answers, notifications or digests, including through a link from a visible record. A token without the sensitive scope gets no evidence attachment. The user-role cases are M3's. |
@@ -3082,7 +3144,7 @@ from its own start, so nothing else has to be edited to compensate.
 | Item | Acquisition | Line amount | Row in `acquisition_line_items` | Installed |
 | --- | --- | ---: | --- | --- |
 | pve02 (`device`, `LAB00024`) | purchase, 12/02/2025, new | 999.00 | `via = 'funded'`, share 999.00 | is the root |
-| Factory 1 TB drive | the same line as pve02 | | `via = 'harvest'`, carved from pve02, share **null** | no: whereabouts unknown |
+| Factory 1 TB drive | the same line as pve02 | | `via = 'harvest'`, carved from pve02, share **null** | a closed installation in pve02, both dates unknown. Now: whereabouts unknown |
 | 512 GB boot drive | purchase, `acquired_on = 2018-03-01`, `acquired_on_latest = 2018-03-31`, `approximate` | 389.00 | `via = 'funded'`, share 389.00 | pve02, "M.2 slot 1", purpose "Boot" |
 | 4 TB drive | purchase, 12/02/2025, from Example Computers, `seller_type = 'business'` | 379.00 | `via = 'funded'`, share 379.00 | pve02, "M.2 slot 2", purpose "VM storage" |
 
@@ -3747,12 +3809,20 @@ with the draft, and an alert's deliveries go with the alert or the target.
 
 ### Money columns
 
-Every column that holds an amount. All are `bigint`, and none has a default:
+Every column that holds an amount, and the one place its currency is. All are
+`bigint`, and none has a default. An amount with no row here does not exist, and no
+amount is read in any currency but the one its row names:
 
-- `disposals`: `proceeds_minor`, `proceeds_ref_minor`
-- `acquisition_lines`: `amount_minor`, `ref_minor`
-- `acquisition_line_items`: `allocated_minor`, `allocated_ref_minor`
-- `case_costs`: `amount_minor`, `ref_minor`
+| Amount | Read in the currency of |
+| --- | --- |
+| `disposals.proceeds_minor` | `disposals.proceeds_currency`, on the same row |
+| `disposals.proceeds_ref_minor` | `disposals.proceeds_ref_currency`, on the same row |
+| `acquisition_lines.amount_minor` | `acquisitions.currency`, of the line's own acquisition |
+| `acquisition_lines.ref_minor` | `acquisition_lines.ref_currency`, on the same row |
+| `acquisition_line_items.allocated_minor` | `acquisitions.currency`, of the acquisition its line is on |
+| `acquisition_line_items.allocated_ref_minor` | `acquisition_line_items.allocated_ref_currency`, on the same row |
+| `case_costs.amount_minor` | `case_costs.currency`, on the same row |
+| `case_costs.ref_minor` | `case_costs.ref_currency`, on the same row |
 
 ### Dated fact columns
 
