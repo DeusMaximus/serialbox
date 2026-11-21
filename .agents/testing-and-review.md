@@ -98,8 +98,10 @@ servers' ports. Every session gets its own of each.
 - **Its own ports,** so that a browser test never exercises another checkout's
   servers.
 
-From the worktree's root, with a `.env` of its own (copied from `.env.example`; the
-main checkout holds documents only, so there is nothing to symlink from it):
+From the worktree's root, with its `.env` copied from the main checkout's. The main
+checkout owns the one shared Postgres container (`docker compose -f docker-compose.yml
+-f docker-compose.dev.yml up -d db --wait`, run there), and its `.env` holds that
+container's password. A lane never starts, stops or recreates that container:
 
 ```bash
 N=2        # anything unique to the session: usually the issue number
@@ -292,8 +294,26 @@ of its loop). State the call and the reason in the hand-off entry.
   - The Claude Code plugin's task route is for a round with no browser or Docker leg,
     when neither of those is available (`review-brief.md` → its footer).
 - **Which model holds which seat** is `orchestration.md` → "Roster". Each reviewer's
-  measured record on this repository starts here once it has one: its rounds, what
-  they found that nothing else had, and where its remedies needed measuring.
+  measured record on this repository is kept here: its rounds, what they found that
+  nothing else had, and where its remedies needed measuring.
+  - **GPT-6.1 Sol, high (briefed rounds), 2026-11-21:**
+    - PR #7 (starter template), round 1: GO with six P3s. It reran every suite, the
+      packaged stack and the OIDC grant. Found by nothing else: a grant-ending audit
+      row that lost its tenant, and the breadth of a redaction fix the Codex connector
+      had already passed. Its own first full run failed on a Host setting it had
+      changed, and it said so and discarded the run.
+    - PR #6 (schema design), round 1: NO-GO with two P2s and four P3s. Found by
+      nothing else: a CHECK that passes on SQL UNKNOWN across eleven dated facts, which
+      64 author probes and the orchestrator's re-run had both passed, and service
+      invariants that corrections could break. It rebuilt two worked examples from the
+      brief before reading the author's.
+  - **Claude Opus 5.5, high (the implementer's rule-by-rule check of a design),
+    2026-11-21:** PR #6, at `1dc04d2`: two P2s and eleven P3s, none declined by the
+    author. It tested rows in a database of its own.
+  - **The Codex connector** found one new defect a pass on PR #6, five passes in a
+    row, each in the place the last fix touched. On a design document, start the
+    implementer's check and the briefed round once a pass is answered, without waiting
+    for a clean one.
 
 ### Starting a round
 
