@@ -14,7 +14,7 @@ here: the tables are, and what each one must refuse.
 **How to read it.** [Conventions](#conventions) holds what every table shares, and is
 not repeated per table. Sections 3 to 17 give the tables by area, each table followed
 by the reasoning for the choices in it. [The invariants the service holds](#the-invariants-the-service-holds) lists every
-rule that no constraint can hold, with the operations that check it.
+rule that no constraint can hold, as a query, with the columns it reads.
 [The rule map](#the-rule-map) is the index from `AGENTS.md`'s rules to mechanisms and
 tests. [The worked examples](#the-worked-examples-row-by-row)
 trace the brief's six examples through the tables. [Questions for the
@@ -30,12 +30,11 @@ says which:
   Revision 001's tests prove each one against the database directly.
 - **A service check under the write gate.** A rule about several rows that a constraint
   cannot express (a loop, a sum, a fact in two tables) is an invariant on the stored
-  state, checked by every operation that can break it, after the operation has taken
-  the write gate (rule 18) and before it reads the rows it decides from. Every writer
-  reaches those operations (rule 16), so each invariant has one implementation.
-  [The invariants the service holds](#the-invariants-the-service-holds) lists them
-  all, each with its operations. M1's tests prove each one through every writer and
-  in each order.
+  state. Any write that touches a column the invariant reads checks it, after taking
+  the write gate (rule 18) and before reading the rows it decides from.
+  [The invariants the service holds](#the-invariants-the-service-holds) gives each
+  one as a query with its read set. M1's tests prove each one for every column in its
+  read set.
 - **Structure.** Some defects are impossible because there is nowhere to put them:
   there is no systems table to shadow a device, and no `is_draft` column to forget.
 
@@ -1540,9 +1539,9 @@ Only an item that is not installed has a placement of its own:
   same as "nowhere", and it is a data-debt entry.
 
 `uq_placements_one_open` holds one place at a time. That an item never has an open
-installation and an open placement together is invariant S2, checked from both sides:
-`install` closes the item's open placement in the same transaction, `place` refuses an
-installed item, and `remove` opens a placement if the caller says where the item went.
+installation and an open placement together is invariant S2. `install` closes the
+item's open placement in the same transaction, placing an installed item is refused,
+and `remove` opens a placement if the caller says where the item went.
 
 *Rejected: one table for installations and placements, with "in an item or in a
 place" as a check.* It would let one index hold both "one open installation" and
@@ -1573,7 +1572,7 @@ optional new stage for the part that is leaving ("to spares" is `in_hand`, "sold
 `disposed` with its disposition), and when one is given the operation writes a
 `stage_changed` event of its own, in the same transaction. Given none, the stage
 stays as it was. The interface proposes the obvious stage and never applies it
-silently. Q13 asks the owner whether that is right.
+silently. The owner confirmed this (Q13).
 
 What makes each atomic is the single transaction. What makes a half-applied state
 impossible to commit even if the service were wrong is the set of one-open indexes: a
@@ -1678,20 +1677,22 @@ their history travel with it.
 
 The index refuses a second attachment. It cannot refuse an attachment beside an
 installation, because that is two tables, so two invariants on the stored state
-complete it. Each is checked by every operation that could break it, from either end
-([The invariants the service holds](#the-invariants-the-service-holds), S4 and S5):
+complete it ([The invariants the service holds](#the-invariants-the-service-holds), S4
+and S5). Any write to a column either one reads checks it, so each holds from both
+ends and in either order:
 
 - **No item at either end of an open *attached to* link has an open installation.**
-  `install` refuses an item that is an expansion, and one that is a host. `attach` and
-  `re-attach` refuse an expansion that is installed, and a host that is installed.
-  Without this an enclosure installed in one system and attached to another would be
-  in the first system's core hardware and in the second's expansion subtotal, and an
-  expansion attached to a part inside a system would be on no page.
-- **No item is an expansion and a host at once.** `attach` and `re-attach` refuse a
-  host that is itself attached to something, and refuse an expansion that something is
-  attached to. The second half is what stops a chain made in the other order:
-  enclosure B attached to a loose enclosure A, and A then attached to a system, which
-  would leave B on no system page.
+  Installing an expansion or a host is refused, and so is attaching an installed item
+  or attaching to one, whether the write is an ordinary operation, a `replace`, or a
+  correction that changes a link's ends. Without this an enclosure installed in one
+  system and attached to another would be in the first system's core hardware and in
+  the second's expansion subtotal, and an expansion attached to a part inside a system
+  would be on no page.
+- **No item is an expansion and a host at once.** Attaching to something that is itself
+  attached is refused, and so is attaching something that already has an expansion.
+  The second half is what stops a chain made in the other order: enclosure B attached
+  to a loose enclosure A, and A then attached to a system, which would leave B on no
+  system page.
 
 A system page sums the expansions attached to the system itself, each as its own
 tree. These two invariants are what make that sum complete and free of overlap.
@@ -1738,8 +1739,8 @@ What the database holds, and what the service holds:
   point's uplink and its power, on the same PoE port.
 - That a port is not taken by an installation and by another item's link at once, or
   by links from two different items, is invariant S6. It spans two tables, so no index
-  can hold it, and it is checked by `install` and `move` into a slot as well as by
-  `link` and `re-attach` naming a port.
+  can hold it. Its read set covers an installation's slot as well as a link's ports, so
+  a write to either checks it.
 
 ## Lineage and cost
 
@@ -2022,8 +2023,7 @@ over distinct origin rows, so a part that is both reserved and installed counts 
 **Historical spending is not specified here.** The brief calls it "the second
 measure": purchases, upgrades, repairs and bought coverage attributed to a system over
 time. No milestone's scope names it, and this document does not define the
-calculation (the owner's decision, 2026-11-21). Q12 asks which milestone it belongs
-to. What the tables store that the calculation will read:
+calculation (the owner's decision, 2026-11-21). It comes after M1, as issue #11 (Q12). What the tables store that the calculation will read:
 
 - what has been in a system, and when: `installations`, open and closed, with their
   events;
@@ -2094,18 +2094,17 @@ A share is explicit or unknown, never invented:
   out of a device with no recorded purchase already has its own route: the `harvest`
   acquisition in [Shares, splits and harvests](#shares-splits-and-harvests).
 
-Three service checks under the write gate, on every write that touches a share:
+These sums are invariant S8, and any write to a column it reads checks it: a share, a
+line's amount, what a row is carved from, or an acquisition's kind.
 
-- the explicit shares funded directly by a line add up to no more than the line's
-  amount;
-- the explicit shares carved from an item add up to no more than that item's own
-  share. Both sides of each sum are on one line, so each is a sum in one currency;
-- no explicit share is accepted under an unknown amount or an unknown parent share, or
+- The explicit shares funded directly by a line add up to no more than the line's
+  amount.
+- The explicit shares carved from an item add up to no more than that item's own
+  share. Both sides of each sum are on one line, so each is a sum in one currency.
+- No explicit share is accepted under an unknown amount or an unknown parent share, or
   carved from a row that a warranty-replacement line funds: a part cannot be a known
   fraction of an unknown whole, or any fraction of a zero.
-
-A carve is also checked to lead back to a funded row, so two rows cannot be carved
-from each other.
+- A carve leads back to a funded row, so two rows cannot be carved from each other.
 
 ## Ownership, assignment, support and roles
 
@@ -3293,22 +3292,27 @@ is tenant-owned, so a write to an instance-scoped table has no row to go in:
   and instance settings.
 
 **The exceptions this document relies on.** Rule 17 asks for each exception to be
-declared in the rule itself, by name. This PR does not edit rule 17. The starter
-template's PR (#7) does, and names three. The two lists have to agree before either PR
-merges, so both are set out here:
+declared in the rule itself, by name. This PR does not edit rule 17: its text is
+edited in the starter template's PR (#7) only, which names the four exceptions for
+what exists now. This document relies on those four, and on three more for tables
+that M1 creates, each to be declared in rule 17 by the PR that creates the table.
 
-| Write that gets no audit row | Why | Named in rule 17 by PR #7 | Relied on here |
-| --- | --- | --- | --- |
-| In-flight OIDC sign-in transactions (`oidc_login`) | Protocol bookkeeping no person decides | Yes | Yes |
-| The MCP OAuth state store (`mcp_oauth_state`) | The same. Grants issued and ended are in the security-event log | Yes | Yes |
-| `last_used_at` on sessions and tokens | A clock, not a decision | Yes | Yes |
-| `alert_deliveries` | A record of what a scheduled run sent | No: the table is M1's | Yes |
-| A draft's staged files and reserved tags, while it is a draft | Not an exception to auditing: each is an edit to the draft, and is audited as one row about the changeset | No | Yes |
-| `alert_states` rows created and pruned by the scheduled attention run | The run computes a condition, and decides nothing. A person's acknowledgement or snooze is audited | No: the table is M1's | Yes |
-| `backup_runs` | A record of a scheduled run | No: the table is M1's | Yes |
+| Write that gets no audit row | Why | In rule 17 |
+| --- | --- | --- |
+| In-flight OIDC sign-in transactions (`oidc_login`) | Protocol bookkeeping no person decides | Declared by PR #7 |
+| The MCP OAuth state store (`mcp_oauth_state`) | The same. Grants issued and ended are in the security-event log | Declared by PR #7 |
+| `last_used_at` on sessions and tokens | A clock, not a decision | Declared by PR #7 |
+| The migration's seed rows: the default tenant and the instance-settings row | Written by the migration, before anyone can act | Declared by PR #7 |
+| `alert_deliveries` | A record of what a scheduled run sent | To be declared by the PR that creates the table |
+| `alert_states` rows created and pruned by the scheduled attention run | The run computes a condition, and decides nothing. A person's acknowledgement or snooze is audited | To be declared by the PR that creates the table |
+| `backup_runs` | A record of a scheduled run | To be declared by the PR that creates the table |
 
-The last three are tables the template does not have, so its PR could not name them.
-The M1 work that builds them owes rule 17 their names.
+Revision 001 also seeds the default tenant's `tenant_settings` row and its Devices
+section. They are seed rows of the same kind as the two rule 17 names, and the PR
+that adds them (#4) owes rule 17 the same line.
+
+A draft's staged files and reserved tags are not on this list. Writing one is an edit
+to the draft, and is audited as one row about the changeset.
 
 `entity_id` is not a foreign key, and `entity_type` is a name: an audit row has to
 outlive a row that a correction removed or a discard deleted.
@@ -3316,39 +3320,308 @@ outlive a row that a correction removed or a discard deleted.
 ## The invariants the service holds
 
 A rule that spans two tables, or several rows of one, cannot be an index. Each such
-rule is stated here once, **as an invariant on the stored state**, with every operation
-that has to check it. An invariant has two sides, and an operation can break it from
-either: an item can become installed while attached, or become attached while
-installed. A check written only into the operation that came to mind first lets the
-other order through. So each operation in a row checks the invariant, whichever side
-of it that operation writes, under the write gate and before it reads the rows it
-decides from.
+rule is stated here once, as an **invariant on the stored state**: a predicate over
+rows, written out as the query that returns what breaks it.
 
-M1 implements each invariant as one predicate that the listed operations share (rule
-16), and tests each row through every operation in it, in each order.
+### The rule that closes the list
 
-| | Invariant | Every operation that checks it | Rule |
+An invariant's **read set** is the set of columns its predicate reads. The rule is one
+sentence:
+
+> **Any write that touches a column in an invariant's read set checks that invariant,**
+> under the write gate, before it reads the rows it decides from.
+
+"Touches" means inserting or deleting a row of a table in the read set, or updating a
+column listed in it. Primary keys and the tenant key never change, so they are left
+out of the lists.
+
+**Why this is complete, and a list of operations is not.** Whether a predicate holds is
+a function of the values it reads and nothing else. A write that changes none of them
+leaves every term of the predicate as it was, so it cannot make a true invariant
+false. Every write that could break an invariant is therefore a write to its read
+set, whatever the operation is called and whoever calls it: an ordinary operation, a
+correction that amends or removes a row, a changeset's confirm, an import. An earlier
+draft of this section listed operations per invariant, and review found the lists
+incomplete each time they were extended, because a list of operations has no end. A
+read set does: it is the columns of one query.
+
+**How M1 builds it.** Each table in a read set has one mutation path, and nothing else
+writes it (rule 16). That path checks the invariants whose read sets include what it
+writes. Public operations and corrections are compositions of those paths, so none of
+them has to remember a check. Which operation uses which path is M1's to lay out.
+
+**How it is tested.** For each invariant and each column in its read set: an insert,
+an update and a delete that would break the invariant are each refused, and the
+refusal names the invariant. At least one case per invariant is driven through every
+writer. The list of read sets in the test is the literal table below, not derived
+from the code.
+
+### The invariants
+
+| | Invariant | Read set | Rule |
 | --- | --- | --- | --- |
-| S1 | Open installations form no loop. | `install`, `move`, `move contents`, `replace`, `harvest`, `split` where a new item is installed, and changeset confirm through each of these. | 1 |
-| S2 | An item has an open installation or an open placement, never both. | `install` closes the placement. `place` refuses an installed item. `remove` closes the installation before it opens a placement. | 2 |
-| S3 | An installed item has no open assignment and no open support period of its own. | `install` closes them. `assign` and `start support` refuse an installed item. | None numbered |
-| S4 | No item at either end of an open *attached to* link has an open installation. | `install` refuses an item that is an expansion or a host. `attach` and `re-attach` refuse an expansion that is installed, and refuse a host that is installed. | 1, 8 |
-| S5 | No item is an expansion and a host at once: nothing is the `from` of one open *attached to* link and the `to` of another. | `attach` and `re-attach`, on both ends: refuse a host that is itself attached to something, and refuse an expansion that something is attached to. | 8 |
-| S6 | A slot is used by one item: not by an installation and another item's link, and not by links from two items. | `install` and `move` into a slot. `link` and `re-attach` naming a port, at either end. | 1 |
-| S7 | The known date ranges of one item's installations do not overlap, and neither do those of one slot's. | Every operation that opens, closes or backdates an installation, and a correction to the events that bound one. | 1 |
-| S8 | Explicit shares funded by a line add up to no more than the line. Explicit shares carved from a row add up to no more than that row's share. No explicit share sits under an unknown whole, or is carved from a row a warranty-replacement line funds. | Every write to a share or to a line's amount: recording an acquisition, editing a line, allocating, `split`, starting to track a harvested part, and a correction to any of them. | 8 |
-| S9 | A share is carved at the origin: on the origin's line, from the origin. | `split`, and starting to track a harvested part. Recording a replacement's predecessor afterwards moves the null-share rows that were waiting for it. | 7, 8 |
-| S10 | *Replacement for* forms no loop. | Recording a replacement, and a correction to a `lineage` row. | 8 |
-| S11 | Only an `item` line funds items. An assembly is never funded. A warranty replacement's `item` lines are 0. | Recording an acquisition, editing a line or its kind, linking an item to a line, changing an acquisition's kind, and changing an item's form. | 8, 13 |
-| S12 | A device or assembly that is not installed has exactly one open primary assignee. Every item has an open ownership. | Creating an item. Ending or changing an assignment. `remove`, when what comes out is a device or an assembly. Transferring ownership. | None numbered |
-| S13 | Every membership has a person. | Creating a membership: claiming, and creating a user in M3. Unlinking or archiving a person. | 6, 15 |
-| S14 | The place tree has no loop. | Moving a place under another. | 15 |
+| S1 | Open installations form no loop. | `installations.item_id`, `installations.parent_item_id`, `installations.closed_event_id` | 1 |
+| S2 | No item has an open installation and an open placement. | `installations.item_id`, `installations.closed_event_id`, `placements.item_id`, `placements.closed_event_id` | 2 |
+| S3 | No installed item has an open assignment or an open support period of its own. | `installations.item_id`, `installations.closed_event_id`, `assignments.item_id`, `assignments.closed_event_id`, `support_periods.item_id`, `support_periods.closed_event_id` | None numbered |
+| S4 | No item at either end of an open *attached to* link has an open installation. | `links.type`, `links.from_item_id`, `links.to_item_id`, `links.closed_event_id`, `installations.item_id`, `installations.closed_event_id` | 1, 8 |
+| S5 | No item is an expansion and a host at once. | `links.type`, `links.from_item_id`, `links.to_item_id`, `links.closed_event_id` | 8 |
+| S6 | A slot is used by one item. | `installations.slot_id`, `installations.item_id`, `installations.closed_event_id`, `links.from_item_id`, `links.from_slot_id`, `links.to_slot_id`, `links.closed_event_id` | 1 |
+| S7 | The known date ranges of one item's installations do not overlap, and neither do those of one slot's. | `installations.item_id`, `installations.slot_id`, `installations.opened_event_id`, `installations.closed_event_id`, `events.occurred_at`, `events.occurred_at_latest`, `events.occurred_precision` | 1 |
+| S8 | Shares divide and never add: funded shares fit their line, carved shares fit the share they divide, nothing explicit sits under an unknown whole or is carved from a replacement, and every carve leads back to a funded row. | `acquisition_lines.amount_minor`, `acquisition_lines.acquisition_id`, `acquisition_line_items.line_id`, `acquisition_line_items.item_id`, `acquisition_line_items.via`, `acquisition_line_items.carved_from_item_id`, `acquisition_line_items.allocated_minor`, `acquisitions.kind` | 8 |
+| S9 | A share is carved at the origin. | Waiting on the owner: see below. | 7, 8 |
+| S10 | *Replacement for* forms no loop. | `lineage.type`, `lineage.item_id`, `lineage.predecessor_item_id` | 8 |
+| S11 | Only an `item` line funds items, an assembly is never funded, and a warranty replacement's `item` lines are 0. | `acquisition_line_items.line_id`, `acquisition_line_items.item_id`, `acquisition_lines.kind`, `acquisition_lines.amount_minor`, `acquisition_lines.acquisition_id`, `acquisitions.kind`, `items.form` | 8, 13 |
+| S12 | A device or assembly that is not installed and not disposed has exactly one open primary assignee. Every item has an open ownership. | `items.form`, `items.stage`, `installations.item_id`, `installations.closed_event_id`, `assignments.item_id`, `assignments.kind`, `assignments.closed_event_id`, `ownerships.item_id`, `ownerships.closed_event_id` | None numbered |
+| S13 | Every membership has a person who is not archived. | The rows of `membership`, `people.membership_id`, `people.archived_at` | 6, 15 |
+| S14 | The place tree has no loop. | `places.parent_id` | 15 |
 
 What is not in this table is held by a constraint, and the [rule map](#the-rule-map)
-says which. The table has no row for a rule about one operation alone, such as "no
-writer supplies a recorded time" or "an audit row quotes nothing from a draft": those
-are in the sections that own them.
+says which. A rule about one write alone, such as "no writer supplies a recorded
+time", is not an invariant on stored state and is in the section that owns it.
 
+**S9 is waiting on the owner.** It says a share is carved at the origin of the item it
+came out of. For a unit split from a kit, "what it came out of" is a `lineage` row. For
+a part harvested from a device it is only a closed installation, which is history and
+not a marker. So S9 cannot yet be written as a predicate over stored rows, and has no
+read set. Q14 asks the owner how that fact should be stored. Until it is answered, S9
+stays a rule of the operations that carve, as [Lineage and cost](#lineage-and-cost)
+describes. What a correction to a replacement's predecessor does to the shares carved
+at its origin is part of the same question, and is not specified here yet.
+
+### What breaks each one
+
+Each query returns the rows that break its invariant, across every tenant. Empty means
+the invariant holds. The read sets above are the columns these queries read, less the
+keys.
+
+```sql
+-- S1: open installations that close a loop
+WITH RECURSIVE walk AS (
+  SELECT i.tenant_id, i.item_id AS start_item, i.parent_item_id AS at_item
+  FROM installations i
+  WHERE i.closed_event_id IS NULL
+  UNION ALL
+  SELECT w.tenant_id, w.start_item, i.parent_item_id
+  FROM walk w
+  JOIN installations i ON i.tenant_id = w.tenant_id AND i.item_id = w.at_item
+                      AND i.closed_event_id IS NULL
+) CYCLE at_item SET is_cycle USING path
+SELECT DISTINCT tenant_id, start_item AS item_id FROM walk WHERE at_item = start_item;
+```
+
+```sql
+-- S2: items that are installed and placed at once
+SELECT i.tenant_id, i.item_id
+FROM installations i
+JOIN placements p ON p.tenant_id = i.tenant_id AND p.item_id = i.item_id
+WHERE i.closed_event_id IS NULL AND p.closed_event_id IS NULL;
+```
+
+```sql
+-- S3: installed items with an assignment or a support period of their own
+SELECT i.tenant_id, i.item_id
+FROM installations i
+WHERE i.closed_event_id IS NULL
+  AND (EXISTS (SELECT 1 FROM assignments a
+               WHERE a.tenant_id = i.tenant_id AND a.item_id = i.item_id
+                 AND a.closed_event_id IS NULL)
+    OR EXISTS (SELECT 1 FROM support_periods s
+               WHERE s.tenant_id = i.tenant_id AND s.item_id = i.item_id
+                 AND s.closed_event_id IS NULL));
+```
+
+```sql
+-- S4: attachments with an installed item at either end
+SELECT l.tenant_id, l.id AS link_id, i.item_id
+FROM links l
+JOIN installations i ON i.tenant_id = l.tenant_id
+                    AND i.item_id IN (l.from_item_id, l.to_item_id)
+                    AND i.closed_event_id IS NULL
+WHERE l.type = 'attached_to' AND l.closed_event_id IS NULL;
+```
+
+```sql
+-- S5: items that are an expansion and a host at once
+SELECT a.tenant_id, a.from_item_id AS item_id
+FROM links a
+JOIN links b ON b.tenant_id = a.tenant_id AND b.to_item_id = a.from_item_id
+WHERE a.type = 'attached_to' AND a.closed_event_id IS NULL
+  AND b.type = 'attached_to' AND b.closed_event_id IS NULL;
+```
+
+```sql
+-- S6: slots used by more than one item
+WITH uses AS (
+  SELECT tenant_id, slot_id, item_id FROM installations
+  WHERE closed_event_id IS NULL AND slot_id IS NOT NULL
+  UNION
+  SELECT tenant_id, to_slot_id, from_item_id FROM links
+  WHERE closed_event_id IS NULL AND to_slot_id IS NOT NULL
+  UNION
+  SELECT tenant_id, from_slot_id, from_item_id FROM links
+  WHERE closed_event_id IS NULL AND from_slot_id IS NOT NULL
+)
+SELECT tenant_id, slot_id FROM uses
+GROUP BY tenant_id, slot_id HAVING count(DISTINCT item_id) > 1;
+```
+
+```sql
+-- S7: installations of one item, or in one slot, whose known ranges overlap
+WITH span AS (
+  SELECT n.tenant_id, n.id, n.item_id, n.slot_id, n.closed_event_id,
+         o.occurred_precision AS start_precision,
+         o.occurred_at_latest AS starts_by,   -- certainly installed from this day
+         c.occurred_precision AS end_precision,
+         c.occurred_at        AS ends_from    -- certainly installed until this day
+  FROM installations n
+  JOIN events o ON o.tenant_id = n.tenant_id AND o.id = n.opened_event_id
+  LEFT JOIN events c ON c.tenant_id = n.tenant_id AND c.id = n.closed_event_id
+)
+SELECT a.tenant_id, a.id AS installation_id, b.id AS other_installation_id
+FROM span a
+JOIN span b ON b.tenant_id = a.tenant_id AND a.id < b.id
+           AND (b.item_id = a.item_id OR b.slot_id = a.slot_id)
+WHERE a.start_precision <> 'unknown' AND b.start_precision <> 'unknown'
+  AND (a.closed_event_id IS NULL OR a.end_precision <> 'unknown')
+  AND (b.closed_event_id IS NULL OR b.end_precision <> 'unknown')
+  AND (b.closed_event_id IS NULL OR a.starts_by < b.ends_from)
+  AND (a.closed_event_id IS NULL OR b.starts_by < a.ends_from);
+```
+
+```sql
+-- S8: shares that add to more than what they divide
+WITH RECURSIVE up AS (
+  SELECT tenant_id, line_id, item_id AS start_item, carved_from_item_id AS at_item
+  FROM acquisition_line_items
+  WHERE carved_from_item_id IS NOT NULL
+  UNION ALL
+  SELECT u.tenant_id, u.line_id, u.start_item, p.carved_from_item_id
+  FROM up u
+  JOIN acquisition_line_items p ON p.tenant_id = u.tenant_id AND p.line_id = u.line_id
+                               AND p.item_id = u.at_item
+  WHERE p.carved_from_item_id IS NOT NULL
+) CYCLE at_item SET is_cycle USING path
+SELECT li.tenant_id, li.line_id, NULL::uuid AS item_id,
+       'funded shares exceed the line, or are explicit under an unknown amount' AS why
+FROM acquisition_line_items li
+JOIN acquisition_lines al ON al.tenant_id = li.tenant_id AND al.id = li.line_id
+WHERE li.carved_from_item_id IS NULL
+GROUP BY li.tenant_id, li.line_id, al.amount_minor
+HAVING sum(li.allocated_minor) > al.amount_minor
+    OR (al.amount_minor IS NULL AND count(li.allocated_minor) > 0)
+UNION ALL
+SELECT c.tenant_id, c.line_id, c.carved_from_item_id,
+       'carved shares exceed the share they divide, or are explicit under an unknown one'
+FROM acquisition_line_items c
+JOIN acquisition_line_items p ON p.tenant_id = c.tenant_id AND p.line_id = c.line_id
+                             AND p.item_id = c.carved_from_item_id
+GROUP BY c.tenant_id, c.line_id, c.carved_from_item_id, p.allocated_minor
+HAVING sum(c.allocated_minor) > p.allocated_minor
+    OR (p.allocated_minor IS NULL AND count(c.allocated_minor) > 0)
+UNION ALL
+SELECT c.tenant_id, c.line_id, c.item_id, 'an explicit share carved from a replacement'
+FROM acquisition_line_items c
+JOIN acquisition_line_items p ON p.tenant_id = c.tenant_id AND p.line_id = c.line_id
+                             AND p.item_id = c.carved_from_item_id
+JOIN acquisition_lines al ON al.tenant_id = p.tenant_id AND al.id = p.line_id
+JOIN acquisitions a ON a.tenant_id = al.tenant_id AND a.id = al.acquisition_id
+WHERE c.allocated_minor IS NOT NULL AND p.via = 'funded' AND a.kind = 'warranty_replacement'
+UNION ALL
+SELECT DISTINCT tenant_id, line_id, start_item, 'a carve that leads back to itself'
+FROM up WHERE at_item = start_item;
+```
+
+```sql
+-- S10: replacements that close a loop
+WITH RECURSIVE walk AS (
+  SELECT tenant_id, item_id AS start_item, predecessor_item_id AS at_item
+  FROM lineage
+  WHERE type = 'replacement_for'
+  UNION ALL
+  SELECT w.tenant_id, w.start_item, l.predecessor_item_id
+  FROM walk w
+  JOIN lineage l ON l.tenant_id = w.tenant_id AND l.item_id = w.at_item
+                AND l.type = 'replacement_for'
+) CYCLE at_item SET is_cycle USING path
+SELECT DISTINCT tenant_id, start_item AS item_id FROM walk WHERE at_item = start_item;
+```
+
+```sql
+-- S11: funding that is not an item line's, an assembly's, or a replacement's zero
+SELECT li.tenant_id, li.id AS row_id, 'a share on a line that is not an item line' AS why
+FROM acquisition_line_items li
+JOIN acquisition_lines al ON al.tenant_id = li.tenant_id AND al.id = li.line_id
+WHERE al.kind <> 'item'
+UNION ALL
+SELECT li.tenant_id, li.id, 'an assembly is funded'
+FROM acquisition_line_items li
+JOIN items i ON i.tenant_id = li.tenant_id AND i.id = li.item_id
+WHERE i.form = 'assembly'
+UNION ALL
+SELECT al.tenant_id, al.id, 'a warranty replacement''s item line is not 0'
+FROM acquisition_lines al
+JOIN acquisitions a ON a.tenant_id = al.tenant_id AND a.id = al.acquisition_id
+WHERE a.kind = 'warranty_replacement' AND al.kind = 'item'
+  AND al.amount_minor IS DISTINCT FROM 0;
+```
+
+```sql
+-- S12: systems with no single primary assignee, and items with no owner
+SELECT i.tenant_id, i.id AS item_id, 'not exactly one open primary assignee' AS why
+FROM items i
+WHERE i.form IN ('device', 'assembly') AND i.stage <> 'disposed'
+  AND NOT EXISTS (SELECT 1 FROM installations n
+                  WHERE n.tenant_id = i.tenant_id AND n.item_id = i.id
+                    AND n.closed_event_id IS NULL)
+  AND (SELECT count(*) FROM assignments a
+       WHERE a.tenant_id = i.tenant_id AND a.item_id = i.id
+         AND a.kind = 'primary' AND a.closed_event_id IS NULL) <> 1
+UNION ALL
+SELECT i.tenant_id, i.id, 'no open ownership'
+FROM items i
+WHERE NOT EXISTS (SELECT 1 FROM ownerships o
+                  WHERE o.tenant_id = i.tenant_id AND o.item_id = i.id
+                    AND o.closed_event_id IS NULL);
+```
+
+```sql
+-- S13: memberships with no person
+SELECT m.tenant_id, m.id AS membership_id
+FROM membership m
+WHERE NOT EXISTS (SELECT 1 FROM people p
+                  WHERE p.tenant_id = m.tenant_id AND p.membership_id = m.id
+                    AND p.archived_at IS NULL);
+```
+
+```sql
+-- S14: places that close a loop
+WITH RECURSIVE walk AS (
+  SELECT tenant_id, id AS start_place, parent_id AS at_place
+  FROM places
+  WHERE parent_id IS NOT NULL
+  UNION ALL
+  SELECT w.tenant_id, w.start_place, p.parent_id
+  FROM walk w
+  JOIN places p ON p.tenant_id = w.tenant_id AND p.id = w.at_place
+  WHERE p.parent_id IS NOT NULL
+) CYCLE at_place SET is_cycle USING path
+SELECT DISTINCT tenant_id, start_place AS place_id FROM walk WHERE at_place = start_place;
+```
+
+Three notes on what these say:
+
+- **S6 counts the item a link is a fact about.** A port named as `to_slot_id` is used by
+  the link's `from` item, and so is a port named as `from_slot_id`. A module installed
+  in a device's own port, with that device's uplink recorded as leaving through the
+  same port, therefore counts as two items in one slot. That is how the rule has read
+  since the first draft. Whether it is right for uplinks belongs with the
+  Infrastructure section in M2, and is proposed as an issue.
+- **S7 compares only what is certain.** An installation certainly spans from the latest
+  day it can have started to the earliest day it can have ended. Two installations
+  overlap when those spans share more than a day. A start or an end of unknown
+  precision is never compared (rule 6).
+- **S12 leaves out disposed items.** A device that has been sold or recycled keeps its
+  owner and needs no assignee.
 
 ## The rule map
 
@@ -3363,7 +3636,7 @@ and a service part, both are listed, and both are tested.
 
 | Rule | Held by | Proved by |
 | --- | --- | --- |
-| **1. Containment is a tree** | **Constraints:** `uq_installations_one_open` (one open installation per item). `ck_installations_not_in_itself`. `uq_installations_slot_open` and `fk_installations_slot_id_item_slots` (a slot holds one item, and is the parent's own). `uq_links_one_open_attachment` (one open *attached to* per expansion) and `uq_links_one_open_reservation` (one open *reserved for* per part). **Service checks under the write gate:** the walk up from the proposed parent refuses a loop ([The loop check](#the-loop-check)). Invariants S1, S4, S5, S6, S7 and S14 ([The invariants the service holds](#the-invariants-the-service-holds)): no loop, nothing at either end of an attachment is installed, nothing is an expansion and a host at once, a slot is used by one item, and known date ranges do not overlap. **Structure:** *used with* is a row of `links`, not of `installations`. Every walk carries a `CYCLE` clause and hands back `is_cycle`, and the service raises on it. | **001:** a second open installation of one item is refused. An item installed in itself is refused. A second item in an occupied slot is refused. A slot of another item is refused. A second open *attached to* link is refused, and so is a second open *reserved for* link. Each is red with its constraint removed. **M1:** a loop three deep (a part in a part in a system, then the system into the innermost part) is refused through each writer, and the refusal names the loop. Two concurrent installs that would close a loop together leave one refused. "What's in X?" on a tree three deep returns each item once. With a two-row loop written straight into the database, every printed walk reports it on a returned row (the tree walk, the walk up, the cost query's `tree_cycle`, the coverage read), and the service raises an integrity error and returns no rows. Each invariant is driven from both ends and in each order. For S4: installing an expansion, installing a host, attaching an installed item, attaching to an installed item. For S5: attaching to something that is itself attached, and attaching something that already has an expansion attached to it, which is the chain made in reverse order. |
+| **1. Containment is a tree** | **Constraints:** `uq_installations_one_open` (one open installation per item). `ck_installations_not_in_itself`. `uq_installations_slot_open` and `fk_installations_slot_id_item_slots` (a slot holds one item, and is the parent's own). `uq_links_one_open_attachment` (one open *attached to* per expansion) and `uq_links_one_open_reservation` (one open *reserved for* per part). **Service checks under the write gate:** the walk up from the proposed parent refuses a loop ([The loop check](#the-loop-check)). Invariants S1, S4, S5, S6, S7 and S14 ([The invariants the service holds](#the-invariants-the-service-holds)): no loop, nothing at either end of an attachment is installed, nothing is an expansion and a host at once, a slot is used by one item, and known date ranges do not overlap. **Structure:** *used with* is a row of `links`, not of `installations`. Every walk carries a `CYCLE` clause and hands back `is_cycle`, and the service raises on it. | **001:** a second open installation of one item is refused. An item installed in itself is refused. A second item in an occupied slot is refused. A slot of another item is refused. A second open *attached to* link is refused, and so is a second open *reserved for* link. Each is red with its constraint removed. **M1:** a loop three deep (a part in a part in a system, then the system into the innermost part) is refused through each writer, and the refusal names the loop. Two concurrent installs that would close a loop together leave one refused. "What's in X?" on a tree three deep returns each item once. With a two-row loop written straight into the database, every printed walk reports it on a returned row (the tree walk, the walk up, the cost query's `tree_cycle`, the coverage read), and the service raises an integrity error and returns no rows. Each invariant is driven for every column in its read set, by an insert, an update and a delete that would break it, including through a correction. For S1: correcting an installation's parent so that it closes a loop. For S4: installing an expansion, installing a host, attaching an installed item, attaching to an installed item, and correcting a link's source to an installed item. For S5: attaching to something that is itself attached, and attaching something that already has an expansion attached to it, which is the chain made in reverse order. |
 | **2. Moves are atomic** | **One transaction per operation,** in one service function that takes the write gate first ([Moves are single transactions](#moves-are-single-transactions-rule-2)). **Constraints as the backstop:** the one-open indexes on `installations`, `placements` and `links` refuse a second open row even if the service were wrong. `uq_installations_opened_event` and `uq_installations_closed_event`. **Structure:** an operation's events share `operation_id`. | **M1:** for each of install, remove, move, move contents, replace, harvest, split a kit while installed, and attach and re-attach: a fault injected after the first write leaves every table as it was, and the completed operation leaves exactly one open installation or placement per item touched. The assertion names the row, not "somewhere in the tree". A half-applied move of contents (some parts chosen to move, some to spares, some to stay) either lands whole or not at all. **001:** the two event-uniqueness constraints. |
 | **3. Condition, placement and claim progress are independent, and lifecycle is a fourth** | **Structure:** four places and no shared column: `items.condition`, `items.stage` (with `items.disposition`), an open `installations` or `placements` row, `claims.status`. **Constraint:** `ck_items_disposition_matches_stage` is the only coupling, and it is inside lifecycle. | **001:** an item that is `failed`, has an open installation, and has a case with a claim `waiting_on_supplier` is accepted, and no column of `items` is named `status`. A disposed item with no disposition is refused. **M1:** recording a failure changes `condition` and nothing else. Removing the part with no new stage given changes placement and nothing else. Removing it "to spares" also writes one `stage_changed` event in the same operation, and no operation changes a stage it was not asked to. Updating the claim changes `claims` and nothing else. |
 | **4. History is fact** | **Constraints:** every foreign key is `ON DELETE RESTRICT` except the cascades listed in [Appendix B](#cascades), so a referenced item, product, party or acquisition cannot be deleted. **Structure:** `corrections` is a table of its own, and a correction writes no event. Drafts live in `changesets.manifest`, and no table has an `is_draft` column. `ck_audit_log_no_draft_images` keeps a draft's contents out of the permanent audit log, and `fk_audit_log_changeset_id_changesets` lets an audit row name a confirmed changeset only, so nothing permanent points at a draft. **Service:** no delete operation exists for items, products, parties, acquisitions, people, places or sections. | **001:** deleting an item an event refers to, a party an acquisition names, a product an item uses, and an acquisition with lines are each refused. The database's cascading foreign keys are exactly the literal list. No table has an `is_draft` column. Deleting a draft changeset removes its reserved tags and staged files and nothing else. An audit row about a changeset that carries an image or a `changeset_id` is refused. An audit row whose `changeset_id` names a draft is refused at commit. A draft with audit rows about it can be deleted, and a confirmed changeset that audit rows name cannot be deleted or made a draft again. **M1:** a correction leaves a `corrections` row with before and after, an audit row, and no new row in `events`. A discarded draft leaves no row in any live table, and a distinctive string placed in its manifest, its source notes, a staged file's name and a reserved tag is found in no table afterwards, `audit_log` included. The test drives a draft that was created, edited and then discarded, not only one discarded untouched. |
@@ -3378,7 +3651,7 @@ and a service part, both are listed, and both are tested.
 | **13. One thing, one record** | **Structure:** there is no systems table. A device, an assembly and a part are rows of `items` and of nothing else. **Constraint:** `ck_items_assembly_has_no_identity`. **Service:** an assembly is never funded by an acquisition line. | **001:** the database's tables are exactly the literal list, so a second table for systems fails the test. An assembly with a serial, or with a product, is refused. **M1:** a complete device with parts installed appears once in the list, in search, in the API and in MCP. An assembly's case is an item installed in it. |
 | **14. Every record knows where it came from** | **Constraints:** `uq_external_references_pair`. `ck_external_references_one_target`. The five composite foreign keys. | **001:** the same pair twice in one tenant is refused. The same pair in two tenants is accepted. A row with two targets, or none, is refused. **Service:** an import finds a record by its pair, or by its id for a Serialbox archive, and creates one only when neither finds it ([External references](#external-references)). **M1:** importing the same archive twice creates nothing the second time, on the instance that wrote it and on another. Confirming the same converted sheet twice creates nothing the second time. A serial match proposed and confirmed is saved as a reference, and the next run finds the record by it. |
 | **15. Every record belongs to a tenant** | **Constraints:** `tenant_id` not null on every tenant-owned table. `uq_<table>_tenant_id_id`. Every foreign key between tenant-owned tables includes the tenant key ([Appendix B](#foreign-keys-between-tenant-owned-tables)). Per-tenant uniqueness: `uq_asset_tags_tag`, `uq_external_references_pair`, `uq_places_path`. `uq_tenant_one_default`. `uq_membership_principal_id`, so a principal resolves to one tenant. **Structure:** a role is a row of `membership`. A session and a token name a principal, and its membership names the tenant. | **001:** the tenant-owned tables are exactly the literal list, and each has a not-null tenant key. The foreign keys between them are exactly the literal list, and each starts with the tenant key. With the second-tenant fixture: the same asset tag, external reference and place path are each accepted in two tenants and refused twice in one. A foreign key that crosses tenants is refused. **M1:** the isolation suite of rule 11. Scheduled work runs once per tenant. A tag resolves in the caller's tenant. |
-| **17. Every write is audit-logged with its source** | **Structure:** `audit_log`, separate from `events`. **Constraints:** `ck_audit_log_source` (the four sources). `ck_audit_log_entity_type` (the audited tables). `ck_audit_log_credential_kind`. `ck_audit_log_no_draft_images`. The deferred three-column key to a confirmed changeset. **Service:** one audit row per row written, in the write's transaction. Audit rows are append-only: nothing updates or deletes one. Writes to instance-scoped tables go to `security_event`, and the six named exceptions get no row ([The audit log](#the-audit-log-rule-17)). | **001:** a source outside the four is refused. **M1:** one matrix over every service function that writes: each row it writes has an audit row with the right source and principal, through each writer. Rows a confirmed changeset created name the changeset. A correction has audit rows and no event. No service function issues `UPDATE` or `DELETE` against `audit_log` or `corrections`. The matrix's list of functions is a literal, not derived from the code under test, and every function in it is either audited, recorded in the security-event log, or one of the named exceptions. |
+| **17. Every write is audit-logged with its source** | **Structure:** `audit_log`, separate from `events`. **Constraints:** `ck_audit_log_source` (the four sources). `ck_audit_log_entity_type` (the audited tables). `ck_audit_log_credential_kind`. `ck_audit_log_no_draft_images`. The deferred three-column key to a confirmed changeset. **Service:** one audit row per row written, in the write's transaction. Audit rows are append-only: nothing updates or deletes one. Writes to instance-scoped tables go to `security_event`, and the named exceptions get no row ([The audit log](#the-audit-log-rule-17)). | **001:** a source outside the four is refused. **M1:** one matrix over every service function that writes: each row it writes has an audit row with the right source and principal, through each writer. Rows a confirmed changeset created name the changeset. A correction has audit rows and no event. No service function issues `UPDATE` or `DELETE` against `audit_log` or `corrections`. The matrix's list of functions is a literal, not derived from the code under test, and every function in it is either audited, recorded in the security-event log, or one of the named exceptions. |
 | **18. Read-decide-write operations take the write gate first** | **No schema object:** the gate is an advisory lock taken by the service. **What the schema relies on it for:** the loop checks, the share sums, "installed or placed, never both", port occupancy across tables, tag allocation and reservation, and confirm. The tag counter is a row, so a rolled-back preview returns its numbers. | **M1:** concurrency tests, coordinated on database state and not on sleep: two installs of one item. Two installs that close a loop. A confirm racing a move of an item the draft observed. Two confirms allocating tags. In each, one writer waits and then decides from what the other committed. An export reads one snapshot. |
 | **19. Enums are text with a check** | **Constraints:** one `ck_<table>_<column>` per vocabulary column ([Appendix A](#appendix-a-vocabularies)), including `ck_personal_access_token_scopes` on the stored list of scopes, `ck_credential_algorithm`, `ck_audit_log_credential_kind` and `ck_security_event_principal_kind`. No native enum type exists. | **001:** for each vocabulary column, every value in the literal list is accepted and a value outside it is refused. The database has no enum types. For every check that compares a nullable column, the null case is in the matrix with the outcome [Conventions → Nulls](#nulls) gives its kind: accepted where unknown is on purpose, refused where the check is made total. |
 
@@ -3810,7 +4083,7 @@ Each is absent on purpose:
 | A header total on acquisitions, and a quantity on lines | Each would be a second copy of what the lines and their rows already say. |
 | Triggers, stored functions, native enums, row-level security | Nothing clever in the data layer. Row-level security waits for a second tenant, as the brief says. |
 | Stock, consumables, cabling, software entitlements, setups | Out of scope or deferred in the brief. |
-| A definition of historical spending | The owner's decision: not specified here ([Lineage and cost](#expansions-shared-equipment-and-builds)). Q12 asks which milestone owns it. |
+| A definition of historical spending | The owner's decision: not specified here ([Lineage and cost](#expansions-shared-equipment-and-builds)). It comes after M1, as issue #11. |
 | A lending feature, or a loans table | The owner's decision (Q5): never. To lend something, record the borrower as a person and assign the item to them, with a note. |
 | Age policies, planned build lines | Not in M1's scope list. Each is an added table later. |
 | An external reference on coverage (a link to a subscription tracker) | Rule 14 names five kinds of record. Adding a sixth target column later is additive. |
@@ -3822,7 +4095,7 @@ Each is a place where this document disagrees with the brief, found the brief sa
 two things, or had to choose where the brief is silent and the owner may want
 otherwise. None is designed around: the schema follows the brief's own wording where it
 has one, until the owner says otherwise. Numbers are stable, so an answered question
-keeps its number. Eleven of the fourteen are answered.
+keeps its number. Thirteen of the fifteen are answered.
 
 ### Open
 
@@ -3832,23 +4105,22 @@ in M4) has no principal and fits none of rule 17's four sources exactly. This do
 records it as `import` with a null principal. It is M4's to settle, since M4 builds
 the first such writer.
 
-**Q13. Is a stage ever implied by where a part is?** The brief's stage table defines
-*in service* as "installed or in use" and *in hand* as "spares, or parts waiting for a
-build", which reads as if pulling a part to spares changes its stage. Rule 3 keeps
-lifecycle and placement independent. *What the schema does:* no operation changes a
-stage by itself. `remove`, `replace` and `harvest` take an optional new stage, the
-interface proposes the obvious one, and nothing applies it silently
-([Moves are single transactions](#moves-are-single-transactions-rule-2)). So a part
-can be `in_service` and on a shelf until someone says otherwise. *The alternative:*
-removing a part to spares always sets `in_hand`. That is one fewer thing to confirm,
-and one case where recording a fact about placement rewrites a fact about lifecycle.
-
-**Q12. Which milestone does historical spending belong to?** The brief's *Cost* section
-calls it "the second measure" and no milestone's scope names it. By the owner's
-decision this document does not define the calculation. It says what the tables store
-for it and what a definition has to get right
-([Lineage and cost](#expansions-shared-equipment-and-builds)). Which milestone
-specifies and builds it?
+**Q14. How is "what a harvested part came out of" stored?** Invariant S9 says a share
+is carved at the origin of the item it came out of. For a unit split from a kit that
+is a `lineage` row. For a part harvested from a device it is only a closed
+installation, which is history and marks nothing: a bought part that was once
+installed in the same device has one too. So S9 cannot be written as a predicate over
+stored rows, and a correction to a replacement's predecessor cannot tell which carved
+shares have to follow it. *Proposed:* a third lineage kind, *harvested from*, beside
+*replacement for* and *split from*. S9 then reads: every carved row is carved from the
+origin of the item its `lineage` row names. A correction to a predecessor moves the
+rows that depend on it to the new origin's line and sets their shares to unknown,
+keeping the old amounts in `corrections`: the row follows the hardware, and the
+amount cannot, because it belongs to another receipt. *The alternative:* a source
+column on the share row, which repeats the `lineage` row for split units. *Evidence:*
+the brief names two lineage kinds (*Relationships and history*), and the briefed
+review's replay, in which correcting a predecessor took a system from AUD 100.00 to
+120.00.
 
 ### Answered by the owner, 2026-11-21
 
@@ -3856,8 +4128,9 @@ specifies and builds it?
 tenant-owned, so a write to an instance-scoped table has no tenant to carry.
 **Decision:** writes to tenant-owned records are in `audit_log`, and writes to sign-in
 tables and instance settings are in the security-event log. *In the schema:* as it
-was. The exceptions the document relies on are set out beside the audit log, against
-the three that the starter template's PR declares in rule 17. Q1a is the part left
+was. Rule 17's own text is edited in the starter template's PR only. The exceptions
+this document relies on are set out beside the audit log: the four that PR
+declares, and three for M1's tables. Q1a is the part left
 open.
 
 **Q2. Which scope are locale, time zone and reference currency? Tenant.** The brief
@@ -3914,7 +4187,22 @@ readiness* says a membership table lets a technician later belong to several ten
 unique constraint, with credentials naming a principal, as the starter template built
 it. A second membership will take the two additive steps written down in
 [Tenancy and sign-in](#tenancy-and-sign-in). Sessions and tokens are not pointed at a
-membership now.
+membership now. *In the brief:* the sentence is edited in the same PR to say two
+additive steps.
+
+**Q12. Which milestone does historical spending belong to? After M1.** The brief's
+*Cost* section calls it "the second measure" and no milestone's scope names it.
+**Decision:** it comes after M1, as an issue of its own, #11. This document does not
+define the calculation. It says what the tables store for it and what a definition
+has to get right ([Lineage and cost](#expansions-shared-equipment-and-builds)).
+
+**Q13. Is a stage ever implied by where a part is? No.** The brief's stage table
+defines *in service* as "installed or in use" and *in hand* as "spares, or parts
+waiting for a build". **Decision:** the schema's way. No operation changes a lifecycle
+stage by itself. `remove`, `replace` and `harvest` take an optional new stage, the
+interface proposes the obvious one, and nothing applies it silently
+([Moves are single transactions](#moves-are-single-transactions-rule-2)). So a part
+can be `in_service` and on a shelf until someone says otherwise.
 
 ## Appendix A: vocabularies
 
