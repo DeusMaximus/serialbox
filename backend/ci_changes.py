@@ -87,10 +87,10 @@ def classify(paths: list[str]) -> frozenset[str]:
     return jobs
 
 
-def changed_paths(base: str, head: str) -> list[str]:
+def changed_paths(base: str, head: str, root: Path = ROOT) -> list[str]:
     # --no-renames: a file moved out of backend/ must still count as a backend change.
     out = subprocess.check_output(
-        ["git", "-C", str(ROOT), "diff", "--name-only", "--no-renames", "-z", base, head]
+        ["git", "-C", str(root), "diff", "--name-only", "--no-renames", "-z", base, head]
     )
     return [p for p in out.decode().split("\0") if p]
 

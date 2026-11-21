@@ -35,7 +35,7 @@ a large jump either way is worth a look.
 | Frontend build | `npm run build` | `tsc -b` then Vite; also the compile-time check on every static `t("…")` key. |
 | Frontend lint | `npm run lint` | oxlint, then `scripts/check-palette.mjs`: colours come from the tokens in `src/index.css`, never a stock Tailwind palette utility. |
 | E2E (~13) | `npm run test:e2e` | Playwright; reuses an API on `DEV_API_PORT` (8000) and Vite on `DEV_WEB_PORT` (5173), else starts both. The `setup` project claims an **unclaimed** instance through `recovery reset-password --login-name` (`E2E_LOGIN_NAME`, `E2E_PASSWORD`; see `e2e/api.ts`) and only signs into a claimed one. `npx playwright install chromium` once. |
-| Mutation harness | `uv run python mutation_test.py` | No cases yet; see "Mutation testing". |
+| Mutation harness | `uv run python mutation_test.py` | 71 cases, all the CI classifier's (#5; `-k ci-`, about 12 minutes); see "Mutation testing". |
 
 **One pytest session per database.** Two runs against one database interfere: the
 conftest truncates between tests and migrates at session start, and the failure mode
@@ -216,8 +216,8 @@ confirm write too, so races are in scope. These held up in the sibling projects:
 
 ## Mutation testing
 
-`backend/mutation_test.py` is the hand-rolled, tracked harness, carried with no cases
-(#2). Each case is a label, a file, an exact source string, its replacement, and the
+`backend/mutation_test.py` is the hand-rolled, tracked harness. #2 carried it with no
+cases; #5 added the first, the CI classifier's (`ci-*`). Each case is a label, a file, an exact source string, its replacement, and the
 `-k` expression over `tests/` that must go red. A PR adds the cases for the rules it
 implements. `uv run python mutation_test.py` runs every case, `-k <label part>` some;
 it refuses to start on a dirty tree (`app/`, `tests/`, `alembic/` and the paths in
@@ -292,12 +292,22 @@ docs-only PR is mergeable with no suite run. Its cost is the one billed minute o
 leave the required checks pending forever instead; that is why the classifier is a
 job. If **Changes** fails, it is red and every other job runs anyway.
 
-`backend/tests/test_ci_changes.py` holds the rules honest: every tracked file must
-match a declared rule (a new kind of file is classified on purpose, not by the
-fallback), and every file outside `backend/` that backend code names in a literal
-must run Backend. When you add a backend test that reads a file outside `backend/`,
-that test tells you to add its rule. It can't see a path built from variables at run
-time; nothing reads one today.
+`backend/tests/test_ci_changes.py` holds the rules:
+
+- **`PINNED`**: one path per rule, with the jobs it must run. It's the policy written
+  down a second time, on purpose, so changing a rule's verdict fails a test. Every
+  rule must be some pinned path's first match, so a new rule needs a row.
+- **Every tracked file matches a declared rule**, so a new kind of file is classified
+  on purpose rather than by the fallback.
+- **Every file outside `backend/` that backend code names in a literal must run
+  Backend.** When you add a backend test that reads such a file, this test tells you
+  to add its rule. It can't see a path built from variables at run time; nothing
+  reads one today.
+- **`main()` and `changed_paths()`**: both scopes, `--all`, no base, a failed diff, and
+  a file moved out of `backend/` in a real git repository.
+
+Its mutation cases are `mutation_test.py -k ci-`: every rule's verdict changed and
+the rule deleted, plus the sites in `main()`. Re-run them when you change a rule.
 
 **Concurrency.** A newer push to a pull request cancels its older run. Nothing else
 cancels anything: every push to `main`, every dispatch and every release gate runs in

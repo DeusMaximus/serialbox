@@ -21,6 +21,63 @@ sys.path.insert(0, str(ROOT / "backend"))
 import ci_changes  # noqa: E402
 
 TRACKED = subprocess.check_output(["git", "-C", str(ROOT), "ls-files"], text=True).split()
+# The backend code the guard reads: tracked, and new files not yet committed, so a test
+# that reads a file outside backend/ fails before its first commit, not only in CI.
+SOURCES = subprocess.check_output(
+    ["git", "-C", str(ROOT), "ls-files", "--cached", "--others", "--exclude-standard", "backend"],
+    text=True,
+).split()
+
+
+EVERY = {"backend", "frontend", "integration"}
+BACK, FRONT, INTEG = {"backend"}, {"frontend"}, {"integration"}
+
+# One path per rule, and the jobs it must run: the policy, written down a second time
+# on purpose, so that changing a rule's verdict fails here. Each path's first match is
+# the rule it stands for (`test_every_rule_has_a_pinned_path`). Where a verdict rests
+# on a read, the read is named.
+PINNED = {
+    ".github/workflows/ci.yml": EVERY,
+    "backend/ci_changes.py": EVERY,
+    ".gitattributes": EVERY,  # every file's line endings; test_line_endings reads it
+    ".github/workflows/release-candidate.yml": BACK,  # named by test_release_artifacts
+    ".agents/deployment-gate/README.md": BACK,  # read by test_deployment_hygiene
+    "deploy/caddy/Caddyfile": BACK,  # read by deployment_gate.py
+    "release.env.example": BACK,  # read by test_release_artifacts
+    "docker-compose.yml": BACK | INTEG,  # the packaged stack; read by test_release_artifacts
+    "docker-compose.build.yml": BACK | INTEG,  # COMPOSE_FILE in the Integration leg
+    "docker-compose.dev.yml": INTEG,  # the leg's "Start Postgres" step
+    ".env.example": INTEG,  # the leg's "Prepare CI configuration" step
+    "frontend/nginx/default.conf.template": BACK | INTEG,  # test_ingress_generation; the web image
+    "frontend/src/lib/__fixtures__/api-error-codes.json": BACK | FRONT,  # both catalogue suites
+    "frontend/src/i18n/manifest.json": EVERY,  # the app, and test_settings
+    "HANDOFF.md": set(),
+    "backend/tests/test_health.py": BACK,
+    "backend/deployment_gate.py": BACK,
+    "backend/promote_release.py": BACK,
+    "backend/mutation_test.py": BACK,
+    "backend/app/main.py": BACK | INTEG,
+    "frontend/src/lib/format.test.ts": FRONT,
+    "frontend/src/App.test.tsx": FRONT,
+    "frontend/scripts/check-palette.mjs": FRONT,  # `npm run lint`
+    "frontend/src/main.tsx": FRONT | INTEG,
+    "LICENSE": set(),
+    ".agents/handoff/notes.txt": set(),
+    "docs/diagram.svg": set(),
+    ".claude/hooks/session-start.sh": set(),
+    ".gitignore": set(),
+}
+
+
+@pytest.mark.parametrize(("path", "jobs"), sorted(PINNED.items()))
+def test_pinned_path_runs_its_jobs(path, jobs):
+    assert ci_changes.jobs_for(path) == jobs
+
+
+def test_every_rule_has_a_pinned_path():
+    """A new rule, or a pinned path that stopped reaching its rule, fails here."""
+    reached = {ci_changes.rule_for(path)[0] for path in PINNED}
+    assert [rule[0] for rule in ci_changes.RULES if rule[0] not in reached] == []
 
 
 @pytest.mark.parametrize(
@@ -28,32 +85,98 @@ TRACKED = subprocess.check_output(["git", "-C", str(ROOT), "ls-files"], text=Tru
     [
         # Docs-only: the hand-off commits, a spec edit, agent material.
         (["HANDOFF.md", ".agents/handoff/2026-11.md"], set()),
-        (["docs/schema.md", "docs/brief.md", "AGENTS.md"], set()),
-        ([".agents/testing-and-review.md", "LICENSE", "frontend/README.md"], set()),
-        # Backend-only.
-        (["backend/tests/test_health.py"], {"backend"}),
-        (["backend/app/main.py"], {"backend", "integration"}),
-        (["backend/alembic/versions/x.py", "docs/schema.md"], {"backend", "integration"}),
-        # Frontend-only.
-        (["frontend/src/lib/format.test.ts"], {"frontend"}),
-        (["frontend/src/App.tsx"], {"frontend", "integration"}),
-        (["frontend/e2e/auth.spec.ts"], {"frontend", "integration"}),
-        # Frontend files the backend suite reads.
-        (["frontend/nginx/default.conf.template"], {"backend", "integration"}),
-        (["frontend/src/lib/__fixtures__/api-error-codes.json"], {"backend", "frontend"}),
-        (["frontend/src/i18n/manifest.json"], {"backend", "frontend", "integration"}),
-        # A Markdown file a backend test reads.
-        ([".agents/deployment-gate/README.md"], {"backend"}),
-        # The policy itself, and a file no rule knows: everything.
-        ([".github/workflows/ci.yml"], {"backend", "frontend", "integration"}),
-        (["backend/ci_changes.py"], {"backend", "frontend", "integration"}),
-        (["renovate.json"], {"backend", "frontend", "integration"}),
+        (["docs/schema.md", "docs/brief.md", "AGENTS.md", "frontend/README.md"], set()),
+        # A change runs the union of its paths' jobs, whatever order they come in.
+        (["backend/alembic/versions/x.py", "docs/schema.md"], BACK | INTEG),
+        (["docs/schema.md", "frontend/src/lib/format.test.ts", "backend/tests/x.py"], BACK | FRONT),
+        # A path no rule knows runs everything.
+        (["renovate.json"], EVERY),
         # Nothing changed (an empty merge): no suite.
         ([], set()),
     ],
 )
 def test_classification(paths, jobs):
     assert ci_changes.classify(paths) == jobs
+
+
+def _git(root: Path, *args: str) -> str:
+    return subprocess.check_output(
+        ["git", "-C", str(root), "-c", "user.name=ci", "-c", "user.email=ci@example.com", *args],
+        text=True,
+    ).strip()
+
+
+def test_a_file_moved_out_of_backend_counts_as_a_backend_change(tmp_path):
+    _git(tmp_path, "init", "-q")
+    (tmp_path / "backend").mkdir()
+    # Enough identical content that git would call the move a rename.
+    (tmp_path / "backend" / "notes.py").write_text("# unchanged\n" * 20)
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-qm", "base")
+    (tmp_path / "docs").mkdir()
+    _git(tmp_path, "mv", "backend/notes.py", "docs/notes.md")
+    _git(tmp_path, "commit", "-qm", "move")
+    paths = ci_changes.changed_paths("HEAD^", "HEAD", root=tmp_path)
+    assert sorted(paths) == ["backend/notes.py", "docs/notes.md"]
+    assert "backend" in ci_changes.classify(paths)
+
+
+def _main(monkeypatch, tmp_path, argv, paths=None, fails=False):
+    """Run main() as the workflow does; return its outputs as a dict."""
+    out = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
+
+    def changed(base, head, root=ci_changes.ROOT):
+        if fails:
+            raise subprocess.CalledProcessError(128, ["git", "diff"])
+        return paths
+
+    monkeypatch.setattr(ci_changes, "changed_paths", changed)
+    assert ci_changes.main(argv) == 0
+    return dict(line.split("=") for line in out.read_text().split())
+
+
+def _ran(outputs):
+    assert set(outputs) == EVERY and set(outputs.values()) <= {"true", "false"}
+    return {job for job, value in outputs.items() if value == "true"}
+
+
+@pytest.mark.parametrize(
+    ("scope", "paths", "jobs"),
+    [
+        ("diff", ["backend/tests/x.py"], BACK),
+        ("diff", ["frontend/src/main.tsx"], FRONT | INTEG),
+        ("diff", ["HANDOFF.md"], set()),
+        # No --scope given is diff.
+        (None, ["frontend/src/main.tsx"], FRONT | INTEG),
+        # The public-repository switch: a change that runs one job runs all three...
+        ("full", ["backend/tests/x.py"], EVERY),
+        ("full", ["frontend/src/main.tsx"], EVERY),
+        # ...and a docs-only change still runs none.
+        ("full", ["HANDOFF.md"], set()),
+    ],
+)
+def test_main_writes_the_jobs_for_its_scope(monkeypatch, tmp_path, scope, paths, jobs):
+    argv = ["--base", "b" * 40] + ([] if scope is None else ["--scope", scope])
+    assert _ran(_main(monkeypatch, tmp_path, argv, paths)) == jobs
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--all", "workflow_dispatch"],  # dispatch, and the release gate
+        ["--all", "workflow_dispatch", "--base", "b" * 40],  # --all wins over a base
+        [],  # no base to compare with
+    ],
+)
+def test_main_runs_everything_without_a_diff(monkeypatch, tmp_path, argv):
+    assert _ran(_main(monkeypatch, tmp_path, argv, paths=["HANDOFF.md"])) == EVERY
+
+
+def test_main_runs_everything_when_the_diff_fails(monkeypatch, tmp_path):
+    outputs = _main(monkeypatch, tmp_path, ["--base", "b" * 40], fails=True)
+    assert _ran(outputs) == EVERY
 
 
 def test_every_tracked_file_matches_a_declared_rule():
@@ -98,8 +221,10 @@ NOT_READS = {"frontend"}
 def _backend_reads() -> dict[str, set[str]]:
     """Tracked paths outside backend/ named by backend code, with the files naming them."""
     reads: dict[str, set[str]] = {}
-    own = {"ci_changes.py", "test_ci_changes.py"}
-    for source in TRACKED:
+    # The classifier and this file name paths as data; so do mutation_test.py's cases,
+    # whose anchors all sit in ci_changes.py, and CI never runs the harness itself.
+    own = {"ci_changes.py", "test_ci_changes.py", "mutation_test.py"}
+    for source in SOURCES:
         if not source.startswith("backend/") or not source.endswith(".py"):
             continue
         if Path(source).name in own:

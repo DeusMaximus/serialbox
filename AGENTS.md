@@ -430,7 +430,7 @@ uv run alembic upgrade head           # migrate the dev database
 uv run uvicorn app.main:app --no-proxy-headers      # REST on :8000, MCP at /mcp/
 uv run python scripts/render_ingress.py             # regenerate the nginx template's
                                                     #   generated regions (--check verifies)
-uv run python mutation_test.py        # the mutation harness (no cases yet)
+uv run python mutation_test.py        # the mutation harness (-k <label> for some)
 uv run python -m app.auth.recovery list-principals  # host-side recovery; see --help
 ```
 
