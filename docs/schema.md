@@ -423,8 +423,9 @@ the first releases", and this is that sentence as a constraint.
 
 **What a second membership will take, written down now.** The brief says a membership
 table lets a technician later belong to several tenants "without a schema change".
-Taken literally that needs a little more than this design gives, and Q11 puts it to
-the owner. When tenants are built:
+Taken literally that needs a little more than this design gives. The owner has
+accepted that (Q11): one membership per principal now, and two additive steps when
+tenants are built:
 
 1. add `membership_id` to `session` and `personal_access_token`, filled from each
    principal's one membership, so that a credential names the tenant it acts in;
@@ -447,9 +448,9 @@ membership exists.
 ### The starter template's tables
 
 **Checked against the starter template's provisional revision `0a1b2c3d4e5f`, on PR #7
-at head `addcc0f`.** That revision creates ten tables. Each has a place below. PR #7 is
-not reviewed yet, so its tables can still change, and this section is checked again if
-they do.
+at head `addcc0f`.** That revision creates ten tables. Each has a place below. PR #7
+has since moved to `474bcec`, which changes no table or model. PR #7 is not reviewed
+yet, so its tables can still change, and this section is checked again if they do.
 
 The principle used: **where the template's built shape is sound for one tenant, it is
 signed off as built.** The copied authentication code is the most reviewed code this
@@ -467,7 +468,7 @@ revision 001 therefore changes only what a rule requires.
 | `oidc_login` | `oidc_login` | Nothing. |
 | `mcp_oauth_state` | `mcp_oauth_state` | Nothing: the storage library owns the shape. |
 | `audit_event` | `security_event` | **Renamed.** Adds `ck_security_event_event_type_shape`. |
-| `instance_settings` | `instance_settings` | Adds the backup columns. Keeps the template's three settings (Q2). |
+| `instance_settings` | `instance_settings` | Adds the backup columns. Keeps the template's three settings. |
 
 Three things this document does that the template does not:
 
@@ -627,8 +628,8 @@ export cannot be a credential dump and an import cannot forge a session or a tok
 ### Settings by scope
 
 The brief splits settings by scope "even while there's only one tenant". Each setting
-has one home. Q2 is open on three of them, and this table is what the document does
-until it is answered:
+has one home. The owner confirmed the placement of locale, time zone, reference
+currency and interface language on 2026-11-21 (Q2):
 
 | Setting | Scope | Held in |
 | --- | --- | --- |
@@ -640,8 +641,8 @@ until it is answered:
 | Backup schedule and how many to keep | Instance | `instance_settings` |
 | Interface language | Instance | `instance_settings`, as the template has it |
 | Date style and hour cycle | Instance | `instance_settings`, as the template has it |
-| Formatting locale, time zone | Tenant | `tenant_settings` (Q2) |
-| Reference currency | Tenant | `tenant_settings` (Q2) |
+| Formatting locale, time zone | Tenant | `tenant_settings` |
+| Reference currency | Tenant | `tenant_settings` |
 | Asset-tag prefix, number length, auto-increment and next number | Tenant | `tenant_settings` |
 | Digest schedule, and the "coverage ending" window | Tenant | `tenant_settings` |
 | Sections and categories | Tenant | `sections`, `categories` |
@@ -1817,7 +1818,7 @@ GROUP BY a.currency;
 ```
 
 It reports beside it, each by name and never folded in: lines whose amount is unknown,
-and the totals of `shipping`, `discount`, `untracked` and `coverage` lines (Q9). An
+and the totals of `shipping`, `discount`, `untracked` and `coverage` lines. An
 item's cost appears in it once however many systems the item has passed through,
 because an item is on one line (`uq_acquisition_line_items_item`) and a line is summed
 once.
@@ -1892,32 +1893,26 @@ and counts in historical spending only. **Spent so far** on a build is the same 
 over the build's tree and over each item with an open `reserved_for` link to it, again
 over distinct origin rows, so a part that is both reserved and installed counts once.
 
-**Historical spending** on a system (purchases, upgrades, repairs and bought coverage
-over time) needs no table of its own. It is a third calculation, over the system and
-everything that has ever been in it:
+**Historical spending is not specified here.** The brief calls it "the second
+measure": purchases, upgrades, repairs and bought coverage attributed to a system over
+time. No milestone's scope names it, and this document does not define the
+calculation (the owner's decision, 2026-11-21). Q12 asks which milestone it belongs
+to. What the tables store that the calculation will read:
 
-- **Its members:** the system itself, and every item with an `installed` or `moved`
-  event whose `system_item_id` is the system. The system is named first because
-  nothing else selects it: a complete device has never been installed in itself, so a
-  definition by past installations alone would leave out its own purchase.
-- **Hardware:** each member's own share in `acquisition_line_items`, less the explicit
-  shares carved from it. There is no lineage walk here: this total is about what was
-  spent, so a warranty replacement counts as the 0 it cost and the part it replaced
-  counts as what was paid. An item has one row, so each purchase counts once.
-- **Repairs:** the `case_costs` of cases whose `item_id` is the system or whose
-  `system_item_id` is the system.
-- **Bought coverage:** the `coverage` lines behind the coverages on any member, each
-  line once.
+- what has been in a system, and when: `installations`, open and closed, with their
+  events;
+- what each item cost: its share in `acquisition_line_items`, and what was carved
+  from it;
+- repairs: `case_costs`, through `cases.item_id` and `cases.system_item_id`;
+- bought coverage: the `coverage` lines behind the coverages on an item.
 
-Like every total it is grouped by currency, and names the members whose share is
-unknown and anything it could not convert. For pve02 the hardware is 999.00 + 389.00
-+ 379.00 + 0.00 for the replacement = AUD 1,767.00, with two members listed as unknown:
-the earlier failed drive, which has no acquisition, and the factory drive, whose share
-was never allocated.
-
-It is a view of one system. A part that has served in two machines is in both views,
-so historical spending is never added up across systems. Inventory spending is the
-total that counts every purchase once.
+Whoever specifies it starts from three things review of an earlier draft of this
+section established. The system's own purchase counts as well as its contents'. An
+item carried into a system inside its parent has no event of its own naming that
+system, so membership over time has to come from installations, and cannot always be
+decided where dates are approximate or unknown
+([Events and corrections](#events-and-corrections)). And a share carved out of a
+member comes off that member's cost only when the carved item is also being counted.
 
 **"The system" always means the system and its contents.** `system_item_id` is null
 on a row about the root itself, so every read over a system selects on both columns:
@@ -2274,7 +2269,9 @@ header total to disagree with the lines.
   (`uq_acquisition_lines_one_untracked`). Recording it is optional.
 - **`shipping` and `discount`** are not in the brief. They are here for the reason the
   brief gives for the untracked amount: without them an acquisition cannot match its
-  receipt, and an agent has nowhere honest to put a delivery charge (Q9).
+  receipt, and an agent has nowhere honest to put a delivery charge. The owner
+  confirmed them, and that inventory spending sums `item` lines only (Q9): when an
+  item goes back for a refund, the amount that matters is what that item cost.
 - **There is no quantity column.** A line for four drives has four rows in
   `acquisition_line_items`. A count stored beside them could disagree with them.
 - **A used bundle** is one `item` line at the price actually paid, with a row per item
@@ -3089,18 +3086,30 @@ the other, and no read uses one in place of the other.
 **Which tables are audited here.** Every tenant-owned table except `audit_log` itself
 and `alert_deliveries`: `membership`, `tenant_settings`, `people`, `places`, `sections`, `categories`, `parties`, `products`, `product_slots`, `fields`, `product_field_values`, `items`, `item_slots`, `asset_tags`, `events`, `corrections`, `installations`, `placements`, `links`, `lineage`, `ownerships`, `assignments`, `support_periods`, `role_periods`, `disposals`, `acquisitions`, `acquisition_lines`, `acquisition_line_items`, `coverage_templates`, `coverages`, `coverage_items`, `coverage_usage_limits`, `cases`, `claims`, `case_entries`, `case_costs`, `changesets`, `changeset_files`, `external_references`, `attachments`, `attachment_links`, `notification_targets`, `alert_states`. That is the vocabulary of `entity_type`.
 
-**What is recorded elsewhere, and the exceptions rule 17 has to name.** `audit_log` is
-tenant-owned, so a write to an instance-scoped table has no row to go in. Q1 puts the
-following to the owner, since rule 17 asks for exceptions to be declared in the rule
-itself:
+**What is recorded elsewhere (the owner's decision on Q1, 2026-11-21).** `audit_log`
+is tenant-owned, so a write to an instance-scoped table has no row to go in:
 
-- Writes to the sign-in tables and to instance settings are recorded in
-  `security_event`, as the starter template already does for tokens,
-  sessions and recovery.
-- Bookkeeping that records no decision is not audited: `alert_deliveries`, the
-  creation and pruning of `alert_states` by the scheduled attention run (a person's
-  acknowledgement or snooze is audited), `backup_runs`, the `last_used_at` clocks on
-  sessions and tokens, and the MCP OAuth store.
+- writes to tenant-owned records are in `audit_log`;
+- writes to the sign-in tables and to instance settings are in the security-event log,
+  `security_event`, as the starter template already does for claims, sign-ins, tokens
+  and instance settings.
+
+**The exceptions this document relies on.** Rule 17 asks for each exception to be
+declared in the rule itself, by name. This PR does not edit rule 17. The starter
+template's PR (#7) does, and names three. The two lists have to agree before either PR
+merges, so both are set out here:
+
+| Write that gets no audit row | Why | Named in rule 17 by PR #7 | Relied on here |
+| --- | --- | --- | --- |
+| In-flight OIDC sign-in transactions (`oidc_login`) | Protocol bookkeeping no person decides | Yes | Yes |
+| The MCP OAuth state store (`mcp_oauth_state`) | The same. Grants issued and ended are in the security-event log | Yes | Yes |
+| `last_used_at` on sessions and tokens | A clock, not a decision | Yes | Yes |
+| `alert_deliveries` | A record of what a scheduled run sent | No: the table is M1's | Yes |
+| `alert_states` rows created and pruned by the scheduled attention run | The run computes a condition, and decides nothing. A person's acknowledgement or snooze is audited | No: the table is M1's | Yes |
+| `backup_runs` | A record of a scheduled run | No: the table is M1's | Yes |
+
+The last three are tables the template does not have, so its PR could not name them.
+The M1 work that builds them owes rule 17 their names.
 
 `entity_id` is not a foreign key, and `entity_type` is a name: an audit row has to
 outlive a row that a correction removed or a discard deleted.
@@ -3125,7 +3134,7 @@ and a service part, both are listed, and both are tested.
 | **5. Every event has two dates** | **Constraints:** `events.occurred_at`, `occurred_at_latest` and `occurred_precision`, held to three shapes by `ck_events_occurred_date_shape`. `events.recorded_at` is not null and defaults to the database clock. `case_entries` has the same pair. Every other dated fact has the same triple ([Appendix B](#dated-fact-columns)). | **001:** each precision is accepted in its shape. An exact date with no date, an unknown date with a date, and an approximate date whose ends are equal or reversed are each refused. `recorded_at` cannot be null. **M1:** a backdated event keeps today's `recorded_at`, and writes no correction. "Late 2025" is stored and returned as a range, and sorts after a date in February 2025. A drafted event's `recorded_at` is its confirmation. |
 | **6. Unknown is not zero** | **Constraints:** no `…_minor` column has a default, and each is nullable where unknown is possible ([Appendix B](#money-columns)). `items.condition`, `acquisitions.seller_type`, `acquisitions.condition` and every `…_precision` default to `unknown`. `ck_acquisition_lines_amount_known_unless_item_or_coverage`. **Structure:** no coverage row means unknown coverage. No value row means an unrecorded specification. **Service:** every total reports its unknowns. "Expired" means `ends_on_latest` is before today. | **001:** no money column has a default. A new item's condition is `unknown`. A shipping line with no amount is refused. **M1:** a total over a tree with one unknown share reports the share as unknown and does not add 0 for it. An item with no coverage is in the data-debt view and not in "expired". Coverage with an unknown end is never expired. Each is driven with the null and with the default value. |
 | **7. Money is stored once, as entered** | **Constraints:** every amount is `bigint` minor units ([Appendix B](#money-columns)). Currency codes are checked against `^[A-Z]{3}$`. Amount and currency pairs are null together, and so is every snapshot with its own currency (`ck_acquisition_lines_ref_pair`, `ck_acquisition_line_items_allocated_ref_pair`, and the pairs on `case_costs` and `disposals`). Amounts are not negative. The only `numeric` columns are the listed measurements. **Structure:** an acquisition's currency is on the acquisition once. A snapshot is a stored pair with its own currency, and no code path writes one except entry and correction. Amounts never travel: a carved share is on the same line as the share it divides (`fk_acquisition_line_items_carved_from`), and an inherited cost is read through lineage, never copied. **Service checks under the write gate:** a share is carved at the origin, never from a row a warranty-replacement line funds. A carved share's snapshot takes its parent snapshot's currency. Correcting an acquisition's currency clears the snapshots under it. An audit image or a correction's image of a line or a share includes the acquisition's currency at the write. | **001:** the columns named `…_minor` are exactly the literal list and are all `bigint`. The `numeric` columns are exactly the literal list. A lower-case or four-letter code is refused. A negative amount is refused. A snapshot without its currency, or a currency without its snapshot, is refused on each of the four tables that hold one. **M1:** changing the reference currency changes no stored row. A kit bought in one currency with a snapshot in a second, replaced under warranty after the reference currency became a third, then split: each unit's share is in the first currency and its snapshot in the second, a total in the third lists both as not converted, and no amount is stored under the replacement's acquisition. Driven with the snapshot present and absent. After an acquisition's currency is corrected, the audit image of an earlier write to one of its lines still shows the old currency beside the amount. A total then lists the old amounts as not converted. An amount is rendered in the currency stored with it. |
-| **8. Nothing is counted twice** | **Structure:** inventory spending reads `acquisition_lines` and system cost reads `installations`, `acquisition_line_items` and `lineage`, and the two sum different amount columns: `acquisition_lines.amount_minor` and `acquisition_line_items.allocated_minor` ([Two totals that share nothing](#two-totals-that-share-nothing-rule-8)). **Constraints:** `uq_acquisition_line_items_item` (an item is funded once). `fk_acquisition_line_items_carved_from` (a share divides its own line). `uq_lineage_item_type` and `uq_lineage_one_replacement` (a cost is carried by one chain). `uq_acquisition_lines_one_untracked`. `uq_links_one_open_attachment` (an expansion counts towards one system). **Service checks under the write gate:** explicit shares add up to no more than their line, or than the share of the row they are carved from. A share is carved at the origin. A *replacement for* loop is refused. A warranty replacement's item lines are 0. A system total sums distinct origin rows. | **001:** a second funding row for one item, a second replacement for one predecessor, a share carved from another line, a second untracked line and a second open attachment are each refused. **M1:** the pve02 fixture: AUD 1,767.00 before and after the replacement, with inventory spending counting AUD 379.00 once. A replacement of a replacement still carries the original share. A warranty-replacement kit that is then split: its units' rows are on the origin's line, the system holding them costs the same before and after, a unit that is itself replaced carries its share, and shares that would exceed the origin's are refused. The same for a part harvested from a replacement device. A bundle whose shares would exceed its line is refused. A dock moved between two systems moves its subtotal and is never in both. *Used with* equipment is in no system total. A kit split leaves inventory spending unchanged. Historical spending on a complete device includes the device's own purchase as well as its past and present contents', counts a warranty replacement as 0, and lists members with no known share. |
+| **8. Nothing is counted twice** | **Structure:** inventory spending reads `acquisition_lines` and system cost reads `installations`, `acquisition_line_items` and `lineage`, and the two sum different amount columns: `acquisition_lines.amount_minor` and `acquisition_line_items.allocated_minor` ([Two totals that share nothing](#two-totals-that-share-nothing-rule-8)). **Constraints:** `uq_acquisition_line_items_item` (an item is funded once). `fk_acquisition_line_items_carved_from` (a share divides its own line). `uq_lineage_item_type` and `uq_lineage_one_replacement` (a cost is carried by one chain). `uq_acquisition_lines_one_untracked`. `uq_links_one_open_attachment` (an expansion counts towards one system). **Service checks under the write gate:** explicit shares add up to no more than their line, or than the share of the row they are carved from. A share is carved at the origin. A *replacement for* loop is refused. A warranty replacement's item lines are 0. A system total sums distinct origin rows. | **001:** a second funding row for one item, a second replacement for one predecessor, a share carved from another line, a second untracked line and a second open attachment are each refused. **M1:** the pve02 fixture: AUD 1,767.00 before and after the replacement, with inventory spending counting AUD 379.00 once. A replacement of a replacement still carries the original share. A warranty-replacement kit that is then split: its units' rows are on the origin's line, the system holding them costs the same before and after, a unit that is itself replaced carries its share, and shares that would exceed the origin's are refused. The same for a part harvested from a replacement device. A bundle whose shares would exceed its line is refused. A dock moved between two systems moves its subtotal and is never in both. *Used with* equipment is in no system total. A kit split leaves inventory spending unchanged. |
 | **9. Derived values show their basis** | **Constraints:** `coverages.end_basis`, with `ck_coverages_basis_when_end_known`, `ck_coverages_calculated_matches_inputs` and `ck_coverages_confirmed_has_note`. **Structure:** a system's specification and every total are computed on read, never stored. **Service:** a total returns its working: the items it counted and where each amount came from, the items it could not price, and the amounts it could not convert. A derived specification names the parts. | **001:** a calculated end that is not the start plus the term is refused. An end date with no basis is refused. A provider-confirmed date with no note is refused. **M1:** a total over a tree with an unknown share, a carved part with no allocation and an unconvertible amount names all three. A derived specification lists the parts it came from, and changes when a part is replaced. |
 | **10. Archived is hidden, never gone** | **Structure:** archived means `stage` is `retired` or `disposed`, and the predicate is written once, in the visibility rule. An archived item keeps every row that points at it, because nothing is deleted (rule 4). **Constraint:** `ck_items_disposition_matches_stage`, so an archived result can say why. | **001:** the disposition check, in each stage. **M1:** a disposed item is absent from the default list and the attention view, and present with the archive toggle, in history and in an export. Its installations, acquisition and owner are intact. The result says "disposed: sold to" and the new owner. |
 | **11. Visibility is decided in one place** | **Service:** one visibility rule, given a principal and its tenant. **What the schema gives it:** `tenant_id` on every tenant-owned row. `membership.role`. Token scopes. `items.stage` and `items.visible_early`. `assignments` and `ownerships`. `attachments.kind`, reached only through `attachment_links`. Costs and acquisitions are in their own tables, so hiding them is leaving out whole tables. | **M1:** the visibility suite, with a second tenant: nothing of tenant B in tenant A's lists, search, item and system pages, exports, MCP answers, notifications or digests, including through a link from a visible record. A token without the sensitive scope gets no evidence attachment. The user-role cases are M3's. |
@@ -3133,7 +3142,7 @@ and a service part, both are listed, and both are tested.
 | **13. One thing, one record** | **Structure:** there is no systems table. A device, an assembly and a part are rows of `items` and of nothing else. **Constraint:** `ck_items_assembly_has_no_identity`. **Service:** an assembly is never funded by an acquisition line. | **001:** the database's tables are exactly the literal list, so a second table for systems fails the test. An assembly with a serial, or with a product, is refused. **M1:** a complete device with parts installed appears once in the list, in search, in the API and in MCP. An assembly's case is an item installed in it. |
 | **14. Every record knows where it came from** | **Constraints:** `uq_external_references_pair`. `ck_external_references_one_target`. The five composite foreign keys. | **001:** the same pair twice in one tenant is refused. The same pair in two tenants is accepted. A row with two targets, or none, is refused. **M1:** importing the same archive twice creates nothing the second time. A serial match proposed and confirmed is saved as a reference, and the next run finds the record by it. |
 | **15. Every record belongs to a tenant** | **Constraints:** `tenant_id` not null on every tenant-owned table. `uq_<table>_tenant_id_id`. Every foreign key between tenant-owned tables includes the tenant key ([Appendix B](#foreign-keys-between-tenant-owned-tables)). Per-tenant uniqueness: `uq_asset_tags_tag`, `uq_external_references_pair`, `uq_places_path`. `uq_tenant_one_default`. `uq_membership_principal_id`, so a principal resolves to one tenant. **Structure:** a role is a row of `membership`. A session and a token name a principal, and its membership names the tenant. | **001:** the tenant-owned tables are exactly the literal list, and each has a not-null tenant key. The foreign keys between them are exactly the literal list, and each starts with the tenant key. With the second-tenant fixture: the same asset tag, external reference and place path are each accepted in two tenants and refused twice in one. A foreign key that crosses tenants is refused. **M1:** the isolation suite of rule 11. Scheduled work runs once per tenant. A tag resolves in the caller's tenant. |
-| **17. Every write is audit-logged with its source** | **Structure:** `audit_log`, separate from `events`. **Constraints:** `ck_audit_log_source` (the four sources). `ck_audit_log_entity_type` (the audited tables). `ck_audit_log_no_draft_images`. The foreign key to `changesets`. **Service:** one audit row per row written, in the write's transaction. | **001:** a source outside the four is refused. **M1:** one matrix over every service function that writes: each row it writes has an audit row with the right source and principal, through each writer. Rows a confirmed changeset created name the changeset. A correction has audit rows and no event. The matrix's list of functions is a literal, not derived from the code under test. |
+| **17. Every write is audit-logged with its source** | **Structure:** `audit_log`, separate from `events`. **Constraints:** `ck_audit_log_source` (the four sources). `ck_audit_log_entity_type` (the audited tables). `ck_audit_log_no_draft_images`. The foreign key to `changesets`. **Service:** one audit row per row written, in the write's transaction. Writes to instance-scoped tables go to `security_event`, and the six named exceptions get no row ([The audit log](#the-audit-log-rule-17)). | **001:** a source outside the four is refused. **M1:** one matrix over every service function that writes: each row it writes has an audit row with the right source and principal, through each writer. Rows a confirmed changeset created name the changeset. A correction has audit rows and no event. The matrix's list of functions is a literal, not derived from the code under test, and every function in it is either audited, recorded in the security-event log, or one of the named exceptions. |
 | **18. Read-decide-write operations take the write gate first** | **No schema object:** the gate is an advisory lock taken by the service. **What the schema relies on it for:** the loop checks, the share sums, "installed or placed, never both", port occupancy across tables, tag allocation and reservation, and confirm. The tag counter is a row, so a rolled-back preview returns its numbers. | **M1:** concurrency tests, coordinated on database state and not on sleep: two installs of one item. Two installs that close a loop. A confirm racing a move of an item the draft observed. Two confirms allocating tags. In each, one writer waits and then decides from what the other committed. An export reads one snapshot. |
 | **19. Enums are text with a check** | **Constraints:** one `ck_<table>_<column>` per vocabulary column ([Appendix A](#appendix-a-vocabularies)), including `ck_personal_access_token_scopes` on the stored list of scopes and `ck_credential_algorithm`. No native enum type exists. | **001:** for each vocabulary column, every value in the literal list is accepted and a value outside it is refused. The database has no enum types. |
 
@@ -3530,6 +3539,7 @@ Each is absent on purpose:
 | A header total on acquisitions, and a quantity on lines | Each would be a second copy of what the lines and their rows already say. |
 | Triggers, stored functions, native enums, row-level security | Nothing clever in the data layer. Row-level security waits for a second tenant, as the brief says. |
 | Stock, consumables, cabling, software entitlements, setups | Out of scope or deferred in the brief. |
+| A definition of historical spending | The owner's decision: not specified here ([Lineage and cost](#expansions-shared-equipment-and-builds)). Q12 asks which milestone owns it. |
 | A lending feature, or a loans table | The owner's decision (Q5): never. To lend something, record the borrower as a person and assign the item to them, with a note. |
 | Age policies, planned build lines | Not in M1's scope list. Each is an added table later. |
 | An external reference on coverage (a link to a subscription tracker) | Rule 14 names five kinds of record. Adding a sixth target column later is additive. |
@@ -3541,74 +3551,56 @@ Each is a place where this document disagrees with the brief, found the brief sa
 two things, or had to choose where the brief is silent and the owner may want
 otherwise. None is designed around: the schema follows the brief's own wording where it
 has one, until the owner says otherwise. Numbers are stable, so an answered question
-keeps its number.
+keeps its number. Eleven of the thirteen are answered.
 
 ### Open
 
-**Q1. Rule 17 says "one audit log". The schema needs it to mean one per kind of
-record, and needs named exceptions.** `audit_log` is tenant-owned, as the brief's
-tenancy list requires, so a write to an instance-scoped table (a token minted, a
-sign-in created, instance settings changed) has no tenant to carry. The starter
-template already records those in its security-event log.
-*Proposed:* rule 17 reads: writes to tenant-owned records are in `audit_log`. Writes to
-sign-in tables and instance settings are in `security_event`. The named exceptions
-are `alert_deliveries`, the scheduled creation and pruning of `alert_states`,
-`backup_runs`, the `last_used_at` clocks on sessions and tokens, and the MCP OAuth
-store. A related point: scheduled work that writes (a collector opening a draft in M4)
-has no principal and fits none of the four sources exactly. This document records it
-as `import` with a null principal. Is that right, or does rule 17 want a fifth source?
-*Evidence:* brief → *Tenancy readiness* (the audit log is tenant-owned), `AGENTS.md`
-rule 17 ("A deliberate exception is declared in this rule, by name"), and the
-template's event vocabulary.
+**Q1a. What source does scheduled work write as?** The part of Q1 the owner did not
+rule on. Scheduled work that writes a tenant-owned record (a collector opening a draft
+in M4) has no principal and fits none of rule 17's four sources exactly. This document
+records it as `import` with a null principal. It is M4's to settle, since M4 builds
+the first such writer.
 
-**Q2. The brief places locale, time zone and reference currency in two scopes.**
-*Tenancy readiness* lists "locale, time zone, reference currency" as tenant settings.
-*Architecture carried over* says "Instance settings (locale `en-AU` canonical, time
-zone, date style, reference currency) … carry over as they are". The starter
-template's PR raises the same contradiction. *What the schema does until this is
-answered:* the formatting locale, the time zone and the reference currency are in
-`tenant_settings`. The interface language, date style and hour cycle are in
-`instance_settings`, where the template has them
-([Settings by scope](#settings-by-scope)). If the owner places the first three at
-instance scope, three columns move from one table to the other and nothing else does.
-
-**Q9. What exactly is in inventory spending, and may a receipt have shipping and
-discount lines?** The brief gives acquisitions an "amount paid", lines and one untracked
-amount, and says bought coverage "counts in historical spending only". It does not say
-where a delivery charge or an order discount goes. *What the schema does:* everything
-on a receipt is a line (`item`, `coverage`, `shipping`, `discount`, `untracked`), and
-inventory spending is the sum of `item` lines only, with the other kinds reported
-beside it by name. *Consequence to confirm:* an order discount lowers what was paid
-and lowers no item's cost, so inventory spending can exceed what was paid by the
-discounts, and says so.
-
-**Q11. "Without a schema change."** *Tenancy readiness* says a membership table lets a
-technician later belong to several tenants "without a schema change". The design
-signed off here, which is the starter template's as built, holds one membership per
-principal with a unique constraint and has credentials name a principal. A second
-membership will take two additive steps: a `membership_id` on sessions and tokens,
-and one constraint swapped for another
-([Tenancy and sign-in](#tenancy-and-sign-in)). *The alternative* is to point sessions
-and tokens at a membership from revision 001, which changes the template's
-authentication code now for something not being built. *Proposed:* as built, with the
-brief's sentence read as "without redesigning the model".
+**Q12. Which milestone does historical spending belong to?** The brief's *Cost* section
+calls it "the second measure" and no milestone's scope names it. By the owner's
+decision this document does not define the calculation. It says what the tables store
+for it and what a definition has to get right
+([Lineage and cost](#expansions-shared-equipment-and-builds)). Which milestone
+specifies and builds it?
 
 ### Answered by the owner, 2026-11-21
 
+**Q1. Rule 17's "one audit log". The proposal is accepted.** `audit_log` is
+tenant-owned, so a write to an instance-scoped table has no tenant to carry.
+**Decision:** writes to tenant-owned records are in `audit_log`, and writes to sign-in
+tables and instance settings are in the security-event log. *In the schema:* as it
+was. The exceptions the document relies on are set out beside the audit log, against
+the three that the starter template's PR declares in rule 17. Q1a is the part left
+open.
+
+**Q2. Which scope are locale, time zone and reference currency? Tenant.** The brief
+placed them in two scopes. **Decision:** they are tenant settings, as the schema has
+them, and the interface language stays instance-scoped, because the sign-in page is
+shown before any tenant is known. *In the brief:* the line in *Architecture carried
+over* that listed them as instance settings is edited in the same PR as this document.
+
 **Q3. Should a part be reserved for at most one build at a time? Yes.** The brief
-names *attached to* as the one link limited to a single open row. A part reserved for
+named *attached to* as the one link limited to a single open row. A part reserved for
 two builds would be in both builds' "spent so far". **Decision:** a part is reserved
-for at most one build at a time. *In the schema:* `uq_links_one_open_reservation`.
+for at most one build at a time. *In the schema:* `uq_links_one_open_reservation`. *In
+the brief:* the two sentences that called *attached to* the only exception are edited
+in the same PR.
 
 **Q4. Does a loose part need a primary assignee? No.** **Decision:** the schema
 stands. "Exactly one primary assignee" is required of devices and assemblies. An
 installed item has none of its own. A loose part may have one and need not.
 
-**Q5. Which milestone is lending in? None.** "Lend" and "return" are in the brief's
-common actions, and no milestone's scope lists them. **Decision:** there is no lending
+**Q5. Which milestone is lending in? None.** "Lend" and "return" were in the brief's
+common actions, and no milestone's scope listed them. **Decision:** there is no lending
 system and no loans table, in M1 or later. To lend something to someone, record them
 as a person and assign the item to them, with a note. *In the schema:* nothing is
-added. The note goes on the `assignment_changed` event.
+added. The note goes on the `assignment_changed` event. *In the brief:* three lines
+that named lending as a feature are edited in the same PR.
 
 **Q6. "Installation dates become the build date." The first reading.** **Decision:**
 completing a build installs the parts that are still only reserved, dated the build
@@ -3624,8 +3616,23 @@ working part pulled from a device with no known purchase date or price has an un
 cost, and RAM pulled from a bought system for another build has no definite cost
 while the system's price is known.
 
+**Q9. What is in inventory spending, and may a receipt have shipping and discount
+lines? The document's way.** **Decision:** every receipt line keeps its kind (`item`,
+`coverage`, `shipping`, `discount`, `untracked`), and inventory spending sums `item`
+lines only, with the other kinds reported beside it by name. The owner's reason: when
+an item goes back for a refund, the amount that matters is what that item cost. So an
+order discount lowers what was paid and lowers no item's cost.
+
 **Q10. A split kit is "retired". As the brief says.** **Decision:** the schema stands.
 A split kit is `retired` with disposition `split`.
+
+**Q11. "Without a schema change." The as-built design is acceptable.** *Tenancy
+readiness* says a membership table lets a technician later belong to several tenants
+"without a schema change". **Decision:** one membership per principal now, held by a
+unique constraint, with credentials naming a principal, as the starter template built
+it. A second membership will take the two additive steps written down in
+[Tenancy and sign-in](#tenancy-and-sign-in). Sessions and tokens are not pointed at a
+membership now.
 
 ## Appendix A: vocabularies
 
