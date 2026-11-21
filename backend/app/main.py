@@ -554,3 +554,4 @@ def create_app(config: Settings | None = None, *, authorization: bool = False) -
 
 
 app = create_app(authorization=True)
+# Scratch for #5: a backend-only change (not for merge).
