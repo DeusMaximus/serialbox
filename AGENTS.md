@@ -203,20 +203,25 @@ mechanism.
     confirmed changeset created, the changeset. The audit log records who changed a
     record. Domain events record what happened to the hardware. They are separate
     tables, and neither stands in for the other. A write path with no audit row is a
-    defect. A deliberate exception is declared in this rule, by name, with its reason.
+    defect. Where a write is recorded depends on what it writes, permanently: a write
+    to a tenant-owned record is in the audit log (`audit_log`, which revision 001
+    creates), and a write to a sign-in table or to instance settings (claims,
+    sign-ins, tokens, instance settings) is in the security-event log. That log is
+    `audit_event` on `main` today, and `security_event` once revision 001 (#4) renames
+    it. A deliberate exception is declared in this rule, by name, with its reason.
     Declared (#2): protocol bookkeeping no person decides, which records no row of
     its own — the in-flight OIDC login transactions (`oidc_login`), the MCP OAuth
     proxy's state store (client registrations, consent transactions, authorization
     codes, token mappings: registration is anonymous by protocol, so a row per
     registration would let anyone fill the table; the grants issued and ended are
-    audited), and the `last_used_at` touches on sessions and tokens. Until the audit
-    log of record writes exists (#3 designs it), the security-event log
-    (`audit_event`) carries the template's writes: claims, sign-ins, tokens and
-    instance settings. Also declared (#2): the schema's own seed rows — the default
-    tenant and the instance-settings singleton that a migration inserts. No principal
-    writes them, they are written before any request can be made, and they are the
-    same on every instance. A data migration that changes or derives existing records
-    is not covered by this exception. (brief → *Architecture carried over*.)
+    audited), and the `last_used_at` touches on sessions and tokens. Also declared
+    (#2, and #3 for the two rows revision 001 adds): the schema's own seed rows — the
+    default tenant, the instance-settings singleton, the default tenant's settings row
+    and its Devices section, which a migration inserts. No principal writes them, they
+    are written before any request can be made, and they are the same on every
+    instance. A data migration that changes or derives existing records is not covered
+    by this exception. An exception for a table that a later PR creates is declared
+    here by that PR, and not before. (brief → *Architecture carried over*.)
     *Prevents:* an agent's write that nobody can review afterwards.
 18. **Read-decide-write operations take the write gate first.** An operation that
     decides from the current state of several rows (install, remove, move, move
