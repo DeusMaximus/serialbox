@@ -37,14 +37,15 @@ so that they cannot be mistaken for Serialbox's own:
 | MCP mount | `backend/app/mcp.py`, `backend/app/mcp_hold_probe.py` | Every domain tool removed; `get_meta` is the one tool |
 | Instance settings, as a mechanism | `backend/app/models/settings.py`, `services/instance_settings.py`, `routers/settings.py`, `schemas/settings.py`, `routers/meta.py`, `services/meta.py`, `schemas/meta.py` | Only interface language, date style and hour cycle; the formatting locale, time zone and reference currency are tenant settings by the brief and were removed |
 | Frontend: Vite, React, TypeScript and Tailwind setup, hand-typed API client, i18n with an `en-AU` catalogue, sign-in, claiming, access-token and settings screens | `frontend/` | Gunpla pages removed; the source's UI shell (three shells, dialog frame, focus-by-record) not copied; neutral placeholder palette; the theme mechanism kept |
-| Packaging: Compose layout, both Dockerfiles, `.env.example`, CI workflows, release candidate and promotion workflows, deployment gate harness, cloud-session start hook | `docker-compose*.yml`, `.env.example`, `release.env.example`, `backend/Dockerfile`, `frontend/Dockerfile`, `.github/workflows/`, `backend/release_artifacts.py`, `backend/promote_release.py`, `backend/deployment_gate.py`, `.agents/deployment-gate/`, `.claude/` | Renamed; the release bundle no longer carries a skill archive; the gate's restore marker is an instance setting |
+| Packaging: Compose layout, both Dockerfiles, `.env.example`, CI workflows, release candidate and promotion workflows, deployment gate harness and the reference TLS front end it runs against, cloud-session start hook | `docker-compose*.yml`, `.env.example`, `release.env.example`, `backend/Dockerfile`, `frontend/Dockerfile`, `.github/workflows/`, `backend/release_artifacts.py`, `backend/promote_release.py`, `backend/deployment_gate.py`, `.agents/deployment-gate/`, `deploy/caddy/` (the `Caddyfile` and its systemd drop-in), `.claude/` | Renamed; the release bundle no longer carries a skill archive; the gate's restore marker is an instance setting; `deploy/README.md` rewritten, and the Caddyfile's source-docs links replaced, since the deployment guide arrives with the docs site |
 | Test harness: real Postgres, migrations in both directions each session, truncation between tests, the fake OIDC provider, the authentication and ingress suites, the mutation harness | `backend/tests/`, `backend/mutation_test.py` | Domain suites removed; the authentication suites rewritten for principals and tenants; the mutation harness has no cases |
 | Repository hygiene | `.gitattributes`, `.gitignore` | Golden-archive rule removed |
 
 ## Not copied
 
 The source's documentation (`docs/`, its README, its `.agents/` process files apart
-from the deployment gate), its Claude skill, its Caddy deployment examples, its
+from the deployment gate), its Claude skill, its deployment guide (the reference
+Caddy files the gate reads were copied; see Packaging above), its
 migrations (Serialbox has one provisional revision of its own), and everything
 Gunpla-specific: kits, orders, the catalog, retailers, stock, the summary, the CSV
 import and export and their spec, and the pages, strings, tests, fixtures and

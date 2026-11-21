@@ -212,7 +212,11 @@ mechanism.
     audited), and the `last_used_at` touches on sessions and tokens. Until the audit
     log of record writes exists (#3 designs it), the security-event log
     (`audit_event`) carries the template's writes: claims, sign-ins, tokens and
-    instance settings. (brief → *Architecture carried over*.)
+    instance settings. Also declared (#2): the schema's own seed rows — the default
+    tenant and the instance-settings singleton that a migration inserts. No principal
+    writes them, they are written before any request can be made, and they are the
+    same on every instance. A data migration that changes or derives existing records
+    is not covered by this exception. (brief → *Architecture carried over*.)
     *Prevents:* an agent's write that nobody can review afterwards.
 18. **Read-decide-write operations take the write gate first.** An operation that
     decides from the current state of several rows (install, remove, move, move
@@ -253,13 +257,18 @@ mechanism.
     *Prevents:* anything that can reach the container logging in by setting a
     header.
 23. **Placeholder domains only**, in code, docs, tests, fixtures, commits, issues
-    and PRs: `example.com`, `home.arpa`, `.test`. The one exception is `serialbox.dev`,
-    the project's own registered domain. It may appear in docs, the README and config
-    examples wherever the project's public site is meant, and nowhere else. Every other
-    domain is a placeholder. (brief → *Architecture carried over*, *Ways of working*;
+    and PRs: the names RFC 2606 and RFC 6761 reserve (`example.com`, `example.net`,
+    `example.org`, `.example`, `.test`, `.invalid`, `.localhost`) and `home.arpa`.
+    The one project domain is `serialbox.dev`, the project's own registered domain,
+    wherever the project's public site is meant (docs, the README, config examples)
+    and nowhere else. A real third-party domain appears only where a working endpoint
+    is the point: the package, image and source hosts a build or install command
+    fetches from, and a public service's published callback named in configuration
+    documentation so an operator can admit it. Never a person's, a household's or a
+    deployment's own domain. (brief → *Architecture carried over*, *Ways of working*;
     *Open decisions*, Name and licence.)
-    *Prevents:* a real domain or home-network detail in a history that becomes
-    public at the first alpha.
+    *Prevents:* a person's or a deployment's own domain, or a home-network detail, in
+    a history that becomes public at the first alpha.
 
 ## Fixing a defect: sweep the class first
 
@@ -518,9 +527,9 @@ docs/brief.md          # the frozen project brief (revision 12)
 
 - **The repository is private now and becomes public at the first alpha.** Making it
   public publishes the whole history, so it's treated as public from the first
-  commit. No person's name, real domain, home-network detail, purchase record, or
-  local path containing a username, in any file, commit, issue, PR or comment.
-  Examples use placeholders (rule 23).
+  commit. No person's name, real domain outside rule 23's allowances, home-network
+  detail, purchase record, or local path containing a username, in any file, commit,
+  issue, PR or comment. Examples use placeholders (rule 23).
 - **Feature work goes on a branch, then a PR,** never straight to `main`.
 - Exception: small session bookkeeping and documentation commit on `main`:
   `HANDOFF.md` entries and their rotation into `.agents/handoff/`, a short note in
