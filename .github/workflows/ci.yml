@@ -12,19 +12,73 @@ on:
   pull_request:
   push:
     branches: [main]
+  # On request: every job, on the branch it is dispatched from.
+  workflow_dispatch:
 
 # A public pull request only needs to read the checkout. Keep the default token
 # deliberately powerless beyond that.
 permissions:
   contents: read
 
+# A pull request's newer push supersedes its older run. Nothing else is cancelled: a
+# hand-off pushed to main straight after a squash merge used to cancel the merge's run,
+# and with the diff-scoped jobs below the hand-off's own run would test nothing.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# THE SWITCH for when the repository goes public (.agents/testing-and-review.md → CI):
+# "diff" runs only the jobs a change touches; "full" runs all three for any change
+# that runs one. A docs-only change runs no suite either way.
+env:
+  CI_SCOPE: diff
 
 jobs:
+  # Classifies the change (backend/ci_changes.py). The jobs it skips report as
+  # skipped, which a required check accepts as passing; a workflow-level path filter
+  # would leave them pending instead. If this job fails, every job runs.
+  changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      backend: ${{ steps.classify.outputs.backend }}
+      frontend: ${{ steps.classify.outputs.frontend }}
+      integration: ${{ steps.classify.outputs.integration }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A pull request's merge commit and both its parents; a push's whole
+          # history, since `before` may be several commits back. The values are
+          # strings because a bare 0 is falsy in an expression.
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}
+
+      - name: Classify the change
+        id: classify
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          case "$EVENT" in
+            pull_request)
+              # The merge commit's first parent is the base branch's tip.
+              python3 backend/ci_changes.py --scope "$CI_SCOPE" --base HEAD^1 --head HEAD ;;
+            push)
+              if [ -z "$BEFORE" ] || [ "$BEFORE" = 0000000000000000000000000000000000000000 ]; then
+                python3 backend/ci_changes.py --all "a push with no previous commit"
+              else
+                python3 backend/ci_changes.py --scope "$CI_SCOPE" --base "$BEFORE" --head HEAD
+              fi ;;
+            *)
+              # workflow_dispatch, and the release gate calling this workflow.
+              python3 backend/ci_changes.py --all "$EVENT" ;;
+          esac
+
   backend:
     name: Backend
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.backend == 'true') }}
     runs-on: ubuntu-latest
     # The suite was 13m46s at the M6 head and the upstream #221 round-1 head was cancelled
     # at 15; the flood tests were shrunk (a handful of Argon2 checks, not dozens).
@@ -80,6 +134,8 @@ jobs:
 
   frontend:
     name: Frontend
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.frontend == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -113,8 +169,14 @@ jobs:
       - name: Type-check and build
         run: npm run build
 
-  integration:
-    name: ${{ inputs.release_bundle && format('Integration ({0})', matrix.runner) || 'Integration' }}
+  # The legs are not the required check; the Integration job after them is. A skipped
+  # matrix job can't evaluate a name that uses the matrix and reports under the raw
+  # expression, so the required name lives on a job without one.
+  integration-leg:
+    name: Integration leg
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.integration == 'true') }}
+    # The arm64 leg runs only when the release gate asks for it (release-candidate.yml).
     strategy:
       fail-fast: false
       matrix:
@@ -572,3 +634,18 @@ jobs:
       - name: Stop Compose services
         if: always()
         run: docker compose down
+
+  # The required Integration check. Skipped (which passes) exactly when every leg was
+  # skipped; otherwise it runs and fails unless every leg succeeded.
+  integration:
+    name: Integration
+    needs: [changes, integration-leg]
+    if: ${{ !cancelled() && needs.integration-leg.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every Integration leg succeeded
+        env:
+          RESULT: ${{ needs.integration-leg.result }}
+        run: |
+          test "$RESULT" = success || { echo "Integration leg: $RESULT"; exit 1; }

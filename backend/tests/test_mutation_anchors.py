@@ -7,9 +7,10 @@ not part of CI. This counts each anchor on every run of the suite, so the change
 that moves an anchored line fails here, in the PR that caused it. It applies no
 mutant and runs none of the named tests.
 
-The starter template carries no cases (#2), so the first test passes over an
-empty table; the second is the control that the counting itself works, so an
-empty table is not the only thing standing between this file and a vacuous pass.
+The first test counts every case's anchor (#5 added the first cases, the CI
+classifier's); the second is the control that the counting itself works, so the
+table's contents are not the only thing standing between this file and a vacuous
+pass.
 """
 
 from pathlib import Path

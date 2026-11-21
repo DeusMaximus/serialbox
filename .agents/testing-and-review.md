@@ -35,7 +35,7 @@ a large jump either way is worth a look.
 | Frontend build | `npm run build` | `tsc -b` then Vite; also the compile-time check on every static `t("…")` key. |
 | Frontend lint | `npm run lint` | oxlint, then `scripts/check-palette.mjs`: colours come from the tokens in `src/index.css`, never a stock Tailwind palette utility. |
 | E2E (~13) | `npm run test:e2e` | Playwright; reuses an API on `DEV_API_PORT` (8000) and Vite on `DEV_WEB_PORT` (5173), else starts both. The `setup` project claims an **unclaimed** instance through `recovery reset-password --login-name` (`E2E_LOGIN_NAME`, `E2E_PASSWORD`; see `e2e/api.ts`) and only signs into a claimed one. `npx playwright install chromium` once. |
-| Mutation harness | `uv run python mutation_test.py` | No cases yet; see "Mutation testing". |
+| Mutation harness | `uv run python mutation_test.py` | 71 cases, all the CI classifier's (#5; `-k ci-`, about 12 minutes); see "Mutation testing". |
 
 **One pytest session per database.** Two runs against one database interfere: the
 conftest truncates between tests and migrates at session start, and the failure mode
@@ -98,8 +98,10 @@ servers' ports. Every session gets its own of each.
 - **Its own ports,** so that a browser test never exercises another checkout's
   servers.
 
-From the worktree's root, with a `.env` of its own (copied from `.env.example`; the
-main checkout holds documents only, so there is nothing to symlink from it):
+From the worktree's root, with its `.env` copied from the main checkout's. The main
+checkout owns the one shared Postgres container (`docker compose -f docker-compose.yml
+-f docker-compose.dev.yml up -d db --wait`, run there), and its `.env` holds that
+container's password. A lane never starts, stops or recreates that container:
 
 ```bash
 N=2        # anything unique to the session: usually the issue number
@@ -214,8 +216,8 @@ confirm write too, so races are in scope. These held up in the sibling projects:
 
 ## Mutation testing
 
-`backend/mutation_test.py` is the hand-rolled, tracked harness, carried with no cases
-(#2). Each case is a label, a file, an exact source string, its replacement, and the
+`backend/mutation_test.py` is the hand-rolled, tracked harness. #2 carried it with no
+cases; #5 added the first, the CI classifier's (`ci-*`). Each case is a label, a file, an exact source string, its replacement, and the
 `-k` expression over `tests/` that must go red. A PR adds the cases for the rules it
 implements. `uv run python mutation_test.py` runs every case, `-k <label part>` some;
 it refuses to start on a dirty tree (`app/`, `tests/`, `alembic/` and the paths in
@@ -235,8 +237,12 @@ Two rules hold from the first case:
 
 ## CI
 
-`.github/workflows/ci.yml` has three jobs, copied by #2:
+`.github/workflows/ci.yml` has four required checks. Keep their names stable:
+**Changes**, **Backend**, **Frontend**, **Integration**.
 
+- **Changes** — runs `backend/ci_changes.py`, which classifies the change and decides
+  which of the other three run. Its job summary lists each changed path, the rule it
+  matched and the jobs it asked for.
 - **Backend** — `uv sync --frozen`, `ruff check`, `ruff format --check`, `pytest`
   against a `postgres:16` service container.
 - **Frontend** — `npm ci`, lint, vitest, the translation coverage report into the job
@@ -246,13 +252,82 @@ Two rules hold from the first case:
   volume: the ingress smoke test, the setup token read from `docker compose logs
   api`, the ingress matrix (which claims the stack and mints the tokens), the bound on
   the refusal audit rows, MCP through nginx with a personal access token (FastMCP 4
-  and a frozen 3.x client), and a scan of the access logs for the token.
+  and a frozen 3.x client), and a scan of the access logs for the token. The work
+  runs in the **Integration leg** matrix job, one leg per runner: amd64 on a pull
+  request, amd64 and arm64 in the release gate. The required **Integration** check is
+  a separate small job that passes only if every leg succeeded. A skipped matrix job
+  can't evaluate a name that uses the matrix, and reports under the raw expression
+  instead, so the required name sits on a job without a matrix. That job is skipped,
+  under its own name, exactly when the legs are.
 
-`release-candidate.yml` and `release-promote.yml` start only on `workflow_dispatch`;
-running either writes to a registry and needs the owner's word. When each CI job
-runs, sized for a private repository's Actions minutes until the repository is
-public, is #5's: it writes the table of what runs on which event here, and the switch
-to make when the repository goes public.
+**What runs on which event.** The repository is private, so its Actions minutes come
+out of the plan's allowance. Until it is public, a change runs only the jobs it
+touches:
+
+| Event | Diff classified | Jobs that run |
+| --- | --- | --- |
+| Pull request push | the PR's merge commit against its first parent (the base branch's tip) | the jobs the changed paths ask for |
+| Push to `main` (a squash merge, a hand-off) | `before`..`after`, the whole push | the jobs the changed paths ask for, so a docs-only hand-off runs none |
+| `workflow_dispatch` (Actions → CI → Run workflow, or `gh workflow run ci.yml --ref <branch>`) | none | all three, on that branch's head |
+| `release-candidate.yml` calling CI (the release gate) | none | all three, Integration on amd64 **and arm64** |
+
+What a path asks for (`RULES` in `backend/ci_changes.py`; first match wins):
+
+| Paths | Jobs |
+| --- | --- |
+| `ci.yml`, `backend/ci_changes.py`, `.gitattributes`, and any path no rule matches | all three |
+| `backend/tests/`, `backend/deployment_gate.py`, `promote_release.py`, `mutation_test.py`; the files outside `backend/` the backend suite reads (`release.env.example`, `deploy/`, `.agents/deployment-gate/`, the release workflows) | Backend |
+| the rest of `backend/` | Backend, Integration |
+| `frontend/nginx/`, `docker-compose.yml`, `docker-compose.build.yml` | Backend, Integration |
+| `frontend/src/lib/__fixtures__/` (the shared error-code fixture) | Backend, Frontend |
+| `frontend/src/i18n/manifest.json` | all three |
+| `frontend/src/**/*.test.ts(x)`, `frontend/scripts/` | Frontend |
+| the rest of `frontend/` (the app, `e2e/`, the Dockerfile, the lockfile) | Frontend, Integration |
+| `docker-compose.dev.yml`, `.env.example` | Integration |
+| `*.md` (but the deployment-gate README), `docs/`, `.agents/`, `LICENSE`, `.claude/`, `.gitignore` | none |
+
+A skipped job reports as skipped, which a required check accepts as passing, so a
+docs-only PR is mergeable with no suite run. Its cost is the one billed minute of
+**Changes**. A path filter on the workflow would
+leave the required checks pending forever instead; that is why the classifier is a
+job. If **Changes** fails, it is red and every other job runs anyway.
+
+`backend/tests/test_ci_changes.py` holds the rules:
+
+- **`PINNED`**: one path per rule, with the jobs it must run. It's the policy written
+  down a second time, on purpose, so changing a rule's verdict fails a test. Every
+  rule must be some pinned path's first match, so a new rule needs a row.
+- **Every tracked file matches a declared rule**, so a new kind of file is classified
+  on purpose rather than by the fallback.
+- **Every file outside `backend/` that backend code names in a literal must run
+  Backend.** When you add a backend test that reads such a file, this test tells you
+  to add its rule. It can't see a path built from variables at run time; nothing
+  reads one today.
+- **`main()` and `changed_paths()`**: both scopes, `--all`, no base, a failed diff, and
+  a file moved out of `backend/` in a real git repository.
+
+Its mutation cases are `mutation_test.py -k ci-`: every rule's verdict changed and
+the rule deleted, plus the sites in `main()`. Re-run them when you change a rule.
+
+**Concurrency.** A newer push to a pull request cancels its older run. Nothing else
+cancels anything: every push to `main`, every dispatch and every release gate runs in
+a group of its own, so a hand-off pushed straight after a squash merge no longer
+cancels the merge's run.
+
+**Caches.** `setup-uv` caches the uv download cache keyed on `backend/uv.lock`, and
+`setup-node` the npm cache keyed on `frontend/package-lock.json`. Both hit on every
+job of a warm run.
+
+**The arm64 leg** runs only in the release gate, which starts only on
+`workflow_dispatch`. Running `release-candidate.yml` or `release-promote.yml`
+writes to a registry and needs the owner's word, every time.
+
+**The switch at the first alpha.** A public repository's standard runners are free,
+so the reason to narrow goes away. When the repository goes public, change
+`CI_SCOPE: diff` to `CI_SCOPE: full` at the top of `ci.yml`, in its own PR. Then any
+change that runs one job runs all three, and a docs-only change still runs none.
+Nothing else changes, and the job names (the required checks) stay the same. Edit
+this section's tables in the same PR.
 
 ---
 
@@ -292,8 +367,26 @@ of its loop). State the call and the reason in the hand-off entry.
   - The Claude Code plugin's task route is for a round with no browser or Docker leg,
     when neither of those is available (`review-brief.md` → its footer).
 - **Which model holds which seat** is `orchestration.md` → "Roster". Each reviewer's
-  measured record on this repository starts here once it has one: its rounds, what
-  they found that nothing else had, and where its remedies needed measuring.
+  measured record on this repository is kept here: its rounds, what they found that
+  nothing else had, and where its remedies needed measuring.
+  - **GPT-6.1 Sol, high (briefed rounds), 2026-11-21:**
+    - PR #7 (starter template), round 1: GO with six P3s. It reran every suite, the
+      packaged stack and the OIDC grant. Found by nothing else: a grant-ending audit
+      row that lost its tenant, and the breadth of a redaction fix the Codex connector
+      had already passed. Its own first full run failed on a Host setting it had
+      changed, and it said so and discarded the run.
+    - PR #6 (schema design), round 1: NO-GO with two P2s and four P3s. Found by
+      nothing else: a CHECK that passes on SQL UNKNOWN across eleven dated facts, which
+      64 author probes and the orchestrator's re-run had both passed, and service
+      invariants that corrections could break. It rebuilt two worked examples from the
+      brief before reading the author's.
+  - **Claude Opus 5.5, high (the implementer's rule-by-rule check of a design),
+    2026-11-21:** PR #6, at `1dc04d2`: two P2s and eleven P3s, none declined by the
+    author. It tested rows in a database of its own.
+  - **The Codex connector** found one new defect a pass on PR #6, five passes in a
+    row, each in the place the last fix touched. On a design document, start the
+    implementer's check and the briefed round once a pass is answered, without waiting
+    for a clean one.
 
 ### Starting a round
 
