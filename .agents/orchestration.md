@@ -85,11 +85,11 @@ The readiness comment is what a worker builds to. It opens with the attribution 
 
 ## Lanes
 
-**One worker at a time** (the owner's starting position, 2026-11-21; raise it only on
-the owner's word). A worker is a lane, with its own checkout, test database and ports.
-`.agents/testing-and-review.md` → "More than one session at a time" has the setup, and
-the brief gives the worker its `N` and `LANE`. Lane 1 is the worker. A reviewer takes a
-lane number from 3 up, so lane 2 stays free for when the owner raises the count. The
+**Two workers at a time** (the owner raised it from one on 2026-11-21, to run #3, which
+is docs-only, beside #2; raise it again only on the owner's word). A worker is a lane,
+with its own checkout, test database and ports. `.agents/testing-and-review.md` → "More
+than one session at a time" has the setup, and the brief gives the worker its `N` and
+`LANE`. Lanes 1 and 2 are the workers. A reviewer takes a lane number from 3 up. The
 main checkout, yours, keeps the defaults.
 
 When there is more than one lane, two issues share a wave when all of these hold:
