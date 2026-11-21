@@ -61,9 +61,8 @@ Template:
   - `main` holds documents only: no code and no CI.
   - The Codex connector is on: it reviewed PR #1 at `1f56263` and found nothing. A re-review was requested at `830ccde`; whether it posted before the merge wasn't checked.
   - Greptile is on but out of free usage until 2026-11-22, so no Greptile pass is expected before then.
-  - No ruleset on `main` yet.
+  - No ruleset on `main`, and none until the repository is public (the owner's call, 2026-11-21: a private repository on this plan can't have one). Until then nothing enforces required checks, so a merge waits on green CI by hand.
 - **Waiting on the owner:**
-  - Decide whether `main` gets a ruleset. On a private repository that needs a paid plan.
   - Before #3 starts: it carries `owner`, so an orchestrator asks before starting it.
 - **Next:** an orchestrator session (Fable 5.2) from `.agents/orchestration.md` step 1.
   - #2 is ready: it has no dependencies and no `owner` label, so it goes first, on the implementer seat in lane 1.
