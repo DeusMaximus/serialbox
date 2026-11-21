@@ -237,8 +237,12 @@ Two rules hold from the first case:
 
 ## CI
 
-`.github/workflows/ci.yml` has three jobs, copied by #2:
+`.github/workflows/ci.yml` has four jobs. Their names are the required checks, so
+keep them stable: **Changes**, **Backend**, **Frontend**, **Integration**.
 
+- **Changes** — runs `backend/ci_changes.py`, which classifies the change and decides
+  which of the other three run. Its job summary lists each changed path, the rule it
+  matched and the jobs it asked for.
 - **Backend** — `uv sync --frozen`, `ruff check`, `ruff format --check`, `pytest`
   against a `postgres:16` service container.
 - **Frontend** — `npm ci`, lint, vitest, the translation coverage report into the job
@@ -250,11 +254,63 @@ Two rules hold from the first case:
   the refusal audit rows, MCP through nginx with a personal access token (FastMCP 4
   and a frozen 3.x client), and a scan of the access logs for the token.
 
-`release-candidate.yml` and `release-promote.yml` start only on `workflow_dispatch`;
-running either writes to a registry and needs the owner's word. When each CI job
-runs, sized for a private repository's Actions minutes until the repository is
-public, is #5's: it writes the table of what runs on which event here, and the switch
-to make when the repository goes public.
+**What runs on which event.** The repository is private, so its Actions minutes come
+out of the plan's allowance. Until it is public, a change runs only the jobs it
+touches:
+
+| Event | Diff classified | Jobs that run |
+| --- | --- | --- |
+| Pull request push | the PR's merge commit against its first parent (the base branch's tip) | the jobs the changed paths ask for |
+| Push to `main` (a squash merge, a hand-off) | `before`..`after`, the whole push | the jobs the changed paths ask for, so a docs-only hand-off runs none |
+| `workflow_dispatch` (Actions → CI → Run workflow, or `gh workflow run ci.yml --ref <branch>`) | none | all three, on that branch's head |
+| `release-candidate.yml` calling CI (the release gate) | none | all three, Integration on amd64 **and arm64** |
+
+What a path asks for (`RULES` in `backend/ci_changes.py`; first match wins):
+
+| Paths | Jobs |
+| --- | --- |
+| `ci.yml`, `backend/ci_changes.py`, `.gitattributes`, and any path no rule matches | all three |
+| `backend/tests/`, `backend/deployment_gate.py`, `promote_release.py`, `mutation_test.py`; the files outside `backend/` the backend suite reads (`release.env.example`, `deploy/`, `.agents/deployment-gate/`, the release workflows) | Backend |
+| the rest of `backend/` | Backend, Integration |
+| `frontend/nginx/`, `docker-compose.yml`, `docker-compose.build.yml` | Backend, Integration |
+| `frontend/src/lib/__fixtures__/` (the shared error-code fixture) | Backend, Frontend |
+| `frontend/src/i18n/manifest.json` | all three |
+| `frontend/src/**/*.test.ts(x)`, `frontend/scripts/` | Frontend |
+| the rest of `frontend/` (the app, `e2e/`, the Dockerfile, the lockfile) | Frontend, Integration |
+| `docker-compose.dev.yml`, `.env.example` | Integration |
+| `*.md` (but the deployment-gate README), `docs/`, `.agents/`, `LICENSE`, `.claude/`, `.gitignore` | none |
+
+A skipped job reports as skipped, which a required check accepts as passing, so a
+docs-only PR is mergeable with no suite run. A path filter on the workflow would
+leave the required checks pending forever instead; that is why the classifier is a
+job. If **Changes** fails, it is red and every other job runs anyway.
+
+`backend/tests/test_ci_changes.py` holds the rules honest: every tracked file must
+match a declared rule (a new kind of file is classified on purpose, not by the
+fallback), and every file outside `backend/` that backend code names in a literal
+must run Backend. When you add a backend test that reads a file outside `backend/`,
+that test tells you to add its rule. It can't see a path built from variables at run
+time; nothing reads one today.
+
+**Concurrency.** A newer push to a pull request cancels its older run. Nothing else
+cancels anything: every push to `main`, every dispatch and every release gate runs in
+a group of its own, so a hand-off pushed straight after a squash merge no longer
+cancels the merge's run.
+
+**Caches.** `setup-uv` caches the uv download cache keyed on `backend/uv.lock`, and
+`setup-node` the npm cache keyed on `frontend/package-lock.json`. Both hit on every
+job of a warm run.
+
+**The arm64 leg** runs only in the release gate, which starts only on
+`workflow_dispatch`. Running `release-candidate.yml` or `release-promote.yml`
+writes to a registry and needs the owner's word, every time.
+
+**The switch at the first alpha.** A public repository's standard runners are free,
+so the reason to narrow goes away. When the repository goes public, change
+`CI_SCOPE: diff` to `CI_SCOPE: full` at the top of `ci.yml`, in its own PR. Then any
+change that runs one job runs all three, and a docs-only change still runs none.
+Nothing else changes, and the job names (the required checks) stay the same. Edit
+this section's tables in the same PR.
 
 ---
 
