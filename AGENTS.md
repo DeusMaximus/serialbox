@@ -1,0 +1,455 @@
+# AGENTS.md — Serialbox
+
+Guidance for AI coding agents (Claude Code, Codex, …) and the humans working
+alongside them. `CLAUDE.md` is a symlink to this file.
+
+**Serialbox** is a self-hosted inventory for personal and household technology: the
+things a homelabber owns or looks after for other people, the systems they assemble
+from them, and what happens to those things over time. An item keeps its identity
+(serial, acquisition, coverage, history) wherever it goes. A system is an item with
+a name, a role and things installed in or used with it, never a second record.
+Coverage, failures and claims stay with the physical item they concern. One service
+layer serves the web UI, a REST API and an MCP server. Postgres stores the data, and
+the whole thing ships as Docker images run with Compose. MIT licensed.
+
+**Nothing is built yet.** Milestone M0 creates the codebase; until it lands, this
+file states the rules the code will be held to from its first line.
+
+## The brief and what binds
+
+`docs/brief.md` is the project brief: revision 12, frozen on 2026-11-21. Read it
+whole before your first issue here. It is the source of truth for what Serialbox is
+and why each decision was made, and the rules below cite it by section heading
+(brief → *Heading*).
+
+- **The brief is the agreed concept, not a specification.** It settles what to build
+  and why. It leaves open decisions to the specs, which settle them.
+- **Milestone specs are the contract for unshipped work.** They live in `docs/`,
+  starting with `docs/schema.md` (M0). An issue cites the spec sections it builds.
+- **When building proves the brief wrong, the PR that finds out changes it.** The
+  same diff edits `docs/brief.md` and lists the change under **Deliberate calls**,
+  for the owner to approve at merge. A spec proved wrong is handled the same way.
+  The brief is never edited outside such a PR, never quietly, and never to match
+  code that drifted from it.
+- **A disagreement between the code and the brief or a spec is a defect in one of
+  them.** A PR says which and fixes that one. It is never settled by bending the other
+  to fit without saying so.
+
+## Workflow
+
+- **Session start:** read the newest entry in `HANDOFF.md`. It holds live state:
+  what is merged, in flight, broken, or waiting on the owner. It keeps the five
+  newest entries. The rest are archived under `.agents/handoff/`: grep those, don't
+  read them (the recipe is in `HANDOFF.md`'s header).
+- **One issue, one branch, one PR.** Branch `<issue>-<slug>` from `main`. The PR
+  closes the issue. The same diff carries the tests, any brief or spec change the
+  work forced (listed under Deliberate calls), and the line in this file for any
+  rule it adds or changes.
+- **Green before the PR opens:** run the commands CI runs, locally (Commands, below).
+- **The PR body is the record.** It opens with the attribution line (Git
+  conventions) and the head sha, then **What**, **Deliberate calls**, **Tests** and
+  **Coverage record**. `.agents/review-brief.md` holds the shape. Read it before
+  opening a PR.
+- **Every PR gets the automatic reviews.** The Codex connector and Greptile comment
+  when a PR opens. Fix each finding, or reply on its thread with the reason it
+  stands. After a fix commit, comment `@codex review` on the PR.
+- **A PR whose issue carries `briefed-review` also gets a briefed round.** The
+  reviewer comes from outside the author's model family, and the verdict must be GO
+  at the PR's current head. `.agents/testing-and-review.md` → "External review" is
+  the procedure, and `.agents/review-brief.md` is the brief.
+- **The owner merges.** An agent never merges on its own judgement.
+- **Session end:** add a `HANDOFF.md` entry using the template in its header, then
+  rotate. A session working in a worktree for an orchestrator ends its final message
+  with its entry instead, and the orchestrator commits it.
+- **Orchestrating** (handing issues to worker sessions and checking their results):
+  read `.agents/orchestration.md` first. It holds the loop, the roster, the worker
+  brief, and where to stop for the owner.
+- **`.agents/testing-and-review.md`** is the procedure: suites, how to write a
+  regression test, CI, which reviewer for what, how to answer a review, the release
+  gate. Read it before writing a regression test, before opening a PR for review,
+  when responding to a review, and before cutting a release.
+- **`.agents/lessons.md`** holds the case histories behind the rules, append-only.
+  It is empty until this repository earns its first one.
+
+## Rules (do not violate)
+
+Rules 1 to 15 are the brief's invariants, numbered as the brief numbers them (brief →
+*Rules the model must keep*). Rules 16 to 23 carry over the architecture the sibling
+projects already paid for (brief → *Architecture carried over*). Each rule names the
+**class of defect it exists to prevent**. A defect is named against a rule ("a rule 8
+defect"), and the whole class is swept before the instance is fixed (the next
+section). How the schema holds each rule (by constraint, index or service check) is
+`docs/schema.md`'s to say, once it exists. That document maps every rule here to its
+mechanism.
+
+1. **Containment is a tree.** An item has at most one open installation, into a
+   complete device, an assembly or another part, to any depth, and installation never
+   forms a loop. Slots are optional at every level. *Used with* is a typed link, not
+   containment, and may point at several systems. (brief → *Rules*, 1; *Relationships
+   and history*.)
+   *Prevents:* an item counted in two systems; a cost roll-up or a "what's in ATLAS?"
+   walk that never ends or returns a part twice.
+2. **Moves are atomic.** Install, remove, move, move contents, replace, harvest,
+   split a kit while installed, and attach or re-attach an expansion each close one
+   state and open the next in a single transaction, or nothing happens. (brief →
+   *Rules*, 2; *Relationships and history*.)
+   *Prevents:* an item with no installation and no place halfway through a move; two
+   open installations after a failure; a half-applied *move contents*.
+3. **Condition, placement and claim progress are independent.** Lifecycle stage
+   is a fourth. A drive can be *failed*, *installed in pve02* and *awaiting an RMA*
+   at once, and none of these share a status field. (brief → *Rules*, 3; *Ownership,
+   support and lifecycle*.)
+   *Prevents:* recording one fact by overwriting another; "archived" meaning five
+   things.
+4. **History is fact.** An item, product, supplier or acquisition that history
+   references can be retired or corrected, never deleted. A correction is recorded as
+   a correction, never as an event. A draft changeset isn't history yet: until it's
+   confirmed, it and everything in it can be discarded completely. (brief → *Rules*,
+   4; *Data entry through MCP*.)
+   *Prevents:* a delete that orphans history; a correction that reads as something
+   that happened to the hardware.
+5. **Every event has two dates:** when it happened (`occurred_at`: exact,
+   approximate or unknown) and when it was recorded. Backdating is a normal
+   operation, not an edit. (brief → *Rules*, 5.)
+   *Prevents:* a backdated event losing when it was entered; invented precision for
+   "late 2025".
+6. **Unknown is not zero.** An unknown cost isn't 0, unknown coverage isn't
+   expired coverage, and missing telemetry isn't healthy telemetry. (brief →
+   *Rules*, 6.)
+   *Prevents:* a default that turns "nobody recorded it" into a fact: a total that
+   looks complete, an expiry badge on coverage nobody entered.
+7. **Money is stored once, as entered.** Amounts are integer minor units with an
+   ISO 4217 currency code, never floats. A converted figure is a snapshot taken at
+   entry and never recalculated. An amount is rendered in the currency stored with it,
+   never in the current reference currency. (brief → *Rules*, 7; *Cost*.)
+   *Prevents:* float rounding; a settings change or a new rate that silently
+   reinterprets historical money.
+8. **Nothing is counted twice.** *Inventory spending* sums acquisitions directly, and
+   a no-charge warranty replacement is 0 there. *Current system hardware cost* sums
+   the attributed cost of what is installed now, following *replacement for* lineage
+   back to the paid acquisition, however deep. The two totals never share a
+   calculation. Allocations divide a total and never add to it. An attached
+   expansion is its own subtotal, *used with* equipment sits outside every system
+   total, and bought coverage counts in historical spending only. (brief → *Rules*,
+   8; *Cost*.)
+   *Prevents:* pve02's cost falling when a failed drive is replaced under warranty; a
+   dock counted in two systems; a bundle's allocations summing past its receipt.
+9. **Derived values show their basis.** A coverage expiry calculated from a
+   duration says so. A specification derived from installed parts names the parts. A
+   total says what it couldn't include (an unknown allocation, an amount it couldn't
+   convert). (brief → *Rules*, 9; *Worked example: the network spreadsheet*.)
+   *Prevents:* a number that silently omits something, like the spreadsheet total
+   whose SUM range skipped a row.
+10. **Archived is hidden, never gone.** Retired and disposed items leave the
+    default lists and the attention view. They stay one toggle away in search, in
+    history and in exports, their links (to systems, acquisitions and owners) stay
+    intact, and an archived result says why it is archived. (brief → *Rules*, 10;
+    *Everyday experience*.)
+    *Prevents:* a search for a machine you sold finding nothing; a disposal that
+    breaks the links its history depends on.
+11. **Visibility is decided in one place.** Every read (lists, search, system and
+    item pages, exports, MCP, notifications, digests) goes through one service-layer
+    visibility rule, given the requesting principal and its tenant. The rule applies to
+    every related record a response includes, not only the one asked for: a link to a
+    record the principal can't see is masked. Users never see costs, acquisitions,
+    receipts or evidence, even with read-all access. Sensitive fields need the
+    sensitive scope. Token scopes narrow a principal and never widen it. (brief →
+    *Rules*, 11; *Users and permissions*.)
+    *Prevents:* a path that filters on its own and drifts; an export, digest or MCP
+    answer that shows what the browser hides; a record leaking through a link.
+12. **Sections don't mix.** An item belongs to exactly one section. A section's
+    lists, attention view and search default to that section. Moving an item between
+    sections is rare and is a recorded event, and a change of role never needs one.
+    (brief → *Rules*, 12; *Infrastructure inventory*.)
+    *Prevents:* a switch in the laptop list; a role change implemented as a section
+    move.
+13. **One thing, one record.** A physical device appears exactly once in lists,
+    search, the API and MCP. No system record ever shadows the device it describes.
+    An assembly is its own record, and its case is a part installed in it. Parts always
+    install into a record. (brief → *Rules*, 13; *Core concepts*.)
+    *Prevents:* a PC represented by its case; a device listed twice, once as itself
+    and once as a system.
+14. **Every record knows where it came from.** An item, product, place, person or
+    acquisition can carry any number of external references, each a (source,
+    external ID) pair that is unique within a tenant and points at exactly one record.
+    Re-running an import updates or skips a record, never duplicates it. Matching on
+    serial or MAC is a fallback for records with no reference yet, and a match
+    confirmed that way is saved as a reference. (brief → *Rules*, 14; *Homelab
+    integrations*.)
+    *Prevents:* a re-run import duplicating records; two records claiming one RMM
+    endpoint.
+15. **Every record belongs to a tenant.** Every tenant-owned table carries a tenant
+    key from the first migration. Uniqueness rules include it, foreign keys between
+    tenant-owned tables include it, and the visibility rule (rule 11) is where it's
+    enforced. Nothing in the UI, API or MCP exposes it. No code outside the service
+    layer assumes there is only one tenant or only one administrator. Scheduled work
+    loops over tenants. A reference ("LAB00019") resolves within the caller's tenant.
+    (brief → *Rules*, 15; *Tenancy readiness*.)
+    *Prevents:* `owner_id = 1`, a "get the administrator" helper, an unscoped unique
+    index, a job that runs once instead of once per tenant. The brief names each of
+    these as a rule 15 defect.
+
+16. **All business logic lives in one service layer.** REST, MCP and the CSV
+    importer are thin callers. The importer is a third writer: every guard REST
+    and MCP hold, it holds too. Changeset preview and confirm replay their manifest
+    through the same service functions, so there is no second validation path. Each
+    rule gets one mutation path. Where a writer can't share it, the writers share the
+    predicate, and one test matrix holds every writer to it. (brief → *Architecture
+    carried over*; *Data entry through MCP*.)
+    *Prevents:* a guard that one writer holds and another lacks; a preview that
+    passes what confirm refuses.
+17. **Every write is audit-logged with its source.** One audit log, from the first
+    write: who wrote, through what (`ui`, `api`, `mcp` or `import`), and for records a
+    confirmed changeset created, the changeset. The audit log records who changed a
+    record. Domain events record what happened to the hardware. They are separate
+    tables, and neither stands in for the other. A write path with no audit row is a
+    defect. A deliberate exception is declared in this rule, by name, with its reason.
+    (brief → *Architecture carried over*.)
+    *Prevents:* an agent's write that nobody can review afterwards.
+18. **Read-decide-write operations take the write gate first.** An operation that
+    decides from the current state of several rows (install, remove, move, move
+    contents, replace, harvest, split, attach, confirming a changeset, allocating or
+    reserving a tag) takes the write gate *before it reads the state it decides
+    from*, not just before it writes. Plain reads never take it. An export reads one
+    consistent snapshot, fixed at its first statement. Never put that snapshot on a
+    helper a write path also calls. (brief → *Architecture carried over*.)
+    *Prevents:* two writers that each saw one open installation and each opened
+    another; 500s and silent loss under concurrent UI, API and MCP writes; an export
+    whose files contradict each other.
+19. **Enums are text with a CHECK constraint,** never native Postgres enums.
+    Changing a vocabulary is a migration that changes a constraint. (brief →
+    *Architecture carried over*.)
+    *Prevents:* a vocabulary that can't change inside a transaction; a value the
+    database accepts and the code doesn't know.
+20. **Services raise domain errors, never HTTP exceptions.** The REST handler and
+    MCP's tool-error conversion translate them. A refusal names the field and the rule.
+    It never echoes a credential or a secret value. (brief → *Architecture carried
+    over*.)
+    *Prevents:* a service that only works behind HTTP; an MCP client getting a 500
+    for bad input.
+21. **The import/export shape is declared once.** That declaration *is* the
+    Serialbox CSV format: documented, versioned, and the only import path. Export,
+    import and the templates all read it. Never hand-write a header or a parser
+    anywhere else. An import lands as a draft changeset. Re-importing an archive is a
+    no-op. Import never invents items, timestamps or costs. Authentication tables are
+    never portable, and secret fields are never in an ordinary export. (brief →
+    *Architecture carried over*; *Moving in from another tool*.)
+    *Prevents:* a template describing columns the importer refuses; a re-import that
+    duplicates; an export that doubles as a credential dump.
+22. **Identity never comes from a request header.** The app never trusts identity
+    headers such as `Remote-User` from a proxy. A forward-auth proxy or Cloudflare
+    Access can sit in front as an outer gate, never as the sign-in. The instance's
+    own names and origin come from configuration, never from `Host`, `Origin` or
+    `X-Forwarded-*`. A forwarded client address is believed only from a configured
+    trusted proxy. (brief → *Homelab integrations*.)
+    *Prevents:* anything that can reach the container logging in by setting a
+    header.
+23. **Placeholder domains only**, in code, docs, tests, fixtures, commits, issues
+    and PRs: `example.com`, `home.arpa`, `.test`. (brief → *Architecture carried
+    over*, *Ways of working*.)
+    *Prevents:* a real domain or home-network detail in a history that becomes
+    public at the first alpha.
+
+## Fixing a defect: sweep the class first
+
+The rules above define defect *classes*, not single defects. A violation found in one
+code path is evidence about every other path under the same rule. So before you fix
+the instance in hand, list the rest of the class.
+
+- **Name the rule** the defect violates: a numbered rule above, or a spec section. If
+  it violates none, it's a one-off: fix it and move on.
+- **List every path that rule governs** before you write the fix: the service layer,
+  REST, MCP, the CSV importer, the CSV export, changeset preview and confirm, digests
+  and notifications, the browser, and the schema itself. They diverge independently.
+  A corrected service function doesn't mean the importer agrees. Prose counts too:
+  grep the docs for the distinctive fragment, not the comfortable full phrase.
+- **File the siblings even if you won't fix them now.** An unfiled sibling can't be
+  told apart from a bug nobody has noticed.
+- **Fix the class in one branch** where the instances share a root cause, and say so
+  in the PR. Where they don't (a schema migration, an open design question), separate
+  branches are right, but the issues should already exist.
+- **Behaviour that crosses layers gets a shared fixture,** not a suite per side. Two
+  hand-maintained lists drift, and a drifted pair reads green on both sides.
+
+## Writing the test: sweep the values, not just the paths
+
+The sweep above finds code paths that drifted apart. It does nothing about a test
+that walks the right path carrying the wrong values. The procedure is in
+`.agents/testing-and-review.md` → "Writing a regression test". The short form:
+
+- **List what the field can hold** before writing assertions: null, empty,
+  whitespace, the derived or default value, and something that genuinely differs.
+  Drive at least the null and the default. Here "unknown" is a value too (rule 6).
+- **Values are one axis; the record's state is another,** and it decides whether the
+  field is even there to be wrong: draft or confirmed, installed or not, open or
+  closed, retired or disposed. Drive at least two states, and prefer the one that
+  makes the structure non-empty.
+- **Rows that diverge need more than one row.** A rule about two tenants needs two
+  tenants. A rule about a tree needs depth. A rule about lineage needs a chain longer
+  than one.
+- **A red test proves *something* refused the input, not that the rule under test
+  did.** Assert the layer that spoke and the error class. Never derive the test's
+  subject from the code under test: an empty parametrize is a skip, not a failure.
+- **Running the test against the unfixed code is necessary, not sufficient.** Then
+  mutate the fix one place at a time. The axis that keeps going unvaried is *which of
+  several equivalent places the fix actually reached*.
+
+## Settled decisions — raise a disagreement, never act on it
+
+These are decided. Each line carries its reason, so that a model that disagrees can
+argue rather than override. If you think one is wrong, say so: in the PR under
+Deliberate calls, in your hand-off entry, or to the owner. Don't change it, and
+don't design around it.
+
+- **Web-only, shipped as Docker images run with Compose, and nothing else.** No
+  native app, CLI, agent, installer, hosted offering or Python package. Anyone running
+  Serialbox can host a container, and every extra artifact is one more thing to
+  version and support. Integrations run inside the app. (brief → *Who it serves*;
+  *Deployment and operations*.)
+- **No product-specific importers.** The documented Serialbox CSV format is the only
+  import path, and an MCP-driven pass is the other way in. Serialbox is never
+  positioned as a replacement for any other product. It does a different job, and an
+  importer per product is a maintenance burden that never ends. (brief → *Why a
+  dedicated tool*, Positioning; *Moving in from another tool*.)
+- **Postgres with Alembic, not SQLite.** The model has real constraints (one open
+  installation per item, no cycles, history that can't be deleted) and three
+  concurrent writers. (brief → *Architecture carried over*.)
+- **Containment is a recursive tree, and relationships come in four kinds:**
+  containment, typed links, lineage and placement. An expansion has at most one open
+  *attached to* link. With four shapes, queries and the visibility rule handle four
+  cases, and one open *attached to* link keeps a dock from counting towards two
+  systems' subtotals. (brief → *Relationships and history*.)
+- **Draft changesets are staging manifests stored apart from the live tables.**
+  There is never an `is_draft` flag on a live table, because every query, unique
+  index, cycle check and visibility predicate would have to remember to skip drafts,
+  and one eventually wouldn't. Only creation is drafted, because only creation can
+  leave a ghost record behind. Confirmation is in the UI in M1, so a human looks at
+  every agent write. Auto-increment tags are allocated on confirm, so a discarded
+  draft never burns a number. (brief → *Data entry through MCP*.)
+- **Tenancy is ready, not built.** Every tenant-owned table has a tenant key from
+  migration 001, and foreign keys between them are composite (they include the tenant
+  key). There is no row-level security yet: with one tenant, its pooling and
+  session-variable friction buys nothing. There is no tenant concept anywhere in the
+  UI, settings or docs: readiness must never cost the homelab experience anything.
+  (brief → *Tenancy readiness*.)
+- **External references are (source, external ID) pairs, unique per tenant.** They
+  make every re-import safe, and they are how an RMM endpoint maps to an item later.
+  (brief → *Rules*, 14.)
+- **"Administrator" is a role held through a tenant membership,** never a singleton
+  account or `owner_id = 1`. A second administrator later is then a feature, not a
+  rewrite. (brief → *Users and permissions*; *Tenancy readiness*.)
+- **Users never see costs, acquisitions, receipts or evidence,** and visibility is
+  decided in one service-layer rule. A receipt shows the price. One rule means tokens,
+  MCP, exports and digests see exactly what the browser does. (brief → *Users and
+  permissions*.)
+- **A warranty replacement carries its predecessor's cost in system totals, and
+  inventory spending and system cost are computed separately.** A system's hardware
+  cost shouldn't fall when a failed part is replaced for free, and nothing is counted
+  twice either way. (brief → *Cost*.)
+- **The codebase starts from a copied starter template, not a shared package.** A
+  copy avoids versioning one library across repositories with different release
+  cadences. The cost is that fixes are ported by hand, so each copied area records
+  its source repository and commit. (brief → *Architecture carried over*, Reuse,
+  don't rebuild.)
+- **MCP tools are hand-curated,** never generated from OpenAPI. They return
+  denormalised answers. Every creating or relating write tool takes an optional
+  `changeset_id` (there are no `draft_…` duplicates), and a tool that creates records
+  always requires one. An asset tag or an external reference is accepted anywhere an
+  ID is, resolved within the caller's tenant. (brief → *MCP interface*.)
+- **Scheduled backups of the database and attachments are part of the product,** with
+  a documented, tested restore. A sibling project had only a manual download, was
+  never actually backed up, and was lost with a failed drive. (brief → *Deployment
+  and operations*.)
+- **Identity headers from a proxy are never trusted** (rule 22). A trusted header
+  would let anything that can reach the container log in. (brief → *Homelab
+  integrations*.)
+
+## Stack
+
+The same as the starter template's source, confirmed on 2026-11-21 against plamotrack
+at `e256f8e`:
+
+- **Backend:** Python 3.12, FastAPI, SQLAlchemy 2.0 (async) with asyncpg, Alembic,
+  Pydantic v2 and pydantic-settings, FastMCP 4 (MCP mounted in the API process),
+  httpx, argon2-cffi and joserfc. Managed with uv, linted and formatted with ruff,
+  tested with pytest and pytest-asyncio against a real Postgres.
+- **Database:** Postgres 16.
+- **Frontend:** React 19, Vite 8, TypeScript 6, Tailwind CSS v4, TanStack Query,
+  react-hook-form, React Router 7 and i18next (`en-AU` is the canonical catalogue).
+  Managed with npm, linted with oxlint, tested with vitest and Playwright.
+- **Ingress:** nginx, in the web image, in front of the API.
+- **Packaging:** Docker images (the API, which also runs migrations, and the web
+  image) and a Compose stack of web, api, migrate and db.
+- **CI:** GitHub Actions. **Docs:** Mintlify, once there is something to document.
+
+A change to the stack is a settled-decision change: raise it, don't make it.
+
+## Commands
+
+None yet. The starter template (M0) fills this section in: the dev environment, the
+suites, lint and format, the build, migrations, and the packaged stack. Until it
+lands there is nothing to run.
+
+## Layout
+
+```
+AGENTS.md            # this file; CLAUDE.md is a symlink to it
+HANDOFF.md           # session hand-off log: the five newest entries only
+docs/brief.md        # the frozen project brief (revision 12)
+.agents/             # process material for agents, not user docs (README inside)
+.dev/                # gitignored scratch: review briefs, reviews, drafts, hand-overs
+```
+
+The starter template adds the application layout and updates this section.
+
+## Git conventions
+
+- **The repository is private now and becomes public at the first alpha.** Making it
+  public publishes the whole history, so it's treated as public from the first
+  commit. No person's name, real domain, home-network detail, purchase record, or
+  local path containing a username, in any file, commit, issue, PR or comment.
+  Examples use placeholders (rule 23).
+- **Feature work goes on a branch, then a PR,** never straight to `main`.
+- Exception: small session bookkeeping and documentation commit on `main`:
+  `HANDOFF.md` entries and their rotation into `.agents/handoff/`, a short note in
+  this file, a new `.agents/` lesson or template. Branching a hand-off entry just
+  delays the next agent from seeing it. The test is size and moving parts, not file
+  type: this repository's bootstrap went through a PR because it had a lot of moving
+  parts, and a docs change of that shape should again.
+- **From the first alpha, a milestone whose PRs leave `main` in an intermediate state
+  lands through an integration branch, as one release.** From then on `main` is what a
+  `git clone` gets. Open the PRs against the integration branch. Merge `main` into it
+  whenever `main` moves, never rebase it. Land it on `main` through a release PR with a
+  merge commit. Before the first alpha, PRs go to `main` directly.
+- **Commit or push only when the user asks.** A green test run isn't permission.
+- **Merging.** The owner merges, or tells an agent to. "Merge it once it's green"
+  means `gh pr merge --squash --auto --match-head-commit <reviewed sha>`. Once `main`
+  has a ruleset that requires CI checks, **never pass `--admin` to `gh pr merge`**:
+  every agent here pushes as the repository admin, so the rules hold only if merges
+  never use the bypass.
+- **Anything outward-facing** (pushing a tag, cutting a release, writing to a
+  registry, changing repository settings or visibility, enabling an integration) needs
+  explicit confirmation each time. Approval for one doesn't carry to the next.
+- **Say which model wrote it.** Every agent here posts through the owner's GitHub
+  account, so unsigned prose reads as the owner speaking, including its first-person
+  claims about what was verified and its severity calls. Every issue body, PR body or
+  comment an agent writes, including an issue drafted for the owner to file, opens
+  with a line naming the model and what it is, and closes with a sign-off:
+
+  ```markdown
+  **Claude (Anthropic) — response to the Codex review, at head `9d751ca`.**
+  …
+  — **Claude Opus 5.5 (Anthropic)**, via Claude Code
+  ```
+
+  Docs carry no attribution line: `README.md`, `docs/*`, `AGENTS.md`, `.agents/*` and
+  their kin are reference material, not utterances in a conversation.
+- **Commit messages** start with a plain sentence saying what changed, with the issue
+  number in parentheses: `An expansion re-attaches in one transaction (#41)`.
+  Bookkeeping commits start `docs: hand-off — …`. A commit an agent wrote ends with a
+  `Co-Authored-By:` trailer naming the model, such as
+  `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. A PR body written through
+  Claude Code ends with its "Generated with Claude Code" line, after the sign-off.
+- **`Closes #A, closes #B`:** one closing verb per reference, because GitHub binds
+  only the first otherwise. A closing verb beside an issue closes it whatever the
+  sentence says, so for an issue that stays open write "Part of #N".
