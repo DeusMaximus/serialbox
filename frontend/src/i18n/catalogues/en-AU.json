@@ -1,0 +1,221 @@
+{
+  "nav": {
+    "home": "Home",
+    "settings": "Settings",
+    "main": "Main"
+  },
+  "layout": {
+    "description": "A self-hosted inventory for personal and household technology."
+  },
+  "home": {
+    "title": "Home",
+    "empty": "Nothing here yet."
+  },
+  "theme": {
+    "label": "Theme",
+    "light": "Light",
+    "dark": "Dark",
+    "system": "Follow the device"
+  },
+  "auth": {
+    "setupTitle": "Set up Serialbox",
+    "setupIntro": "This instance has no administrator yet. Paste the setup token from the API log, then choose a sign-in name and a password.",
+    "setupTokenLabel": "Setup token",
+    "setupTokenHint": "Printed in the API log at startup — `docker compose logs api`.",
+    "loginNameLabel": "Sign-in name",
+    "loginNameHint": "Letters, digits, dots, underscores or hyphens, up to 64.",
+    "loginTitle": "Sign in",
+    "loginIntro": "Enter your sign-in name and password for this instance.",
+    "passwordLabel": "Password",
+    "passwordHint": "At least 12 characters.",
+    "confirmPasswordLabel": "Confirm password",
+    "passwordMismatch": "The passwords don't match.",
+    "createButton": "Create administrator",
+    "signInButton": "Sign in",
+    "signOut": "Sign out",
+    "signOutFailed": "Couldn't sign out — you're still signed in. Try again.",
+    "signOutUnconfirmed": "Couldn't confirm the sign-out: Serialbox didn't answer. Try again.",
+    "checking": "Checking…",
+    "oidcSetupIntro": "This instance has no administrator yet. Paste the setup token from the API log, then sign in at your identity provider. The account you sign in with becomes the administrator.",
+    "oidcLoginIntro": "This instance signs in through your identity provider.",
+    "continueWithProvider": "Continue with {{provider}}",
+    "redirecting": "Taking you to {{provider}}…",
+    "oidcError_denied": "The sign-in was cancelled at the identity provider.",
+    "oidcError_expired": "That sign-in took too long or was already used. Start again.",
+    "oidcError_failed": "The identity provider's answer couldn't be verified. Try again; if it keeps failing, check the API log.",
+    "oidcError_setupRequired": "This instance has no administrator bound yet. Enter the setup token from the API log and sign in again.",
+    "oidcError_identityRefused": "That account can't sign in to this instance. Sign in with an account that has been given access.",
+    "providerFallback": "your identity provider"
+  },
+  "common": {
+    "loading": "Loading…",
+    "save": "Save",
+    "requestFailed": "Request failed",
+    "dotSeparator": " · ",
+    "labelled": "{{label}}: {{value}}"
+  },
+  "validation": {
+    "nameRequired": "Name is required",
+    "loginNameInvalid": "Use 1 to 64 letters, digits, dots, underscores or hyphens",
+    "request": {
+      "missing": "{{field}} is required.",
+      "string_type": "{{field}} must be text.",
+      "int_type": "{{field}} must be a whole number.",
+      "int_parsing": "{{field}} must be a whole number.",
+      "float_type": "{{field}} must be a number.",
+      "float_parsing": "{{field}} must be a number.",
+      "bool_type": "{{field}} must be yes or no.",
+      "bool_parsing": "{{field}} must be yes or no.",
+      "date_from_datetime_parsing": "{{field}} must be a date.",
+      "datetime_from_date_parsing": "{{field}} must be a date and time.",
+      "datetime_parsing": "{{field}} must be a date and time.",
+      "uuid_parsing": "{{field}} must be a valid ID.",
+      "uuid_type": "{{field}} must be a valid ID.",
+      "enum": "{{field}} must be one of the available choices.",
+      "literal_error": "{{field}} has an invalid value.",
+      "greater_than": "{{field}} is too small.",
+      "greater_than_equal": "{{field}} is too small.",
+      "less_than": "{{field}} is too large.",
+      "less_than_equal": "{{field}} is too large.",
+      "string_too_short": "{{field}} is too short.",
+      "string_too_long": "{{field}} is too long.",
+      "string_pattern_mismatch": "{{field}} has an invalid format.",
+      "list_type": "{{field}} must be a list.",
+      "dict_type": "{{field}} must be an object."
+    }
+  },
+  "fieldName": {
+    "name": "Name",
+    "scopes": "Scopes",
+    "expires_at": "Expiry",
+    "token": "Setup token",
+    "setup_token": "Setup token",
+    "login_name": "Sign-in name",
+    "password": "Password",
+    "interface_language": "Interface language",
+    "date_style": "Date style",
+    "hour_cycle": "Hour cycle"
+  },
+  "dateStyle": {
+    "locale": "Locale default",
+    "short": "Short",
+    "medium": "Medium",
+    "long": "Long",
+    "full": "Full"
+  },
+  "hourCycle": {
+    "locale": "Locale default",
+    "h12": "12-hour",
+    "h23": "24-hour"
+  },
+  "api": {
+    "auth": {
+      "bearer_invalid": "That access token isn't valid.",
+      "csrf_failed": "This request didn't carry a valid session token. Reload the page and try again.",
+      "forbidden": "Your access doesn't allow that action.",
+      "login_failed": "That sign-in name or password isn't right.",
+      "login_name_invalid": "A sign-in name is 1 to 64 letters, digits, dots, underscores or hyphens.",
+      "mcp_registrations_full": "This instance cannot register another MCP client right now; unused registrations expire after a day.",
+      "not_in_this_mode": "This instance doesn't sign in that way.",
+      "oidc_provider_unavailable": "The identity provider couldn't be reached. Existing sessions still work; try again shortly.",
+      "origin_required": "This request didn't say where it came from, so it was refused.",
+      "password_too_long": "The password can't be longer than {{max}} characters.",
+      "password_too_short": "The password needs at least {{min}} characters.",
+      "setup_claimed": "This instance already has an administrator. Sign in instead.",
+      "setup_token_invalid": "That setup token isn't right. The current one is in the API log.",
+      "token_expiry_in_past": "The expiry has to be in the future.",
+      "token_not_found": "That access token no longer exists.",
+      "token_scope_invalid": "A token holds read, optionally with write and sensitive, and never admin.",
+      "too_many_attempts": "Too many failed attempts. Try again in {{retryAfter}} seconds.",
+      "unauthenticated": "You need to sign in to do that."
+    },
+    "ingress": {
+      "body_too_large": "That request is larger than this endpoint accepts.",
+      "host_not_allowed": "This instance doesn't answer to that host name. Add the name you're using to {{setting}} in .env, then run docker compose up -d.",
+      "origin_not_allowed": "This instance doesn't accept writes from that site. If it's yours, add its origin to {{setting}} in .env.",
+      "rate_limited": "Too many requests to this endpoint from your address; try again in a moment."
+    },
+    "name": {
+      "blank": "The name can't be blank."
+    },
+    "request": {
+      "body_invalid": "The request couldn't be read — if this was a file upload, try it again.",
+      "text_unstorable": "{{field}} contains a character Serialbox can't store. Remove it and try again."
+    },
+    "settings": {
+      "field_required": "{{field}} always has a value — leave it out to keep the current one.",
+      "value_invalid": "That's not a valid value for {{field}}."
+    },
+    "value": {
+      "out_of_range": "{{value}} is out of range — whole numbers here go from −2,147,483,648 to 2,147,483,647."
+    }
+  },
+  "settings": {
+    "title": "Settings",
+    "subtitle": "Instance-wide configuration: every browser and agent that connects here sees the same values.",
+    "sections": {
+      "language": "Language & region",
+      "tokens": "Access tokens",
+      "about": "About"
+    },
+    "tokens": {
+      "createTitle": "Create a token",
+      "createDescription": "The token is shown once, right after it's created. Give it a name you'll recognise in this list later.",
+      "nameLabel": "Name",
+      "scopeLabel": "Access",
+      "scopeRead": "Read-only: list and look up, nothing changes",
+      "expiryLabel": "Expires",
+      "expiryNever": "Never",
+      "expiryDays_one": "In {{countDisplay}} day",
+      "expiryDays_other": "In {{countDisplay}} days",
+      "createButton": "Create token",
+      "creating": "Creating…",
+      "mintedTitle": "Your new token",
+      "mintedDescription": "Copy it now — it won't be shown again. If you lose it, revoke it here and create another.",
+      "copy": "Copy",
+      "copied": "Copied",
+      "done": "Done",
+      "listTitle": "Your tokens",
+      "listDescription": "Every token minted on this instance, newest first. Revoking one stops it immediately; the row stays here as a record.",
+      "empty": "No tokens yet.",
+      "colCreated": "Created",
+      "colLastUsed": "Last used",
+      "colExpires": "Expires",
+      "accessRead": "Read-only",
+      "accessWrite": "Read & write",
+      "neverUsed": "Never",
+      "noExpiry": "Never",
+      "expired": "Expired",
+      "revoked": "Revoked {{when}}",
+      "revoke": "Revoke",
+      "revoking": "Revoking…",
+      "confirmRevoke": "Revoke \"{{name}}\"? Anything using it stops working immediately.",
+      "description": "Personal access tokens let scripts and MCP clients use this instance without the browser session. A token is your own credential, so treat it like a password.",
+      "namePlaceholder": "e.g. MCP client on the laptop",
+      "scopeWrite": "Read and write: record and change things too",
+      "sensitiveLabel": "Include sensitive fields",
+      "sensitiveHint": "Lets the token read the fields marked sensitive. Leave it off unless the client needs them.",
+      "scopeNote": "No token can change settings or manage tokens: those stay with a signed-in browser.",
+      "usageHint": "Send it as a bearer: an Authorization header reading \"Bearer\" followed by the token, on REST calls and on the MCP endpoint alike.",
+      "accessSensitive": "sensitive fields"
+    },
+    "language": {
+      "description": "The interface language and date formatting are stored on the instance, not in the browser: every client renders from the same values.",
+      "currentTitle": "Language & formatting",
+      "currentDescription": "Saved instance-wide. Dates, times and numbers everywhere re-render with what you choose here.",
+      "interfaceLanguage": "Interface language",
+      "dateStyle": "Date style",
+      "hourCycle": "Hour cycle",
+      "timeZoneNote": "Dates and numbers are written the way the interface language writes them. Times show in each browser's own time zone.",
+      "fallbackWarning": "This instance is set to '{{tag}}', which this build doesn't ship — showing English (Australia) until a shipped language is saved.",
+      "unavailableOption": "{{tag}} (not shipped in this build)",
+      "preview": "Renders as:",
+      "saving": "Saving…",
+      "saved": "Saved"
+    },
+    "about": {
+      "description": "The software this instance is running.",
+      "version": "Version"
+    }
+  }
+}

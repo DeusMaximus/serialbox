@@ -1,3 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Node
+node_modules/
+dist/
+test-results/
+playwright-report/
+frontend/e2e/.auth/
+
 # Env / secrets
 .env
 

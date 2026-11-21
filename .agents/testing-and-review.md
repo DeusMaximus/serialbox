@@ -9,9 +9,8 @@ steps go in `lessons.md`, and the binding short-form rules are in `AGENTS.md`.
 responding to a review, and before cutting a release. You don't need it on every
 turn, which is why it isn't in `AGENTS.md`.
 
-Nothing is built yet. A section whose subject doesn't exist yet has its heading and
-one line naming the M0 issue that creates it. That issue replaces the line with the
-procedure.
+A section whose subject doesn't exist yet has its heading and one line naming the
+issue that creates it. That issue replaces the line with the procedure.
 
 Contents: [Running the suites](#running-the-suites) ·
 [More than one session at a time](#more-than-one-session-at-a-time) ·
@@ -24,8 +23,56 @@ Contents: [Running the suites](#running-the-suites) ·
 
 ## Running the suites
 
-Created by #2 (starter template): the table of suites with their commands and the
-counts on `main`, the from-empty e2e run, and the cloud-session notes.
+All from `backend/` unless noted. The counts are those when this was last edited, so
+a large jump either way is worth a look.
+
+| What | Command | Notes |
+| --- | --- | --- |
+| Backend (~1690) | `uv run pytest` | Creates `<POSTGRES_DB>_test` (or the database `TEST_DATABASE_URL` names), runs `alembic downgrade base` + `upgrade head` at session start, truncates the auth tables and drops every tenant but the default between tests. Needs the dev `db` container up. The MCP OAuth suites are most of the run time. |
+| Lint + format | `uv run ruff check --fix . && uv run ruff format .` | Before every commit. CI checks both. |
+| Ingress template | `uv run python scripts/render_ingress.py --check` | The suite holds it too (`test_ingress_generation.py`); run the script without `--check` after a registry change. |
+| Frontend unit (~144) | `npm test` (in `frontend/`) | vitest, including the i18n catalogue checks against the shared error-code fixture. |
+| Frontend build | `npm run build` | `tsc -b` then Vite; also the compile-time check on every static `t("…")` key. |
+| Frontend lint | `npm run lint` | oxlint, then `scripts/check-palette.mjs`: colours come from the tokens in `src/index.css`, never a stock Tailwind palette utility. |
+| E2E (~13) | `npm run test:e2e` | Playwright; reuses an API on `DEV_API_PORT` (8000) and Vite on `DEV_WEB_PORT` (5173), else starts both. The `setup` project claims an **unclaimed** instance through `recovery reset-password --login-name` (`E2E_LOGIN_NAME`, `E2E_PASSWORD`; see `e2e/api.ts`) and only signs into a claimed one. `npx playwright install chromium` once. |
+| Mutation harness | `uv run python mutation_test.py` | No cases yet; see "Mutation testing". |
+
+**One pytest session per database.** Two runs against one database interfere: the
+conftest truncates between tests and migrates at session start, and the failure mode
+is a deadlock on `TRUNCATE` and phantom failures. Under the write gate a hung run
+parked on `wait_event='advisory'` in `pg_stat_activity` is the tell.
+
+**Verify e2e against a database migrated from empty before trusting a green run.**
+CI starts empty; the dev database does not. Playwright's `webServer` starts uvicorn
+itself when nothing is on its API port, and the app reads `DATABASE_URL`, so the
+whole thing is one script (from the repository root, the dev `db` up, the lane's
+variables exported as below; the main checkout uses `N` unset and the plain names):
+
+```bash
+eval "$(grep -E '^POSTGRES_(USER|PASSWORD|PORT)=' .env | sed 's/^/export /')"
+DB="serialbox_e2e${N:+_$N}"
+DSN="postgresql+asyncpg://$POSTGRES_USER:$POSTGRES_PASSWORD@127.0.0.1:${POSTGRES_PORT:-5432}/$DB"
+psqlc() { docker compose -f docker-compose.yml -f docker-compose.dev.yml exec -T db psql -U "$POSTGRES_USER" -d "$1" -tAqc "$2"; }
+psqlc postgres "DROP DATABASE IF EXISTS $DB;"                  # separate calls: DROP DATABASE
+psqlc postgres "CREATE DATABASE $DB OWNER $POSTGRES_USER;"     # can't share a transaction
+( cd backend  && DATABASE_URL="$DSN" uv run alembic upgrade head )
+( cd frontend && DATABASE_URL="$DSN" npx playwright test --workers=1 )
+psqlc "$DB" "select count(*) from principal union all select count(*) from personal_access_token where revoked_at is null"   # 1 and 0
+psqlc postgres "DROP DATABASE $DB;"
+```
+
+Afterwards the database holds the one administrator the setup project claimed, its
+sessions, and only revoked tokens (history is never deleted, rule 4); the settings
+row is back at its defaults. Anything else a spec left behind will collide with the
+next one.
+
+**In a Claude Code cloud session** `.claude/hooks/session-start.sh` starts the
+image's own Postgres 16 with the credentials `Settings()` defaults to, exports CI's
+`TEST_DATABASE_URL`, migrates the dev database when `Settings()` resolves to that
+local one, and installs both sides as CI does (`uv sync --frozen`, and `npm ci` when
+the lockfile changed or `node_modules` is incomplete; never `npm install`). Docker's
+daemon is not started there, so the packaged stack, the ingress matrix and the e2e
+suite are not set up; the Backend and Frontend checks reproduce.
 
 Two rules hold from the first suite:
 
@@ -51,10 +98,28 @@ servers' ports. Every session gets its own of each.
 - **Its own ports,** so that a browser test never exercises another checkout's
   servers.
 
-The variables and the recipe (`N` for anything unique to the session, usually the
-issue number, and `LANE` for the lane, with the main checkout keeping the defaults)
-are created by #2 (starter template). When the session ends, drop its databases and
-remove its worktree.
+From the worktree's root, with a `.env` of its own (copied from `.env.example`; the
+main checkout holds documents only, so there is nothing to symlink from it):
+
+```bash
+N=2        # anything unique to the session: usually the issue number
+LANE=1     # 1, 2, …: the main checkout keeps 8000 and 5173
+eval "$(grep -E '^POSTGRES_(USER|PASSWORD|PORT)=' .env | sed 's/^/export /')"
+export TEST_DATABASE_URL="postgresql+asyncpg://$POSTGRES_USER:$POSTGRES_PASSWORD@127.0.0.1:${POSTGRES_PORT:-5432}/serialbox_test_$N"
+export DEV_API_PORT=$((8000 + LANE)) DEV_WEB_PORT=$((5173 + LANE))
+```
+
+Export them in every shell that runs a suite, the mutation harness or a dev server.
+`DEV_API_PORT` and `DEV_WEB_PORT` are read by Vite, Playwright and the e2e helpers
+from `frontend/devPorts.ts`; Playwright reuses whatever answers on the ports it
+expects, so two checkouts on one pair means one tests the other's code. The from-empty
+e2e recipe above takes the same treatment: its database is `serialbox_e2e_$N`. All
+lanes share the one Postgres container on `POSTGRES_PORT`; only the databases differ.
+A session that writes code installs its own dependencies (`uv sync --frozen` in
+`backend/`, `npm ci` in `frontend/`), since its branch may change a lockfile. A
+reviewer that changes nothing may symlink `backend/.venv` from another checkout (with
+`UV_NO_SYNC=1`), but anything that runs e2e needs its own `npm ci`. When the session
+ends, drop its databases and remove its worktree.
 
 ---
 
@@ -149,9 +214,15 @@ confirm write too, so races are in scope. These held up in the sibling projects:
 
 ## Mutation testing
 
-Created by #2 (starter template), which copies the hand-rolled, tracked harness with
-no cases. Each case is a label, a file, an exact source string, its replacement, and
-the test selection that must go red. A PR adds the cases for the rules it implements.
+`backend/mutation_test.py` is the hand-rolled, tracked harness, carried with no cases
+(#2). Each case is a label, a file, an exact source string, its replacement, and the
+`-k` expression over `tests/` that must go red. A PR adds the cases for the rules it
+implements. `uv run python mutation_test.py` runs every case, `-k <label part>` some;
+it refuses to start on a dirty tree (`app/`, `tests/`, `alembic/` and the paths in
+`EXTRA_TARGETS`), runs each selection unmutated first (SICK if that fails, NONE if it
+selects nothing), restores from a backup in a `finally`, and counts a kill only as a
+test failure with no errors. `tests/test_mutation_anchors.py` counts every anchor on
+every suite run, so a change that moves an anchored line fails in its own PR.
 
 Two rules hold from the first case:
 
@@ -164,10 +235,24 @@ Two rules hold from the first case:
 
 ## CI
 
-Created by #2 (starter template: the jobs) and #5 (CI: when each job runs, sized for
-a private repository's Actions minutes until the repository is public). #5 writes
-the table of what runs on which event here, and the switch to make when the
-repository goes public.
+`.github/workflows/ci.yml` has three jobs, copied by #2:
+
+- **Backend** — `uv sync --frozen`, `ruff check`, `ruff format --check`, `pytest`
+  against a `postgres:16` service container.
+- **Frontend** — `npm ci`, lint, vitest, the translation coverage report into the job
+  summary, the build.
+- **Integration** — the e2e suite against a freshly migrated database, the
+  documented backup and restore commands, then the packaged stack from an empty
+  volume: the ingress smoke test, the setup token read from `docker compose logs
+  api`, the ingress matrix (which claims the stack and mints the tokens), the bound on
+  the refusal audit rows, MCP through nginx with a personal access token (FastMCP 4
+  and a frozen 3.x client), and a scan of the access logs for the token.
+
+`release-candidate.yml` and `release-promote.yml` start only on `workflow_dispatch`;
+running either writes to a registry and needs the owner's word. When each CI job
+runs, sized for a private repository's Actions minutes until the repository is
+public, is #5's: it writes the table of what runs on which event here, and the switch
+to make when the repository goes public.
 
 ---
 
@@ -306,9 +391,17 @@ refused, hand over the command rather than routing around it through the API.
 
 ## The release gate
 
-Created by #2 (starter template), which copies the candidate-and-promotion release
-workflows and the deployment gate. The first alpha is the gate's first run, and the
-runbook goes into `releases.md` then (`README.md` → "Add these when first needed").
+#2 copied the pieces: `release-candidate.yml` builds both architectures once and runs
+CI against the recorded digests; `release-promote.yml` accepts only a successful
+candidate and an existing tag at that commit, copies the image manifests, attaches
+the tested bundle (`backend/release_artifacts.py`: `docker-compose.yml` with pinned
+digests, `env.example`, `release.json`, `SHA256SUMS`) to a **draft** release, and
+verifies what a user would download; nothing is published automatically. The
+deployment gate (`backend/deployment_gate.py`, the host kit in
+`.agents/deployment-gate/`, the reference front end in `deploy/caddy/`) runs the
+candidate behind TLS on a disposable host, in local and OIDC mode, through the
+backup and restore phases. The first alpha is the gate's first run, and the runbook
+goes into `releases.md` then (`README.md` → "Add these when first needed").
 
 Three rules hold from the first release:
 

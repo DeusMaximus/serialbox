@@ -204,7 +204,19 @@ mechanism.
     record. Domain events record what happened to the hardware. They are separate
     tables, and neither stands in for the other. A write path with no audit row is a
     defect. A deliberate exception is declared in this rule, by name, with its reason.
-    (brief → *Architecture carried over*.)
+    Declared (#2): protocol bookkeeping no person decides, which records no row of
+    its own — the in-flight OIDC login transactions (`oidc_login`), the MCP OAuth
+    proxy's state store (client registrations, consent transactions, authorization
+    codes, token mappings: registration is anonymous by protocol, so a row per
+    registration would let anyone fill the table; the grants issued and ended are
+    audited), and the `last_used_at` touches on sessions and tokens. Until the audit
+    log of record writes exists (#3 designs it), the security-event log
+    (`audit_event`) carries the template's writes: claims, sign-ins, tokens and
+    instance settings. Also declared (#2): the schema's own seed rows — the default
+    tenant and the instance-settings singleton that a migration inserts. No principal
+    writes them, they are written before any request can be made, and they are the
+    same on every instance. A data migration that changes or derives existing records
+    is not covered by this exception. (brief → *Architecture carried over*.)
     *Prevents:* an agent's write that nobody can review afterwards.
 18. **Read-decide-write operations take the write gate first.** An operation that
     decides from the current state of several rows (install, remove, move, move
@@ -245,13 +257,18 @@ mechanism.
     *Prevents:* anything that can reach the container logging in by setting a
     header.
 23. **Placeholder domains only**, in code, docs, tests, fixtures, commits, issues
-    and PRs: `example.com`, `home.arpa`, `.test`. The one exception is `serialbox.dev`,
-    the project's own registered domain. It may appear in docs, the README and config
-    examples wherever the project's public site is meant, and nowhere else. Every other
-    domain is a placeholder. (brief → *Architecture carried over*, *Ways of working*;
+    and PRs: the names RFC 2606 and RFC 6761 reserve (`example.com`, `example.net`,
+    `example.org`, `.example`, `.test`, `.invalid`, `.localhost`) and `home.arpa`.
+    The one project domain is `serialbox.dev`, the project's own registered domain,
+    wherever the project's public site is meant (docs, the README, config examples)
+    and nowhere else. A real third-party domain appears only where a working endpoint
+    is the point: the package, image and source hosts a build or install command
+    fetches from, and a public service's published callback named in configuration
+    documentation so an operator can admit it. Never a person's, a household's or a
+    deployment's own domain. (brief → *Architecture carried over*, *Ways of working*;
     *Open decisions*, Name and licence.)
-    *Prevents:* a real domain or home-network detail in a history that becomes
-    public at the first alpha.
+    *Prevents:* a person's or a deployment's own domain, or a home-network detail, in
+    a history that becomes public at the first alpha.
 
 ## Fixing a defect: sweep the class first
 
@@ -370,16 +387,17 @@ don't design around it.
 ## Stack
 
 The same as the starter template's source, confirmed on 2026-11-21 against plamotrack
-at `e256f8e`:
+at `e256f8e`, and checked by #2 against the copied code and its lockfiles:
 
 - **Backend:** Python 3.12, FastAPI, SQLAlchemy 2.0 (async) with asyncpg, Alembic,
   Pydantic v2 and pydantic-settings, FastMCP 4 (MCP mounted in the API process),
   httpx, argon2-cffi and joserfc. Managed with uv, linted and formatted with ruff,
   tested with pytest and pytest-asyncio against a real Postgres.
-- **Database:** Postgres 16.
+- **Database:** Postgres 16 (the `postgres:16` image).
 - **Frontend:** React 19, Vite 8, TypeScript 6, Tailwind CSS v4, TanStack Query,
   react-hook-form, React Router 7 and i18next (`en-AU` is the canonical catalogue).
-  Managed with npm, linted with oxlint, tested with vitest and Playwright.
+  Managed with npm (Node 22 in CI and in the web image's build stage), linted with
+  oxlint, tested with vitest and Playwright.
 - **Ingress:** nginx, in the web image, in front of the API.
 - **Packaging:** Docker images (the API, which also runs migrations, and the web
   image) and a Compose stack of web, api, migrate and db.
@@ -389,30 +407,129 @@ A change to the stack is a settled-decision change: raise it, don't make it.
 
 ## Commands
 
-None yet. The starter template (M0) fills this section in: the dev environment, the
-suites, lint and format, the build, migrations, and the packaged stack. Until it
-lands there is nothing to run.
+Postgres comes from Docker. For development run **only** the `db` service and the
+app from source: the packaged stack has no hot reload, and both want the same port.
+Copy `.env.example` to `.env` at the repository root first and set a password; the
+API and Compose both read it. A second session on the same machine (a worker, a
+reviewer) follows `.agents/testing-and-review.md` → "More than one session at a
+time" for its own database and ports.
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d db --wait
+```
+
+Backend, from `backend/` (uv-managed, Python 3.12 pinned by `.python-version`):
+
+```bash
+uv sync --frozen                      # install the locked dependencies
+uv run pytest                         # the suite: creates <POSTGRES_DB>_test (or
+                                      #   TEST_DATABASE_URL), migrates down and up,
+                                      #   truncates between tests
+uv run ruff check --fix . && uv run ruff format .   # lint + format; CI checks both
+uv run alembic upgrade head           # migrate the dev database
+uv run uvicorn app.main:app --no-proxy-headers      # REST on :8000, MCP at /mcp/
+uv run python scripts/render_ingress.py             # regenerate the nginx template's
+                                                    #   generated regions (--check verifies)
+uv run python mutation_test.py        # the mutation harness (no cases yet)
+uv run python -m app.auth.recovery list-principals  # host-side recovery; see --help
+```
+
+Frontend, from `frontend/` (npm-managed; the dev server proxies `/api/*` to the
+API, stripping the prefix):
+
+```bash
+npm ci                                # install the locked dependencies
+npm run dev                           # Vite on :5173
+npm run build                         # tsc type-check + production build
+npm run lint                          # oxlint, then the tokens-only colour check
+npm test                              # vitest
+npx playwright install chromium       # once
+npm run test:e2e                      # Playwright; starts or reuses the API and Vite
+```
+
+The packaged stack, from the repository root (before touching a Dockerfile,
+`frontend/nginx/`, or anything about startup order). A source checkout always
+builds: `.env.example` selects `docker-compose.build.yml` through `COMPOSE_FILE`, and
+`--build` is required, including on a first run, because `api` and `migrate` share
+one image tag and a plain `up` reuses a stale one.
+
+```bash
+docker compose up -d --build --wait   # http://127.0.0.1:8080
+docker compose logs migrate           # migrations; Exited (0) is success
+docker compose logs api               # an unclaimed instance prints its setup token here
+(cd backend && uv run python ingress_matrix.py http://127.0.0.1:8080 \
+  --setup-token="$TOKEN" --password "$PASSWORD")   # T2: the ingress matrix
+docker compose down                   # add -v ONLY to destroy the database
+```
+
+Schema changes: edit the models, `uv run alembic revision --autogenerate -m "…"`,
+**hand-check the generated migration** (constraint names, `ondelete`, enum CHECKs:
+rule 19), `upgrade head`, and run the suite, which migrates both directions. Until
+*Migration 001* (#4) lands, the template's tables live in one provisional revision.
 
 ## Layout
 
 ```
-AGENTS.md            # this file; CLAUDE.md is a symlink to it
-HANDOFF.md           # session hand-off log: the five newest entries only
-LICENSE              # MIT
-docs/brief.md        # the frozen project brief (revision 12)
-.agents/             # process material for agents, not user docs (README inside)
-.dev/                # gitignored scratch: review briefs, reviews, drafts, hand-overs
+AGENTS.md              # this file; CLAUDE.md is a symlink to it
+HANDOFF.md             # session hand-off log: the five newest entries only
+PROVENANCE.md          # where each copied area came from; how to read `upstream #N`
+LICENSE                # MIT
+docker-compose.yml     # the pull-only stack: web (nginx) + api + migrate + db; only web
+                       #   is published, on WEB_BIND:WEB_PORT
+docker-compose.build.yml  # explicit source build; CI and review use it
+docker-compose.dev.yml # dev overlay: publishes Postgres on loopback only
+.env.example           # the one config file's template (.env is gitignored)
+release.env.example    # the template a release bundle ships as env.example
+backend/
+  Dockerfile           # multi-stage uv build; also the migrate service's image
+  app/
+    main.py            # app factory: middleware, routers, MCP mounted at /mcp
+    config.py          # Settings, read from .env; the DSN assembled from POSTGRES_*
+    auth/              # principal, route policy registry, default-deny dependency,
+                       #   pre-routing gate, sessions, tokens, setup token, recovery,
+                       #   MCP bearer and tool scopes, MCP OAuth proxy
+    models/            # SQLAlchemy 2.0 async models: tenancy, auth, audit, settings
+    schemas/           # Pydantic v2 request/response models (RequestModel is the base)
+    services/          # ALL business logic (rule 16): tenancy, auth, oidc, tokens,
+                       #   audit, instance settings, write gate, read snapshot, text
+    routers/           # REST endpoints, thin over services
+    mcp.py             # MCP tools, thin over services (get_meta only, for now)
+    ingress.py         # Host/Origin guard, forwarded-client resolution (rule 22)
+  alembic/             # migrations; one provisional revision until #4
+  scripts/render_ingress.py  # writes the nginx template's generated regions
+  ingress_matrix.py    # T2: the ingress matrix against a running packaged stack
+  deployment_gate.py   # the release gate's deployment harness (.agents/deployment-gate/)
+  mutation_test.py     # the mutation harness (cases arrive with each rule)
+  release_artifacts.py, promote_release.py  # the release workflows' helpers
+  tests/               # pytest against real Postgres; oidc_fake.py is the fake provider
+frontend/
+  Dockerfile           # node build, then nginx
+  nginx/               # THE ingress: default.conf.template (its generated regions come
+                       #   from the registry) and the .envsh that assembles server_name
+  src/
+    api/               # hand-typed API client and types mirroring the backend schemas
+    i18n/              # language manifest + en-AU catalogue (the canonical one)
+    components/        # the placeholder shell (Layout), AuthGate, ThemeSwitch, ui
+    lib/               # API errors, formatting, theme, sign-out
+    pages/             # Home (a placeholder) and settings/ (language, tokens, about)
+  e2e/                 # Playwright: setup claims and signs in; auth, tokens, settings, theme
+deploy/caddy/          # the reference TLS front end the deployment gate runs against
+docs/brief.md          # the frozen project brief (revision 12)
+.github/workflows/     # ci.yml (Backend, Frontend, Integration), release-candidate.yml
+                       #   and release-promote.yml (workflow_dispatch only)
+.claude/               # the cloud-session start hook (a no-op on local machines)
+.agents/               # process material for agents, not user docs (README inside);
+                       #   deployment-gate/ is the release gate's host kit
+.dev/                  # gitignored scratch: review briefs, reviews, drafts, hand-overs
 ```
-
-The starter template adds the application layout and updates this section.
 
 ## Git conventions
 
 - **The repository is private now and becomes public at the first alpha.** Making it
   public publishes the whole history, so it's treated as public from the first
-  commit. No person's name, real domain, home-network detail, purchase record, or
-  local path containing a username, in any file, commit, issue, PR or comment.
-  Examples use placeholders (rule 23).
+  commit. No person's name, real domain outside rule 23's allowances, home-network
+  detail, purchase record, or local path containing a username, in any file, commit,
+  issue, PR or comment. Examples use placeholders (rule 23).
 - **Feature work goes on a branch, then a PR,** never straight to `main`.
 - Exception: small session bookkeeping and documentation commit on `main`:
   `HANDOFF.md` entries and their rotation into `.agents/handoff/`, a short note in

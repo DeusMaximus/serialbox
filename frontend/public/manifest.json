@@ -1,0 +1,12 @@
+{
+  "name": "Serialbox",
+  "short_name": "Serialbox",
+  "description": "A self-hosted inventory for personal and household technology.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#121212",
+  "background_color": "#121212",
+  "icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
