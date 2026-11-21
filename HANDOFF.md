@@ -42,6 +42,45 @@ Template:
 
 ---
 
+## 2026-11-21 — Claude Code (Fable 5.2, orchestrator) — #2, #3 and #5 merged; the automatic review gets two passes; nothing in flight
+
+- **Done:**
+  - Merged on the owner's sign-off, each squashed at its reviewed head: #2 (PR #7, `b7b1a50`), #5 (PR #12, `3fd2bcd`), #3 (PR #6, `236b132`). Each has its own entry below or in the archive.
+  - Filed at the owner's word: #8, #9, #10 (the starter template's review follow-ups, M0), #11 (historical spending, no milestone, `owner`), #16 (redistribution, M2).
+  - Posted on #4: what it now has to carry (its comment of 2026-11-21).
+  - Process, agreed with the owner after a walk-through of #3 and committed as `d7c8764`: the Codex connector gets two passes on a PR; two knockbacks in a row turn it over to a briefed round; a recurrence gets a diagnosis brief; a design-seat issue names its bar and asks its questions first. The case is `.agents/lessons.md`, the first entry there.
+  - Each reviewer's measured record is started in `.agents/testing-and-review.md` → "Which reviewer".
+- **Decisions (the owner's, 2026-11-21):**
+  - Two lanes. Whether two stays the count was never answered: ask before running two again.
+  - Redistribution left M1 (#16), and a schema document is judged on what revision 001 creates.
+  - `AGENTS.md` rules 17 and 23 were edited through PRs #7 and #6.
+  - Visibility stays private for now. #5 projects about 470 of 2,000 Actions minutes a month, so nothing forces the question.
+- **State:**
+  - `main` is green. It holds the starter template, the schema spec and the CI policy. A docs-only push runs the Changes job alone.
+  - Nothing is in flight. No PR is open, both lanes are free, and no worktree or lane database is left.
+  - The main checkout owns the shared Postgres container (`serialbox-db-1`), stopped at session end with its volume kept. Its `.env` is in the main checkout. Start it with the command in `AGENTS.md` → Commands before launching a worker.
+  - Scratch kept in `.dev/`: the schema harness (`.dev/3/schema-check/`, which rebuilds `docs/schema.md`), every review and its brief (`.dev/2/`, `.dev/3/`).
+  - `AGENTS.md` still opens with "Nothing is built yet", which stopped being true at `b7b1a50`. Not edited: it is the owner's wording.
+  - Greptile's free usage returns on 2026-11-22. It posted on nothing today.
+- **Waiting on the owner:**
+  - A milestone for #11.
+  - Follow-ups proposed by workers and not filed, none blocking:
+    - M1's predicate list as a tracking issue (the ten rules `docs/schema.md` leaves for M1);
+    - the rule 17 declarations owed by M1's three scheduled writers;
+    - claiming creates the administrator's person once `people` exists;
+    - a second database role, so the audit log is append-only by privilege;
+    - how the CSV format recognises a row with no external reference on re-import;
+    - M1 fixtures from the six worked examples;
+    - port occupancy for uplinks (M2);
+    - `recovery rebind-oidc` purges every principal's MCP grants (M3);
+    - a sentence under the brief's stage table saying a stage is set by a person, never by a move.
+  - Two defects copied from plamotrack that it still has: a credential echoed by an over-long value in a 422, and the order-dependent refusal-budget test.
+  - Whether `AGENTS.md` rules 2 and 18 should say splitting a kit is M2's.
+- **Next:** the loop from step 1, under the new rules.
+  - Ready: #4 (`briefed-review`, implementer seat, both dependencies met), #8 and #9 (`briefed-review`), #10.
+  - A first wave I would propose: #4 in lane 1. It adds the migration, so nothing else that adds one runs beside it. #8, #9 and #10 each touch different files from #4 and from each other.
+  - #4's brief needs these facts: the note on the issue; the classifier rule it owes for `docs/schema.md`; that the harness in `.dev/3/` is the author's artefact and the document is the contract.
+
 ## 2026-11-21 — Claude (Fable 5.2) — #3: the schema spec, GO at 943b87d, final head fac6c26
 - **Done:** PR #6 at `fac6c26`: `docs/schema.md`, the M0 schema spec. 55 tables, every
   rule mapped to a constraint, an invariant query or a named M1 obligation, six worked
@@ -191,30 +230,3 @@ Template:
   - #2 owes a briefed round (Sol, high, lane 3) once its CI is green and the first automatic pass is answered.
   - #3's review order: the implementer seat's rule-by-rule check on the PR, then a briefed round, then the owner's sign-off.
   - After #2 merges: #5 first, to stop full CI running on hand-off commits. #4 waits on #2 and on #3's sign-off.
-
-## 2026-11-21 — Claude Code (Opus 5.5) — PR #1 merged; M0 filed as #2–#5, with labels and milestones
-
-- **Done:**
-  - PR #1 (the bootstrap) merged into `main` as `b6a4569`, a merge commit, by the owner. The branch is deleted.
-  - Created, at the owner's word:
-    - labels `briefed-review` and `owner`;
-    - milestones M0 to M4 (numbers 1–5), each described from the brief's Scope;
-    - four M0 issues, filed verbatim from the drafts, each in readiness shape.
-  - The M0 issues:
-    - [#2](https://github.com/DeusMaximus/serialbox/issues/2) Starter template (`briefed-review`)
-    - [#3](https://github.com/DeusMaximus/serialbox/issues/3) Schema design (`briefed-review`, `owner`; design seat)
-    - [#4](https://github.com/DeusMaximus/serialbox/issues/4) Migration 001 (`briefed-review`; depends on #2, and on #3 closed and signed off)
-    - [#5](https://github.com/DeusMaximus/serialbox/issues/5) CI (no label; depends on #2)
-  - `.agents/testing-and-review.md` now cites #2–#5 by number instead of by title.
-- **Decisions:** none new. The previous entry's decisions stand.
-- **State:**
-  - `main` holds documents only: no code and no CI.
-  - The Codex connector is on: it reviewed PR #1 at `1f56263` and found nothing. A re-review was requested at `830ccde`; whether it posted before the merge wasn't checked.
-  - Greptile is on but out of free usage until 2026-11-22, so no Greptile pass is expected before then.
-  - No ruleset on `main`, and none until the repository is public (the owner's call, 2026-11-21: a private repository on this plan can't have one). Until then nothing enforces required checks, so a merge waits on green CI by hand.
-- **Waiting on the owner:**
-  - Before #3 starts: it carries `owner`, so an orchestrator asks before starting it.
-- **Next:** an orchestrator session (Fable 5.2) from `.agents/orchestration.md` step 1.
-  - #2 is ready: it has no dependencies and no `owner` label, so it goes first, on the implementer seat in lane 1.
-  - #3 follows on the design seat, once the owner says go. It could run beside #2 only if the owner raises the lane count to two.
-  - #4 and #5 wait on #2. #4 also waits on #3's sign-off.
