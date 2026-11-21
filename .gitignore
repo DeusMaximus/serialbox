@@ -1,0 +1,11 @@
+# Env / secrets
+.env
+
+# Local scratch: review briefs, reviews, drafts, manual hand-overs, spike working files
+.dev/
+
+# OS
+.DS_Store
+
+# Claude Code personal settings: permission rules are per-machine, not shared
+.claude/settings.local.json

@@ -60,7 +60,7 @@ Not carried over: EULAs and acceptance, requestable assets, companies, depreciat
 
 The target user manages personal computers, family devices, gaming equipment, storage, network equipment and homelab infrastructure. They're often the household's (and the extended family's) technical support, so plenty of what they look after belongs to someone else. They may have one location or several. They buy from retailers, marketplaces and private sellers, and they reuse and hand down parts over many years.
 
-Anyone running Serialbox knows how to host it, so it ships as a Docker image and nothing else: no hosted offering, installer, native app, CLI or agent.
+Anyone running Serialbox knows how to host it, so it ships as Docker images run with Compose, and nothing else: no hosted offering, installer, native app, CLI or agent.
 
 If it proves itself in homelabs, it may attract small businesses and MSPs. They aren't a target for the first releases, and nothing is built for them yet. Two decisions keep that door open cheaply: imported records remember their source (invariant 14), because a business will import from its RMM rather than type anything in, and every record belongs to a tenant from the first migration (invariant 15).
 
@@ -390,7 +390,7 @@ There's nothing to install alongside Serialbox: no CLI, agent or package. Every 
 | Scrutiny (the maintained fork) | Drive serial, host, SMART health, power-on hours and data written, compared against coverage usage limits |
 | Proxmox, Unraid, TrueNAS disk lists | Which drives each host actually sees, for serial reconciliation |
 | UniFi controller | Network devices with serial, MAC, model and firmware |
-| Action1 first, then other RMM and endpoint tools (NinjaOne and similar) | Laptops, desktops and servers with serials and hardware summaries. Action1 is first because it's the endpoint tool the author already runs. For a business, importing from its RMM is the likely way it would adopt Serialbox at all, so every RMM connector follows the same shape: an RMM organisation maps to a tenant later, and an endpoint maps to an item through an external reference. |
+| Action1 first, then other RMM and endpoint tools (NinjaOne and similar) | Laptops, desktops and servers with serials and hardware summaries. Action1 is first, as a common free option for small fleets. For a business, importing from its RMM is the likely way it would adopt Serialbox at all, so every RMM connector follows the same shape: an RMM organisation maps to a tenant later, and an endpoint maps to an item through an external reference. |
 
 For an instance whose owner already uses Claude with MCP access to those systems, reconciliation can go through MCP with no integration code in the app at all. The built-in collectors are for everyone else.
 
@@ -612,7 +612,7 @@ The technology stack is still open, but the lessons aren't. Both projects have a
 
 **Reuse, don't rebuild**
 
-- **Authentication, ingress and MCP OAuth** took plamotrack more than a dozen review rounds across M6 (owner login, personal access tokens, OIDC, MCP OAuth, rate limiting, audit telemetry). The new app should **inherit that work**. Re-deriving it is the single largest avoidable cost in this project. The proposed route is a **starter template**: a repository copied from plamotrack's auth, ingress, MCP and Compose plumbing, plus TLG-IPAM's built-in OAuth work, not a shared package. With three apps on the same stack it's now clear what's genuinely common, and a copy avoids versioning one library across three repositories with different release cadences. The cost is that fixes are ported by hand, so the copied areas stay small and each one records where it came from. Multi-user and tenant-aware auth then lands in Serialbox's copy without touching plamotrack's single-owner model.
+- **Authentication, ingress and MCP OAuth** took plamotrack more than a dozen review rounds across M6 (owner login, personal access tokens, OIDC, MCP OAuth, rate limiting, audit telemetry). The new app should **inherit that work**. Re-deriving it is the single largest avoidable cost in this project. The proposed route is a **starter template**: a repository copied from plamotrack's auth, ingress, MCP OAuth and Compose plumbing, not a shared package. plamotrack's MCP OAuth is implemented and was hardened over M6's review rounds. TLG-IPAM's built-in OAuth server is specified in its v0.2 but not built, so there is nothing of it to copy, and per-user MCP grants (M3 here) are new work either way. With three apps on the same stack it's now clear what's genuinely common, and a copy avoids versioning one library across three repositories with different release cadences. The cost is that fixes are ported by hand, so the copied areas stay small and each one records where it came from. Multi-user and tenant-aware auth then lands in Serialbox's copy without touching plamotrack's single-owner model.
 - Instance settings (locale `en-AU` canonical, time zone, date style, reference currency), the Docker Compose layout, the release gate and the docs approach (Mintlify) carry over as they are.
 - The Cloudflare Zero Trust setup for MCP ("Bypass" versus "Service Auth" for the MCP route) is already documented. Follow it rather than rediscovering it.
 
@@ -642,7 +642,7 @@ Indicative tool set: `search`, `get_system`, `get_item`, `attention`, `open_chan
 # Deployment and operations
 
 - Runs on a modest home server with Docker Compose, a relational database and as few moving parts as practical. No public internet exposure or vendor account required.
-- **Distributed as a Docker image only.** No PyPI package, CLI or installer. (The `serialbox` name on PyPI belongs to an unrelated project, which doesn't matter given this.)
+- **Distributed as Docker images run with Compose, and nothing else.** No PyPI package, CLI or installer. (The `serialbox` name on PyPI belongs to an unrelated project, which doesn't matter given this.)
 - **Scheduled backups are part of the product, not a download button.** A sibling project had only a manual backup download, was never actually backed up, and was lost with a failed drive. This app's backups cover the database *and* attachments, run on a schedule to a configured target, and have a documented, tested restore. Being able to survive the failure that prompted it is part of the acceptance test.
 - Attachments (receipts, photos, manuals) are core data here, so their storage backend is decided in the first release. In plamotrack that decision is still open at M7.
 - Export preserves items, relationships, history, acquisitions, coverage and attachments in a documented portable format.
@@ -717,7 +717,7 @@ Either way, the data that general-purpose tools collect is messy in predictable 
 | Decision | Proposed starting position | What needs discussion |
 | - | - | - |
 | Timing | Chosen as the next big project (21/11/2026) | How much review time it takes from plamotrack and TLG-IPAM while both are active. The agents parallelise; the owner's review doesn't. |
-| Codebase origin | A starter template copied from plamotrack (auth, ingress, MCP, Compose) and TLG-IPAM (built-in OAuth), not a shared package | Which areas get copied, and how fixes made in plamotrack get ported across |
+| Codebase origin | A starter template copied from plamotrack (auth, ingress, MCP and its OAuth, Compose), not a shared package. TLG-IPAM's built-in OAuth server is specified but not built | Which areas get copied, and how fixes made in plamotrack get ported across |
 | Name and licence | **Decided (21/11/2026):** Serialbox, at serialbox.dev (registered). Open source (MIT, as plamotrack), public at a first alpha | Licence and alpha timing only. Known name overlaps, for reference, none of them a self-hosted inventory: serialisation libraries of the same name (GridTools, a .NET library), a supply-chain serial-number API that holds the PyPI name, and an iOS "Serial Box" app for storing serial numbers. Web-only, Docker-only distribution avoids the package and App Store clashes. |
 | Role names | Administrator and user | Whether "steward" (the person who looks after things, including other people's) reads better than "administrator" in the UI |
 | Products and tenancy | Tenant-scoped products | Whether a shared product catalogue across tenants is worth having once tenants exist |
