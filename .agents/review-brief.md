@@ -214,6 +214,75 @@ Say in the brief which model wrote which commits.
 
 ---
 
+## The diagnosis brief
+
+The template above asks for defects and a verdict, and it gets them. When findings
+keep landing in one mechanism (`orchestration.md` → "Briefed rounds", steps 6 and 7),
+another verdict round finds the next defect and still names no cause. Send this
+brief instead. It ends in a recommendation for the owner, not in GO or NO-GO, so it
+doesn't count as a round. Save it as `.dev/<issue>/review-brief-<n>-diagnosis.md` and
+start it the same way.
+
+````markdown
+Design review of ‹the mechanism› in PR #‹N› on DeusMaximus/serialbox — branch
+`‹branch›`, head `‹sha›`, against `main` at `‹main-sha›`. The PR closes ‹#issue›.
+
+This is not a defect-finding round and it does not end in GO or NO-GO. ‹K› passes
+have each found a new defect in one part of this work, and each fix has been followed
+by another. The owner wants to know what is actually wrong. Your job is a diagnosis
+and a recommendation.
+
+Read, before the diff: ‹the `AGENTS.md` rules in play, the brief's sections that put
+requirements on the mechanism, the spec sections that describe it, and the owner's
+answers that bear on it›. Then the PR's thread.
+
+**Context, one paragraph.** ‹What the project is, what this PR is, and what the
+mechanism does, in the issue's terms.›
+
+**The history you are diagnosing.** ‹One line per pass: who, at which head, what it
+found, and what the author changed in answer. Include the ones the owner has since
+taken out of scope, marked as such.›
+
+**What to answer, in this order.**
+1. **The root cause.** What property of this design makes each new combination a new
+   defect? Name it in terms of what is stored and what is derived, not as a list of
+   the defects.
+2. **What the brief actually requires.** Write the list yourself, as checkable
+   statements. Say which parts of the mechanism serve no statement on it.
+3. **Whether something simpler meets the list.** Propose at least two alternatives
+   and compare all three against ‹the rules in play›, on ‹two or three named cases,
+   one of them from the history›. Use rows or running code, not prose.
+4. **What could leave this milestone.** ‹Name what the brief itself marks as
+   cuttable.› Say how much of the mechanism each cut removes, and what could then not
+   be recorded or done.
+5. **If the present design is right,** say so, and state the one property that would
+   make it checkable.
+6. **Your recommendation,** as ranked options with what each costs: keep and prove,
+   simplify, or cut scope.
+
+**Environment.** ‹As in the template above: the checkout, the lane, a database of its
+own, what it may read and what it must not touch, what to leave behind.›
+
+**Measure, don't only read.** Reproduce the open findings at this head. For each
+alternative, show the rows and the results for the named cases. Say which figures you
+produced and which you reasoned.
+
+**Limits.** ‹What can't be exercised because it doesn't exist yet. What is out of
+scope.› A decision the owner has made can be questioned only where your diagnosis
+shows it is part of the cause: say so plainly if it is.
+
+**Output.** Open with the attribution line and close with the sign-off, as in the
+template above, with "design review of ‹the mechanism›" in place of "independent
+review". Lead with the root cause in two or three sentences, then the
+recommendation, then the evidence. End with what you examined and what you left
+unexamined. Post it with `gh pr comment ‹N› --body-file <path>`.
+````
+
+Give the reviewer the whole history, including what the author changed each time: a
+fresh session sees only the newest state, and the pattern is in the sequence.
+
+---
+
 ## Filling "Where I'd push"
 
 This is the one section a template can't write, and in the sibling projects it is the

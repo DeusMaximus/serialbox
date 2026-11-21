@@ -40,8 +40,9 @@ Run these steps in order. Each step ends when its last line is true.
 7. **Review.** A PR whose issue carries `briefed-review` gets a briefed round (below).
    Add the label yourself, and say so in your report, when the work turns out bigger
    than the issue looked: the diff reaches a shared mechanism or a second writer, adds
-   a migration, or an automatic review raises a P1 or P2. Done when the PR has the
-   review it owes at its current head.
+   a migration, an automatic review raises a P1 or P2, or the Codex connector knocks
+   the PR back twice in a row (`.agents/testing-and-review.md` → "Which reviewer").
+   Done when the PR has the review it owes at its current head.
 8. **Verify** with the checklist below. Done when every line is ticked or reported as
    failed.
 9. **Report to the owner:** ready or not, which claims you re-measured and which are
@@ -63,6 +64,7 @@ The readiness comment is what a worker builds to. It opens with the attribution 
 **Rule:** ‹the numbered `AGENTS.md` rule or spec section the work falls under, or "none: a one-off"›
 **Review:** ‹automatic reviews / automatic reviews plus a briefed round›
 **Seat:** ‹only when it isn't the implementer: the seat, and why›
+**Bar:** ‹only on the design seat: what the document freezes for the issue that builds on it›
 
 ## Scope
 - ‹What changes, by file or surface. For a defect under a rule: the paths the class sweep covers.›
@@ -82,6 +84,10 @@ The readiness comment is what a worker builds to. It opens with the attribution 
   tokens, OAuth, ingress (rule 22), and backups and restore.
 - **An issue is `owner`** when it needs a decision, a real account or device, the test
   host, a release, a repository setting, or the docs site.
+- **A design-seat issue names its bar at triage:** what the document freezes for the
+  issue that builds on it (for a schema, what the migration creates). Only a finding
+  that changes that blocks a GO. Everything else the document states as a list of what
+  is known and what is left, and a review can't prove that list complete.
 
 ## Lanes
 
@@ -147,7 +153,7 @@ Scope: only what issue #‹N› lists. ‹Name the neighbouring issue that owns 
 Rules beyond `AGENTS.md`:
 - Treat the repository as public. Commits and the PR carry no person's name, real domain outside rule 23's allowances, home-network detail, purchase record, or local path containing a username.
 - Open one PR against `‹base›` that closes #‹N›, its body in the shape `.agents/review-brief.md` gives. It owes ‹the automatic reviews only / the automatic reviews and a briefed round, which the orchestrator starts and briefs: write no review brief›.
-- Wait for CI and for the Codex connector's review. Answer every finding posted by then, Greptile's included, as `.agents/testing-and-review.md` → "Responding to a review" says. After a fix commit, comment `@codex review` on the PR.
+- Wait for CI and for the Codex connector's review. Answer every finding posted by then, Greptile's included, as `.agents/testing-and-review.md` → "Responding to a review" says. The Codex connector gets two passes and no more: the one at opening, and one re-review, which you ask for with `@codex review` after the fix commit. If that second pass also has a finding, stop asking, answer it, and tell the orchestrator: the PR then gets a briefed round.
 - If the work shows the brief or a spec is wrong, change it in the same PR and list the change under Deliberate calls. Never design around it.
 - The owner merges. List any issue worth filing in your final message; file none.
 - Leave `HANDOFF.md` alone on your branch. End your final message with your hand-off entry, written to its template.
@@ -172,14 +178,17 @@ A worker's report is a claim. Before telling the owner a PR is ready:
       is still the head.
 - [ ] Every automatic finding has a fix or a reply on its thread, each reply with its
       attribution line and sign-off.
-- [ ] The Codex connector's review covers the current head (its summary names the
-      commit; `@codex review` asks again). Greptile's first pass is a bonus and isn't
-      asked for again.
+- [ ] The current head has a read from outside the author's model family: one of the
+      Codex connector's two passes (its summary names the commit), or a briefed round
+      at that head. Greptile's first pass is a bonus and isn't asked for again.
 - [ ] Each acceptance line maps to evidence in the PR body, and the body has its
       sections: What, Deliberate calls, Tests, Coverage record.
 - [ ] **You re-measured one claim CI doesn't cover.** Pick the one the acceptance list
       leans on most: the negative control (the new tests on the base, in a worktree),
-      a mutant from the table, the from-empty e2e run, a restore.
+      a mutant from the table, the from-empty e2e run, a restore. A harness that
+      generates an artefact and tests it from one source shows the artefact agrees
+      with itself, and re-running it shows no more: rebuild one example from the spec
+      yourself, or break something yourself.
 - [ ] For a defect under a rule: the PR names the rule and the paths its sweep
       covered, and lists the siblings it found.
 - [ ] When the base has moved since the branch was cut, the suites have run on the PR
@@ -201,10 +210,12 @@ Tell the owner which lines you ticked by running something, and which by reading
 `.agents/testing-and-review.md` → "External review" is the procedure: the brief, how
 to start the round with `delegate_task`, and how to answer it. The loop adds:
 
-1. Start the round as soon as CI is green and the first automatic pass is answered.
-   It doesn't need the worker's final message.
-2. A P1 or P2 goes back to the worker's thread to fix. A fix is a new head: comment
-   `@codex review`, and run the next round, with a new brief, on that head.
+1. Start the round as soon as CI is green and the opening automatic pass is answered,
+   or named in the brief as open. It never waits for a clean pass, and it doesn't need
+   the worker's final message.
+2. A P1 or P2 goes back to the worker's thread to fix. A fix is a new head: run the
+   next round, with a new brief, on that head. Once a briefed round has run, the
+   Codex connector isn't asked again: the round is the read that counts.
 3. When the head moves after a GO for another reason (an automatic finding fixed, the
    base merged in), run a short round briefed on the new commits only. When they carry
    no hand-written code (a merge whose tree equals a mechanical one outside the
@@ -220,21 +231,37 @@ to start the round with `delegate_task`, and how to answer it. The loop adds:
    round's fix touched. More patching there buys another round. Bring the options with
    your recommendation: ship the PR as scoped, state its contract honestly and file the
    structural fix; or make the structural fix here, when it's small and in the PR's own
-   files.
+   files. **The options always include a scope cut and a diagnosis,** and a bigger
+   fix at the same level is never the only thing on offer.
+7. **A recurrence gets a diagnosis, not another verdict.** When findings keep landing
+   in one mechanism, the next brief is `.agents/review-brief.md` → "The diagnosis
+   brief": the cause, alternatives tried on rows, and what could leave scope. A
+   verdict brief asks for defects and gets them (`.agents/lessons.md` → "A design
+   chased through the automatic review").
 
 ## A design-seat issue
 
 An issue on the design seat (the schema design first) produces a document, not code,
 and its review runs in a fixed order:
 
-1. The design seat writes the document and opens the PR. A disagreement with the
-   brief is raised as a question in the document, addressed to the owner, and never
-   designed around.
-2. The implementer seat checks the document against the rules in `AGENTS.md` line by
-   line, and posts the check on the PR as a comment.
-3. A briefed round, as for any `briefed-review` PR.
-4. The owner signs off, on the PR. The issues that build on the document depend on
+1. **Questions first.** The design seat's first deliverable is short: the inventory
+   of what the document will hold (for a schema, the tables), and every question for
+   the owner, which is each place the brief says two things, is silent, or marks
+   something as the first to cut. The owner answers before the full document is
+   written. A disagreement with the brief is raised as a question, addressed to the
+   owner, and never designed around.
+2. The design seat writes the document and opens the PR.
+3. The implementer seat checks the document against the rules in `AGENTS.md` line by
+   line, and posts the check on the PR as a comment. It starts once the opening
+   automatic pass is answered, and doesn't wait for a clean one.
+4. A briefed round, as for any `briefed-review` PR, judged against the bar the
+   readiness comment names.
+5. The owner signs off, on the PR. The issues that build on the document depend on
    that sign-off, not just on the merge.
+
+A design has no suite, so the automatic review never converges on one: each pass
+finds the next local defect. The Codex connector's two passes are spent early, and
+everything after them is steps 3 to 5.
 
 ## When a model refuses
 

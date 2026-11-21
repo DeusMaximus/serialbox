@@ -351,10 +351,22 @@ of its loop). State the call and the reason in the hand-off entry.
 
 - **The automatic reviews** read the diff. Neither runs this repository's suites, so a
   clean pass isn't a measured GO.
-  - **The Codex connector** reviews when a PR opens. Re-run it with a PR comment,
-    `@codex review`, optionally followed by what to look at. On a PR that owes no
-    briefed round it has to cover the final head, because it's then the PR's one read
+  - **What they are for:** a cheap first pass that catches a defect local to the
+    diff. On a PR that owes no briefed round, the Codex connector is also the one read
     from outside the author's model family.
+  - **What they are not:** a gate on a briefed step, a sign that anything is complete,
+    or a diagnosis. A pass names a defect and never a cause.
+  - **The Codex connector gets two passes on a PR, and no more** (the owner's rule,
+    2026-11-21): the one when the PR opens, and one re-review, asked for with a PR
+    comment, `@codex review`, optionally followed by what to look at. Spend the second
+    on the fix for the first pass's findings, or, when the first was clean, on the
+    final head.
+  - **Two knockbacks in a row end it.** When the second pass has a finding too, stop
+    asking. The PR gets a briefed round. If its issue doesn't carry `briefed-review`,
+    the orchestrator adds the label and says so in its report.
+  - **After the two passes,** a head that moves gets its outside read from a briefed
+    round on the new commits, or from the orchestrator's own check when those commits
+    carry no hand-written code (`orchestration.md` → "Briefed rounds", step 3).
   - **Greptile** reviews a PR's first push on its own, and that pass is a bonus:
     answer what it finds, and don't wait on or ask for another. Re-runs are the
     owner's to trigger, and the plan caps them each month.
@@ -383,10 +395,11 @@ of its loop). State the call and the reason in the hand-off entry.
   - **Claude Opus 5.5, high (the implementer's rule-by-rule check of a design),
     2026-11-21:** PR #6, at `1dc04d2`: two P2s and eleven P3s, none declined by the
     author. It tested rows in a database of its own.
-  - **The Codex connector** found one new defect a pass on PR #6, five passes in a
-    row, each in the place the last fix touched. On a design document, start the
-    implementer's check and the briefed round once a pass is answered, without waiting
-    for a clean one.
+  - **The Codex connector, 2026-11-21:** on code with tests it converged: three
+    passes on PR #7 and four on PR #12, the last clean each time. On PR #6, a design,
+    it made eleven passes and found something in seven, each in the place the last fix
+    had touched, and never named the cause. That record is why it now gets two passes
+    (`lessons.md` → "A design chased through the automatic review").
 
 ### Starting a round
 

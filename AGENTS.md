@@ -52,7 +52,9 @@ and why each decision was made, and the rules below cite it by section heading
   opening a PR.
 - **Every PR gets the automatic reviews.** The Codex connector and Greptile comment
   when a PR opens. Fix each finding, or reply on its thread with the reason it
-  stands. After a fix commit, comment `@codex review` on the PR.
+  stands. The Codex connector gets one re-review, asked for with `@codex review`
+  after the fix, and no third. A second pass that also finds something turns the PR
+  over to a briefed round (`.agents/testing-and-review.md` → "Which reviewer").
 - **A PR whose issue carries `briefed-review` also gets a briefed round.** The
   reviewer comes from outside the author's model family, and the verdict must be GO
   at the PR's current head. `.agents/testing-and-review.md` → "External review" is
@@ -69,7 +71,6 @@ and why each decision was made, and the rules below cite it by section heading
   gate. Read it before writing a regression test, before opening a PR for review,
   when responding to a review, and before cutting a release.
 - **`.agents/lessons.md`** holds the case histories behind the rules, append-only.
-  It is empty until this repository earns its first one.
 
 ## Rules (do not violate)
 
