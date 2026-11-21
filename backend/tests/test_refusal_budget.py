@@ -91,22 +91,22 @@ async def test_a_hostile_origin_flood_writes_the_bound_then_one_summary_row(cloc
     flood = REFUSALS_PER_ADDRESS * 3
     async with _client_from("203.0.113.9") as attacker:
         for _ in range(flood):
-            refused = await attacker.post("/retailers", content=b"{}", headers=HOSTILE)
+            refused = await attacker.patch("/settings", content=b"{}", headers=HOSTILE)
             assert refused.status_code == 403
             assert refused.json()["code"] == error_codes.INGRESS_ORIGIN_NOT_ALLOWED
     rows = await _rows(audit.ORIGIN_REJECTED, audit.REFUSALS_SUPPRESSED)
     assert [row.event_type for row in rows] == [audit.ORIGIN_REJECTED] * REFUSALS_PER_ADDRESS
     assert {row.client_address for row in rows} == {"203.0.113.9"}
-    assert {row.target for row in rows} == {"/retailers"}
+    assert {row.target for row in rows} == {"/settings"}
     # Another caller in the same window is not charged for the flood.
     async with _client_from("198.51.100.2") as other:
-        assert (await other.post("/retailers", content=b"{}", headers=HOSTILE)).status_code == 403
+        assert (await other.patch("/settings", content=b"{}", headers=HOSTILE)).status_code == 403
     rows = await _rows(audit.ORIGIN_REJECTED)
     assert rows[-1].client_address == "198.51.100.2"
     # The next window: the first recorded refusal carries the suppressed count.
     clock["t"] += REFUSAL_WINDOW
     async with _client_from("203.0.113.9") as attacker:
-        again = await attacker.post("/retailers", content=b"{}", headers=HOSTILE)
+        again = await attacker.patch("/settings", content=b"{}", headers=HOSTILE)
         assert again.status_code == 403
     rows = await _rows(audit.ORIGIN_REJECTED, audit.REFUSALS_SUPPRESSED)
     summaries = [row for row in rows if row.event_type == audit.REFUSALS_SUPPRESSED]
@@ -117,7 +117,16 @@ async def test_a_hostile_origin_flood_writes_the_bound_then_one_summary_row(cloc
     assert summaries[0].principal_kind == "anon"
     assert summaries[0].client_address is None
     assert summaries[0].target is None
-    assert rows[-1].event_type == audit.ORIGIN_REJECTED
+    # The summary rides with the window's first recorded refusal: one transaction,
+    # so one `occurred_at` (Postgres's `now()` is the transaction's start). Which
+    # of the two an ORDER BY on that tie lists last is the database's choice, so
+    # the pairing is asserted by the shared instant, never by position.
+    carried = [
+        row
+        for row in rows
+        if row.event_type == audit.ORIGIN_REJECTED and row.occurred_at == summaries[0].occurred_at
+    ]
+    assert [row.client_address for row in carried] == ["203.0.113.9"]
     assert len([row for row in rows if row.event_type == audit.ORIGIN_REJECTED]) == (
         REFUSALS_PER_ADDRESS + 2
     )
@@ -127,7 +136,7 @@ async def test_the_budget_never_changes_the_refusal_itself(clock):
     """Suppressed or recorded, a hostile Origin is 403 with the envelope."""
     async with _client_from("203.0.113.10") as attacker:
         statuses = {
-            (await attacker.post("/retailers", content=b"{}", headers=HOSTILE)).status_code
+            (await attacker.patch("/settings", content=b"{}", headers=HOSTILE)).status_code
             for _ in range(REFUSALS_PER_ADDRESS + 3)
         }
     assert statuses == {403}

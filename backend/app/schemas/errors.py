@@ -21,7 +21,7 @@ class ErrorEnvelope(BaseModel):
     )
     code: str = Field(
         description="Stable semantic condition, `<domain>.<condition>`, e.g. "
-        "'order.already_received'. Never derived from wording.",
+        "'auth.setup_claimed'. Never derived from wording.",
     )
     # No default: the handler always emits all three members, and a default here
     # marked `params` optional in OpenAPI — generated clients read a weaker

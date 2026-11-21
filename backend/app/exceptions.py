@@ -25,7 +25,7 @@ class NotFoundError(DomainError):
 
 
 class ConflictError(DomainError):
-    """State conflict, e.g. insufficient stock."""
+    """State conflict, e.g. a write the current state of a record refuses."""
 
 
 class InvalidInputError(DomainError):

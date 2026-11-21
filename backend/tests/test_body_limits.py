@@ -141,8 +141,8 @@ async def test_a_chunked_body_is_judged_while_it_is_read():
 
 async def test_the_budget_is_the_routes_not_the_callers(anon_client):
     """Signed in or not, a body past the route's budget is refused — and a
-    route with no budget is untouched by this layer: the owner's oversized
-    write to a collection route is the parser's or the service's answer, never
+    route with no budget is untouched by this layer: an administrator's oversized
+    write to a scoped route is the parser's or the service's answer, never
     a 413 from the gate."""
     from tests.test_auth_local import _claim
 
@@ -153,13 +153,15 @@ async def test_the_budget_is_the_routes_not_the_callers(anon_client):
         headers={**ORIGIN, "X-CSRF-Token": csrf, "Content-Type": "application/json"},
     )
     assert logout.status_code == 413
-    big_name = json.dumps({"name": "x" * (AUTH_BODY_LIMIT + 1)}).encode()
-    retailer = await anon_client.post(
-        "/retailers",
-        content=big_name,
+    big_value = json.dumps({"interface_language": "x" * (AUTH_BODY_LIMIT + 1)}).encode()
+    settings = await anon_client.patch(
+        "/settings",
+        content=big_value,
         headers={**ORIGIN, "X-CSRF-Token": csrf, "Content-Type": "application/json"},
     )
-    assert retailer.status_code != 413
+    # The service's own refusal of the value, not the gate's 413.
+    assert settings.status_code == 422, settings.text
+    assert settings.json()["code"] == "settings.value_invalid"
 
 
 # --- the protocol guards (the mount's routes) ----------------------------------------

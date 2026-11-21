@@ -61,9 +61,9 @@ async def test_refusal_audit_persists_only_validated_forwarded_addresses(
         host="evil.example" if guard == "host" else "localhost",
         authorization=True,
     ) as client:
-        response = await client.post(
-            "/retailers?token=query-marker",
-            json={"name": "body-marker"},
+        response = await client.patch(
+            "/settings?token=query-marker",
+            json={"interface_language": "body-marker"},
             headers={"Origin": "https://evil.example", "X-Forwarded-For": forwarded},
         )
     assert response.status_code == (421 if guard == "host" else 403)
@@ -74,7 +74,7 @@ async def test_refusal_audit_persists_only_validated_forwarded_addresses(
     (row,) = await ingress._audit_rows(event)
     assert row.client_address == expected
     assert row.principal_kind == "anon"
-    assert row.target == "/retailers"
+    assert row.target == "/settings"
 
 
 def _fingerprint(value):

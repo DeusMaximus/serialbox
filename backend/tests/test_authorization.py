@@ -95,7 +95,7 @@ async def test_a_user_role_reads_nothing_until_it_is_defined(path):
 
 
 async def test_an_anonymous_read_is_the_unauthenticated_envelope():
-    resp = await _request(anonymous(), "GET", "/kits")
+    resp = await _request(anonymous(), "GET", "/meta")
     assert resp.status_code == 401
     assert resp.json()["code"] == error_codes.AUTH_UNAUTHENTICATED
 

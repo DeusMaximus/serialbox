@@ -683,7 +683,7 @@ _PATH_PARAMETER = re.compile(r"\{[^}]*\}")
 
 def dispatch_pattern(path: str) -> str:
     """A route path with its parameter names (and convertors) erased:
-    `/kits/{kit_id}` and `/kits/{id}` compile to the same matcher, so they are
+    `/items/{item_id}` and `/items/{id}` compile to the same matcher, so they are
     one dispatch entry and the second registered is unreachable."""
     return _PATH_PARAMETER.sub("{}", path)
 
