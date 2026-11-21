@@ -222,7 +222,9 @@ dated fact is three columns:
 | `<fact>_precision` | `exact`, `approximate` or `unknown`. Defaults to `unknown`. |
 
 One check constraint per fact, `ck_<table>_<fact>_date_shape`, allows exactly those
-three shapes. Examples: 12/02/2025 is `2025-02-12`, `2025-02-12`, `exact`. "03/2018"
+three shapes. It names both dates in every branch, so a known precision with either
+date missing is refused and not waved through as unknown
+([Nulls](#nulls) says why that needs saying). Examples: 12/02/2025 is `2025-02-12`, `2025-02-12`, `exact`. "03/2018"
 is `2018-03-01`, `2018-03-31`, `approximate`. "Late 2025" is `2025-10-01`,
 `2025-12-31`, `approximate`. Nothing recorded is null, null, `unknown`.
 
@@ -232,8 +234,11 @@ is `2018-03-01`, `2018-03-31`, `approximate`. "Late 2025" is `2025-10-01`,
 - **Sorting is by the earliest date, then the latest,** with unknown last. "Late 2025"
   therefore sorts after a purchase on 12/02/2025, which a year-grained date stored as
   1 January would not.
-- **Arithmetic applies to both ends.** A coverage end calculated from an approximate
-  start is itself approximate, with both ends moved by the term (rule 9).
+- **Arithmetic applies to both ends, and the result's precision comes from the result.**
+  A coverage end calculated from an approximate start has both ends moved by the term
+  (rule 9). If they land on different days the end is approximate. If they land on the
+  same day it is exact: a start between 30 and 31 January plus one month ends on 29
+  February either way. The start keeps its own precision.
 - **"Before today" means the latest date is before today.** Coverage whose end is
   approximate has expired only when its latest possible end has passed, and coverage
   whose end is unknown has never expired (rule 6).
@@ -260,6 +265,21 @@ three meanings, and a column has exactly one:
 - **Not applicable,** where a check constraint says when: a disposition on an item
   that is not disposed, a `to_stage` on an event that is not a stage change.
 - **Still open:** `closed_event_id` on a row whose state still holds.
+
+**A check constraint passes when it evaluates to unknown.** SQL refuses a row only when
+a check is false, and a comparison with a null is neither true nor false. Most checks
+here rely on that on purpose: `amount_minor >= 0` means "if there is an amount, it is
+not negative". A check that must hold whatever is null cannot be written that way. So
+every check in this schema is one of three kinds, and revision 001's tests drive the
+null case of each:
+
+- **Cannot be unknown:** built from `IS NULL`, `IS NOT NULL`, `num_nonnulls`, `IS
+  DISTINCT FROM`, or columns that are not null.
+- **Unknown on purpose:** a comparison on a nullable column, where a null is allowed and
+  means the value is absent. Vocabulary checks on nullable columns are of this kind.
+- **Made total:** a shape that must hold. The date-shape checks name both dates as not
+  null in every branch, and `ck_coverages_calculated_matches_inputs` wraps its
+  comparison in `COALESCE(…, false)`.
 
 Where "unknown" has to be a value a query can filter on, it is a vocabulary value and
 the column's default: `items.condition`, `acquisitions.seller_type`,
@@ -1432,8 +1452,9 @@ its root along open installations. If it meets X, the installation is refused, a
 refusal names the loop.
 
 ```sql
+-- walk up: from an item to its root, along open installations
 WITH RECURSIVE up AS (
-  SELECT :parent_item_id AS item_id, 0 AS depth
+  SELECT :from_item_id AS item_id, 0 AS depth
   UNION ALL
   SELECT i.parent_item_id, up.depth + 1
   FROM installations i
@@ -1441,7 +1462,8 @@ WITH RECURSIVE up AS (
   WHERE i.tenant_id = :tenant_id AND i.closed_event_id IS NULL
 ) CYCLE item_id SET is_cycle USING path
 SELECT item_id, depth, is_cycle FROM up;
--- refused when :item_id is among the rows; the last row is the root
+-- the row with the greatest depth is the root. For the loop check, :from_item_id is the
+-- proposed parent, and the installation is refused when the item to install is among the rows
 ```
 
 Why this one:
@@ -1488,6 +1510,7 @@ not a contradiction (rule 6).
 A walk down from the root, through `ix_installations_parent_open`:
 
 ```sql
+-- walk down: what is in an item, to any depth
 WITH RECURSIVE tree AS (
   SELECT :root_item_id AS item_id, NULL::uuid AS parent_item_id, NULL::uuid AS slot_id, 0 AS depth
   UNION ALL
@@ -1575,14 +1598,16 @@ A failure at any step rolls back all of them.
 installed in a board. One module has died:
 
 1. Take the write gate. Read K, its open installation, its row in
-   `acquisition_line_items`, and its coverage.
+   `acquisition_line_items` if it has one, and its coverage.
 2. Write `split` on K. It closes K's installation and any other open row of K.
 3. Set K's stage to `retired` and its disposition to `split` (`stage_changed`).
 4. For each new item: create the `items` row; a `lineage` row (*split from* K); an
-   `acquisition_line_items` row, `via = 'split'`, with its share or null, on K's own
-   line and carved from K, or on the line of K's origin and carved from the origin
-   when K is a warranty replacement; an ownership; a `coverage_items` row for each coverage that
-   covered K.
+   ownership; a `coverage_items` row for each coverage that covered K; and, when K has
+   a row in `acquisition_line_items`, a row of its own, `via = 'split'`, with its
+   share or null, on K's line and carved from K, or on the line of K's origin and
+   carved from the origin when K is a warranty replacement. **A kit with no recorded
+   acquisition has nothing to carve from:** its units get no row, keep their lineage,
+   and cost unknown ([Kit splits and shares](#kit-splits-and-shares)).
 5. Check the shares: the explicit ones add up to no more than the share of the row
    they are carved from ([Lineage and cost](#lineage-and-cost)).
 6. For each new item, as chosen: an installation in the same parent, in the slot
@@ -1691,6 +1716,7 @@ installation has it, or an open link has it at either end.** So neither port loo
 free, and the cable still has one installation.
 
 ```sql
+-- free slots: the slots of an item that nothing occupies
 SELECT s.id, s.name
 FROM item_slots s
 WHERE s.tenant_id = :tenant_id AND s.item_id = :item_id AND s.removed_at IS NULL
@@ -1856,6 +1882,7 @@ the lines, 339.00 and 0.
 by currency:
 
 ```sql
+-- inventory spending: item lines, by currency
 SELECT a.currency,
        sum(al.amount_minor)                             AS spending_minor,
        count(*) FILTER (WHERE al.amount_minor IS NULL)  AS lines_with_unknown_amount
@@ -1871,43 +1898,90 @@ item's cost appears in it once however many systems the item has passed through,
 because an item is on one line (`uq_acquisition_line_items_item`) and a line is summed
 once.
 
-**Current system hardware cost** starts from the tree walk and resolves each installed
-item to its origin:
+**Current system hardware cost** is one query. It walks the tree, follows each item to
+its origin, and prices it by the three steps of the definition. It returns one row per
+item in the tree, with its amount, its currency and where the amount came from:
 
 ```sql
+-- system cost: one row per item in the tree, with its attributed cost
 WITH RECURSIVE tree AS (
   SELECT :root_item_id AS item_id
   UNION ALL
   SELECT i.item_id FROM installations i JOIN tree t ON i.parent_item_id = t.item_id
   WHERE i.tenant_id = :tenant_id AND i.closed_event_id IS NULL
-) CYCLE item_id SET is_cycle USING path,
-origin AS (
-  SELECT t.item_id AS installed_item, t.item_id AS cursor_item, 0 AS hops FROM tree t
+) CYCLE item_id SET tree_cycle USING tree_path,
+chain AS (
+  -- each item in the tree, then each item it is a no-charge replacement for
+  SELECT t.item_id AS installed_item, t.item_id AS chain_item, 0 AS hops, t.tree_cycle
+  FROM tree t
   UNION ALL
-  SELECT o.installed_item, l.predecessor_item_id, o.hops + 1
-  FROM origin o
-  JOIN acquisition_line_items li ON li.tenant_id = :tenant_id AND li.item_id = o.cursor_item
+  SELECT c.installed_item, l.predecessor_item_id, c.hops + 1, c.tree_cycle
+  FROM chain c
+  JOIN acquisition_line_items li ON li.tenant_id = :tenant_id AND li.item_id = c.chain_item
                                 AND li.via = 'funded'
   JOIN acquisition_lines al ON al.tenant_id = li.tenant_id AND al.id = li.line_id
   JOIN acquisitions a ON a.tenant_id = al.tenant_id AND a.id = al.acquisition_id
                      AND a.kind = 'warranty_replacement'
-  JOIN lineage l ON l.tenant_id = :tenant_id AND l.item_id = o.cursor_item
+  JOIN lineage l ON l.tenant_id = :tenant_id AND l.item_id = c.chain_item
                 AND l.type = 'replacement_for'
-) CYCLE cursor_item SET is_cycle USING path
-SELECT installed_item, cursor_item, hops, is_cycle FROM origin;
--- with the tree's own is_cycle carried through: any true value is an integrity error
--- per installed item: the row with the most hops is its origin, and every row is an
--- item whose carved shares come off the origin's share
+) CYCLE chain_item SET lineage_cycle USING lineage_path,
+origin AS (
+  -- the last item of each chain is the origin
+  SELECT DISTINCT ON (installed_item) installed_item, chain_item AS origin_item, hops
+  FROM chain ORDER BY installed_item, hops DESC
+),
+flags AS (
+  SELECT installed_item, bool_or(tree_cycle) AS tree_cycle, bool_or(lineage_cycle) AS lineage_cycle
+  FROM chain GROUP BY installed_item
+),
+priced AS (
+  SELECT o.installed_item, o.origin_item, o.hops, it.form,
+         li.id AS origin_row, li.via, a.kind, a.currency, li.allocated_minor,
+         li.allocated_ref_minor, li.allocated_ref_currency,
+         (SELECT coalesce(sum(k.allocated_minor), 0)::bigint FROM acquisition_line_items k
+           WHERE k.tenant_id = :tenant_id AND k.carved_from_item_id = o.origin_item) AS carved_minor,
+         (SELECT count(*) FROM acquisition_line_items k
+           WHERE k.tenant_id = :tenant_id AND k.carved_from_item_id = o.origin_item
+             AND k.allocated_minor IS NULL) AS carved_unknown,
+         f.tree_cycle, f.lineage_cycle
+  FROM origin o
+  JOIN flags f ON f.installed_item = o.installed_item
+  JOIN items it ON it.tenant_id = :tenant_id AND it.id = o.installed_item
+  LEFT JOIN acquisition_line_items li ON li.tenant_id = :tenant_id AND li.item_id = o.origin_item
+  LEFT JOIN acquisition_lines al ON al.tenant_id = :tenant_id AND al.id = li.line_id
+  LEFT JOIN acquisitions a ON a.tenant_id = :tenant_id AND a.id = al.acquisition_id
+)
+SELECT installed_item, origin_item, origin_row, hops, kind, currency,
+       CASE WHEN form = 'assembly' OR origin_row IS NULL OR allocated_minor IS NULL
+                 OR (via = 'funded' AND kind = 'warranty_replacement') THEN NULL
+            ELSE allocated_minor - carved_minor END AS attributed_minor,
+       CASE WHEN form = 'assembly' THEN 'assembly: no cost of its own'
+            WHEN origin_row IS NULL THEN 'unknown: no acquisition recorded'
+            WHEN via = 'funded' AND kind = 'warranty_replacement'
+              THEN 'unknown: a warranty replacement with no predecessor recorded'
+            WHEN allocated_minor IS NULL THEN 'unknown: share not recorded'
+            WHEN carved_unknown > 0 THEN 'includes a removed part with no allocation'
+            WHEN hops > 0 THEN 'carried from the item it replaced'
+            WHEN via <> 'funded' THEN 'its share of the item it came from'
+            ELSE 'own acquisition' END AS basis,
+       allocated_ref_minor, allocated_ref_currency,
+       tree_cycle, lineage_cycle
+FROM priced;
+-- a true tree_cycle or lineage_cycle on any row is an integrity error, not a result
 ```
 
-Each installed item's origin row is then read from `acquisition_line_items`, and the
-explicit shares carved from the origin are subtracted, as the definition says. **The
-total is a sum over distinct origin rows,** so if a failed drive and its replacement
-were ever both in one tree, the cost they have in common would count once. The total
-is returned with its working (rule 9): one line per item with its amount, its currency
-and where it came from ("own acquisition", "its share of the item it came from",
-"carried from the item it replaced", "includes a removed part with no allocation"),
-the items whose cost is unknown, and any amount that could not be converted.
+**The total is a sum of `attributed_minor` over distinct `origin_row`, by currency,** so
+if a failed drive and its replacement were ever both in one tree, the cost they have
+in common would count once. It is returned with its working (rule 9): the rows above,
+each with its basis ("own acquisition", "its share of the item it came from", "carried
+from the item it replaced", "includes a removed part with no allocation"), the items
+whose cost is unknown, and any amount that could not be converted.
+
+**The query carries two cycle flags and the service checks both.** `tree_cycle` comes
+from the containment walk and `lineage_cycle` from the walk along *replacement for*.
+Each is carried to the final rows, because a flag that stays inside a subquery tells
+nobody. A true value on any row is an integrity error, and the service returns no
+total.
 
 Consequences worth stating:
 
@@ -2010,6 +2084,15 @@ A share is explicit or unknown, never invented:
   someone enters it.
 - **A split** carves the new items' shares out of the kit's share, each explicit or
   null.
+- **A kit with no recorded acquisition can still be split.** The brief lets a part be
+  recorded with identity and placement first, and its purchase later, so such a kit
+  is valid. It has no row here, so there is nothing to carve from: its units get no
+  row either, keep their *split from* lineage, and cost unknown. No acquisition is
+  invented for them. When the kit's acquisition is recorded later, the operation that
+  links the kit to its line also writes a row for each unit split from it, carved from
+  the kit with a null share, to be allocated when someone decides it. A part taken
+  out of a device with no recorded purchase already has its own route: the `harvest`
+  acquisition in [Shares, splits and harvests](#shares-splits-and-harvests).
 
 Three service checks under the write gate, on every write that touches a share:
 
@@ -2448,7 +2531,7 @@ Keys and constraints, beyond the standard ones:
 - `ck_coverages_duration_positive`: `duration_months > 0`. A term has a length.
 - `ck_coverages_basis_when_end_known`: `(ends_precision = 'unknown') = (end_basis IS NULL)`. A known end says where it comes from, and an unknown end has no basis.
 - `ck_coverages_open_ended_has_no_end`: `NOT open_ended OR ends_precision = 'unknown'`. Open-ended coverage has no end date.
-- `ck_coverages_calculated_matches_inputs`: `end_basis IS DISTINCT FROM 'calculated' OR (duration_months IS NOT NULL AND starts_precision <> 'unknown' AND ends_precision = starts_precision AND ends_on = (starts_on + make_interval(months => duration_months))::date AND ends_on_latest = (starts_on_latest + make_interval(months => duration_months))::date)`. A calculated end equals the start plus the term, at the start's own precision. The stored date cannot drift from its basis (rule 9).
+- `ck_coverages_calculated_matches_inputs`: `end_basis IS DISTINCT FROM 'calculated' OR COALESCE(duration_months IS NOT NULL AND starts_precision <> 'unknown' AND ends_precision <> 'unknown' AND ends_on = (starts_on + make_interval(months => duration_months))::date AND ends_on_latest = (starts_on_latest + make_interval(months => duration_months))::date, false)`. A calculated end is the start plus the term, at both ends of the start's range. Its precision is whatever those two results make it: exact when they land on the same day, approximate otherwise, which the end's own shape check then holds. The stored date cannot drift from its basis (rule 9). `COALESCE` makes an unknown result a refusal.
 - `ck_coverages_confirmed_has_note`: `end_basis IS DISTINCT FROM 'provider_confirmed' OR basis_note IS NOT NULL`. A provider-confirmed date says why.
 
 Indexes: `ix_coverages_ends` (`tenant_id`, `ends_on`).
@@ -2512,7 +2595,7 @@ tracker.
 | Basis | Meaning | What the schema holds |
 | --- | --- | --- |
 | `recorded` | The date was entered as it was found | Nothing more |
-| `calculated` | The date is the start plus the term | `ck_coverages_calculated_matches_inputs`: the stored end equals `starts_on` plus `duration_months`, at the start's own precision. The inputs stay on the row, so the basis can always be shown, and the stored date cannot drift from them |
+| `calculated` | The date is the start plus the term | `ck_coverages_calculated_matches_inputs`: each end of the stored date equals the matching end of the start plus `duration_months`. Its precision is what those two results make it, exact when they are the same day. The inputs stay on the row, so the basis can always be shown, and the stored date cannot drift from them |
 | `provider_confirmed` | The provider stated the date, overriding the calculation | `ck_coverages_confirmed_has_note`: a note says why. The start and the term stay on the row, so the calculation it overrides can still be shown |
 
 The end date is stored even when calculated, because "coverage ending in the next six
@@ -3280,15 +3363,15 @@ and a service part, both are listed, and both are tested.
 
 | Rule | Held by | Proved by |
 | --- | --- | --- |
-| **1. Containment is a tree** | **Constraints:** `uq_installations_one_open` (one open installation per item). `ck_installations_not_in_itself`. `uq_installations_slot_open` and `fk_installations_slot_id_item_slots` (a slot holds one item, and is the parent's own). `uq_links_one_open_attachment` (one open *attached to* per expansion) and `uq_links_one_open_reservation` (one open *reserved for* per part). **Service checks under the write gate:** the walk up from the proposed parent refuses a loop ([The loop check](#the-loop-check)). Invariants S1, S4, S5, S6, S7 and S14 ([The invariants the service holds](#the-invariants-the-service-holds)): no loop, nothing at either end of an attachment is installed, nothing is an expansion and a host at once, a slot is used by one item, and known date ranges do not overlap. **Structure:** *used with* is a row of `links`, not of `installations`. Every walk carries a `CYCLE` clause and hands back `is_cycle`, and the service raises on it. | **001:** a second open installation of one item is refused. An item installed in itself is refused. A second item in an occupied slot is refused. A slot of another item is refused. A second open *attached to* link is refused, and so is a second open *reserved for* link. Each is red with its constraint removed. **M1:** a loop three deep (a part in a part in a system, then the system into the innermost part) is refused through each writer, and the refusal names the loop. Two concurrent installs that would close a loop together leave one refused. "What's in X?" on a tree three deep returns each item once. With a two-row loop written straight into the database, every walk raises an integrity error and returns no rows. Each invariant is driven from both ends and in each order. For S4: installing an expansion, installing a host, attaching an installed item, attaching to an installed item. For S5: attaching to something that is itself attached, and attaching something that already has an expansion attached to it, which is the chain made in reverse order. |
+| **1. Containment is a tree** | **Constraints:** `uq_installations_one_open` (one open installation per item). `ck_installations_not_in_itself`. `uq_installations_slot_open` and `fk_installations_slot_id_item_slots` (a slot holds one item, and is the parent's own). `uq_links_one_open_attachment` (one open *attached to* per expansion) and `uq_links_one_open_reservation` (one open *reserved for* per part). **Service checks under the write gate:** the walk up from the proposed parent refuses a loop ([The loop check](#the-loop-check)). Invariants S1, S4, S5, S6, S7 and S14 ([The invariants the service holds](#the-invariants-the-service-holds)): no loop, nothing at either end of an attachment is installed, nothing is an expansion and a host at once, a slot is used by one item, and known date ranges do not overlap. **Structure:** *used with* is a row of `links`, not of `installations`. Every walk carries a `CYCLE` clause and hands back `is_cycle`, and the service raises on it. | **001:** a second open installation of one item is refused. An item installed in itself is refused. A second item in an occupied slot is refused. A slot of another item is refused. A second open *attached to* link is refused, and so is a second open *reserved for* link. Each is red with its constraint removed. **M1:** a loop three deep (a part in a part in a system, then the system into the innermost part) is refused through each writer, and the refusal names the loop. Two concurrent installs that would close a loop together leave one refused. "What's in X?" on a tree three deep returns each item once. With a two-row loop written straight into the database, every printed walk reports it on a returned row (the tree walk, the walk up, the cost query's `tree_cycle`, the coverage read), and the service raises an integrity error and returns no rows. Each invariant is driven from both ends and in each order. For S4: installing an expansion, installing a host, attaching an installed item, attaching to an installed item. For S5: attaching to something that is itself attached, and attaching something that already has an expansion attached to it, which is the chain made in reverse order. |
 | **2. Moves are atomic** | **One transaction per operation,** in one service function that takes the write gate first ([Moves are single transactions](#moves-are-single-transactions-rule-2)). **Constraints as the backstop:** the one-open indexes on `installations`, `placements` and `links` refuse a second open row even if the service were wrong. `uq_installations_opened_event` and `uq_installations_closed_event`. **Structure:** an operation's events share `operation_id`. | **M1:** for each of install, remove, move, move contents, replace, harvest, split a kit while installed, and attach and re-attach: a fault injected after the first write leaves every table as it was, and the completed operation leaves exactly one open installation or placement per item touched. The assertion names the row, not "somewhere in the tree". A half-applied move of contents (some parts chosen to move, some to spares, some to stay) either lands whole or not at all. **001:** the two event-uniqueness constraints. |
 | **3. Condition, placement and claim progress are independent, and lifecycle is a fourth** | **Structure:** four places and no shared column: `items.condition`, `items.stage` (with `items.disposition`), an open `installations` or `placements` row, `claims.status`. **Constraint:** `ck_items_disposition_matches_stage` is the only coupling, and it is inside lifecycle. | **001:** an item that is `failed`, has an open installation, and has a case with a claim `waiting_on_supplier` is accepted, and no column of `items` is named `status`. A disposed item with no disposition is refused. **M1:** recording a failure changes `condition` and nothing else. Removing the part with no new stage given changes placement and nothing else. Removing it "to spares" also writes one `stage_changed` event in the same operation, and no operation changes a stage it was not asked to. Updating the claim changes `claims` and nothing else. |
 | **4. History is fact** | **Constraints:** every foreign key is `ON DELETE RESTRICT` except the cascades listed in [Appendix B](#cascades), so a referenced item, product, party or acquisition cannot be deleted. **Structure:** `corrections` is a table of its own, and a correction writes no event. Drafts live in `changesets.manifest`, and no table has an `is_draft` column. `ck_audit_log_no_draft_images` keeps a draft's contents out of the permanent audit log, and `fk_audit_log_changeset_id_changesets` lets an audit row name a confirmed changeset only, so nothing permanent points at a draft. **Service:** no delete operation exists for items, products, parties, acquisitions, people, places or sections. | **001:** deleting an item an event refers to, a party an acquisition names, a product an item uses, and an acquisition with lines are each refused. The database's cascading foreign keys are exactly the literal list. No table has an `is_draft` column. Deleting a draft changeset removes its reserved tags and staged files and nothing else. An audit row about a changeset that carries an image or a `changeset_id` is refused. An audit row whose `changeset_id` names a draft is refused at commit. A draft with audit rows about it can be deleted, and a confirmed changeset that audit rows name cannot be deleted or made a draft again. **M1:** a correction leaves a `corrections` row with before and after, an audit row, and no new row in `events`. A discarded draft leaves no row in any live table, and a distinctive string placed in its manifest, its source notes, a staged file's name and a reserved tag is found in no table afterwards, `audit_log` included. The test drives a draft that was created, edited and then discarded, not only one discarded untouched. |
-| **5. Every event has two dates** | **Constraints:** `events.occurred_at`, `occurred_at_latest` and `occurred_precision`, held to three shapes by `ck_events_occurred_date_shape`. `events.recorded_at` is not null and defaults to the database clock. `case_entries` has the same pair. **Service:** no writer supplies a recorded time, so the default is the only value it gets. Every other dated fact has the same triple ([Appendix B](#dated-fact-columns)). | **001:** each precision is accepted in its shape. An exact date with no date, an unknown date with a date, and an approximate date whose ends are equal or reversed are each refused. `recorded_at` cannot be null. **M1:** a backdated event keeps today's `recorded_at`, and writes no correction. No request model, MCP tool or CSV column accepts a recorded time, for `events`, `case_entries`, `corrections` or `audit_log`: each writer is driven with one and it is refused or ignored, never stored. "Late 2025" is stored and returned as a range, and sorts after a date in February 2025. A drafted event's `recorded_at` is its confirmation. |
+| **5. Every event has two dates** | **Constraints:** `events.occurred_at`, `occurred_at_latest` and `occurred_precision`, held to three shapes by `ck_events_occurred_date_shape`. `events.recorded_at` is not null and defaults to the database clock. `case_entries` has the same pair. **Service:** no writer supplies a recorded time, so the default is the only value it gets. Every other dated fact has the same triple ([Appendix B](#dated-fact-columns)). | **001:** each precision is accepted in its shape. An exact date with no date, an unknown date with a date, and an approximate date whose ends are equal or reversed are each refused. For every dated fact in Appendix B, a known precision with the upper date missing and with the lower date missing is refused, for `exact` and for `approximate`: four cases a fact. `recorded_at` cannot be null. **M1:** a backdated event keeps today's `recorded_at`, and writes no correction. No request model, MCP tool or CSV column accepts a recorded time, for `events`, `case_entries`, `corrections` or `audit_log`: each writer is driven with one and it is refused or ignored, never stored. "Late 2025" is stored and returned as a range, and sorts after a date in February 2025. A drafted event's `recorded_at` is its confirmation. |
 | **6. Unknown is not zero** | **Constraints:** no `…_minor` column has a default, and each is nullable where unknown is possible ([Appendix B](#money-columns)). `items.condition`, `acquisitions.seller_type`, `acquisitions.condition` and every `…_precision` default to `unknown`. `ck_acquisition_lines_amount_known_unless_item_or_coverage`. **Structure:** no coverage row means unknown coverage. No value row means an unrecorded specification. **Service:** every total reports its unknowns. "Expired" means `ends_on_latest` is before today. | **001:** no money column has a default. A new item's condition is `unknown`. A shipping line with no amount is refused. **M1:** a total over a tree with one unknown share reports the share as unknown and does not add 0 for it. An item with no coverage is in the data-debt view and not in "expired". Coverage with an unknown end is never expired. Each is driven with the null and with the default value. |
 | **7. Money is stored once, as entered** | **Constraints:** every amount is `bigint` minor units ([Appendix B](#money-columns)). Currency codes are checked against `^[A-Z]{3}$`. Amount and currency pairs are null together, and so is every snapshot with its own currency (`ck_acquisition_lines_ref_pair`, `ck_acquisition_line_items_allocated_ref_pair`, and the pairs on `case_costs` and `disposals`). Amounts are not negative. The only `numeric` or floating-point columns are the three listed in [Conventions → Money](#money). **Structure:** an acquisition's currency is on the acquisition once. A snapshot is a stored pair with its own currency, and no code path writes one except entry and correction. Amounts never travel: a carved share is on the same line as the share it divides (`fk_acquisition_line_items_carved_from`), and an inherited cost is read through lineage, never copied. **Service checks under the write gate:** a share is carved at the origin, never from a row a warranty-replacement line funds. A carved share's snapshot takes its parent snapshot's currency. Correcting an acquisition's currency clears the snapshots under it. An audit image or a correction's image of a line or a share includes the acquisition's currency at the write. | **001:** the columns named `…_minor` are exactly the literal list and are all `bigint`. The `numeric` and floating-point columns are exactly the literal list, each with its type. A lower-case or four-letter code is refused. A negative amount is refused. A snapshot without its currency, or a currency without its snapshot, is refused on each of the four tables that hold one. **M1:** changing the reference currency changes no stored row. A kit bought in one currency with a snapshot in a second, replaced under warranty after the reference currency became a third, then split: each unit's share is in the first currency and its snapshot in the second, a total in the third lists both as not converted, and no amount is stored under the replacement's acquisition. Driven with the snapshot present and absent. After an acquisition's currency is corrected, the audit image of an earlier write to one of its lines still shows the old currency beside the amount. A total then lists the old amounts as not converted. An amount is rendered in the currency stored with it. |
 | **8. Nothing is counted twice** | **Structure:** inventory spending reads `acquisition_lines` and system cost reads `installations`, `acquisition_line_items` and `lineage`, and the two sum different amount columns: `acquisition_lines.amount_minor` and `acquisition_line_items.allocated_minor` ([Two totals that share nothing](#two-totals-that-share-nothing-rule-8)). **Constraints:** `uq_acquisition_line_items_item` (an item is funded once). `fk_acquisition_line_items_carved_from` (a share divides its own line). `uq_lineage_item_type` and `uq_lineage_one_replacement` (a cost is carried by one chain). `uq_acquisition_lines_one_untracked`. `uq_links_one_open_attachment` (an expansion has one host). **Service, invariants S4, S5 and S8 to S11:** nothing at either end of an attachment is installed and nothing is an expansion and a host at once, which is what makes an expansion count towards one system and leaves none out. explicit shares add up to no more than their line, or than the share of the row they are carved from. A share is carved at the origin. A *replacement for* loop is refused. A warranty replacement's item lines are 0. A system total sums distinct origin rows. | **001:** a second funding row for one item, a second replacement for one predecessor, a share carved from another line, a second untracked line and a second open attachment are each refused. **M1:** the pve02 fixture: AUD 1,767.00 before and after the replacement, with inventory spending counting AUD 379.00 once. A replacement of a replacement still carries the original share. A warranty-replacement kit that is then split: its units' rows are on the origin's line, the system holding them costs the same before and after, a unit that is itself replaced carries its share, and shares that would exceed the origin's are refused. The same for a part harvested from a replacement device. A bundle whose shares would exceed its line is refused. A dock moved between two systems moves its subtotal and is never in both. An enclosure installed in one system cannot be attached to another, so its cost cannot be in one system's core and another's expansion subtotal. An enclosure with another attached to it cannot be attached to a system, in either order, so nothing attached is left off the system's as-connected total. *Used with* equipment is in no system total. A kit split leaves inventory spending unchanged. |
-| **9. Derived values show their basis** | **Constraints:** `coverages.end_basis`, with `ck_coverages_basis_when_end_known`, `ck_coverages_calculated_matches_inputs` and `ck_coverages_confirmed_has_note`. **Structure:** a system's specification and every total are computed on read, never stored. **Service:** a total returns its working: the items it counted and where each amount came from, the items it could not price, and the amounts it could not convert. A derived specification names the parts. | **001:** a calculated end that is not the start plus the term is refused. An end date with no basis is refused. A provider-confirmed date with no note is refused. **M1:** a total over a tree with an unknown share, a carved part with no allocation and an unconvertible amount names all three. A derived specification lists the parts it came from, and changes when a part is replaced. |
+| **9. Derived values show their basis** | **Constraints:** `coverages.end_basis`, with `ck_coverages_basis_when_end_known`, `ck_coverages_calculated_matches_inputs` and `ck_coverages_confirmed_has_note`. **Structure:** a system's specification and every total are computed on read, never stored. **Service:** a total returns its working: the items it counted and where each amount came from, the items it could not price, and the amounts it could not convert. A derived specification names the parts. | **001:** a calculated end that is not the start plus the term is refused. A start between 30 and 31 January with a one-month term is stored with an exact end of 29 February, and is refused when stored as approximate. An end date with no basis is refused. A provider-confirmed date with no note is refused. **M1:** a total over a tree with an unknown share, a carved part with no allocation and an unconvertible amount names all three. A derived specification lists the parts it came from, and changes when a part is replaced. |
 | **10. Archived is hidden, never gone** | **Structure:** archived means `stage` is `retired` or `disposed`, and the predicate is written once, in the visibility rule. An archived item keeps every row that points at it, because nothing is deleted (rule 4). **Constraint:** `ck_items_disposition_matches_stage`, so an archived result can say why. | **001:** the disposition check, in each stage. **M1:** a disposed item is absent from the default list and the attention view, and present with the archive toggle, in history and in an export. Its installations, acquisition and owner are intact. The result says "disposed: sold to" and the new owner. |
 | **11. Visibility is decided in one place** | **Service:** one visibility rule, given a principal and its tenant. **What the schema gives it:** `tenant_id` on every tenant-owned row. `membership.role`. Token scopes. `items.stage` and `items.visible_early`. `assignments` and `ownerships`. `attachments.kind`, reached only through `attachment_links`. **Where a cost or an acquisition can be read**, which is every place the rule has to cover: `acquisitions`, `acquisition_lines`, `acquisition_line_items`, `case_costs`, `disposals` (proceeds), `coverages.acquisition_line_id`, the before and after images in `corrections` and `audit_log`, `changesets.manifest` and `result`, and attachments of kind `evidence`. | **M1:** the visibility suite, with a second tenant: nothing of tenant B in tenant A's lists, search, item and system pages, exports, MCP answers, notifications or digests, including through a link from a visible record. A token without the sensitive scope gets no evidence attachment. The user-role cases are M3's, and they are driven over each place in the list of where a cost can be read: an archive reason shows no proceeds, and a correction or a changeset shown to a user shows no amount. |
 | **12. Sections don't mix** | **Constraints:** `items.section_id` is not null and a foreign key. `fk_items_category_id_categories` holds the category to the item's section. `ck_events_section_change_shape`. **Structure:** a role is a row of `role_periods` and touches no section. | **001:** an item with no section is refused. An item with a category from another section is refused. A `section_changed` event that names one section is refused. **M1:** a section's list, attention view and search return only its items by default. Moving an item writes one `section_changed` event. Changing a role writes none. |
@@ -3297,7 +3380,7 @@ and a service part, both are listed, and both are tested.
 | **15. Every record belongs to a tenant** | **Constraints:** `tenant_id` not null on every tenant-owned table. `uq_<table>_tenant_id_id`. Every foreign key between tenant-owned tables includes the tenant key ([Appendix B](#foreign-keys-between-tenant-owned-tables)). Per-tenant uniqueness: `uq_asset_tags_tag`, `uq_external_references_pair`, `uq_places_path`. `uq_tenant_one_default`. `uq_membership_principal_id`, so a principal resolves to one tenant. **Structure:** a role is a row of `membership`. A session and a token name a principal, and its membership names the tenant. | **001:** the tenant-owned tables are exactly the literal list, and each has a not-null tenant key. The foreign keys between them are exactly the literal list, and each starts with the tenant key. With the second-tenant fixture: the same asset tag, external reference and place path are each accepted in two tenants and refused twice in one. A foreign key that crosses tenants is refused. **M1:** the isolation suite of rule 11. Scheduled work runs once per tenant. A tag resolves in the caller's tenant. |
 | **17. Every write is audit-logged with its source** | **Structure:** `audit_log`, separate from `events`. **Constraints:** `ck_audit_log_source` (the four sources). `ck_audit_log_entity_type` (the audited tables). `ck_audit_log_credential_kind`. `ck_audit_log_no_draft_images`. The deferred three-column key to a confirmed changeset. **Service:** one audit row per row written, in the write's transaction. Audit rows are append-only: nothing updates or deletes one. Writes to instance-scoped tables go to `security_event`, and the six named exceptions get no row ([The audit log](#the-audit-log-rule-17)). | **001:** a source outside the four is refused. **M1:** one matrix over every service function that writes: each row it writes has an audit row with the right source and principal, through each writer. Rows a confirmed changeset created name the changeset. A correction has audit rows and no event. No service function issues `UPDATE` or `DELETE` against `audit_log` or `corrections`. The matrix's list of functions is a literal, not derived from the code under test, and every function in it is either audited, recorded in the security-event log, or one of the named exceptions. |
 | **18. Read-decide-write operations take the write gate first** | **No schema object:** the gate is an advisory lock taken by the service. **What the schema relies on it for:** the loop checks, the share sums, "installed or placed, never both", port occupancy across tables, tag allocation and reservation, and confirm. The tag counter is a row, so a rolled-back preview returns its numbers. | **M1:** concurrency tests, coordinated on database state and not on sleep: two installs of one item. Two installs that close a loop. A confirm racing a move of an item the draft observed. Two confirms allocating tags. In each, one writer waits and then decides from what the other committed. An export reads one snapshot. |
-| **19. Enums are text with a check** | **Constraints:** one `ck_<table>_<column>` per vocabulary column ([Appendix A](#appendix-a-vocabularies)), including `ck_personal_access_token_scopes` on the stored list of scopes, `ck_credential_algorithm`, `ck_audit_log_credential_kind` and `ck_security_event_principal_kind`. No native enum type exists. | **001:** for each vocabulary column, every value in the literal list is accepted and a value outside it is refused. The database has no enum types. |
+| **19. Enums are text with a check** | **Constraints:** one `ck_<table>_<column>` per vocabulary column ([Appendix A](#appendix-a-vocabularies)), including `ck_personal_access_token_scopes` on the stored list of scopes, `ck_credential_algorithm`, `ck_audit_log_credential_kind` and `ck_security_event_principal_kind`. No native enum type exists. | **001:** for each vocabulary column, every value in the literal list is accepted and a value outside it is refused. The database has no enum types. For every check that compares a nullable column, the null case is in the matrix with the outcome [Conventions → Nulls](#nulls) gives its kind: accepted where unknown is on purpose, refused where the check is made total. |
 
 Rules 16 and 20 to 23 are held outside the schema. Two of them shape it anyway: rule 16
 is why every multi-row check has one home in one service function, and rule 21 is why
@@ -3495,34 +3578,40 @@ its own bays. The drives are in the enclosure's tree, not in VEGA's.
 reaches the host and bay through the tables above:
 
 ```sql
+-- coverage ending: each covered item with its bay, its system and its host
 WITH RECURSIVE up AS (
   -- from each covered item, up its open installations to its root
-  SELECT ci.item_id AS covered_item, ci.item_id AS item_id, 0 AS depth
+  SELECT ci.item_id AS covered_item, ci.item_id AS item_id, 0 AS depth,
+         ARRAY[ci.item_id] AS chain
   FROM coverage_items ci
   JOIN coverages c ON c.tenant_id = ci.tenant_id AND c.id = ci.coverage_id
   WHERE ci.tenant_id = :tenant_id
     AND c.ends_precision <> 'unknown'
     AND c.ends_on <= :window_end AND c.ends_on_latest >= :today
   UNION ALL
-  SELECT up.covered_item, i.parent_item_id, up.depth + 1
+  SELECT up.covered_item, i.parent_item_id, up.depth + 1, up.chain || i.parent_item_id
   FROM installations i
   JOIN up ON i.item_id = up.item_id
   WHERE i.tenant_id = :tenant_id AND i.closed_event_id IS NULL
 ) CYCLE item_id SET is_cycle USING path,
 roots AS (
-  SELECT DISTINCT ON (covered_item) covered_item, item_id AS root_item_id,
+  SELECT DISTINCT ON (covered_item) covered_item, item_id AS root_item_id, chain,
          bool_or(is_cycle) OVER (PARTITION BY covered_item) AS is_cycle
   FROM up ORDER BY covered_item, depth DESC
 )
-SELECT it.serial, c.ends_on, c.end_basis,
+SELECT coalesce(it.name, it.serial) AS item, c.ends_on, c.end_basis,
        s.name      AS bay,          -- item_slots, through the open installation
        parent.name AS installed_in, -- the installation's parent
+       r.root_item_id,              -- the system the item is in, however deep
+       root.name   AS system,
+       r.chain,                     -- every item from the covered one up to the root
        host.name   AS attached_to,  -- the root's open attached_to link, if any
        r.is_cycle                   -- true is an integrity error, not a result
 FROM coverages c
 JOIN coverage_items ci ON ci.tenant_id = c.tenant_id AND ci.coverage_id = c.id
 JOIN items it          ON it.tenant_id = c.tenant_id AND it.id = ci.item_id
 JOIN roots r           ON r.covered_item = it.id
+JOIN items root        ON root.tenant_id = c.tenant_id AND root.id = r.root_item_id
 LEFT JOIN installations n ON n.tenant_id = c.tenant_id AND n.item_id = it.id
                          AND n.closed_event_id IS NULL
 LEFT JOIN item_slots s    ON s.tenant_id = c.tenant_id AND s.id = n.slot_id
@@ -3536,7 +3625,11 @@ WHERE c.tenant_id = :tenant_id
 ```
 
 It returns one row per drive: "Bay 3 of nas01, ends 20/05/2027, calculated", and for
-VEGA "Bay 2 of the four-bay enclosure attached to VEGA". Replacing the drive in bay 3
+VEGA "Bay 2 of the four-bay enclosure attached to VEGA". `system` is the root of the
+drive's tree however deep the drive is, so a drive in a motherboard's M.2 slot inside
+ATLAS is reported under ATLAS and not only under the board. `chain` is every item from
+the drive up to the root, for an alert that names each level. The visibility rule
+applies to every record a row names, not only to the drive. Replacing the drive in bay 3
 closes one installation and opens another, and touches one drive's coverage. The other
 three rows are not read or written.
 
