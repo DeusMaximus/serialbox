@@ -50,11 +50,100 @@ EXTRA_TARGETS: list[pathlib.Path] = [
     ROOT.parent / "frontend/nginx/15-serialbox-server-names.envsh",
     ROOT / "Dockerfile",
     ROOT / "ingress_matrix.py",
+    ROOT / "ci_changes.py",
 ]
 
 #: The cases: `(label, file, exact source to replace, replacement, -k expression)`.
-#: Empty in the starter template; each rule's PR adds its own.
+#: Each rule's PR adds its own.
 CASES: list[tuple[str, pathlib.Path, str, str, str]] = []
+
+# --- #5: the CI classifier (ci_changes.py), held by tests/test_ci_changes.py. ---
+# Every rule twice: its verdict changed (narrowed where it runs several jobs, since
+# too few is the direction that skips a suite unseen; flipped where it runs one or
+# none), and the rule deleted, which hands its paths to whatever matches next.
+_CI = ROOT / "ci_changes.py"
+_CI_RULES = [
+    # (label, pattern, jobs as written, a different verdict)
+    ("ci-workflow", ".github/workflows/ci.yml", "ALL", "BACKEND | FRONTEND"),
+    ("ci-classifier", "backend/ci_changes.py", "ALL", "BACKEND"),
+    ("ci-gitattributes", ".gitattributes", "ALL", "NONE"),
+    ("ci-release-workflows", ".github/workflows/release-*.yml", "BACKEND", "NONE"),
+    ("ci-deployment-gate", ".agents/deployment-gate/*", "BACKEND", "NONE"),
+    ("ci-deploy", "deploy/*", "BACKEND", "NONE"),
+    ("ci-release-env", "release.env.example", "BACKEND", "INTEGRATION"),
+    ("ci-compose", "docker-compose.yml", "BACKEND | INTEGRATION", "BACKEND"),
+    ("ci-compose-build", "docker-compose.build.yml", "BACKEND | INTEGRATION", "BACKEND"),
+    ("ci-compose-dev", "docker-compose.dev.yml", "INTEGRATION", "NONE"),
+    ("ci-env-example", ".env.example", "INTEGRATION", "NONE"),
+    ("ci-nginx", "frontend/nginx/*", "BACKEND | INTEGRATION", "INTEGRATION"),
+    ("ci-fixtures", "frontend/src/lib/__fixtures__/*", "BACKEND | FRONTEND", "FRONTEND"),
+    ("ci-i18n-manifest", "frontend/src/i18n/manifest.json", "ALL", "FRONTEND | INTEGRATION"),
+    ("ci-markdown", "*.md", "NONE", "ALL"),
+    ("ci-backend-tests", "backend/tests/*", "BACKEND", "NONE"),
+    ("ci-deployment-gate-py", "backend/deployment_gate.py", "BACKEND", "NONE"),
+    ("ci-promote-release", "backend/promote_release.py", "BACKEND", "NONE"),
+    ("ci-mutation-harness", "backend/mutation_test.py", "BACKEND", "NONE"),
+    ("ci-backend", "backend/*", "BACKEND | INTEGRATION", "BACKEND"),
+    ("ci-vitest-ts", "frontend/src/*.test.ts", "FRONTEND", "NONE"),
+    ("ci-vitest-tsx", "frontend/src/*.test.tsx", "FRONTEND", "NONE"),
+    ("ci-frontend-scripts", "frontend/scripts/*", "FRONTEND", "NONE"),
+    ("ci-frontend", "frontend/*", "FRONTEND | INTEGRATION", "FRONTEND"),
+    ("ci-license", "LICENSE", "NONE", "ALL"),
+    ("ci-agents", ".agents/*", "NONE", "ALL"),
+    ("ci-docs", "docs/*", "NONE", "ALL"),
+    ("ci-claude", ".claude/*", "NONE", "ALL"),
+    ("ci-gitignore", ".gitignore", "NONE", "ALL"),
+]
+for _label, _pattern, _jobs, _other in _CI_RULES:
+    _rule = f'    ("{_pattern}", {_jobs}, '
+    CASES.append((f"{_label}-verdict", _CI, _rule, f'    ("{_pattern}", {_other}, ', "ci_changes"))
+    # Deleting the rule: the pattern stops matching anything, so its paths fall through.
+    CASES.append((f"{_label}-deleted", _CI, _rule, '    ("/nothing/", NONE, ', "ci_changes"))
+CASES += [
+    (
+        "ci-no-renames",
+        _CI,
+        '"--name-only", "--no-renames", "-z"',
+        '"--name-only", "-z"',
+        "ci_changes",
+    ),
+    ("ci-nul-split", _CI, 'out.decode().split("\\0")', 'out.decode().split("\\n")', "ci_changes"),
+    ("ci-union", _CI, "jobs |= jobs_for(path)", "jobs = jobs_for(path)", "ci_changes"),
+    ("ci-first-match", _CI, "for rule in RULES:", "for rule in reversed(RULES):", "ci_changes"),
+    (
+        "ci-unmatched-runs-all",
+        _CI,
+        "return ALL if rule is None else rule[1]",
+        "return NONE if rule is None else rule[1]",
+        "ci_changes",
+    ),
+    ("ci-scope-switch-off", _CI, 'if args.scope == "full" and jobs:', "if False:", "ci_changes"),
+    (
+        "ci-scope-full-runs-docs",
+        _CI,
+        'if args.scope == "full" and jobs:',
+        'if args.scope == "full":',
+        "ci_changes",
+    ),
+    ("ci-scope-default", _CI, 'default="diff",', 'default="full",', "ci_changes"),
+    ("ci-all-flag", _CI, "if args.all or not args.base:", "if not args.base:", "ci_changes"),
+    ("ci-no-base", _CI, "if args.all or not args.base:", "if args.all:", "ci_changes"),
+    (
+        "ci-diff-fails",
+        _CI,
+        'jobs, reason = ALL, f"could not diff',
+        'jobs, reason = NONE, f"could not diff',
+        "ci_changes",
+    ),
+    (
+        "ci-output-false",
+        _CI,
+        "'true' if job in jobs else 'false'",
+        "'true' if job in jobs else ''",
+        "ci_changes",
+    ),
+    ("ci-output-written", _CI, "    if target:\n", "    if not target:\n", "ci_changes"),
+]
 
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.

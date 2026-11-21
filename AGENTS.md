@@ -430,7 +430,7 @@ uv run alembic upgrade head           # migrate the dev database
 uv run uvicorn app.main:app --no-proxy-headers      # REST on :8000, MCP at /mcp/
 uv run python scripts/render_ingress.py             # regenerate the nginx template's
                                                     #   generated regions (--check verifies)
-uv run python mutation_test.py        # the mutation harness (no cases yet)
+uv run python mutation_test.py        # the mutation harness (-k <label> for some)
 uv run python -m app.auth.recovery list-principals  # host-side recovery; see --help
 ```
 
@@ -501,6 +501,7 @@ backend/
   deployment_gate.py   # the release gate's deployment harness (.agents/deployment-gate/)
   mutation_test.py     # the mutation harness (cases arrive with each rule)
   release_artifacts.py, promote_release.py  # the release workflows' helpers
+  ci_changes.py        # CI's first job: which jobs a change runs
   tests/               # pytest against real Postgres; oidc_fake.py is the fake provider
 frontend/
   Dockerfile           # node build, then nginx
@@ -515,7 +516,7 @@ frontend/
   e2e/                 # Playwright: setup claims and signs in; auth, tokens, settings, theme
 deploy/caddy/          # the reference TLS front end the deployment gate runs against
 docs/brief.md          # the frozen project brief (revision 12)
-.github/workflows/     # ci.yml (Backend, Frontend, Integration), release-candidate.yml
+.github/workflows/     # ci.yml (Changes, Backend, Frontend, Integration), release-candidate.yml
                        #   and release-promote.yml (workflow_dispatch only)
 .claude/               # the cloud-session start hook (a no-op on local machines)
 .agents/               # process material for agents, not user docs (README inside);
