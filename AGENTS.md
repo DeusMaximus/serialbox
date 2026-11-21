@@ -220,8 +220,8 @@ mechanism.
     and its Devices section, which a migration inserts. No principal writes them, they
     are written before any request can be made, and they are the same on every
     instance. A data migration that changes or derives existing records is not covered
-    by this exception. An exception for a table that a later PR creates is declared
-    here by that PR, and not before. (brief → *Architecture carried over*.)
+    by this exception. An exception for a write that a later PR adds is declared here
+    by that PR, and not before. (brief → *Architecture carried over*.)
     *Prevents:* an agent's write that nobody can review afterwards.
 18. **Read-decide-write operations take the write gate first.** An operation that
     decides from the current state of several rows (install, remove, move, move

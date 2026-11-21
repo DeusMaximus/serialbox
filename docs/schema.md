@@ -767,6 +767,7 @@ Keys and constraints, beyond the standard ones:
 - `ck_backup_runs_finished_not_before_started`: `finished_at >= started_at`. A run does not end before it began.
 - `ck_backup_runs_no_error_when_succeeded`: `status <> 'succeeded' OR error IS NULL`. A run that succeeded has no error.
 - `ck_backup_runs_size_when_succeeded`: `size_bytes IS NULL OR status = 'succeeded'`. Only a run that succeeded has a size.
+- `ck_backup_runs_size_non_negative`: `size_bytes >= 0`. A size is not negative.
 
 Indexes: `ix_backup_runs_started_at` (`started_at`).
 
@@ -960,7 +961,7 @@ Keys and constraints, beyond the standard ones:
 - `uq_fields_key`: unique (`tenant_id`, `target`, `key`). One field per key and target.
 - `uq_fields_tenant_id_id_data_type`: unique (`tenant_id`, `id`, `data_type`). The target of the three-column key from `product_field_values`, which holds a value to its field's type.
 - `ck_fields_options_for_select`: `(data_type = 'select') = (options IS NOT NULL)`. Only a select has options.
-- `ck_fields_options_is_a_list`: `CASE WHEN options IS NULL THEN true WHEN jsonb_typeof(options) = 'array' THEN jsonb_array_length(options) > 0 ELSE false END`. The options are a JSON array of strings, with at least one.
+- `ck_fields_options_is_a_list`: `CASE WHEN options IS NULL THEN true WHEN jsonb_typeof(options) = 'array' THEN jsonb_array_length(options) > 0 AND NOT jsonb_path_exists(options, '$[*] ? (@.type() != "string")') ELSE false END`. The options are a JSON array with at least one element, and every element is a string.
 - `ck_fields_unit_for_number`: `unit IS NULL OR data_type = 'number'`. Only a number has a unit.
 
 #### `product_field_values`
@@ -1253,6 +1254,7 @@ Keys and constraints, beyond the standard ones:
 
 - `uq_events_tenant_id_item_id_id`: unique (`tenant_id`, `item_id`, `id`). The target of the three-column keys from the interval tables, `disposals` and `cases`, which hold a row to events of its own item.
 - `uq_events_operation_seq`: unique (`tenant_id`, `operation_id`, `seq`). Events of an operation are ordered.
+- `ck_events_seq_non_negative`: `seq >= 0`. An ordinal: 0 is the first event of its operation.
 - `ck_events_stage_change_shape`: `(type = 'stage_changed') = (to_stage IS NOT NULL)`. A stage change names the new stage, and nothing else does.
 - `ck_events_stage_fields_only_on_stage_change`: `type = 'stage_changed' OR (from_stage IS NULL AND to_disposition IS NULL)`. Stage columns are empty on other events.
 - `ck_events_disposition_with_disposal`: `(to_stage IS NOT DISTINCT FROM 'disposed') = (to_disposition IS NOT NULL)`. A change to `disposed` says how the item went, and no other event does. The same rule as `ck_items_disposition_matches_stage`.
@@ -2330,6 +2332,7 @@ Keys and constraints, beyond the standard ones:
 - `ck_disposals_proceeds_pair`: `(proceeds_minor IS NULL) = (proceeds_currency IS NULL)`. An amount and its currency travel together.
 - `ck_disposals_proceeds_ref_pair`: `(proceeds_ref_minor IS NULL) = (proceeds_ref_currency IS NULL)`. A snapshot and its currency travel together.
 - `ck_disposals_proceeds_ref_in_another_currency`: `proceeds_ref_currency <> proceeds_currency`. A snapshot is a conversion: it is in another currency than its amount.
+- `ck_disposals_proceeds_ref_zero_when_proceeds_zero`: `proceeds_minor <> 0 OR proceeds_ref_minor = 0`. Nothing converts to something: proceeds of 0 have a snapshot of 0, if they have one.
 - `ck_disposals_proceeds_ref_needs_amount`: `proceeds_ref_minor IS NULL OR proceeds_minor IS NOT NULL`. A snapshot is of an amount.
 - `ck_disposals_proceeds_non_negative`: `proceeds_minor >= 0 AND proceeds_ref_minor >= 0`. Amounts are not negative.
 - `ck_disposals_proceeds_currency_code`: `proceeds_currency ~ '^[A-Z]{3}$' AND proceeds_ref_currency ~ '^[A-Z]{3}$'`. ISO 4217 codes.
@@ -2446,6 +2449,7 @@ Keys and constraints, beyond the standard ones:
 - `uq_acquisition_lines_one_untracked`: unique (`tenant_id`, `acquisition_id`) where `kind = 'untracked'`. An acquisition has one untracked amount.
 - `ck_acquisition_lines_ref_pair`: `(ref_minor IS NULL) = (ref_currency IS NULL)`. A snapshot and its currency travel together.
 - `ck_acquisition_lines_ref_currency_code`: `ref_currency ~ '^[A-Z]{3}$'`. An ISO 4217 code.
+- `ck_acquisition_lines_position_positive`: `position >= 1`. An ordinal: the first line of a receipt is 1.
 - `ck_acquisition_lines_amount_non_negative`: `amount_minor >= 0 AND ref_minor >= 0`. Amounts are not negative.
 - `ck_acquisition_lines_amount_known_unless_item_or_coverage`: `kind IN ('item', 'coverage') OR amount_minor IS NOT NULL`. A shipping, discount or untracked line exists only to hold an amount.
 - `ck_acquisition_lines_ref_needs_amount`: `ref_minor IS NULL OR amount_minor IS NOT NULL`. A snapshot is of an amount.
@@ -2820,6 +2824,7 @@ Keys and constraints, beyond the standard ones:
 - `ck_case_costs_currency_code`: `currency ~ '^[A-Z]{3}$' AND ref_currency ~ '^[A-Z]{3}$'`. ISO 4217 codes.
 - `ck_case_costs_ref_pair`: `(ref_minor IS NULL) = (ref_currency IS NULL)`. A snapshot and its currency travel together.
 - `ck_case_costs_ref_in_another_currency`: `ref_currency <> currency`. A snapshot is a conversion: it is in another currency than its amount.
+- `ck_case_costs_ref_zero_when_amount_zero`: `amount_minor <> 0 OR ref_minor = 0`. Nothing converts to something: a cost of 0 has a snapshot of 0, if it has one.
 - `ck_case_costs_ref_needs_amount`: `ref_minor IS NULL OR amount_minor IS NOT NULL`. A snapshot is of an amount.
 - `ck_case_costs_amount_non_negative`: `amount_minor >= 0 AND ref_minor >= 0`. Amounts are not negative.
 
@@ -2882,7 +2887,8 @@ Keys and constraints, beyond the standard ones:
 
 - `uq_changesets_tenant_id_id_status`: unique (`tenant_id`, `id`, `status`). The target of the three-column key from `audit_log`, which lets an audit row name a confirmed changeset and never a draft.
 - `ck_changesets_confirmed_fields`: `(status = 'confirmed') = (confirmed_at IS NOT NULL) AND (status = 'confirmed') = (result IS NOT NULL) AND (status = 'confirmed') = (confirmed_by_principal_id IS NOT NULL)`. A confirmed changeset says when, by whom and what it became. A draft says none of them.
-- `ck_changesets_manifest_has_version`: `COALESCE(jsonb_typeof(manifest -> 'version') = 'number', false)`. The manifest says which version of the format it is. The version is stored once, inside the manifest.
+- `ck_changesets_manifest_has_version`: `COALESCE(jsonb_typeof(manifest -> 'version') = 'number' AND (manifest ->> 'version') ~ '^[1-9][0-9]*$', false)`. The manifest says which version of the format it is: a whole number from 1. The version is stored once, inside the manifest.
+- `ck_changesets_revision_non_negative`: `revision >= 0`. A counter: 0 until the first edit.
 
 Indexes: `ix_changesets_status` (`tenant_id`, `status`, `created_at`).
 
@@ -2904,6 +2910,7 @@ Standard columns: `id`, `tenant_id`, `created_at`.
 Keys and constraints, beyond the standard ones:
 
 - `uq_changeset_files_local_id`: unique (`tenant_id`, `changeset_id`, `local_id`). Local ids are unique in a draft.
+- `ck_changeset_files_byte_size_non_negative`: `byte_size >= 0`. A size is not negative. An empty file is 0.
 
 ### Staging apart from the live tables
 
@@ -3170,6 +3177,7 @@ Keys and constraints, beyond the standard ones:
 
 - `ck_attachments_stored_shape`: `(storage = 'stored') = (sha256 IS NOT NULL) AND (storage = 'stored') = (byte_size IS NOT NULL)`. A stored file has its digest and size, and a linked one has neither.
 - `ck_attachments_stored_has_name`: `storage <> 'stored' OR (filename IS NOT NULL AND media_type IS NOT NULL)`. A stored file has a name and a media type.
+- `ck_attachments_byte_size_non_negative`: `byte_size >= 0`. A size is not negative. An empty file is 0.
 - `ck_attachments_linked_shape`: `(storage = 'linked') = (external_source IS NOT NULL) AND (storage = 'linked') = (external_id IS NOT NULL)`. A linked document names its system and its id there.
 
 Indexes: `ix_attachments_sha256` (`tenant_id`, `sha256`).
@@ -3414,8 +3422,11 @@ the owner's approval, so that the rule and this section say the same thing:
   `tenant_settings` row and its Devices section, beside the default tenant and the
   instance-settings row.
 
-Three writes below are not declared, on purpose. They are to tables that only M1
-creates, and rule 17 says the PR that creates a table declares its exception.
+Three writes below are not declared, on purpose. Their tables are in revision 001,
+which #4 creates, and nothing writes a row to them until M1. Rule 17 says an exception
+for a write that a later PR adds is declared by that PR. So each is owed by the M1 PR
+that adds the writer: the scheduled attention run, the delivery of notifications, and
+the backup run.
 
 | Write that gets no audit row | Why | In rule 17 |
 | --- | --- | --- |
@@ -3424,9 +3435,9 @@ creates, and rule 17 says the PR that creates a table declares its exception.
 | `last_used_at` on sessions and tokens | A clock, not a decision | Declared |
 | The migration's seed rows: the default tenant and the instance-settings row | Written by the migration, before anyone can act | Declared |
 | The migration's seed rows: the default tenant's settings and its Devices section | The same | Declared |
-| `alert_deliveries` | A record of what a scheduled run sent | By the PR that creates the table |
-| `alert_states` rows created and pruned by the scheduled attention run | The run computes a condition, and decides nothing. A person's acknowledgement or snooze is audited | By the PR that creates the table |
-| `backup_runs` | A record of a scheduled run | By the PR that creates the table |
+| `alert_deliveries` | A record of what a scheduled run sent | By the M1 PR that adds notification delivery |
+| `alert_states` rows created and pruned by the scheduled attention run | The run computes a condition, and decides nothing. A person's acknowledgement or snooze is audited | By the M1 PR that adds the attention run |
+| `backup_runs` | A record of a scheduled run | By the M1 PR that adds the backup run |
 
 A draft's staged files and reserved tags are not on this list. Writing one is an edit
 to the draft, and is audited as one row about the changeset.
@@ -3811,10 +3822,15 @@ the list as known at sign-off, like the invariants above.
 [rule map](#the-rule-map) names it. The sweeps moved these there:
 
 - a value has its field's type (`fk_product_field_values_field_id_fields`,
-  `ck_product_field_values_value_matches_type`), a field's options are a list with
-  something in it, and only a number has a unit;
+  `ck_product_field_values_value_matches_type`), a field's options are a list of
+  strings with something in it, and only a number has a unit;
 - a snapshot is in another currency than its amount, where both are on one row
-  (`case_costs`, `disposals`), and a line of 0 has a snapshot of 0;
+  (`case_costs`, `disposals`), and an amount of 0 has a snapshot of 0 in each of the
+  three tables that hold one;
+- a size, an ordinal, a counter and a version are in their domains: a byte size is not
+  negative, an event's `seq` and a changeset's `revision` start at 0, a line's
+  `position` and a manifest's version at 1. A `sort_order` is a sort key and may be
+  any integer;
 - coverage, a case and a backup run do not certainly end before they start;
 - an event carries a disposition exactly when it is a change to `disposed`, and
   neither an event nor a case names its own item as its system;
@@ -3919,7 +3935,7 @@ and a service part, both are listed, and both are tested.
 | **4. History is fact** | **Constraints:** every foreign key is `ON DELETE RESTRICT` except the cascades listed in [Appendix B](#cascades), so a referenced item, product, party or acquisition cannot be deleted. **Structure:** `corrections` is a table of its own, and a correction writes no event. Drafts live in `changesets.manifest`, and no table has an `is_draft` column. `ck_audit_log_no_draft_images` keeps a draft's contents out of the permanent audit log, and `fk_audit_log_changeset_id_changesets` lets an audit row name a confirmed changeset only, so nothing permanent points at a draft. **Service:** no delete operation exists for items, products, parties, acquisitions, people, places or sections. | **001:** deleting an item an event refers to, a party an acquisition names, a product an item uses, and an acquisition with lines are each refused. The database's cascading foreign keys are exactly the literal list. No table has an `is_draft` column. Deleting a draft changeset removes its reserved tags and staged files and nothing else. An audit row about a changeset that carries an image or a `changeset_id` is refused. An audit row whose `changeset_id` names a draft is refused at commit. A draft with audit rows about it can be deleted, and a confirmed changeset that audit rows name cannot be deleted or made a draft again. **M1:** a correction leaves a `corrections` row with before and after, an audit row, and no new row in `events`. A discarded draft leaves no row in any live table, and a distinctive string placed in its manifest, its source notes, a staged file's name and a reserved tag is found in no table afterwards, `audit_log` included. The test drives a draft that was created, edited and then discarded, not only one discarded untouched. |
 | **5. Every event has two dates** | **Constraints:** `events.occurred_at`, `occurred_at_latest` and `occurred_precision`, held to three shapes by `ck_events_occurred_date_shape`. `events.recorded_at` is not null and defaults to the database clock. `case_entries` has the same pair. **Service:** no writer supplies a recorded time, so the default is the only value it gets. Every other dated fact has the same triple ([Appendix B](#dated-fact-columns)). Invariant S14: no interval certainly ends before it starts, in any of the seven interval tables. | **001:** each precision is accepted in its shape. An exact date with no date, an unknown date with a date, and an approximate date whose ends are equal or reversed are each refused. For every dated fact in Appendix B, a known precision with the upper date missing and with the lower date missing is refused, for `exact` and for `approximate`: four cases a fact. `recorded_at` cannot be null. **M1:** a backdated event keeps today's `recorded_at`, and writes no correction. No request model, MCP tool or CSV column accepts a recorded time, for `events`, `case_entries`, `corrections` or `audit_log`: each writer is driven with one and it is refused or ignored, never stored. "Late 2025" is stored and returned as a range, and sorts after a date in February 2025. An interval whose closing event is certainly dated before its opening event is refused in each of the seven interval tables, on an insert and on a correction to either event's date, and one that closes on the day it opened, or whose ranges overlap, is accepted. A drafted event's `recorded_at` is its confirmation. |
 | **6. Unknown is not zero** | **Constraints:** no `…_minor` column has a default, and each is nullable where unknown is possible ([Appendix B](#money-columns)). `items.condition`, `acquisitions.seller_type`, `acquisitions.condition` and every `…_precision` default to `unknown`. `ck_acquisition_lines_amount_known_unless_item_or_coverage`. **Structure:** no coverage row means unknown coverage. No value row means an unrecorded specification. **Service:** every total reports its unknowns. "Expired" means `ends_on_latest` is before today. | **001:** no money column has a default. A new item's condition is `unknown`. A shipping line with no amount is refused. **M1:** a total over a tree with one unknown share reports the share as unknown and does not add 0 for it. An item with no coverage is in the data-debt view and not in "expired". Coverage with an unknown end is never expired. Each is driven with the null and with the default value. |
-| **7. Money is stored once, as entered** | **Constraints:** every amount is `bigint` minor units ([Appendix B](#money-columns)). Currency codes are checked against `^[A-Z]{3}$`. Amount and currency pairs are null together, and so is every snapshot with its own currency (`ck_acquisition_lines_ref_pair`, and the pairs on `case_costs` and `disposals`). Amounts are not negative. A line of 0 has a snapshot of 0 (`ck_acquisition_lines_ref_zero_when_amount_zero`). A snapshot is in another currency than its amount (`ck_case_costs_ref_in_another_currency`, `ck_disposals_proceeds_ref_in_another_currency`, and invariant S16 for a line, whose amount is in its acquisition's currency). The only `numeric` or floating-point columns are the three listed in [Conventions → Money](#money). **Structure:** an acquisition's currency is on the acquisition once. A snapshot is a stored pair with its own currency, and no code path writes one except entry and correction. A share has no snapshot of its own: its part of its line's is derived on read, so a line's snapshot is stored once. Amounts never travel: a share is an amount of its own line and of nothing else, and an inherited cost is read through lineage, never copied. **Service, each a rule about one write:** correcting an amount re-enters its snapshot or clears it. Correcting an acquisition's currency clears the snapshots under it. An audit image or a correction's image of a line or a share includes the acquisition's currency at the write. | **001:** the columns named `…_minor` are exactly the literal list and are all `bigint`. The `numeric` and floating-point columns are exactly the literal list, each with its type. A lower-case or four-letter code is refused. A negative amount is refused. A snapshot without its currency, or a currency without its snapshot, is refused on each of the three tables that hold one. A line of 0 with a snapshot that is not 0 is refused. **M1:** changing the reference currency changes no stored row. A drive bought in one currency with a snapshot in a second, replaced under warranty after the reference currency became a third: the replacement's cost is the original's share in the first currency, a total in the second converts it at the original line's snapshot, a total in the third lists it as not converted, and no amount is stored under the replacement's acquisition. Driven with the snapshot present and absent. Three items on one line whose snapshot does not divide evenly: together they convert to exactly the line's snapshot, and one alone converts rounded down. A line's snapshot corrected, cleared and re-entered in another currency: every total that reads it follows, with no other row written. After an acquisition's currency is corrected, the audit image of an earlier write to one of its lines still shows the old currency beside the amount. A total then lists the old amounts as not converted. An amount is rendered in the currency stored with it. |
+| **7. Money is stored once, as entered** | **Constraints:** every amount is `bigint` minor units ([Appendix B](#money-columns)). Currency codes are checked against `^[A-Z]{3}$`. Amount and currency pairs are null together, and so is every snapshot with its own currency (`ck_acquisition_lines_ref_pair`, and the pairs on `case_costs` and `disposals`). Amounts are not negative. An amount of 0 has a snapshot of 0, on each of the three tables that hold one (`ck_acquisition_lines_ref_zero_when_amount_zero`, `ck_case_costs_ref_zero_when_amount_zero`, `ck_disposals_proceeds_ref_zero_when_proceeds_zero`). A snapshot is in another currency than its amount (`ck_case_costs_ref_in_another_currency`, `ck_disposals_proceeds_ref_in_another_currency`, and invariant S16 for a line, whose amount is in its acquisition's currency). The only `numeric` or floating-point columns are the three listed in [Conventions → Money](#money). **Structure:** an acquisition's currency is on the acquisition once. A snapshot is a stored pair with its own currency, and no code path writes one except entry and correction. A share has no snapshot of its own: its part of its line's is derived on read, so a line's snapshot is stored once. Amounts never travel: a share is an amount of its own line and of nothing else, and an inherited cost is read through lineage, never copied. **Service, each a rule about one write:** correcting an amount re-enters its snapshot or clears it. Correcting an acquisition's currency clears the snapshots under it. An audit image or a correction's image of a line or a share includes the acquisition's currency at the write. | **001:** the columns named `…_minor` are exactly the literal list and are all `bigint`. The `numeric` and floating-point columns are exactly the literal list, each with its type. A lower-case or four-letter code is refused. A negative amount is refused. A snapshot without its currency, or a currency without its snapshot, is refused on each of the three tables that hold one. An amount of 0 with a snapshot that is not 0 is refused on each of the three. **M1:** changing the reference currency changes no stored row. A drive bought in one currency with a snapshot in a second, replaced under warranty after the reference currency became a third: the replacement's cost is the original's share in the first currency, a total in the second converts it at the original line's snapshot, a total in the third lists it as not converted, and no amount is stored under the replacement's acquisition. Driven with the snapshot present and absent. Three items on one line whose snapshot does not divide evenly: together they convert to exactly the line's snapshot, and one alone converts rounded down. A line's snapshot corrected, cleared and re-entered in another currency: every total that reads it follows, with no other row written. After an acquisition's currency is corrected, the audit image of an earlier write to one of its lines still shows the old currency beside the amount. A total then lists the old amounts as not converted. An amount is rendered in the currency stored with it. |
 | **8. Nothing is counted twice** | **Structure:** inventory spending reads `acquisition_lines` and system cost reads `installations`, `acquisition_line_items` and `lineage`, and the two sum different amount columns: `acquisition_lines.amount_minor` and `acquisition_line_items.allocated_minor` ([Two totals that share nothing](#two-totals-that-share-nothing-rule-8)). A share is a part of one line and of no other share, so no figure is reached by subtraction. **Constraints:** `uq_acquisition_line_items_item` (an item is funded once). `uq_lineage_item_type` and `uq_lineage_one_replacement` (a cost is carried by one chain, and a part is harvested from one device). `uq_acquisition_lines_one_untracked`. `uq_links_one_open_attachment` (an expansion has one host). **Service, invariants S4, S5, S8, S9 and S10:** nothing at either end of an attachment is installed and nothing is an expansion and a host at once, which is what makes an expansion count towards one system and leaves none out. The explicit shares a line funds add up to no more than the line. A loop in lineage is refused. A warranty replacement's item lines are 0, a harvest's have no amount, and a harvested part is on no purchase line. Bought coverage is on a `coverage` line, so a correction cannot move it into inventory spending. A system total sums distinct origin rows. | **001:** a second funding row for one item, a second replacement for one predecessor, a second *harvested from* row for one item, a second untracked line and a second open attachment are each refused. **M1:** the pve02 fixture: AUD 1,767.00 before and after the replacement, with inventory spending counting AUD 379.00 once. A replacement of a replacement still carries the original share. A part harvested from a device has an unknown cost that names the device, and the device's total is unchanged and marked, also when the device is itself a warranty replacement. A harvested part put on a purchase line is refused, and so is an amount on a harvest's line. Correcting a replacement's predecessor changes whose share the replacement reads and rewrites no share. A bundle whose shares would exceed its line is refused. A dock moved between two systems moves its subtotal and is never in both. An enclosure installed in one system cannot be attached to another, so its cost cannot be in one system's core and another's expansion subtotal. An enclosure with another attached to it cannot be attached to a system, in either order, so nothing attached is left off the system's as-connected total. *Used with* equipment is in no system total. A `coverage` line that a coverage was bought on cannot be corrected to an `item` line, and a coverage cannot be pointed at one. |
 | **9. Derived values show their basis** | **Constraints:** `coverages.end_basis`, with `ck_coverages_basis_when_end_known`, `ck_coverages_calculated_matches_inputs` and `ck_coverages_confirmed_has_note`. **Structure:** a system's specification and every total are computed on read, never stored. **Service:** a total returns its working: the items it counted and where each amount came from, the items it could not price, and the amounts it could not convert. A derived specification names the parts. | **001:** a calculated end that is not the start plus the term is refused. A start between 30 and 31 January with a one-month term is stored with an exact end of 29 February, and is refused when stored as approximate. An end date with no basis is refused. A provider-confirmed date with no note is refused. **M1:** a total over a tree with an unknown share, a device with a removed part with no allocation and an unconvertible amount names all three. A derived specification lists the parts it came from, and changes when a part is replaced. |
 | **10. Archived is hidden, never gone** | **Structure:** archived means `stage` is `retired` or `disposed`, and the predicate is written once, in the visibility rule. An archived item keeps every row that points at it, because nothing is deleted (rule 4). **Constraint:** `ck_items_disposition_matches_stage`, so an archived result can say why. | **001:** the disposition check, in each stage. **M1:** a disposed item is absent from the default list and the attention view, and present with the archive toggle, in history and in an export. Its installations, acquisition and owner are intact. The result says "disposed: sold to" and the new owner. |
@@ -4401,8 +4417,8 @@ tables and instance settings are in the security-event log. *In the schema:* as 
 was. *In `AGENTS.md`:* rule 17 is edited in the same PR as this document, with the
 owner's approval, to say that the split is permanent and to name the seed rows
 revision 001 adds. The exceptions are set out beside the audit log: the ones the rule
-declares, and three for tables M1 creates, each declared by the PR that creates its
-table. Q1a is the part left open.
+declares, and three for writes that only M1 adds, each declared by the PR that adds the
+write. Q1a is the part left open.
 
 **Q2. Which scope are locale, time zone and reference currency? Tenant.** The brief
 placed them in two scopes. **Decision:** they are tenant settings, as the schema has
