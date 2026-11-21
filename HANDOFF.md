@@ -42,6 +42,49 @@ Template:
 
 ---
 
+## 2026-11-21 — Claude (Fable 5.2) — #3: the schema spec, GO at 943b87d, final head fac6c26
+- **Done:** PR #6 at `fac6c26`: `docs/schema.md`, the M0 schema spec. 55 tables, every
+  rule mapped to a constraint, an invariant query or a named M1 obligation, six worked
+  examples, 16 invariants each printed as SQL with a read set. Three briefed rounds
+  (NO-GO, NO-GO, GO under the owner's revision-001 bar at `943b87d`) and a design
+  review of cost. `main` merged at `00abf95` as `581eda0`; round 3's four P3s fixed at
+  `fac6c26`. Thirteen brief lines and `AGENTS.md` rule 17 edited, each listed in the PR
+  body with before and after.
+  - **Merged:** squashed into `main` as `236b132` by the orchestrator on the owner's
+    sign-off, at head `fac6c26`. #3 is closed. The sign-off is recorded on PR #6 as a
+    comment, because #4 depends on it.
+    - Reviews at the final head: Codex connector clean at `fac6c26`; a short briefed
+      round on the two commits since the GO returned GO, with two P3s.
+    - Re-measured by the orchestrator at `fac6c26`, from a copy of the harness in a
+      database of its own: the rebuilt document equals the committed one; 150 of 150
+      probes; 16 invariants empty on the examples; pve02 AUD 1,767.00 before and after;
+      ATLAS AUD 4,499.00.
+    - Carried to #4 as a comment on that issue: the two P3s (a nested array still
+      passes as a select option; the manifest version check refuses `1.0`), a proposed
+      digest-shape check, the `alembic check` false positive, and the CI rule #4 owes
+      for `docs/schema.md`.
+    - Filed during the work: #11 (historical spending) and #16 (redistribution, M2).
+- **Decisions:** the owner's, all 2026-11-21: Q1 to Q14 (Q8 and Q14 revised);
+  redistribution (kit splitting, allocating a factory part's cost) is M2's, #16;
+  historical spending is #11; the invariant list is what is known at sign-off and M1
+  adds what building finds; the rule 17 edit. Mine, in the PR body under Deliberate
+  calls 30, 32 and 33: shares are flat and hold no snapshot; four second copies of a
+  fact removed; about thirty single-row checks; three predicates and three S10 branches;
+  a device leaving a system is proposed its old root's assignee.
+- **State:** docs only, CI green (since #12 a docs-only change runs no suite).
+  Scratch check at `fac6c26`: 155 foreign keys, 197 checks, 104 unique indexes; 150 of
+  150 probes; 16 invariants, 89 read-set columns matching; 51 replays; pve02 AUD
+  1,767.00 before and after, ATLAS AUD 4,499.00. The harness is in
+  `.dev/3/schema-check/` and rebuilds the committed document byte for byte. Nothing
+  enforces an invariant yet: that is M1's service layer.
+- **Waiting on the owner:** sign-off and merge of PR #6, with the brief lines, the
+  rule 17 edit (one sentence reworded after approval, by round 3's finding 4) and the
+  Deliberate calls above. Whether `AGENTS.md` rules 2 and 18 should say splitting is
+  M2's. Q1a is M4's.
+- **Next:** the short round on `581eda0` and `fac6c26`. Then #4 builds revision 001
+  from this document: the appendices are its literal lists, and "Left for M1" in the
+  invariants section is M1's list of predicates still to write.
+
 ## 2026-11-21 — Claude Code (Opus 5.5) — #5 CI sized for Actions minutes: PR #12 at `31c6cc7`, CI green, Codex clean
 
 - **Done:**
@@ -175,31 +218,3 @@ Template:
   - #2 is ready: it has no dependencies and no `owner` label, so it goes first, on the implementer seat in lane 1.
   - #3 follows on the design seat, once the owner says go. It could run beside #2 only if the owner raises the lane count to two.
   - #4 and #5 wait on #2. #4 also waits on #3's sign-off.
-
-## 2026-11-21 — Claude Code (Opus 5.5) — bootstrap: process documents, agent rules and four brief fixes on `0-bootstrap` (PR #1); M0 drafted, not filed
-
-- **Done:**
-  - [PR #1](https://github.com/DeusMaximus/serialbox/pull/1) on `0-bootstrap`, cut from `main` at `6560779`, is open for the owner to merge. It holds:
-    - `AGENTS.md`, with `CLAUDE.md` symlinked to it;
-    - this file, `LICENSE` (MIT, holder line as plamotrack's, 2026) and `.gitignore`;
-    - `.agents/README.md`, `orchestration.md`, `review-brief.md`, `testing-and-review.md`, and `lessons.md` (header only);
-    - four edits to `docs/brief.md`, listed in the PR's Deliberate calls.
-  - No application code was written.
-  - The process is adapted from plamotrack's `main` at `e256f8e`, with parts from TLG-IPAM's `main` at `0291ce4`. Everything specific to either sibling was left out. The stack in `AGENTS.md` was confirmed against plamotrack at `e256f8e`.
-  - `AGENTS.md` → Rules: 1–15 are the brief's invariants, numbered as the brief numbers them, and 16–23 are the architecture carried over. Rule 23 allows `serialbox.dev`, the project's own domain, wherever the public site is meant.
-  - M0 is drafted in `.dev/bootstrap/m0-issues.md` (gitignored, in the main checkout): the labels, the milestone descriptions for M0–M4, and four issues in readiness shape: *Starter template*, *Schema design*, *Migration 001* and *CI*.
-- **Decisions (the owner's, 2026-11-21, relayed on PR #1):**
-  - The template copies **plamotrack's** MCP OAuth. TLG-IPAM's built-in OAuth server is specified in its v0.2 but not built, so there was nothing to copy. The first draft's comparison-and-stop step is gone. Per-user MCP grants are M3's work, and TLG-IPAM's design is worth reading then.
-  - The brief now says "Docker images run with Compose" in both places, and the Action1 row gives a reason that isn't about the author's own setup. The sibling mentions in the brief stay for now.
-  - The template's tables go in a provisional revision. Their design (tenants, principals, memberships, tokens) belongs to *Schema design*, and *Migration 001* folds them into revision 001.
-  - *Schema design* states that a draft touching a live record is checked against that record's live state at confirm, under the write gate, and that the preview shows the change.
-  - Whether the write gate is per tenant stays a question in the template issue: one global gate is fine, provided callers reach it through a function that could take a tenant.
-  - The roster is the owner's, dated 2026-11-21, with one lane.
-- **State:** documents only, so there are no tests and no CI. `.agents/testing-and-review.md` cites M0 issues by title; replace each title with its number once the issues are filed.
-- **Waiting on the owner:**
-  - Merge PR #1.
-  - Create the labels `briefed-review` and `owner`, and the milestones M0–M4.
-  - File the four M0 issues.
-  - Enable the Codex connector and Greptile on this repository.
-  - Decide whether `main` gets a ruleset. On a private repository that needs a paid plan, so check the account's plan.
-- **Next:** once the issues are filed, an orchestrator session (Fable 5.2) from `.agents/orchestration.md` step 1. *Starter template* goes first, on the implementer seat. *Schema design* follows it on the design seat. It is docs-only, so it could run beside the template, but only if the owner raises the lane count to two.
