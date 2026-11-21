@@ -237,8 +237,8 @@ Two rules hold from the first case:
 
 ## CI
 
-`.github/workflows/ci.yml` has four jobs. Their names are the required checks, so
-keep them stable: **Changes**, **Backend**, **Frontend**, **Integration**.
+`.github/workflows/ci.yml` has four required checks. Keep their names stable:
+**Changes**, **Backend**, **Frontend**, **Integration**.
 
 - **Changes** — runs `backend/ci_changes.py`, which classifies the change and decides
   which of the other three run. Its job summary lists each changed path, the rule it
@@ -252,7 +252,13 @@ keep them stable: **Changes**, **Backend**, **Frontend**, **Integration**.
   volume: the ingress smoke test, the setup token read from `docker compose logs
   api`, the ingress matrix (which claims the stack and mints the tokens), the bound on
   the refusal audit rows, MCP through nginx with a personal access token (FastMCP 4
-  and a frozen 3.x client), and a scan of the access logs for the token.
+  and a frozen 3.x client), and a scan of the access logs for the token. The work
+  runs in the **Integration leg** matrix job, one leg per runner: amd64 on a pull
+  request, amd64 and arm64 in the release gate. The required **Integration** check is
+  a separate small job that passes only if every leg succeeded. A skipped matrix job
+  can't evaluate a name that uses the matrix, and reports under the raw expression
+  instead, so the required name sits on a job without a matrix. That job is skipped,
+  under its own name, exactly when the legs are.
 
 **What runs on which event.** The repository is private, so its Actions minutes come
 out of the plan's allowance. Until it is public, a change runs only the jobs it
@@ -281,7 +287,8 @@ What a path asks for (`RULES` in `backend/ci_changes.py`; first match wins):
 | `*.md` (but the deployment-gate README), `docs/`, `.agents/`, `LICENSE`, `.claude/`, `.gitignore` | none |
 
 A skipped job reports as skipped, which a required check accepts as passing, so a
-docs-only PR is mergeable with no suite run. A path filter on the workflow would
+docs-only PR is mergeable with no suite run. Its cost is the one billed minute of
+**Changes**. A path filter on the workflow would
 leave the required checks pending forever instead; that is why the classifier is a
 job. If **Changes** fails, it is red and every other job runs anyway.
 

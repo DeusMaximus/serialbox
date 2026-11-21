@@ -169,8 +169,11 @@ jobs:
       - name: Type-check and build
         run: npm run build
 
-  integration:
-    name: ${{ inputs.release_bundle && format('Integration ({0})', matrix.runner) || 'Integration' }}
+  # The legs are not the required check; the Integration job after them is. A skipped
+  # matrix job can't evaluate a name that uses the matrix and reports under the raw
+  # expression, so the required name lives on a job without one.
+  integration-leg:
+    name: Integration leg
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.integration == 'true') }}
     # The arm64 leg runs only when the release gate asks for it (release-candidate.yml).
@@ -631,3 +634,18 @@ jobs:
       - name: Stop Compose services
         if: always()
         run: docker compose down
+
+  # The required Integration check. Skipped (which passes) exactly when every leg was
+  # skipped; otherwise it runs and fails unless every leg succeeded.
+  integration:
+    name: Integration
+    needs: [changes, integration-leg]
+    if: ${{ !cancelled() && needs.integration-leg.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every Integration leg succeeded
+        env:
+          RESULT: ${{ needs.integration-leg.result }}
+        run: |
+          test "$RESULT" = success || { echo "Integration leg: $RESULT"; exit 1; }
