@@ -45,7 +45,7 @@ Template:
 ## 2026-11-21 — Claude Code (Opus 5.5) — bootstrap: process documents and agent rules on `0-bootstrap`; M0 drafted, not filed
 
 - **Done:**
-  - Branch `0-bootstrap`, cut from `main` at `6560779` (the brief alone). It holds `AGENTS.md` (with `CLAUDE.md` symlinked to it), this file, `.gitignore`, and `.agents/README.md`, `orchestration.md`, `review-brief.md`, `testing-and-review.md` and `lessons.md` (header only). The PR is for the owner to merge. No application code was written.
+  - Branch `0-bootstrap`, cut from `main` at `6560779` (the brief alone). It holds `AGENTS.md` (with `CLAUDE.md` symlinked to it), this file, `.gitignore`, and `.agents/README.md`, `orchestration.md`, `review-brief.md`, `testing-and-review.md` and `lessons.md` (header only). It is open as [PR #1](https://github.com/DeusMaximus/serialbox/pull/1) for the owner to merge. No application code was written.
   - The process is adapted from plamotrack's `main` at `e256f8e`, with parts from TLG-IPAM's `main` at `0291ce4`. Everything specific to either sibling (their rules, issue numbers, case histories, reviewer records) was left out. The stack in `AGENTS.md` was confirmed against plamotrack at `e256f8e`.
   - `AGENTS.md` → Rules: 1–15 are the brief's invariants, numbered as the brief numbers them, and 16–23 are the architecture carried over. Each rule names the class of defect it prevents.
   - M0 is drafted in `.dev/bootstrap/m0-issues.md` (gitignored, in the main checkout): the labels, the milestone descriptions for M0–M4, and four issues in readiness shape: *Starter template*, *Schema design*, *Migration 001* and *CI*.
@@ -54,7 +54,7 @@ Template:
   - The drafts propose that the template ship its tables in a provisional revision, which *Migration 001* replaces with the real 001 (drafts → "Sequencing note"). This is the owner's to confirm.
 - **State:** documents only, so there are no tests and no CI. `.agents/testing-and-review.md` cites M0 issues by title until they are filed. Replace each title with its number then.
 - **Waiting on the owner:**
-  - Merge the bootstrap PR.
+  - Merge PR #1.
   - Approve and create the labels `briefed-review` and `owner`, the milestones M0–M4, and the four M0 issues.
   - Enable the Codex connector and Greptile on this repository.
   - Decide whether `main` gets a ruleset. On a private repository that needs a paid plan, so check the account's plan.
