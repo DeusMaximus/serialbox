@@ -70,7 +70,10 @@ without the write gate it could not see a concurrent writer's uncommitted row an
 
 ### Names
 
-Tables are plural `snake_case`. Constraint and index names are deterministic, so a
+Tables are `snake_case`. The tables this document adds are plural. The ten tables the
+starter template creates keep the singular names they have there and in its source
+(`tenant`, `principal`, `session` and the rest), so the copied code and any fix ported
+to it name the same tables. Constraint and index names are deterministic, so a
 generated migration can be checked by hand against this document:
 
 | Object | Name |
@@ -81,8 +84,10 @@ generated migration can be checked by hand against this document:
 | Foreign key | `fk_<table>_<column>_<target table>` |
 | Other index | `ix_<table>_<what it serves>` |
 
-The one exception is `mcp_oauth_state`, whose shape and index name belong to the
-storage library that reads it.
+Two groups of names differ. `mcp_oauth_state`'s shape and index name belong to the
+storage library that reads it. And the starter template's tables keep the names the
+template gave their unique indexes, some of which begin `ix_`
+([The starter template's tables](#the-starter-templates-tables)).
 
 ### Keys and the tenant key
 
@@ -90,7 +95,7 @@ storage library that reads it.
   The exceptions are `tenant_settings` (keyed by its tenant), `instance_settings` (one
   row) and `mcp_oauth_state`.
 - **Every tenant-owned table has `tenant_id uuid NOT NULL`,** a foreign key to
-  `tenants`, and a unique constraint on `(tenant_id, id)`.
+  `tenant`, and a unique constraint on `(tenant_id, id)`.
 - **A foreign key between two tenant-owned tables includes the tenant key:**
   `(tenant_id, x_id)` references `(tenant_id, id)`. A row therefore cannot point at
   another tenant's row, even through a service-layer bug (rule 15). Where a row must
@@ -101,8 +106,8 @@ storage library that reads it.
   when all its columns are non-null, so a null `x_id` beside a non-null `tenant_id` is
   simply unchecked. No foreign key here uses `ON DELETE SET NULL`, which would null
   the tenant key too.
-- **A foreign key from a tenant-owned table to an instance-scoped one** (`tenants`,
-  `principals`) is a single column.
+- **A foreign key from a tenant-owned table to an instance-scoped one** (`tenant`,
+  `principal`) is a single column.
 
 **What the table sections leave unsaid, because it is the same everywhere:**
 
@@ -126,7 +131,8 @@ record. Integer keys would also show one tenant how many records the instance ho
 
 ### Deletion
 
-Every foreign key is `NO ACTION` unless [Appendix B](#cascades) lists it. So the
+Every foreign key is `ON DELETE RESTRICT` unless [Appendix B](#cascades) lists it,
+as the starter template's are. So the
 database refuses to delete an item, product, party, acquisition, person, place or
 section that anything refers to, and the service layer has no delete operation for
 them at all: they are retired (`archived_at`, or an item's stage) or corrected (rule
@@ -146,7 +152,7 @@ A vocabulary is a `text` column with a check constraint, never a native enum (ru
 is the literal list revision 001's tests use. Changing a vocabulary is a migration
 that changes a constraint. Two kinds of text are deliberately not vocabularies:
 
-- **Open vocabularies owned by the code:** `security_events.event_type`, which grows
+- **Open vocabularies owned by the code:** `security_event.event_type`, which grows
   with every feature that emits an event. It has a format check and no value list. A
   value list would make every new event a migration, and nothing in the database
   branches on the value.
@@ -260,6 +266,8 @@ the column's default: `items.condition`, `acquisitions.seller_type`,
   (`asset_tags.tag`, `external_references.external_id`).
 - A name that must be unique is unique without regard to case, by a unique index on
   `lower(name)`.
+- `text` and an unbounded `varchar` are the same thing to Postgres. This document says
+  `text`. The starter template declares the latter, and need not change.
 - Timestamps are `timestamptz`. `created_at` and `updated_at` are on every table whose
   rows change. A table whose rows change only by correction (`events`, the interval
   tables) has neither: `events.recorded_at` is when the row was written, and the
@@ -295,13 +303,13 @@ because no other writer can commit between the check's reads and its writes.**
 
 ## The tables at a glance
 
-56 tables: 45 tenant-owned and 11
+55 tables: 45 tenant-owned and 10
 instance-scoped. [Appendix B](#appendix-b-table-lists-and-foreign-keys) has the
 literal lists.
 
 | Area | Tables |
 | --- | --- |
-| Tenancy and sign-in | `tenants`, `principals`, `memberships`, `credentials`, `oidc_identities`, `sessions`, `personal_access_tokens`, `oidc_logins`, `mcp_oauth_state`, `security_events`, `instance_settings`, `tenant_settings`, `backup_runs` |
+| Tenancy and sign-in | `tenant`, `principal`, `membership`, `credential`, `session`, `personal_access_token`, `oidc_login`, `mcp_oauth_state`, `security_event`, `instance_settings`, `tenant_settings`, `backup_runs` |
 | Reference records | `people`, `places`, `sections`, `categories`, `parties`, `products`, `product_slots`, `fields`, `product_field_values` |
 | Items and tags | `items`, `item_slots`, `asset_tags` |
 | Events and corrections | `events`, `corrections` |
@@ -337,7 +345,7 @@ flowchart LR
 ## Tenancy and sign-in
 
 Rule 15 is held here. The design of these tables belongs to this document. The starter
-template (#2) implements them provisionally, and revision 001 (#4) folds them in, in
+template (#2) implemented them provisionally, and revision 001 (#4) folds them in, in
 the form below.
 
 ### The shape
@@ -352,141 +360,166 @@ the form below.
 - **A person** (`people`, in [Reference records](#reference-records)) is a tenant
   record: an owner, an assignee, a secondary user. A person is linked to a membership
   only if they sign in.
-- **A session and a personal access token act as a membership,** not as a bare
-  principal, so every request resolves to one principal in one tenant without a
-  second lookup that could pick the wrong tenant. An MCP grant names its membership
-  inside its stored value.
+- **A credential, a session, a personal access token and an MCP grant each belong to
+  one principal.** A request resolves to a principal, and the principal's one
+  membership gives its tenant and its role.
 
-#### `tenants`
+#### `tenant`
 
-*Instance-scoped.* The boundary that owns every record. Revision 001 inserts one row, the default tenant, with a generated id. Nothing in the UI, API or MCP exposes this table.
+*Instance-scoped.* The boundary that owns every record. Revision 001 inserts one row, the default tenant, with a generated id. Nothing in the UI, API or MCP exposes this table. As built by the starter template.
 
 | Column | Type | Null | Meaning, and what a null means |
 | --- | --- | --- | --- |
-| `name` | text | no | An internal label. Never shown. |
+| `name` | text | no | An internal label, for the operator and the tests. Never shown. |
 | `is_default` | boolean, default `false` | no | True on the one tenant that claiming an unclaimed instance joins. |
-
-Standard columns: `id`, `created_at`.
-
-Keys and constraints, beyond the standard ones:
-
-- `uq_tenants_is_default`: unique (`is_default`) where `is_default`. At most one default tenant. The service layer finds it through this flag, never through a fixed id (rule 15).
-
-#### `principals`
-
-*Instance-scoped.* A sign-in. It belongs to the instance, and holds no role: a role is held in a tenant through a membership.
-
-| Column | Type | Null | Meaning, and what a null means |
-| --- | --- | --- | --- |
-| `display_name` | text | yes | Shown in the UI. Never an authorisation input. Null: none given. |
-| `disabled_at` | timestamptz | yes | Set when the sign-in is turned off. Null: active. A principal is never deleted, because the audit log names it. |
 
 Standard columns: `id`, `created_at`, `updated_at`.
 
-#### `memberships`
+Keys and constraints, beyond the standard ones:
 
-*Tenant-owned.* A principal's role in a tenant. Claiming the instance creates the first principal and its administrator membership in the default tenant, in one transaction. The first releases keep one membership per principal by a service check, not by an index, so a second membership later needs no schema change.
+- `uq_tenant_one_default`: unique (`is_default`) where `is_default`. At most one default tenant. The service layer finds it through this flag, never through a fixed id (rule 15).
+
+#### `principal`
+
+*Instance-scoped.* A sign-in. It belongs to the instance, and holds no role: a role is held in a tenant through a membership. As built by the starter template.
 
 | Column | Type | Null | Meaning, and what a null means |
 | --- | --- | --- | --- |
-| `principal_id` | uuid | no | Who. → `principals`. |
+| `login_name` | text | yes | What local password sign-in names the principal by, stored in lower case. Null: the principal signs in only at the OIDC provider. |
+| `oidc_issuer` | text | yes | The issuer of the provider account bound to this principal. Null: none bound, as in local mode or after a rebind cleared it. |
+| `oidc_subject` | text | yes | The provider's stable subject for that account. Null exactly when the issuer is. |
+| `display_name` | text | yes | Shown in the UI. Never an authorisation input. Null: none given. |
+
+Standard columns: `id`, `created_at`, `updated_at`.
+
+Keys and constraints, beyond the standard ones:
+
+- `uq_principal_login_name`: unique (`login_name`). A sign-in name names one principal, across the instance.
+- `uq_principal_oidc_identity`: unique (`oidc_issuer`, `oidc_subject`). One principal per provider account.
+- `ck_principal_oidc_identity_whole`: `(oidc_issuer IS NULL) = (oidc_subject IS NULL)`. An identity is an issuer and a subject, or neither.
+- `ck_principal_login_name_lowercase`: `login_name = lower(login_name)`. A sign-in name is compared without case by being stored without it.
+
+#### `membership`
+
+*Tenant-owned.* A principal's role in a tenant. Claiming the instance creates the first principal and its administrator membership in the default tenant, in one transaction. As built by the starter template, plus the composite key target.
+
+| Column | Type | Null | Meaning, and what a null means |
+| --- | --- | --- | --- |
+| `principal_id` | uuid | no | Who. → `principal`. |
 | `role` | text, `membership_role` | no | Administrator or user. A role, never a singleton account. |
-| `revoked_at` | timestamptz | yes | Set when the membership ends. Null: active. |
 
 Standard columns: `id`, `tenant_id`, `created_at`, `updated_at`.
 
 Keys and constraints, beyond the standard ones:
 
-- `uq_memberships_tenant_id_principal_id`: unique (`tenant_id`, `principal_id`). One membership per principal in a tenant.
+- `uq_membership_principal_id`: unique (`principal_id`). Exactly one membership per principal in the first releases, held by the database, so a principal resolves to one tenant.
 
-Indexes: `ix_memberships_principal_id` (`principal_id`).
+Indexes: `ix_membership_tenant_id` (`tenant_id`).
 
-**Why a membership, and why sessions and tokens point at it.** The brief wants an MSP
-technician to belong to several tenants later "without a schema change". If a session
-or token pointed at a principal, the tenant would have to be found by "the principal's
-membership", which is unambiguous only while there is one. Pointing at the membership
-makes the tenant a fact of the credential. A reference such as `LAB00019` then
-resolves in the tenant of the credential that presented it, and a second membership
-later needs no change to these tables.
+**One membership per principal is held by the database.** `uq_membership_principal_id`
+makes "the principal's membership" a single row, so a session or a token can never
+resolve to two tenants. The brief asks for "exactly one membership per principal in
+the first releases", and this is that sentence as a constraint.
 
-**Why one membership per principal is a service check, not an index.** A unique index
-on `memberships.principal_id` would be the schema change the brief wants to avoid. The
-service refuses a second membership until tenants are built.
+**What a second membership will take, written down now.** The brief says a membership
+table lets a technician later belong to several tenants "without a schema change".
+Taken literally that needs a little more than this design gives, and Q11 puts it to
+the owner. When tenants are built:
+
+1. add `membership_id` to `session` and `personal_access_token`, filled from each
+   principal's one membership, so that a credential names the tenant it acts in;
+2. drop `uq_membership_principal_id`, and add a unique constraint on
+   `(tenant_id, principal_id)`.
+
+Both steps are additive, and neither moves a row. *Rejected for now: pointing sessions
+and tokens at a membership from revision 001.* It is what a second membership needs,
+but it buys nothing while there is one tenant, and it would mean rewriting the
+resolver in authentication code that was copied because it had already been through
+a dozen review rounds.
 
 **How the default tenant is found.** By `is_default`, through one service function.
-`uq_tenants_is_default` allows at most one. Nothing outside the service layer reads it
+`uq_tenant_one_default` allows at most one. Nothing outside the service layer reads it
 (rule 15).
 
-**Whether an instance is claimed** is not a column: it is claimed when a principal
-exists. The source's single `owner` row, with its `claimed_at`, has no counterpart
-here.
+**Whether an instance is claimed** is not a column: it is claimed when an administrator
+membership exists.
 
 ### The starter template's tables
 
-These tables are copied from plamotrack at `e256f8e`, where they served one owner.
-Each is listed with what changes here. **This section is checked against #2's
-provisional revision once that revision exists.** Until then it is written from the
-source, and the acceptance line "every table the starter template created has a place
-in the document" stays open.
+**Checked against the starter template's provisional revision `0a1b2c3d4e5f`, on PR #7
+at head `addcc0f`.** That revision creates ten tables. Each has a place below. PR #7 is
+not reviewed yet, so its tables can still change, and this section is checked again if
+they do.
 
-| In the source | Here | What changes |
+The principle used: **where the template's built shape is sound for one tenant, it is
+signed off as built.** The copied authentication code is the most reviewed code this
+project has, and a schema that forced it to change would spend that. The fold in
+revision 001 therefore changes only what a rule requires.
+
+| Template table | Here | What revision 001 changes |
 | --- | --- | --- |
-| `owner` (one row: claim state and the bound OIDC identity) | `principals`, `memberships`, `oidc_identities` | The singleton goes. Claim state is "a principal exists". The bound identity becomes a row per principal. |
-| `credential` (one row) | `credentials` | One per principal. |
-| `session` | `sessions` | Gains `membership_id`. |
-| `personal_access_token` | `personal_access_tokens` | Gains `membership_id`. `scopes` becomes a `text[]` held to the four scopes by a check, in place of a comma-separated string validated only by the service. |
-| `audit_event` | `security_events` | Renamed, so that it cannot be mistaken for rule 17's `audit_log`. Gains a nullable `tenant_id` and `principal_id`. |
-| `oidc_login` | `oidc_logins` | Renamed only. |
-| `mcp_oauth_state` | `mcp_oauth_state` | Unchanged: the storage library owns the shape. |
-| `instance_settings` (language, locale, time zone, date style, hour cycle, reference currency) | `tenant_settings`, and a much smaller `instance_settings` | Every setting it held moves to tenant scope (below). |
-| The setup token | No table | It lives in the process, as in the source: a database backup must not carry a way in. |
+| `tenant` | `tenant` | Nothing. |
+| `principal` | `principal` | Nothing. |
+| `membership` | `membership` | Adds `uq_membership_tenant_id_id`, the target of the composite key from `people` (rule 15). |
+| `credential` | `credential` | Adds `ck_credential_algorithm` (rule 19). |
+| `session` | `session` | Nothing. |
+| `personal_access_token` | `personal_access_token` | Adds `ck_personal_access_token_scopes` (rule 19). The column stays the comma-separated text the token service writes. |
+| `oidc_login` | `oidc_login` | Nothing. |
+| `mcp_oauth_state` | `mcp_oauth_state` | Nothing: the storage library owns the shape. |
+| `audit_event` | `security_event` | **Renamed.** Adds `ck_security_event_event_type_shape`. |
+| `instance_settings` | `instance_settings` | Adds the backup columns. Keeps the template's three settings (Q2). |
 
-The renames to plural cost something: a fix ported from the source touches a table
-whose name differs. They are made anyway because one schema with two naming styles
-costs every later reader, and `audit_event` beside `audit_log` would be a standing
-trap. The provenance record the template keeps beside each copied area is where the
-old name is written down.
+Three things this document does that the template does not:
 
-#### `credentials`
+- **The rename.** `audit_event` is the security-event log, pruned on a schedule. Rule
+  17's audit log is `audit_log`, never pruned. Two tables with those names, one of
+  which deletes its old rows, is a trap for the first person who writes or prunes the
+  wrong one. Only the table name and its index and key names change.
+- **Three checks,** so that the database accepts no scope, algorithm or event name the
+  code does not know. None changes what the code writes.
+- **One unique constraint on `membership`,** which only gives other tables something
+  to point at.
 
-*Instance-scoped.* A principal's local password verifier. Copied from the starter template's source, where it was a single row; here it is one per principal.
+What the check found that this document had wrong before it:
+
+- **It had no sign-in name.** A local password needs something to name the principal
+  it belongs to once there can be more than one. The template's `principal.login_name`
+  is that, and is adopted.
+- **It had a separate table for OIDC identities.** The instance has one provider and a
+  principal has at most one account there, so the template's two columns on
+  `principal` say the same thing with one table fewer. *Rejected: an identities
+  table,* which pays only with a second provider.
+- **It pointed sessions and tokens at a membership,** and stored scopes as an array.
+  Both are answered above: as built, with a check where rule 19 wants one.
+- **It renamed every template table to plural.** Only the one rename a rule needs
+  remains.
+
+The setup token has no table. It lives in the process, as in the template: a database
+backup must not carry a way in.
+
+#### `credential`
+
+*Instance-scoped.* A principal's local password verifier. One per principal. As built by the starter template, plus the vocabulary check.
 
 | Column | Type | Null | Meaning, and what a null means |
 | --- | --- | --- | --- |
-| `principal_id` | uuid | no | Whose password. → `principals`. |
+| `principal_id` | uuid | no | Whose password. → `principal`. |
 | `secret_hash` | text | no | The encoded Argon2id verifier. It carries its own salt and parameters. |
-| `algorithm` | text, `credential_algorithm`, default `'argon2id'` | no | The scheme, recorded for a later rotation. |
+| `algorithm` | text, `credential_algorithm` | no | The scheme, recorded for a later rotation. |
 
 Standard columns: `id`, `created_at`, `updated_at`.
 
 Keys and constraints, beyond the standard ones:
 
-- `uq_credentials_principal_id`: unique (`principal_id`). One password per principal.
+- `uq_credential_principal_id`: unique (`principal_id`). One password per principal.
 
-#### `oidc_identities`
+#### `session`
 
-*Instance-scoped.* An identity at the instance's OIDC provider, bound to a principal by the administrator. Nobody is provisioned from a provider's claims. In the source this was two columns on the single owner row.
-
-| Column | Type | Null | Meaning, and what a null means |
-| --- | --- | --- | --- |
-| `principal_id` | uuid | no | The principal this identity signs in as. → `principals`. |
-| `issuer` | text | no | The provider's issuer. |
-| `subject` | text | no | The provider's stable subject for the account. |
-
-Standard columns: `id`, `created_at`.
-
-Keys and constraints, beyond the standard ones:
-
-- `uq_oidc_identities_issuer_subject`: unique (`issuer`, `subject`). One principal per provider account.
-- `uq_oidc_identities_principal_id_issuer`: unique (`principal_id`, `issuer`). One account per provider for a principal.
-
-#### `sessions`
-
-*Instance-scoped.* A browser session. The cookie holds the opaque value and the row holds its digest. A session acts in one tenant, named by its membership.
+*Instance-scoped.* A principal's browser session. The cookie holds the opaque value and the row holds its digest. As built by the starter template.
 
 | Column | Type | Null | Meaning, and what a null means |
 | --- | --- | --- | --- |
-| `membership_id` | uuid | no | The membership, and so the principal and the tenant, the session acts as. → `memberships`. |
+| `principal_id` | uuid | no | Whose session. Its tenant and role are those of the principal's one membership. → `principal`. |
 | `token_hash` | text | no | Digest of the cookie value. |
 | `auth_mode` | text, `auth_mode` | no | The mode that minted the session. It is authority only in that mode. |
 | `last_used_at` | timestamptz | yes | Idle-expiry clock. Null: not used since it was minted. |
@@ -497,21 +530,21 @@ Standard columns: `id`, `created_at`, `updated_at`.
 
 Keys and constraints, beyond the standard ones:
 
-- `uq_sessions_token_hash`: unique (`token_hash`). The lookup key.
+- `ix_session_token_hash`: unique (`token_hash`). The lookup key.
 
-Indexes: `ix_sessions_membership_id` (`membership_id`).
+Indexes: `ix_session_principal_id` (`principal_id`).
 
-#### `personal_access_tokens`
+#### `personal_access_token`
 
-*Instance-scoped.* A personal access token, shown once. It acts as one membership, narrowed by its scopes.
+*Instance-scoped.* A personal access token, shown once. It acts as its principal, narrowed by its scopes. As built by the starter template, plus the scopes check.
 
 | Column | Type | Null | Meaning, and what a null means |
 | --- | --- | --- | --- |
-| `membership_id` | uuid | no | The membership the token acts as. A token resolves a reference such as LAB00019 in this membership's tenant. → `memberships`. |
+| `principal_id` | uuid | no | Whose token. A reference such as LAB00019 resolves in the tenant of this principal's membership. → `principal`. |
 | `token_prefix` | text | no | The public part, looked up on presentation. |
 | `secret_hash` | text | no | Digest of the secret part. |
 | `name` | text | no | The holder's label for it. |
-| `scopes` | text[] | no | The granted scopes. A scope narrows the membership and never widens it (rule 11). |
+| `scopes` | text | no | The granted scopes, as the template stores them: canonical identifiers separated by commas. A scope narrows the principal and never widens it (rule 11). |
 | `expires_at` | timestamptz | yes | Null: no expiry. |
 | `revoked_at` | timestamptz | yes | Null: not revoked. |
 | `last_used_at` | timestamptz | yes | Null: never used. |
@@ -520,14 +553,14 @@ Standard columns: `id`, `created_at`, `updated_at`.
 
 Keys and constraints, beyond the standard ones:
 
-- `uq_personal_access_tokens_token_prefix`: unique (`token_prefix`). The lookup key.
-- `ck_personal_access_tokens_scopes`: `scopes <@ ARRAY['read','write','admin','sensitive']::text[] AND cardinality(scopes) > 0`. The `token_scope` vocabulary, held as a subset check on the array.
+- `ix_personal_access_token_token_prefix`: unique (`token_prefix`). The lookup key.
+- `ck_personal_access_token_scopes`: `scopes ~ '^(read|write|admin|sensitive)(,(read|write|admin|sensitive))*$'`. The `token_scope` vocabulary, held on the stored form, so the database accepts no scope the code does not know (rule 19).
 
-Indexes: `ix_personal_access_tokens_membership_id` (`membership_id`).
+Indexes: `ix_personal_access_token_principal_id` (`principal_id`).
 
-#### `oidc_logins`
+#### `oidc_login`
 
-*Instance-scoped.* One in-flight browser sign-in at the OIDC provider: single-use and short-lived. Copied from the source as built.
+*Instance-scoped.* One in-flight browser sign-in at the OIDC provider: single-use and short-lived. As built by the starter template.
 
 | Column | Type | Null | Meaning, and what a null means |
 | --- | --- | --- | --- |
@@ -535,7 +568,7 @@ Indexes: `ix_personal_access_tokens_membership_id` (`membership_id`).
 | `binding_hash` | text | no | Digest of the value held only in an `HttpOnly` cookie on this host. |
 | `nonce` | text | no | Echoed in the signed ID token and compared on return. |
 | `code_verifier` | text | no | The PKCE verifier sent with the code exchange. |
-| `claiming` | boolean, default `false` | no | True when the setup token matched at the start, so the callback may bind the first identity. |
+| `claiming` | boolean | no | True when the setup token matched at the start, so the callback may bind the first identity. |
 | `expires_at` | timestamptz | no | Ten minutes after creation. |
 | `used_at` | timestamptz | yes | Null: not consumed yet. |
 
@@ -543,17 +576,17 @@ Standard columns: `id`, `created_at`.
 
 Keys and constraints, beyond the standard ones:
 
-- `uq_oidc_logins_state_hash`: unique (`state_hash`). The lookup key.
+- `ix_oidc_login_state_hash`: unique (`state_hash`). The lookup key.
 
 #### `mcp_oauth_state`
 
-*Instance-scoped.* The MCP OAuth proxy's key-value store: registered clients, consent transactions, authorisation codes, upstream tokens, the issued-token mapping and refresh-token metadata, one `collection` each. Every `value` is encrypted by the application before it reaches the row. The shape and the index name are the storage library's own DDL, owned by the migration so that the library's `CREATE TABLE IF NOT EXISTS` is a no-op. This is the one table whose names do not follow this document's conventions.
+*Instance-scoped.* The MCP OAuth proxy's key-value store: registered clients, consent transactions, authorisation codes, upstream tokens, the issued-token mapping and refresh-token metadata, one `collection` each. Every `value` is encrypted by the application before it reaches the row. The shape and the index name are the storage library's own DDL, owned by the migration so that the library's `CREATE TABLE IF NOT EXISTS` is a no-op. As built by the starter template.
 
 | Column | Type | Null | Meaning, and what a null means |
 | --- | --- | --- | --- |
 | `collection` | text | no | Which of the proxy's collections the row belongs to. |
 | `key` | text | no | The key within the collection. |
-| `value` | jsonb | no | The encrypted entry. A grant's entry names the membership it was issued to. |
+| `value` | jsonb | no | The encrypted entry. A grant's entry names the principal it was issued to. |
 | `ttl` | double precision | yes | The library's time-to-live. Null: none. |
 | `created_at` | timestamptz | yes | The library's own column, nullable as the library declares it. |
 | `expires_at` | timestamptz | yes | Null: does not expire. |
@@ -564,16 +597,16 @@ Keys and constraints, beyond the standard ones:
 
 Indexes: `idx_mcp_oauth_state_expires_at` (`expires_at`) where `expires_at IS NOT NULL`.
 
-#### `security_events`
+#### `security_event`
 
-*Instance-scoped.* The security-event log: sign-ins, refusals, token and session changes, recovery runs, ingress rejections and writes to instance-scoped records. Append-only, and pruned on a documented schedule. It never holds a secret or a request body. In the source this table is `audit_event`. It is renamed because rule 17's audit log is `audit_log`, and two tables named for auditing would be read as one.
+*Instance-scoped.* The security-event log: sign-ins, refusals, token and session changes, recovery runs, ingress rejections and writes to instance-scoped records. Append-only, and pruned on a documented schedule. It never holds a secret or a request body. The starter template builds this table as `audit_event`. It is the one template table this document renames: rule 17's audit log is `audit_log`, which is never pruned, and a pruned table called `audit_event` beside it is a standing trap.
 
 | Column | Type | Null | Meaning, and what a null means |
 | --- | --- | --- | --- |
 | `occurred_at` | timestamptz, default `now()` | no | When it happened. |
-| `event_type` | text | no | A dotted name such as `auth.login_failed`. An open vocabulary owned by the code (Vocabularies → Open vocabularies). |
-| `tenant_id` | uuid | yes | The tenant the event concerns. Null: the event has no tenant, such as an ingress rejection. → `tenants`. |
-| `principal_id` | uuid | yes | Null: no principal resolved, such as a failed sign-in. → `principals`. |
+| `event_type` | text | no | A dotted name such as `auth.login_failed`. An open vocabulary owned by the code (Conventions → Vocabularies). |
+| `tenant_id` | uuid | yes | The tenant the event concerns. Null: the event has no tenant, such as an ingress rejection. → `tenant`. |
+| `principal_id` | uuid | yes | Null: no principal resolved, such as a failed sign-in. → `principal`. |
 | `principal_kind` | text | yes | The credential kind's label. Null: none. |
 | `principal_subject` | text | yes | The credential's id (a session id, a token id). Never the secret. Null: none. |
 | `client_address` | text | yes | The client address, believed from a forwarded header only behind a configured trusted proxy (rule 22). Null: not known. |
@@ -584,9 +617,9 @@ Standard columns: `id`.
 
 Keys and constraints, beyond the standard ones:
 
-- `ck_security_events_event_type_shape`: `event_type ~ '^[a-z]+(\.[a-z_]+)+$'`. The format of the open vocabulary.
+- `ck_security_event_event_type_shape`: `event_type ~ '^[a-z]+(\.[a-z_]+)+$'`. The format of the open vocabulary.
 
-Indexes: `ix_security_events_occurred_at` (`occurred_at`); `ix_security_events_event_type` (`event_type`); `ix_security_events_tenant_id` (`tenant_id`).
+Indexes: `ix_security_event_occurred_at` (`occurred_at`); `ix_security_event_event_type` (`event_type`); `ix_security_event_tenant_id` (`tenant_id`).
 
 None of these tables is portable (rule 21). An export never includes them, so an
 export cannot be a credential dump and an import cannot forge a session or a token.
@@ -594,7 +627,8 @@ export cannot be a credential dump and an import cannot forge a session or a tok
 ### Settings by scope
 
 The brief splits settings by scope "even while there's only one tenant". Each setting
-has one home:
+has one home. Q2 is open on three of them, and this table is what the document does
+until it is answered:
 
 | Setting | Scope | Held in |
 | --- | --- | --- |
@@ -604,25 +638,36 @@ has one home:
 | Mail transport | Instance | The environment |
 | Backup target and its credentials | Instance | The environment |
 | Backup schedule and how many to keep | Instance | `instance_settings` |
-| Interface language, formatting locale, time zone, date style, hour cycle | Tenant | `tenant_settings` |
-| Reference currency | Tenant | `tenant_settings` |
+| Interface language | Instance | `instance_settings`, as the template has it |
+| Date style and hour cycle | Instance | `instance_settings`, as the template has it |
+| Formatting locale, time zone | Tenant | `tenant_settings` (Q2) |
+| Reference currency | Tenant | `tenant_settings` (Q2) |
 | Asset-tag prefix, number length, auto-increment and next number | Tenant | `tenant_settings` |
 | Digest schedule, and the "coverage ending" window | Tenant | `tenant_settings` |
 | Sections and categories | Tenant | `sections`, `categories` |
 | Field definitions (and M2's field groups) | Tenant | `fields` |
 | Notification targets | Tenant | `notification_targets` |
 
-An instance setting stays in the environment when the process needs it before it can
-reach the database, or when it is a secret. A secret in a table would travel in every
-database backup.
+- An instance setting stays in the environment when the process needs it before it can
+  reach the database, or when it is a secret. A secret in a table would travel in
+  every database backup.
+- **The interface language is instance-scoped** because the sign-in and claiming pages
+  are shown before any tenant is known. Reading it from "the tenant's settings" there
+  would be assuming there is one tenant (rule 15).
+- **Date style and hour cycle stay where the template has them.** They would sit more
+  naturally beside the formatting locale. Moving them to `tenant_settings` when a
+  second tenant needs its own is two added columns and a copy.
 
 #### `instance_settings`
 
-*Instance-scoped.* The instance-scoped settings that live in the database: one row, created by revision 001. Settings the process needs before it can reach the database, and every secret, stay in the environment (Tenancy → Settings by scope).
+*Instance-scoped.* The instance-scoped settings that live in the database: one row, created by revision 001. The first three columns are as built by the starter template. The backup columns are added for M1. Settings the process needs before it can reach the database, and every secret, stay in the environment (Settings by scope).
 
 | Column | Type | Null | Meaning, and what a null means |
 | --- | --- | --- | --- |
-| `id` | integer, default `1` | no | Always 1. |
+| `id` | integer | no | Always 1. The singleton's own key, not a tenant's or a principal's. |
+| `interface_language` | text | no | BCP 47 tag of the interface language. Instance-scoped because the sign-in and claiming pages are shown before any tenant is known. |
+| `date_style` | text, `date_style` | no | How dates render. |
+| `hour_cycle` | text, `hour_cycle` | no | 12- or 24-hour clock. |
 | `backup_frequency` | text, `backup_frequency`, default `'daily'` | no | How often the scheduled backup runs. |
 | `backup_time_utc` | time, default `'03:00'` | no | When, in UTC. The instance has no time zone of its own. |
 | `backup_keep` | integer, default `14` | no | How many backups the target keeps. |
@@ -636,16 +681,13 @@ Keys and constraints, beyond the standard ones:
 
 #### `tenant_settings`
 
-*Tenant-owned.* A tenant's settings: one row per tenant, created with the tenant. Every one of these is read from here even while there is one tenant.
+*Tenant-owned.* A tenant's settings: one row per tenant, created with the tenant. Every one of these is read from here even while there is one tenant. The starter template creates no tenant setting, so this table is new in revision 001.
 
 | Column | Type | Null | Meaning, and what a null means |
 | --- | --- | --- | --- |
-| `tenant_id` | uuid | no | The tenant key, and the primary key. → `tenants`. |
-| `interface_language` | text, default `'en-AU'` | no | BCP 47 tag of the interface language. |
-| `formatting_locale` | text, default `'en-AU'` | no | BCP 47 tag for dates, numbers and money. Separate from the language on purpose. |
+| `tenant_id` | uuid | no | The tenant key, and the primary key. → `tenant`. |
+| `formatting_locale` | text, default `'en-AU'` | no | BCP 47 tag for dates, numbers and money. Separate from the interface language on purpose. |
 | `time_zone` | text, default `'UTC'` | no | IANA zone name. It decides what "today" is for a live event. |
-| `date_style` | text, `date_style`, default `'locale'` | no | How dates render. |
-| `hour_cycle` | text, `hour_cycle`, default `'locale'` | no | 12- or 24-hour clock. |
 | `reference_currency` | text | no | ISO 4217 code. The default for new entries and the currency of new conversion snapshots. Changing it never restates a stored amount (rule 7). |
 | `asset_tag_auto` | boolean, default `true` | no | Whether a new tagged record gets the next number. |
 | `asset_tag_prefix` | text, default `''` | no | For example `LAB`. Empty: no prefix. |
@@ -668,13 +710,13 @@ Keys and constraints, beyond the standard ones:
 - `ck_tenant_settings_coverage_window_positive`: `coverage_window_days > 0`. A window has a length.
 
 `tenant_settings` has no `id`: its tenant is its key, so there cannot be two rows of
-settings for one tenant. Revision 001 seeds the default tenant's row as the source
-seeds its instance settings: `en-AU`, `UTC`, locale-default date style and hour cycle,
-and the reference currency the environment gives at first migration.
+settings for one tenant. Revision 001 seeds the default tenant's row with `en-AU`,
+`UTC` and the reference currency the environment gives at first migration, as the
+template's source seeded its own settings.
 
 #### `backup_runs`
 
-*Instance-scoped.* One run of the scheduled backup, which covers the database and the attachments. The attention view reads this table for "failed" and "overdue".
+*Instance-scoped.* One run of the scheduled backup, which covers the database and the attachments. The attention view reads this table for "failed" and "overdue". New in revision 001: the starter template has no such table.
 
 | Column | Type | Null | Meaning, and what a null means |
 | --- | --- | --- | --- |
@@ -710,7 +752,7 @@ leaves every link intact (rule 4).
 | Column | Type | Null | Meaning, and what a null means |
 | --- | --- | --- | --- |
 | `name` | text | no | The person's name. |
-| `membership_id` | uuid | yes | The membership this person signs in with. Null: the person has no sign-in. → `memberships`. |
+| `membership_id` | uuid | yes | The membership this person signs in with. Null: the person has no sign-in. → `membership`. |
 | `notes` | text | yes | Null: none. |
 | `archived_at` | timestamptz | yes | Set when the person is retired from pickers. Null: current. Never deleted once history names them (rule 4). |
 
@@ -1225,6 +1267,15 @@ because it cannot be derived later when dates are approximate or unknown. A corr
 that changes when an installation began or ended resets it on the affected events, in
 the same transaction.
 
+**What `system_item_id` does not answer.** It is the root at the moment of an event,
+and an event is written for the item whose own state changed. When a populated item
+goes into a system (a board with its processor already in it), the board gets an
+`installed` event naming the system, and the processor gets no event: its
+installation did not change. So this column alone does not answer "has this item
+ever been part of that system?". The reads this document defines for M1 do not ask
+it: "what's in X?" and the cost walk follow open installations, and a system's
+timeline rightly shows the board arriving with what was in it.
+
 **Recorded time of a drafted event.** A draft is not history. An event that a changeset
 creates is recorded at the moment of confirmation.
 
@@ -1290,8 +1341,8 @@ identity fact, after it is confirmed:
 place that anything refers to: the foreign keys refuse it. A `removed` correction
 applies to events and to the rows that hang off them, and it removes an event's
 interval rows with it or re-points them, in one transaction.
-[Questions for the owner](#questions-for-the-owner), Q7, asks what should happen to a
-confirmed item that never existed.
+A confirmed item that never existed is retired, with a correction: the owner's answer
+to Q7.
 
 ## Containment and placement
 
@@ -1537,6 +1588,7 @@ Standard columns: `id`, `tenant_id`.
 Keys and constraints, beyond the standard ones:
 
 - `uq_links_one_open_attachment`: unique (`tenant_id`, `from_item_id`) where `type = 'attached_to' AND closed_event_id IS NULL`. An expansion has at most one open *attached to* link, held the way containment is.
+- `uq_links_one_open_reservation`: unique (`tenant_id`, `from_item_id`) where `type = 'reserved_for' AND closed_event_id IS NULL`. A part is reserved for at most one build at a time (the owner's answer to Q3, 2026-11-21).
 - `uq_links_no_duplicate_open`: unique (`tenant_id`, `type`, `from_item_id`, `to_item_id`, `from_slot_id`, `to_slot_id`) where `closed_event_id IS NULL`, nulls not distinct. The same open link is not recorded twice. Nulls are not distinct.
 - `uq_links_to_slot_open`: unique (`tenant_id`, `to_slot_id`, `type`) where `closed_event_id IS NULL AND to_slot_id IS NOT NULL`. A port is the far end of at most one open link of a type.
 - `uq_links_from_slot_open`: unique (`tenant_id`, `from_slot_id`, `type`) where `closed_event_id IS NULL AND from_slot_id IS NOT NULL`. A port is the near end of at most one open link of a type.
@@ -1562,7 +1614,7 @@ closed by an `unlinked` event on the `from` item, written in the far item's oper
 | `connected_to` | A cable or a device | What is at the other end | `to_slot_id`: the far port | Any number |
 | `uplinks_to` | The downstream device | The upstream device | `from_slot_id` and `to_slot_id`: port to port | Any number |
 | `powered_by` | The powered device | The power source: a PoE switch, a UPS, an adaptor | `to_slot_id`: the PoE port or outlet | Any number |
-| `reserved_for` | A part | The build it is held for | None | Any number, as the brief has it (Q3) |
+| `reserved_for` | A part | The build it is held for | None | **At most one open per part** |
 
 **Attached to.** `uq_links_one_open_attachment` is a partial unique index on the
 expansion, exactly as `uq_installations_one_open` is on the installed item, so the
@@ -1572,8 +1624,15 @@ expansion's contents are installed in the expansion, not in the host, so they an
 their history travel with it.
 
 **Reserved for.** A part with an open `reserved_for` link is not a free spare: the
-spares list excludes it. Installing the part in the build it is reserved for closes
-the reservation in the same transaction.
+spares list excludes it. A part is reserved for at most one build at a time, held by
+`uq_links_one_open_reservation` in the same way as an attachment (the owner's answer
+to Q3). Installing the part in the build it is reserved for closes the reservation in
+the same transaction.
+
+**Completing a build** moves the assembly to `in_service` and installs every part
+still only reserved for it, each installation dated the build date. An installation
+recorded earlier, while the machine was on the bench, keeps the date it was given:
+changing it would be a correction (the owner's answer to Q6).
 
 ### Port occupancy
 
@@ -2063,7 +2122,12 @@ closes one row and opens the next, and the new owner is who it went to.
   same person being assigned twice.
 - **Installed items inherit.** An installed item's assignment is its root's, found by
   the walk up. It has no rows of its own while installed: `install` closes them in the
-  same transaction. A loose part may have an assignment and need not (Q4).
+  same transaction. A loose part may have an assignment and need not (the owner's
+  answer to Q4).
+- **Lending is an assignment.** There is no lending feature and no table for one. To
+  lend something, record the borrower as a person and assign the item to them. The
+  note that says it is a loan goes on the `assignment_changed` event (the owner's
+  answer to Q5).
 
 **Am I looking after it?** `support_periods`. An item is supported while a row is open.
 "Optional start and end dates" are the precision of its two events. Installed items
@@ -2252,7 +2316,13 @@ header total to disagree with the lines.
   to be carved from. It gets an acquisition of kind `harvest`, which names the source
   machine if it is a record, with one `item` line whose amount is null: how it arrived
   is known and what it cost is not. That keeps it out of "items missing an
-  acquisition" without inventing a price (Q8).
+  acquisition" without inventing a price.
+
+The owner confirmed these three cases (Q8), with two scenarios. A working part pulled
+from a device with no known purchase date or price is the third case: the part's cost
+is unknown. RAM pulled from a bought system for another build is the second: the
+system's price is known, the RAM is carved from it with a null share, and it has no
+definite cost until someone allocates one.
 
 **A warranty replacement** is an acquisition of kind `warranty_replacement`, naming the
 claim, with an `item` line of amount 0 and the replacement funded by it at 0. The zero
@@ -2557,9 +2627,9 @@ count in historical spending only.
 | `manifest_version` | integer, default `1` | no | The manifest format's version. |
 | `revision` | integer, default `0` | no | Bumped on every edit to the draft, so two editors cannot overwrite each other. |
 | `result` | jsonb | yes | Written at confirm: each local id and the record it became. Null: still a draft. |
-| `created_by_principal_id` | uuid | yes | Who opened it. Null: scheduled work with no signed-in caller. → `principals`. |
+| `created_by_principal_id` | uuid | yes | Who opened it. Null: scheduled work with no signed-in caller. → `principal`. |
 | `confirmed_at` | timestamptz | yes | Null: still a draft. |
-| `confirmed_by_principal_id` | uuid | yes | Who confirmed it. Null: still a draft. → `principals`. |
+| `confirmed_by_principal_id` | uuid | yes | Who confirmed it. Null: still a draft. → `principal`. |
 
 Standard columns: `id`, `tenant_id`, `created_at`, `updated_at`.
 
@@ -2908,7 +2978,7 @@ Keys and constraints, beyond the standard ones:
 | `basis_key` | text, default `''` | no | What makes this occurrence distinct, such as the expiry date an alert is about. A changed basis is a new alert. |
 | `first_seen_at` | timestamptz, default `now()` | no | When the condition was first found. |
 | `acknowledged_at` | timestamptz | yes | Null: not acknowledged. |
-| `acknowledged_by_principal_id` | uuid | yes | Null: not acknowledged. → `principals`. |
+| `acknowledged_by_principal_id` | uuid | yes | Null: not acknowledged. → `principal`. |
 | `snoozed_until` | timestamptz | yes | Null: not snoozed. |
 
 Standard columns: `id`, `tenant_id`.
@@ -2961,7 +3031,7 @@ read `tenant_settings` and `notification_targets` per tenant.
 | --- | --- | --- | --- |
 | `recorded_at` | timestamptz, default `now()` | no | When the write happened. |
 | `source` | text, `write_source` | no | What the write came through. |
-| `principal_id` | uuid | yes | Who wrote. Null: scheduled work with no signed-in caller. → `principals`. |
+| `principal_id` | uuid | yes | Who wrote. Null: scheduled work with no signed-in caller. → `principal`. |
 | `credential_kind` | text | yes | The kind of credential used (a session, a token, an MCP grant). Null: scheduled work. |
 | `credential_id` | uuid | yes | The credential's id, never its secret. Not a foreign key: a credential can be removed, and the audit row stays. Null: scheduled work. |
 | `changeset_id` | uuid | yes | The confirmed changeset that created the record. Null: the write was not a changeset's. → `changesets`. |
@@ -3017,7 +3087,7 @@ audit rows and a `corrections` row, and no event. Neither table can be rebuilt f
 the other, and no read uses one in place of the other.
 
 **Which tables are audited here.** Every tenant-owned table except `audit_log` itself
-and `alert_deliveries`: `memberships`, `tenant_settings`, `people`, `places`, `sections`, `categories`, `parties`, `products`, `product_slots`, `fields`, `product_field_values`, `items`, `item_slots`, `asset_tags`, `events`, `corrections`, `installations`, `placements`, `links`, `lineage`, `ownerships`, `assignments`, `support_periods`, `role_periods`, `disposals`, `acquisitions`, `acquisition_lines`, `acquisition_line_items`, `coverage_templates`, `coverages`, `coverage_items`, `coverage_usage_limits`, `cases`, `claims`, `case_entries`, `case_costs`, `changesets`, `changeset_files`, `external_references`, `attachments`, `attachment_links`, `notification_targets`, `alert_states`. That is the vocabulary of `entity_type`.
+and `alert_deliveries`: `membership`, `tenant_settings`, `people`, `places`, `sections`, `categories`, `parties`, `products`, `product_slots`, `fields`, `product_field_values`, `items`, `item_slots`, `asset_tags`, `events`, `corrections`, `installations`, `placements`, `links`, `lineage`, `ownerships`, `assignments`, `support_periods`, `role_periods`, `disposals`, `acquisitions`, `acquisition_lines`, `acquisition_line_items`, `coverage_templates`, `coverages`, `coverage_items`, `coverage_usage_limits`, `cases`, `claims`, `case_entries`, `case_costs`, `changesets`, `changeset_files`, `external_references`, `attachments`, `attachment_links`, `notification_targets`, `alert_states`. That is the vocabulary of `entity_type`.
 
 **What is recorded elsewhere, and the exceptions rule 17 has to name.** `audit_log` is
 tenant-owned, so a write to an instance-scoped table has no row to go in. Q1 puts the
@@ -3025,7 +3095,7 @@ following to the owner, since rule 17 asks for exceptions to be declared in the 
 itself:
 
 - Writes to the sign-in tables and to instance settings are recorded in
-  `security_events`, as the starter template's source already does for tokens,
+  `security_event`, as the starter template already does for tokens,
   sessions and recovery.
 - Bookkeeping that records no decision is not audited: `alert_deliveries`, the
   creation and pruning of `alert_states` by the scheduled attention run (a person's
@@ -3048,24 +3118,24 @@ and a service part, both are listed, and both are tested.
 
 | Rule | Held by | Proved by |
 | --- | --- | --- |
-| **1. Containment is a tree** | **Constraints:** `uq_installations_one_open` (one open installation per item). `ck_installations_not_in_itself`. `uq_installations_slot_open` and `fk_installations_slot_id_item_slots` (a slot holds one item, and is the parent's own). `uq_links_one_open_attachment` (one open *attached to* per expansion). **Service check under the write gate:** the walk up from the proposed parent refuses a loop ([The loop check](#the-loop-check)). **Structure:** *used with* is a row of `links`, not of `installations`. Every walk carries a `CYCLE` clause. | **001:** a second open installation of one item is refused. An item installed in itself is refused. A second item in an occupied slot is refused. A slot of another item is refused. A second open *attached to* link is refused. Each is red with its constraint removed. **M1:** a loop three deep (a part in a part in a system, then the system into the innermost part) is refused through each writer, and the refusal names the loop. Two concurrent installs that would close a loop together leave one refused. "What's in X?" on a tree three deep returns each item once. |
+| **1. Containment is a tree** | **Constraints:** `uq_installations_one_open` (one open installation per item). `ck_installations_not_in_itself`. `uq_installations_slot_open` and `fk_installations_slot_id_item_slots` (a slot holds one item, and is the parent's own). `uq_links_one_open_attachment` (one open *attached to* per expansion) and `uq_links_one_open_reservation` (one open *reserved for* per part). **Service check under the write gate:** the walk up from the proposed parent refuses a loop ([The loop check](#the-loop-check)). **Structure:** *used with* is a row of `links`, not of `installations`. Every walk carries a `CYCLE` clause. | **001:** a second open installation of one item is refused. An item installed in itself is refused. A second item in an occupied slot is refused. A slot of another item is refused. A second open *attached to* link is refused, and so is a second open *reserved for* link. Each is red with its constraint removed. **M1:** a loop three deep (a part in a part in a system, then the system into the innermost part) is refused through each writer, and the refusal names the loop. Two concurrent installs that would close a loop together leave one refused. "What's in X?" on a tree three deep returns each item once. |
 | **2. Moves are atomic** | **One transaction per operation,** in one service function that takes the write gate first ([Moves are single transactions](#moves-are-single-transactions-rule-2)). **Constraints as the backstop:** the one-open indexes on `installations`, `placements` and `links` refuse a second open row even if the service were wrong. `uq_installations_opened_event` and `uq_installations_closed_event`. **Structure:** an operation's events share `operation_id`. | **M1:** for each of install, remove, move, move contents, replace, harvest, split a kit while installed, and attach and re-attach: a fault injected after the first write leaves every table as it was, and the completed operation leaves exactly one open installation or placement per item touched. The assertion names the row, not "somewhere in the tree". A half-applied move of contents (some parts chosen to move, some to spares, some to stay) either lands whole or not at all. **001:** the two event-uniqueness constraints. |
 | **3. Condition, placement and claim progress are independent, and lifecycle is a fourth** | **Structure:** four places and no shared column: `items.condition`, `items.stage` (with `items.disposition`), an open `installations` or `placements` row, `claims.status`. **Constraint:** `ck_items_disposition_matches_stage` is the only coupling, and it is inside lifecycle. | **001:** an item that is `failed`, has an open installation, and has a case with a claim `waiting_on_supplier` is accepted, and no column of `items` is named `status`. A disposed item with no disposition is refused. **M1:** recording a failure changes `condition` and nothing else. Removing the part changes placement and nothing else. Updating the claim changes `claims` and nothing else. |
-| **4. History is fact** | **Constraints:** every foreign key is `NO ACTION` except the cascades listed in [Appendix B](#cascades), so a referenced item, product, party or acquisition cannot be deleted. **Structure:** `corrections` is a table of its own, and a correction writes no event. Drafts live in `changesets.manifest`, and no table has an `is_draft` column. `ck_audit_log_no_draft_images` keeps a draft's contents out of the permanent audit log. **Service:** no delete operation exists for items, products, parties, acquisitions, people, places or sections. | **001:** deleting an item an event refers to, a party an acquisition names, a product an item uses, and an acquisition with lines are each refused. The database's cascading foreign keys are exactly the literal list. No table has an `is_draft` column. Deleting a draft changeset removes its reserved tags and staged files and nothing else. An audit row about a changeset or a staged file that carries an image is refused. **M1:** a correction leaves a `corrections` row with before and after, an audit row, and no new row in `events`. A discarded draft leaves no row in any live table, and a distinctive string placed in its manifest, its source notes, a staged file's name and a reserved tag is found in no table afterwards, `audit_log` included. The test drives a draft that was created, edited and then discarded, not only one discarded untouched. |
+| **4. History is fact** | **Constraints:** every foreign key is `ON DELETE RESTRICT` except the cascades listed in [Appendix B](#cascades), so a referenced item, product, party or acquisition cannot be deleted. **Structure:** `corrections` is a table of its own, and a correction writes no event. Drafts live in `changesets.manifest`, and no table has an `is_draft` column. `ck_audit_log_no_draft_images` keeps a draft's contents out of the permanent audit log. **Service:** no delete operation exists for items, products, parties, acquisitions, people, places or sections. | **001:** deleting an item an event refers to, a party an acquisition names, a product an item uses, and an acquisition with lines are each refused. The database's cascading foreign keys are exactly the literal list. No table has an `is_draft` column. Deleting a draft changeset removes its reserved tags and staged files and nothing else. An audit row about a changeset or a staged file that carries an image is refused. **M1:** a correction leaves a `corrections` row with before and after, an audit row, and no new row in `events`. A discarded draft leaves no row in any live table, and a distinctive string placed in its manifest, its source notes, a staged file's name and a reserved tag is found in no table afterwards, `audit_log` included. The test drives a draft that was created, edited and then discarded, not only one discarded untouched. |
 | **5. Every event has two dates** | **Constraints:** `events.occurred_at`, `occurred_at_latest` and `occurred_precision`, held to three shapes by `ck_events_occurred_date_shape`. `events.recorded_at` is not null and defaults to the database clock. `case_entries` has the same pair. Every other dated fact has the same triple ([Appendix B](#dated-fact-columns)). | **001:** each precision is accepted in its shape. An exact date with no date, an unknown date with a date, and an approximate date whose ends are equal or reversed are each refused. `recorded_at` cannot be null. **M1:** a backdated event keeps today's `recorded_at`, and writes no correction. "Late 2025" is stored and returned as a range, and sorts after a date in February 2025. A drafted event's `recorded_at` is its confirmation. |
 | **6. Unknown is not zero** | **Constraints:** no `…_minor` column has a default, and each is nullable where unknown is possible ([Appendix B](#money-columns)). `items.condition`, `acquisitions.seller_type`, `acquisitions.condition` and every `…_precision` default to `unknown`. `ck_acquisition_lines_amount_known_unless_item_or_coverage`. **Structure:** no coverage row means unknown coverage. No value row means an unrecorded specification. **Service:** every total reports its unknowns. "Expired" means `ends_on_latest` is before today. | **001:** no money column has a default. A new item's condition is `unknown`. A shipping line with no amount is refused. **M1:** a total over a tree with one unknown share reports the share as unknown and does not add 0 for it. An item with no coverage is in the data-debt view and not in "expired". Coverage with an unknown end is never expired. Each is driven with the null and with the default value. |
 | **7. Money is stored once, as entered** | **Constraints:** every amount is `bigint` minor units ([Appendix B](#money-columns)). Currency codes are checked against `^[A-Z]{3}$`. Amount and currency pairs are null together, and so is every snapshot with its own currency (`ck_acquisition_lines_ref_pair`, `ck_acquisition_line_items_allocated_ref_pair`, and the pairs on `case_costs` and `disposals`). Amounts are not negative. The only `numeric` columns are the listed measurements. **Structure:** an acquisition's currency is on the acquisition once. A snapshot is a stored pair with its own currency, and no code path writes one except entry and correction. Amounts never travel: a carved share is on the same line as the share it divides (`fk_acquisition_line_items_carved_from`), and an inherited cost is read through lineage, never copied. **Service checks under the write gate:** a share is carved at the origin, never from a row a warranty-replacement line funds. A carved share's snapshot takes its parent snapshot's currency. Correcting an acquisition's currency clears the snapshots under it. An audit image or a correction's image of a line or a share includes the acquisition's currency at the write. | **001:** the columns named `…_minor` are exactly the literal list and are all `bigint`. The `numeric` columns are exactly the literal list. A lower-case or four-letter code is refused. A negative amount is refused. A snapshot without its currency, or a currency without its snapshot, is refused on each of the four tables that hold one. **M1:** changing the reference currency changes no stored row. A kit bought in one currency with a snapshot in a second, replaced under warranty after the reference currency became a third, then split: each unit's share is in the first currency and its snapshot in the second, a total in the third lists both as not converted, and no amount is stored under the replacement's acquisition. Driven with the snapshot present and absent. After an acquisition's currency is corrected, the audit image of an earlier write to one of its lines still shows the old currency beside the amount. A total then lists the old amounts as not converted. An amount is rendered in the currency stored with it. |
 | **8. Nothing is counted twice** | **Structure:** inventory spending reads `acquisition_lines` and system cost reads `installations`, `acquisition_line_items` and `lineage`, and the two sum different amount columns: `acquisition_lines.amount_minor` and `acquisition_line_items.allocated_minor` ([Two totals that share nothing](#two-totals-that-share-nothing-rule-8)). **Constraints:** `uq_acquisition_line_items_item` (an item is funded once). `fk_acquisition_line_items_carved_from` (a share divides its own line). `uq_lineage_item_type` and `uq_lineage_one_replacement` (a cost is carried by one chain). `uq_acquisition_lines_one_untracked`. `uq_links_one_open_attachment` (an expansion counts towards one system). **Service checks under the write gate:** explicit shares add up to no more than their line, or than the share of the row they are carved from. A share is carved at the origin. A *replacement for* loop is refused. A warranty replacement's item lines are 0. A system total sums distinct origin rows. | **001:** a second funding row for one item, a second replacement for one predecessor, a share carved from another line, a second untracked line and a second open attachment are each refused. **M1:** the pve02 fixture: AUD 1,767.00 before and after the replacement, with inventory spending counting AUD 379.00 once. A replacement of a replacement still carries the original share. A warranty-replacement kit that is then split: its units' rows are on the origin's line, the system holding them costs the same before and after, a unit that is itself replaced carries its share, and shares that would exceed the origin's are refused. The same for a part harvested from a replacement device. A bundle whose shares would exceed its line is refused. A dock moved between two systems moves its subtotal and is never in both. *Used with* equipment is in no system total. A kit split leaves inventory spending unchanged. Historical spending on a complete device includes the device's own purchase as well as its past and present contents', counts a warranty replacement as 0, and lists members with no known share. |
 | **9. Derived values show their basis** | **Constraints:** `coverages.end_basis`, with `ck_coverages_basis_when_end_known`, `ck_coverages_calculated_matches_inputs` and `ck_coverages_confirmed_has_note`. **Structure:** a system's specification and every total are computed on read, never stored. **Service:** a total returns its working: the items it counted and where each amount came from, the items it could not price, and the amounts it could not convert. A derived specification names the parts. | **001:** a calculated end that is not the start plus the term is refused. An end date with no basis is refused. A provider-confirmed date with no note is refused. **M1:** a total over a tree with an unknown share, a carved part with no allocation and an unconvertible amount names all three. A derived specification lists the parts it came from, and changes when a part is replaced. |
 | **10. Archived is hidden, never gone** | **Structure:** archived means `stage` is `retired` or `disposed`, and the predicate is written once, in the visibility rule. An archived item keeps every row that points at it, because nothing is deleted (rule 4). **Constraint:** `ck_items_disposition_matches_stage`, so an archived result can say why. | **001:** the disposition check, in each stage. **M1:** a disposed item is absent from the default list and the attention view, and present with the archive toggle, in history and in an export. Its installations, acquisition and owner are intact. The result says "disposed: sold to" and the new owner. |
-| **11. Visibility is decided in one place** | **Service:** one visibility rule, given a principal and its tenant. **What the schema gives it:** `tenant_id` on every tenant-owned row. `memberships.role`. Token scopes. `items.stage` and `items.visible_early`. `assignments` and `ownerships`. `attachments.kind`, reached only through `attachment_links`. Costs and acquisitions are in their own tables, so hiding them is leaving out whole tables. | **M1:** the visibility suite, with a second tenant: nothing of tenant B in tenant A's lists, search, item and system pages, exports, MCP answers, notifications or digests, including through a link from a visible record. A token without the sensitive scope gets no evidence attachment. The user-role cases are M3's. |
+| **11. Visibility is decided in one place** | **Service:** one visibility rule, given a principal and its tenant. **What the schema gives it:** `tenant_id` on every tenant-owned row. `membership.role`. Token scopes. `items.stage` and `items.visible_early`. `assignments` and `ownerships`. `attachments.kind`, reached only through `attachment_links`. Costs and acquisitions are in their own tables, so hiding them is leaving out whole tables. | **M1:** the visibility suite, with a second tenant: nothing of tenant B in tenant A's lists, search, item and system pages, exports, MCP answers, notifications or digests, including through a link from a visible record. A token without the sensitive scope gets no evidence attachment. The user-role cases are M3's. |
 | **12. Sections don't mix** | **Constraints:** `items.section_id` is not null and a foreign key. `fk_items_category_id_categories` holds the category to the item's section. `ck_events_section_change_shape`. **Structure:** a role is a row of `role_periods` and touches no section. | **001:** an item with no section is refused. An item with a category from another section is refused. A `section_changed` event that names one section is refused. **M1:** a section's list, attention view and search return only its items by default. Moving an item writes one `section_changed` event. Changing a role writes none. |
 | **13. One thing, one record** | **Structure:** there is no systems table. A device, an assembly and a part are rows of `items` and of nothing else. **Constraint:** `ck_items_assembly_has_no_identity`. **Service:** an assembly is never funded by an acquisition line. | **001:** the database's tables are exactly the literal list, so a second table for systems fails the test. An assembly with a serial, or with a product, is refused. **M1:** a complete device with parts installed appears once in the list, in search, in the API and in MCP. An assembly's case is an item installed in it. |
 | **14. Every record knows where it came from** | **Constraints:** `uq_external_references_pair`. `ck_external_references_one_target`. The five composite foreign keys. | **001:** the same pair twice in one tenant is refused. The same pair in two tenants is accepted. A row with two targets, or none, is refused. **M1:** importing the same archive twice creates nothing the second time. A serial match proposed and confirmed is saved as a reference, and the next run finds the record by it. |
-| **15. Every record belongs to a tenant** | **Constraints:** `tenant_id` not null on every tenant-owned table. `uq_<table>_tenant_id_id`. Every foreign key between tenant-owned tables includes the tenant key ([Appendix B](#foreign-keys-between-tenant-owned-tables)). Per-tenant uniqueness: `uq_asset_tags_tag`, `uq_external_references_pair`, `uq_places_path`. `uq_tenants_is_default`. **Structure:** a role is a row of `memberships`. A session and a token name a membership. | **001:** the tenant-owned tables are exactly the literal list, and each has a not-null tenant key. The foreign keys between them are exactly the literal list, and each starts with the tenant key. With the second-tenant fixture: the same asset tag, external reference and place path are each accepted in two tenants and refused twice in one. A foreign key that crosses tenants is refused. **M1:** the isolation suite of rule 11. Scheduled work runs once per tenant. A tag resolves in the caller's tenant. |
+| **15. Every record belongs to a tenant** | **Constraints:** `tenant_id` not null on every tenant-owned table. `uq_<table>_tenant_id_id`. Every foreign key between tenant-owned tables includes the tenant key ([Appendix B](#foreign-keys-between-tenant-owned-tables)). Per-tenant uniqueness: `uq_asset_tags_tag`, `uq_external_references_pair`, `uq_places_path`. `uq_tenant_one_default`. `uq_membership_principal_id`, so a principal resolves to one tenant. **Structure:** a role is a row of `membership`. A session and a token name a principal, and its membership names the tenant. | **001:** the tenant-owned tables are exactly the literal list, and each has a not-null tenant key. The foreign keys between them are exactly the literal list, and each starts with the tenant key. With the second-tenant fixture: the same asset tag, external reference and place path are each accepted in two tenants and refused twice in one. A foreign key that crosses tenants is refused. **M1:** the isolation suite of rule 11. Scheduled work runs once per tenant. A tag resolves in the caller's tenant. |
 | **17. Every write is audit-logged with its source** | **Structure:** `audit_log`, separate from `events`. **Constraints:** `ck_audit_log_source` (the four sources). `ck_audit_log_entity_type` (the audited tables). `ck_audit_log_no_draft_images`. The foreign key to `changesets`. **Service:** one audit row per row written, in the write's transaction. | **001:** a source outside the four is refused. **M1:** one matrix over every service function that writes: each row it writes has an audit row with the right source and principal, through each writer. Rows a confirmed changeset created name the changeset. A correction has audit rows and no event. The matrix's list of functions is a literal, not derived from the code under test. |
 | **18. Read-decide-write operations take the write gate first** | **No schema object:** the gate is an advisory lock taken by the service. **What the schema relies on it for:** the loop checks, the share sums, "installed or placed, never both", port occupancy across tables, tag allocation and reservation, and confirm. The tag counter is a row, so a rolled-back preview returns its numbers. | **M1:** concurrency tests, coordinated on database state and not on sleep: two installs of one item. Two installs that close a loop. A confirm racing a move of an item the draft observed. Two confirms allocating tags. In each, one writer waits and then decides from what the other committed. An export reads one snapshot. |
-| **19. Enums are text with a check** | **Constraints:** one `ck_<table>_<column>` per vocabulary column ([Appendix A](#appendix-a-vocabularies)). No native enum type exists. | **001:** for each vocabulary column, every value in the literal list is accepted and a value outside it is refused. The database has no enum types. |
+| **19. Enums are text with a check** | **Constraints:** one `ck_<table>_<column>` per vocabulary column ([Appendix A](#appendix-a-vocabularies)), including `ck_personal_access_token_scopes` on the stored list of scopes and `ck_credential_algorithm`. No native enum type exists. | **001:** for each vocabulary column, every value in the literal list is accepted and a value outside it is refused. The database has no enum types. |
 
 Rules 16 and 20 to 23 are held outside the schema. Two of them shape it anyway: rule 16
 is why every multi-row check has one home in one service function, and rule 21 is why
@@ -3316,8 +3386,9 @@ three rows are not read or written.
   and support are four separate sets of rows.
 
 Parts bought later arrive through the same acquisition rows and are reserved the same
-way. Installing one closes its reservation in the same transaction. Q6 asks what
-"installation dates become the build date" means when the build is completed.
+way. Installing one closes its reservation in the same transaction. Completing the build
+installs whatever is still only reserved, dated the build date, and leaves earlier
+installations' dates alone (Q6).
 
 ### The network spreadsheet: 10 tracked rows, 10 skipped, and an untracked amount
 
@@ -3409,16 +3480,17 @@ above, and none moves existing data.
 
 ### M3: household users
 
-- `memberships.role` already has `user`. A nullable `memberships.read_all` adds the
-  optional read-only access to everything.
+- `membership.role` already has `user`. A nullable `membership.read_all` adds the
+  optional read-only access to everything. Turning a household user's sign-in off is a
+  nullable `principal.disabled_at`.
 - `people.membership_id` already links a person to a sign-in. `items.visible_early`,
   `assignments`, `ownerships` and `attachments.kind` are what the visibility rule
   needs for the user role.
 - `cases.reported_by_person_id` is already there for "report a problem".
 - Per-user digests: a nullable `notification_targets.person_id`.
-- Passkeys: a new instance-scoped table beside `credentials`.
+- Passkeys: a new instance-scoped table beside `credential`.
 - Per-user MCP grants live in `mcp_oauth_state`, whose grant entries already name a
-  membership.
+  principal.
 
 ### M4: observations
 
@@ -3437,13 +3509,13 @@ above, and none moves existing data.
 - **Statutory rights:** a new `coverage_type` value and a regional rule set in
   `tenant_settings`. The seller and `seller_type` it reads are on every acquisition
   from M1.
-- **Lending:** a `loans` interval table, in the shape of `assignments` (Q5).
 - **Net outlay, refunds and trade credits:** a transactions table beside `case_costs`
   and `disposals`, which already hold their amounts.
 - **Setups, planned build lines, age policies, an iCal feed, depreciation:** each a new
   table or a read, with no change here.
-- **More tenants:** nothing in this schema changes. Row-level security would be added
-  on top of the tenant keys that are already there.
+- **More tenants:** the two additive steps in
+  [Tenancy and sign-in](#tenancy-and-sign-in), and nothing else. Row-level security
+  would be added on top of the tenant keys that are already there.
 
 ## What M1's tables leave out
 
@@ -3458,7 +3530,8 @@ Each is absent on purpose:
 | A header total on acquisitions, and a quantity on lines | Each would be a second copy of what the lines and their rows already say. |
 | Triggers, stored functions, native enums, row-level security | Nothing clever in the data layer. Row-level security waits for a second tenant, as the brief says. |
 | Stock, consumables, cabling, software entitlements, setups | Out of scope or deferred in the brief. |
-| Lending, age policies, planned build lines | Not in M1's scope list. Each is an added table later. |
+| A lending feature, or a loans table | The owner's decision (Q5): never. To lend something, record the borrower as a person and assign the item to them, with a note. |
+| Age policies, planned build lines | Not in M1's scope list. Each is an added table later. |
 | An external reference on coverage (a link to a subscription tracker) | Rule 14 names five kinds of record. Adding a sixth target column later is additive. |
 | Item-level custom field values, field groups, telemetry | M2 and M4, above. |
 
@@ -3466,79 +3539,38 @@ Each is absent on purpose:
 
 Each is a place where this document disagrees with the brief, found the brief saying
 two things, or had to choose where the brief is silent and the owner may want
-otherwise. In each case the schema above follows the brief's own wording where it has
-one, and says what it assumed where it does not. None is designed around.
+otherwise. None is designed around: the schema follows the brief's own wording where it
+has one, until the owner says otherwise. Numbers are stable, so an answered question
+keeps its number.
+
+### Open
 
 **Q1. Rule 17 says "one audit log". The schema needs it to mean one per kind of
 record, and needs named exceptions.** `audit_log` is tenant-owned, as the brief's
 tenancy list requires, so a write to an instance-scoped table (a token minted, a
 sign-in created, instance settings changed) has no tenant to carry. The starter
-template's source already records those in its security-event log.
+template already records those in its security-event log.
 *Proposed:* rule 17 reads: writes to tenant-owned records are in `audit_log`. Writes to
-sign-in tables and instance settings are in `security_events`. The named exceptions
+sign-in tables and instance settings are in `security_event`. The named exceptions
 are `alert_deliveries`, the scheduled creation and pruning of `alert_states`,
 `backup_runs`, the `last_used_at` clocks on sessions and tokens, and the MCP OAuth
 store. A related point: scheduled work that writes (a collector opening a draft in M4)
 has no principal and fits none of the four sources exactly. This document records it
 as `import` with a null principal. Is that right, or does rule 17 want a fifth source?
 *Evidence:* brief → *Tenancy readiness* (the audit log is tenant-owned), `AGENTS.md`
-rule 17 ("A deliberate exception is declared in this rule, by name"), and the source's
-`audit_event` vocabulary.
+rule 17 ("A deliberate exception is declared in this rule, by name"), and the
+template's event vocabulary.
 
 **Q2. The brief places locale, time zone and reference currency in two scopes.**
 *Tenancy readiness* lists "locale, time zone, reference currency" as tenant settings.
 *Architecture carried over* says "Instance settings (locale `en-AU` canonical, time
-zone, date style, reference currency) … carry over as they are". *Proposed, and what
-the schema does:* they are tenant settings, in `tenant_settings`, and the second
-passage is read as "the settings carry over", not "they stay instance-scoped". If the
-owner meant otherwise the two tables swap columns and nothing else moves.
-
-**Q3. Should a part be reserved for at most one build at a time?** The brief says only
-*attached to* is limited to one open link, so the schema allows several open
-`reserved_for` links from one part. But a motherboard reserved for two builds is in
-both builds' "spent so far", and the brief's reason for the link is that the part
-"doesn't show up as a free spare". *Proposed:* one more partial unique index,
-`uq_links_one_open_reservation`, in the shape of `uq_links_one_open_attachment`. It is
-not in the schema above because the brief names *attached to* as "the exception".
-
-**Q4. Does a loose part need a primary assignee?** The brief says assignment has
-"exactly one" primary assignee, and also that installed items inherit their system's
-and that only identity and placement are required at first. *What the schema does:*
-"exactly one" is required of devices and assemblies. An installed item has none of its
-own. A loose part (a spare drive in a box) may have one and need not. *The
-alternative:* every uninstalled item gets one, defaulting to the site it is placed at.
-That makes every removal to spares write an assignment nobody chose.
-
-**Q5. Which milestone is lending in?** "Lend" and "return" are in the brief's common
-actions, and lending history is in its carry-over table, but no milestone's scope
-lists it and it is not under "Later or never". *What the schema does:* nothing in M1,
-and a `loans` interval table when it is wanted. If it belongs in M1, it is one more
-table in the shape of `assignments`.
-
-**Q6. "Installation dates become the build date."** The new-PC example says that
-completing a build "moves it to in service. Installation dates become the build date."
-Read one way, parts that are still only reserved are installed by the completing
-operation, dated the build date. Read the other way, installations already recorded
-during the build have their dates overwritten, which would rewrite history (rule 4).
-*What the schema assumes:* the first. An installation recorded earlier keeps the date
-it was given, and changing it is a correction.
-
-**Q7. A confirmed item that never existed.** Drafts exist so that a mistake is
-discarded before it is history. After confirm, rule 4 leaves no way to remove an item:
-a `removed` correction covers events and relationships, and the foreign keys refuse an
-item that anything refers to. So a ghost that got past review can only be retired with
-a note. *Proposed for later, not in the schema above:* a disposition value such as
-`recorded_in_error`, which archives the item, says why, and keeps it out of every
-total. Is that wanted, or is "retired, with a correction" enough?
-
-**Q8. Is a harvest an acquisition or a movement?** *Core concepts* lists "harvest from
-another machine" among the ways items arrive. *Acquisitions and second-hand ownership*
-says harvesting "is a movement, not a purchase", and that a harvested part "keeps its
-acquisition history". *What the schema does:* both, by case
-([Shares, splits and harvests](#shares-splits-and-harvests)). Moving a tracked part is
-a movement. A factory part newly tracked is carved from its device's own purchase
-line. A part from a machine with no purchase on record gets an acquisition of kind
-`harvest` with an unknown amount. Is the third case what the concept table means?
+zone, date style, reference currency) … carry over as they are". The starter
+template's PR raises the same contradiction. *What the schema does until this is
+answered:* the formatting locale, the time zone and the reference currency are in
+`tenant_settings`. The interface language, date style and hour cycle are in
+`instance_settings`, where the template has them
+([Settings by scope](#settings-by-scope)). If the owner places the first three at
+instance scope, three columns move from one table to the other and nothing else does.
 
 **Q9. What exactly is in inventory spending, and may a receipt have shipping and
 discount lines?** The brief gives acquisitions an "amount paid", lines and one untracked
@@ -3550,14 +3582,50 @@ beside it by name. *Consequence to confirm:* an order discount lowers what was p
 and lowers no item's cost, so inventory spending can exceed what was paid by the
 discounts, and says so.
 
-**Q10. A split kit is "retired".** The brief retires a split kit with disposition
-*split*. Retired means "kept but no longer used", and in M3 a retired item stays
-visible to the people it was assigned to, so a kit that no longer exists would sit in
-their archive beside the modules that replaced it. *What the schema does:* what the
-brief says, with `ck_items_disposition_matches_stage` allowing `split` on a retired
-item only. *The alternative:* a split kit is `disposed` with disposition `split`,
-which hides it from users and keeps it for the administrator. One line of that check
-would change.
+**Q11. "Without a schema change."** *Tenancy readiness* says a membership table lets a
+technician later belong to several tenants "without a schema change". The design
+signed off here, which is the starter template's as built, holds one membership per
+principal with a unique constraint and has credentials name a principal. A second
+membership will take two additive steps: a `membership_id` on sessions and tokens,
+and one constraint swapped for another
+([Tenancy and sign-in](#tenancy-and-sign-in)). *The alternative* is to point sessions
+and tokens at a membership from revision 001, which changes the template's
+authentication code now for something not being built. *Proposed:* as built, with the
+brief's sentence read as "without redesigning the model".
+
+### Answered by the owner, 2026-11-21
+
+**Q3. Should a part be reserved for at most one build at a time? Yes.** The brief
+names *attached to* as the one link limited to a single open row. A part reserved for
+two builds would be in both builds' "spent so far". **Decision:** a part is reserved
+for at most one build at a time. *In the schema:* `uq_links_one_open_reservation`.
+
+**Q4. Does a loose part need a primary assignee? No.** **Decision:** the schema
+stands. "Exactly one primary assignee" is required of devices and assemblies. An
+installed item has none of its own. A loose part may have one and need not.
+
+**Q5. Which milestone is lending in? None.** "Lend" and "return" are in the brief's
+common actions, and no milestone's scope lists them. **Decision:** there is no lending
+system and no loans table, in M1 or later. To lend something to someone, record them
+as a person and assign the item to them, with a note. *In the schema:* nothing is
+added. The note goes on the `assignment_changed` event.
+
+**Q6. "Installation dates become the build date." The first reading.** **Decision:**
+completing a build installs the parts that are still only reserved, dated the build
+date. An installation already recorded keeps its date.
+
+**Q7. A confirmed item that never existed. Retired, with a correction.** **Decision:**
+that is enough. There is no `recorded_in_error` disposition.
+
+**Q8. Is a harvest an acquisition or a movement? The schema's three cases.**
+**Decision:** they match what the owner means
+([Shares, splits and harvests](#shares-splits-and-harvests)), with two scenarios: a
+working part pulled from a device with no known purchase date or price has an unknown
+cost, and RAM pulled from a bought system for another build has no definite cost
+while the system's price is known.
+
+**Q10. A split kit is "retired". As the brief says.** **Decision:** the schema stands.
+A split kit is `retired` with disposition `split`.
 
 ## Appendix A: vocabularies
 
@@ -3567,13 +3635,13 @@ named `ck_<table>_<column>` that allows exactly these values. There are
 
 | Vocabulary | Values | Used by |
 | --- | --- | --- |
-| `membership_role` | `administrator`, `user` | `memberships.role` |
-| `token_scope` | `read`, `write`, `admin`, `sensitive` | `personal_access_tokens.scopes` (each element) |
-| `auth_mode` | `local`, `oidc` | `sessions.auth_mode` |
-| `credential_algorithm` | `argon2id` | `credentials.algorithm` |
+| `membership_role` | `administrator`, `user` | `membership.role` |
+| `token_scope` | `read`, `write`, `admin`, `sensitive` | `personal_access_token.scopes` (each identifier in the list) |
+| `auth_mode` | `local`, `oidc` | `session.auth_mode` |
+| `credential_algorithm` | `argon2id` | `credential.algorithm` |
 | `date_precision` | `exact`, `approximate`, `unknown` | `products.end_of_life_precision`, `items.original_purchase_precision`, `items.manufactured_precision`, `events.occurred_precision`, `acquisitions.acquired_precision`, `coverages.starts_precision`, `coverages.ends_precision`, `cases.first_symptoms_precision`, `cases.resolved_precision`, `case_entries.occurred_precision`, `case_costs.incurred_precision` |
-| `date_style` | `locale`, `short`, `medium`, `long`, `full` | `tenant_settings.date_style` |
-| `hour_cycle` | `locale`, `h12`, `h23` | `tenant_settings.hour_cycle` |
+| `date_style` | `locale`, `short`, `medium`, `long`, `full` | `instance_settings.date_style` |
+| `hour_cycle` | `locale`, `h12`, `h23` | `instance_settings.hour_cycle` |
 | `digest_frequency` | `off`, `daily`, `weekly` | `tenant_settings.digest_frequency` |
 | `backup_frequency` | `off`, `daily`, `weekly` | `instance_settings.backup_frequency` |
 | `backup_status` | `running`, `succeeded`, `failed` | `backup_runs.status` |
@@ -3618,10 +3686,10 @@ named `ck_<table>_<column>` that allows exactly these values. There are
 
 Two more checks hold a column to a list of table names:
 
-- `ck_audit_log_entity_type`, the audited tables (43): `memberships`, `tenant_settings`, `people`, `places`, `sections`, `categories`, `parties`, `products`, `product_slots`, `fields`, `product_field_values`, `items`, `item_slots`, `asset_tags`, `events`, `corrections`, `installations`, `placements`, `links`, `lineage`, `ownerships`, `assignments`, `support_periods`, `role_periods`, `disposals`, `acquisitions`, `acquisition_lines`, `acquisition_line_items`, `coverage_templates`, `coverages`, `coverage_items`, `coverage_usage_limits`, `cases`, `claims`, `case_entries`, `case_costs`, `changesets`, `changeset_files`, `external_references`, `attachments`, `attachment_links`, `notification_targets`, `alert_states`.
+- `ck_audit_log_entity_type`, the audited tables (43): `membership`, `tenant_settings`, `people`, `places`, `sections`, `categories`, `parties`, `products`, `product_slots`, `fields`, `product_field_values`, `items`, `item_slots`, `asset_tags`, `events`, `corrections`, `installations`, `placements`, `links`, `lineage`, `ownerships`, `assignments`, `support_periods`, `role_periods`, `disposals`, `acquisitions`, `acquisition_lines`, `acquisition_line_items`, `coverage_templates`, `coverages`, `coverage_items`, `coverage_usage_limits`, `cases`, `claims`, `case_entries`, `case_costs`, `changesets`, `changeset_files`, `external_references`, `attachments`, `attachment_links`, `notification_targets`, `alert_states`.
 - `ck_corrections_entity_type`, the correctable tables: `items`, `item_slots`, `asset_tags`, `events`, `installations`, `placements`, `links`, `lineage`, `ownerships`, `assignments`, `support_periods`, `role_periods`, `disposals`, `acquisitions`, `acquisition_lines`, `acquisition_line_items`, `coverages`, `coverage_items`, `coverage_usage_limits`, `cases`, `claims`, `case_entries`, `case_costs`, `external_references`, `people`, `places`, `parties`, `products`.
 
-Open vocabularies, with a format check and no value list: `security_events.event_type`.
+Open vocabularies, with a format check and no value list: `security_event.event_type`.
 
 ## Appendix B: table lists and foreign keys
 
@@ -3632,14 +3700,17 @@ anything extra fails as well as anything missing.
 
 **Tenant-owned (45).** Each has `tenant_id uuid NOT NULL`:
 
-`memberships`, `tenant_settings`, `people`, `places`, `sections`, `categories`, `parties`, `products`, `product_slots`, `fields`, `product_field_values`, `items`, `item_slots`, `asset_tags`, `events`, `corrections`, `installations`, `placements`, `links`, `lineage`, `ownerships`, `assignments`, `support_periods`, `role_periods`, `disposals`, `acquisitions`, `acquisition_lines`, `acquisition_line_items`, `coverage_templates`, `coverages`, `coverage_items`, `coverage_usage_limits`, `cases`, `claims`, `case_entries`, `case_costs`, `changesets`, `changeset_files`, `external_references`, `attachments`, `attachment_links`, `notification_targets`, `alert_states`, `alert_deliveries`, `audit_log`.
+`membership`, `tenant_settings`, `people`, `places`, `sections`, `categories`, `parties`, `products`, `product_slots`, `fields`, `product_field_values`, `items`, `item_slots`, `asset_tags`, `events`, `corrections`, `installations`, `placements`, `links`, `lineage`, `ownerships`, `assignments`, `support_periods`, `role_periods`, `disposals`, `acquisitions`, `acquisition_lines`, `acquisition_line_items`, `coverage_templates`, `coverages`, `coverage_items`, `coverage_usage_limits`, `cases`, `claims`, `case_entries`, `case_costs`, `changesets`, `changeset_files`, `external_references`, `attachments`, `attachment_links`, `notification_targets`, `alert_states`, `alert_deliveries`, `audit_log`.
 
-**Instance-scoped (11).** None has a tenant key, except
-`security_events`, whose `tenant_id` is nullable:
+**Instance-scoped (10).** None has a tenant key, except
+`security_event`, whose `tenant_id` is nullable:
 
-`tenants`, `principals`, `credentials`, `oidc_identities`, `sessions`, `personal_access_tokens`, `oidc_logins`, `mcp_oauth_state`, `security_events`, `instance_settings`, `backup_runs`.
+`tenant`, `principal`, `credential`, `session`, `personal_access_token`, `oidc_login`, `mcp_oauth_state`, `security_event`, `instance_settings`, `backup_runs`.
 
-Alembic's own `alembic_version` table is the only other table.
+Alembic's own `alembic_version` table is the only other table. Ten of these are the
+starter template's: `tenant`, `principal`, `membership`, `credential`, `session`,
+`personal_access_token`, `oidc_login`, `mcp_oauth_state`, `security_event` (built as
+`audit_event`) and `instance_settings`.
 
 **Checked against the brief's list.** *Tenancy readiness* names the tenant-owned
 records as "items, products, places, people, acquisitions, coverage, cases, events,
@@ -3657,7 +3728,7 @@ All 102. Every one starts with the tenant key on both sides.
 
 | Table | Columns | References | Columns |
 | --- | --- | --- | --- |
-| `people` | `tenant_id`, `membership_id` | `memberships` | `tenant_id`, `id` |
+| `people` | `tenant_id`, `membership_id` | `membership` | `tenant_id`, `id` |
 | `places` | `tenant_id`, `parent_id` | `places` | `tenant_id`, `id` |
 | `categories` | `tenant_id`, `section_id` | `sections` | `tenant_id`, `id` |
 | `products` | `tenant_id`, `manufacturer_party_id` | `parties` | `tenant_id`, `id` |
@@ -3762,71 +3833,70 @@ All 102. Every one starts with the tenant key on both sides.
 
 ### Other foreign keys
 
-The 56 that touch an instance-scoped table. None includes a tenant
+The 55 that touch an instance-scoped table. None includes a tenant
 key, because one side has none.
 
 | Table | Column | References |
 | --- | --- | --- |
-| `memberships` | `tenant_id` | `tenants` (`id`) |
-| `memberships` | `principal_id` | `principals` (`id`) |
-| `credentials` | `principal_id` | `principals` (`id`) |
-| `oidc_identities` | `principal_id` | `principals` (`id`) |
-| `sessions` | `membership_id` | `memberships` (`id`) |
-| `personal_access_tokens` | `membership_id` | `memberships` (`id`) |
-| `security_events` | `tenant_id` | `tenants` (`id`) |
-| `security_events` | `principal_id` | `principals` (`id`) |
-| `tenant_settings` | `tenant_id` | `tenants` (`id`) |
-| `people` | `tenant_id` | `tenants` (`id`) |
-| `places` | `tenant_id` | `tenants` (`id`) |
-| `sections` | `tenant_id` | `tenants` (`id`) |
-| `categories` | `tenant_id` | `tenants` (`id`) |
-| `parties` | `tenant_id` | `tenants` (`id`) |
-| `products` | `tenant_id` | `tenants` (`id`) |
-| `product_slots` | `tenant_id` | `tenants` (`id`) |
-| `fields` | `tenant_id` | `tenants` (`id`) |
-| `product_field_values` | `tenant_id` | `tenants` (`id`) |
-| `items` | `tenant_id` | `tenants` (`id`) |
-| `item_slots` | `tenant_id` | `tenants` (`id`) |
-| `asset_tags` | `tenant_id` | `tenants` (`id`) |
-| `events` | `tenant_id` | `tenants` (`id`) |
-| `corrections` | `tenant_id` | `tenants` (`id`) |
-| `installations` | `tenant_id` | `tenants` (`id`) |
-| `placements` | `tenant_id` | `tenants` (`id`) |
-| `links` | `tenant_id` | `tenants` (`id`) |
-| `lineage` | `tenant_id` | `tenants` (`id`) |
-| `ownerships` | `tenant_id` | `tenants` (`id`) |
-| `assignments` | `tenant_id` | `tenants` (`id`) |
-| `support_periods` | `tenant_id` | `tenants` (`id`) |
-| `role_periods` | `tenant_id` | `tenants` (`id`) |
-| `disposals` | `tenant_id` | `tenants` (`id`) |
-| `acquisitions` | `tenant_id` | `tenants` (`id`) |
-| `acquisition_lines` | `tenant_id` | `tenants` (`id`) |
-| `acquisition_line_items` | `tenant_id` | `tenants` (`id`) |
-| `coverage_templates` | `tenant_id` | `tenants` (`id`) |
-| `coverages` | `tenant_id` | `tenants` (`id`) |
-| `coverage_items` | `tenant_id` | `tenants` (`id`) |
-| `coverage_usage_limits` | `tenant_id` | `tenants` (`id`) |
-| `cases` | `tenant_id` | `tenants` (`id`) |
-| `claims` | `tenant_id` | `tenants` (`id`) |
-| `case_entries` | `tenant_id` | `tenants` (`id`) |
-| `case_costs` | `tenant_id` | `tenants` (`id`) |
-| `changesets` | `tenant_id` | `tenants` (`id`) |
-| `changesets` | `created_by_principal_id` | `principals` (`id`) |
-| `changesets` | `confirmed_by_principal_id` | `principals` (`id`) |
-| `changeset_files` | `tenant_id` | `tenants` (`id`) |
-| `external_references` | `tenant_id` | `tenants` (`id`) |
-| `attachments` | `tenant_id` | `tenants` (`id`) |
-| `attachment_links` | `tenant_id` | `tenants` (`id`) |
-| `notification_targets` | `tenant_id` | `tenants` (`id`) |
-| `alert_states` | `tenant_id` | `tenants` (`id`) |
-| `alert_states` | `acknowledged_by_principal_id` | `principals` (`id`) |
-| `alert_deliveries` | `tenant_id` | `tenants` (`id`) |
-| `audit_log` | `tenant_id` | `tenants` (`id`) |
-| `audit_log` | `principal_id` | `principals` (`id`) |
+| `membership` | `tenant_id` | `tenant` (`id`) |
+| `membership` | `principal_id` | `principal` (`id`) |
+| `credential` | `principal_id` | `principal` (`id`) |
+| `session` | `principal_id` | `principal` (`id`) |
+| `personal_access_token` | `principal_id` | `principal` (`id`) |
+| `security_event` | `tenant_id` | `tenant` (`id`) |
+| `security_event` | `principal_id` | `principal` (`id`) |
+| `tenant_settings` | `tenant_id` | `tenant` (`id`) |
+| `people` | `tenant_id` | `tenant` (`id`) |
+| `places` | `tenant_id` | `tenant` (`id`) |
+| `sections` | `tenant_id` | `tenant` (`id`) |
+| `categories` | `tenant_id` | `tenant` (`id`) |
+| `parties` | `tenant_id` | `tenant` (`id`) |
+| `products` | `tenant_id` | `tenant` (`id`) |
+| `product_slots` | `tenant_id` | `tenant` (`id`) |
+| `fields` | `tenant_id` | `tenant` (`id`) |
+| `product_field_values` | `tenant_id` | `tenant` (`id`) |
+| `items` | `tenant_id` | `tenant` (`id`) |
+| `item_slots` | `tenant_id` | `tenant` (`id`) |
+| `asset_tags` | `tenant_id` | `tenant` (`id`) |
+| `events` | `tenant_id` | `tenant` (`id`) |
+| `corrections` | `tenant_id` | `tenant` (`id`) |
+| `installations` | `tenant_id` | `tenant` (`id`) |
+| `placements` | `tenant_id` | `tenant` (`id`) |
+| `links` | `tenant_id` | `tenant` (`id`) |
+| `lineage` | `tenant_id` | `tenant` (`id`) |
+| `ownerships` | `tenant_id` | `tenant` (`id`) |
+| `assignments` | `tenant_id` | `tenant` (`id`) |
+| `support_periods` | `tenant_id` | `tenant` (`id`) |
+| `role_periods` | `tenant_id` | `tenant` (`id`) |
+| `disposals` | `tenant_id` | `tenant` (`id`) |
+| `acquisitions` | `tenant_id` | `tenant` (`id`) |
+| `acquisition_lines` | `tenant_id` | `tenant` (`id`) |
+| `acquisition_line_items` | `tenant_id` | `tenant` (`id`) |
+| `coverage_templates` | `tenant_id` | `tenant` (`id`) |
+| `coverages` | `tenant_id` | `tenant` (`id`) |
+| `coverage_items` | `tenant_id` | `tenant` (`id`) |
+| `coverage_usage_limits` | `tenant_id` | `tenant` (`id`) |
+| `cases` | `tenant_id` | `tenant` (`id`) |
+| `claims` | `tenant_id` | `tenant` (`id`) |
+| `case_entries` | `tenant_id` | `tenant` (`id`) |
+| `case_costs` | `tenant_id` | `tenant` (`id`) |
+| `changesets` | `tenant_id` | `tenant` (`id`) |
+| `changesets` | `created_by_principal_id` | `principal` (`id`) |
+| `changesets` | `confirmed_by_principal_id` | `principal` (`id`) |
+| `changeset_files` | `tenant_id` | `tenant` (`id`) |
+| `external_references` | `tenant_id` | `tenant` (`id`) |
+| `attachments` | `tenant_id` | `tenant` (`id`) |
+| `attachment_links` | `tenant_id` | `tenant` (`id`) |
+| `notification_targets` | `tenant_id` | `tenant` (`id`) |
+| `alert_states` | `tenant_id` | `tenant` (`id`) |
+| `alert_states` | `acknowledged_by_principal_id` | `principal` (`id`) |
+| `alert_deliveries` | `tenant_id` | `tenant` (`id`) |
+| `audit_log` | `tenant_id` | `tenant` (`id`) |
+| `audit_log` | `principal_id` | `principal` (`id`) |
 
 ### Cascades
 
-Every foreign key is `NO ACTION` except these:
+Every foreign key is `ON DELETE RESTRICT` except these:
 
 - `asset_tags.changeset_id` → `changesets`: `ON DELETE CASCADE`
 - `changeset_files.changeset_id` → `changesets`: `ON DELETE CASCADE`
