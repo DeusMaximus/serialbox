@@ -355,7 +355,7 @@ flowchart LR
   P[products] -->|describes| I[items]
   I -->|installations: installed in| I
   I -->|links: used with, attached to, ...| I
-  I -->|lineage: replacement for, split from| I
+  I -->|lineage: replacement for, harvested from| I
   I -->|placements| L[places]
   A[acquisitions] --> AL[acquisition_lines] -->|acquisition_line_items| I
   C[coverages] -->|coverage_items| I
@@ -1003,9 +1003,9 @@ values of what is installed now, and the answer names the parts it came from (ru
 | `product_id` | uuid | yes | The model. Null: no model recorded, and always null for an assembly. → `products`. |
 | `name` | text | yes | A system's name, such as ATLAS. Null: unnamed. |
 | `serial` | text | yes | Null: none recorded. Whether the hardware has no serial or nobody typed it in is not distinguished, and nothing in M1 depends on the difference. |
-| `unit_count` | integer, default `1` | no | 1 for a single unit. More than 1 makes the item a kit of that many identical units. |
+| `unit_count` | integer, default `1` | no | 1 for a single unit. More than 1 makes the item a kit of that many identical units, tracked as one item. |
 | `stage` | text, `item_stage` | no | Lifecycle stage. |
-| `disposition` | text, `item_disposition` | yes | Why the item is archived. Null: it is not disposed, and not a split kit. |
+| `disposition` | text, `item_disposition` | yes | How a disposed item went. Null: it is not disposed. |
 | `condition` | text, `item_condition`, default `'unknown'` | no | Working, degraded, failed or unknown. Unknown is the default, never "working" (rule 6). |
 | `visible_early` | boolean, default `false` | no | Lets household users see the record before it is in service (M3 reads it). |
 | `last_verified_on` | date | yes | When someone last confirmed the item is where and what the record says. Null: never verified. |
@@ -1022,7 +1022,7 @@ Keys and constraints, beyond the standard ones:
 - `ck_items_kit_is_a_part`: `unit_count = 1 OR form = 'part'`. Only a part can be a kit.
 - `ck_items_assembly_has_no_identity`: `form <> 'assembly' OR (serial IS NULL AND product_id IS NULL AND unit_count = 1 AND original_purchase_precision = 'unknown' AND manufactured_precision = 'unknown')`. An assembly has no serial, model or purchase of its own. Its case is a part installed in it (rule 13).
 - `ck_items_building_is_for_assemblies`: `stage <> 'building' OR form = 'assembly'`. The building stage is for assemblies only.
-- `ck_items_disposition_matches_stage`: `(stage = 'disposed' AND disposition IS NOT NULL AND disposition <> 'split') OR (stage = 'retired' AND (disposition IS NULL OR disposition = 'split')) OR (stage NOT IN ('retired', 'disposed') AND disposition IS NULL)`. A disposed item says how it went. A retired item has no disposition unless it is a split kit. Nothing else has one.
+- `ck_items_disposition_matches_stage`: `(stage = 'disposed' AND disposition IS NOT NULL) OR (stage <> 'disposed' AND disposition IS NULL)`. A disposed item says how it went. Nothing else has a disposition.
 
 Indexes: `ix_items_section_stage` (`tenant_id`, `section_id`, `stage`); `ix_items_serial` (`tenant_id`, `serial`); `ix_items_product_id` (`tenant_id`, `product_id`); `ix_items_name` (`tenant_id`, `lower(name)`).
 
@@ -1047,7 +1047,9 @@ hardware has none. `ix_items_serial` serves search and reconciliation, where a s
 match is only ever a proposal to confirm (rule 14).
 
 An **expansion** is not a form. It is any item with an open *attached to* link from
-it. A **kit** is a part with `unit_count` above 1, and is one item until it is split.
+it. A **kit** is a part with `unit_count` above 1, and is one item.
+Splitting a kit into tracked units is M2's (#16): units that might be moved or claimed
+separately are recorded as separate items when they are bought.
 
 Anything can be installed in anything that is not itself (rule 1 limits the shape, not
 the forms). An installed item's assignment and support are its root's
@@ -1275,7 +1277,6 @@ types, and what each one opens or closes:
 | `condition_changed` | The condition changes. A recorded failure is this event with `to_condition = 'failed'` | Nothing |
 | `section_changed` | An item moves between sections (rule 12) | Nothing |
 | `verified` | Someone confirms the item is where and what the record says | Nothing |
-| `split` | A kit is split | Closes the kit's open rows |
 | `rebuilt` | An owner keeps a system's identity through a rebuild | Nothing |
 | `note` | A dated note on the item | Nothing |
 
@@ -1561,7 +1562,6 @@ checks, writes every row and commits, or writes nothing. Its events share one
 | **Move contents** (a board swap) | For each part in the old parent, by the administrator's choice: its installation (to the new parent, or to spares), or nothing (it leaves with the old parent). And the old parent's own installation | The matching installations in the new parent, placements for parts going to spares, and the new parent's installation |
 | **Replace** | The old part's installation | The replacement's installation in the same slot, and a placement or a disposal for the old part |
 | **Harvest** | The part's installation in the old machine | An installation elsewhere, or a placement |
-| **Split a kit while installed** | The kit's installation, and its other open rows | For each new item, by choice: an installation in the same parent, a placement in spares, or a placement at the supplier with a claim |
 | **Attach, re-attach, detach an expansion** | The open *attached to* link | The next *attached to* link |
 
 **A move never changes a stage by itself.** Placement and lifecycle stage are separate
@@ -1592,30 +1592,11 @@ drives in its slots. New board N replaces it:
 
 A failure at any step rolls back all of them.
 
-**Splitting a kit while installed, step by step.** Kit K (two modules, one item) is
-installed in a board. One module has died:
-
-1. Take the write gate. Read K, its open installation, its row in
-   `acquisition_line_items` if it has one, and its coverage.
-2. Write `split` on K. It closes K's installation and any other open row of K.
-3. Set K's stage to `retired` and its disposition to `split` (`stage_changed`).
-4. For each new item: create the `items` row; a `lineage` row (*split from* K); an
-   ownership; a `coverage_items` row for each coverage that covered K; and, when K has
-   a row in `acquisition_line_items`, a row of its own, `via = 'split'`, with its
-   share or null, on K's line and carved from K, or on the line of K's origin and
-   carved from the origin when K is a warranty replacement. **A kit with no recorded
-   acquisition has nothing to carve from:** its units get no row, keep their lineage,
-   and cost unknown ([Kit splits and shares](#kit-splits-and-shares)).
-5. Check the shares: the explicit ones add up to no more than the share of the row
-   they are carved from ([Lineage and cost](#lineage-and-cost)).
-6. For each new item, as chosen: an installation in the same parent, in the slot
-   chosen; or a placement in spares; or a placement at the supplier, with a case and a
-   claim.
-7. Write the audit rows. Commit.
-
-K's earlier installation history stays on K. Each new item's timeline starts at the
-split. An unsplit kit occupies one slot record even when it physically fills two,
-which is the imprecision the brief accepts for not splitting.
+**Splitting a kit is not in this table.** The brief names it among these operations.
+The owner moved it to M2 on 2026-11-21 (#16), with the allocation it needs
+([What moved to M2](#what-moved-to-m2)). In M1 a kit is one item: it occupies one slot
+record even when it physically fills two, which is the imprecision the brief accepts
+for not splitting.
 
 ## Typed links
 
@@ -1745,21 +1726,20 @@ What the database holds, and what the service holds:
 
 #### `lineage`
 
-*Tenant-owned.* Where an item came from: the item it replaced under warranty, the kit it was split from, or the device it was harvested from. A permanent fact, not an interval.
+*Tenant-owned.* Where an item came from: the item it replaced under warranty, or the device it was harvested from. A permanent fact, not an interval.
 
 | Column | Type | Null | Meaning, and what a null means |
 | --- | --- | --- | --- |
 | `type` | text, `lineage_type` | no | Which kind. |
-| `item_id` | uuid | no | The newer item: the replacement, the unit split out, or the part harvested. → `items`. |
-| `predecessor_item_id` | uuid | no | The item it replaced, the kit it was split from, or the device it was taken out of. → `items`. |
+| `item_id` | uuid | no | The newer item: the replacement, or the part harvested. → `items`. |
+| `predecessor_item_id` | uuid | no | The item it replaced, or the device it was taken out of. → `items`. |
 | `notes` | text | yes | Null: none. |
 
 Standard columns: `id`, `tenant_id`, `created_at`.
 
 Keys and constraints, beyond the standard ones:
 
-- `uq_lineage_item_type`: unique (`tenant_id`, `item_id`, `type`). An item replaces at most one item and is split from at most one kit. This makes *replacement for* a chain, never a tree upwards.
-- `uq_lineage_one_source`: unique (`tenant_id`, `item_id`) where `type IN ('split_from', 'harvested_from')`. An item came out of at most one thing: it is split from a kit or harvested from a device, never both.
+- `uq_lineage_item_type`: unique (`tenant_id`, `item_id`, `type`). An item replaces at most one item and is harvested from at most one device. This makes *replacement for* a chain, never a tree upwards.
 - `uq_lineage_one_replacement`: unique (`tenant_id`, `predecessor_item_id`) where `type = 'replacement_for'`. An item is replaced by at most one item, so its cost cannot be carried by two (rule 8).
 - `ck_lineage_not_its_own_predecessor`: `item_id <> predecessor_item_id`. The one-row loop. Longer loops are refused by the service under the write gate.
 
@@ -1767,28 +1747,29 @@ Indexes: `ix_lineage_predecessor` (`tenant_id`, `predecessor_item_id`).
 
 ### Lineage
 
-Three kinds, each pointing from the newer item to the older one:
+Two kinds in revision 001, each pointing from the newer item to the older one:
 
 - ***Replacement for:*** the item a warranty replacement replaced. `uq_lineage_item_type`
   gives an item at most one predecessor, and `uq_lineage_one_replacement` gives a
   predecessor at most one replacement. So *replacement for* is a simple chain: no item
   has two ways back, and no cost can be carried forward by two items.
-- ***Split from:*** the kit an item was split out of. A kit has many such items, and an
-  item has one kit.
 - ***Harvested from:*** the complete device a part was taken out of when it began to be
-  tracked on its own, such as pve02's factory drive. The brief named the first two
-  kinds. The owner added this one on 2026-11-21 (Q14), because "what a harvested part
-  came out of" was otherwise recorded only as a closed installation, which is history
-  and marks nothing.
+  tracked on its own, such as pve02's factory drive. The owner added this kind on
+  2026-11-21 (Q14), because "what a harvested part came out of" was otherwise recorded
+  only as a closed installation, which is history and marks nothing. An item is
+  harvested from at most one device (`uq_lineage_item_type`).
 
-*Split from* and *harvested from* both say what an item **came out of**, and an item
-has at most one such row (`uq_lineage_one_source`). Moving a part that is already
-tracked out of one machine and into another is not lineage: it is a `remove` and an
-`install`.
+The brief names a third kind, *split from*. It arrives with kit splitting, which the
+owner moved to M2 on 2026-11-21 (#16): one more value of this vocabulary, added by the
+migration that adds the operation ([What moved to M2](#what-moved-to-m2)).
 
-A loop in the chain is refused by a service check under the write gate: before adding
-"R replaces P", walk from P along *replacement for*, and refuse if the walk meets R.
-Because each item has at most one predecessor, that walk is a single path.
+Moving a part that is already tracked out of one machine and into another is not
+lineage: it is a `remove` and an `install`.
+
+A loop is refused by a service check under the write gate (invariant S9): before adding
+a row, walk from the predecessor along lineage of either kind, and refuse if the walk
+meets the item. Along *replacement for* alone each item has at most one predecessor, so
+the walk that prices an item is a single path.
 
 Replacing a part by buying a better one is not lineage. The old graphics card and the
 new one are two purchases, linked only by the operation that swapped them. Lineage
@@ -1797,15 +1778,16 @@ replacement.
 
 ### Where an item's cost comes from
 
-Three tables say what was paid, and for what
-([Acquisitions](#acquisitions) defines them):
+Two tables say what was paid, and for what ([Acquisitions](#acquisitions) defines
+them):
 
 - `acquisition_lines.amount_minor` is what a receipt line cost.
 - `acquisition_line_items` links a line to each item it funded, with that item's
   **share** (`allocated_minor`), which is explicit or unknown.
-- A share can be **carved** from another item's share on the same line: a unit split
-  out of a kit, or a factory part taken out of a complete device. A carved share is
-  part of the share it is carved from: an amount of the same receipt.
+
+**A line is divided once, and flat.** A share is a part of its line and of nothing
+else. No share is a part of another share, and no row here points at another row. What
+a line's items are is settled when the line is recorded.
 
 **Amounts never travel.** Every amount in these tables is stored once, on a row under
 the acquisition whose receipt it was entered from, and is read in that acquisition's
@@ -1818,85 +1800,44 @@ read under a currency or a snapshot it was not entered with (rule 7).
 
 From those, one definition:
 
-> **An item's attributed cost** is found in three steps.
+> **An item's attributed cost** is found in two steps.
 >
-> 1. **Find its origin.** While the item's own row is funded by a
->    `warranty_replacement` line, go to the item it is a *replacement for*. The item
->    where that stops is the origin: an item that was paid for, or a carved item. A
->    replacement with no predecessor recorded has no origin, and its cost is unknown.
+> 1. **Find its origin.** While the item's own row is on a `warranty_replacement`
+>    acquisition, go to the item it is a *replacement for*. The item where that stops
+>    is the origin: an item that was paid for. A replacement with no predecessor
+>    recorded has no origin, and its cost is unknown.
 > 2. **Take the origin's share,** from its row in `acquisition_line_items`, in the
 >    currency of the acquisition that row is on. No row, or a null share, means the
 >    cost is unknown.
-> 3. **Subtract the explicit shares carved from the origin.** A carved row with an
->    unknown share subtracts nothing, and marks the figure "includes a removed part
->    with no allocation".
 >
 > An assembly has no cost of its own. That is "nothing to count", not "unknown".
 
-**A share is always carved at the origin.** When the kit being split, or the device
-being harvested from, is itself a warranty replacement, its own line is 0 and holds
-nothing to divide. The new items' rows are written on its **origin's** line, carved
-from the origin. Three things follow:
+Nothing is subtracted, and nothing is read from any row but the origin's. The figure a
+total adds is a figure one write stored and one check accepted.
 
-- The shares are amounts of the receipt that was actually paid, in its currency and
-  under its snapshot. Nothing is copied to the replacement's acquisition.
-- The replacement's own cost falls by the same amounts without being touched, because
-  step 3 subtracts them from the origin it reads.
-- What the new items physically came out of is in `lineage`: a split unit's row names
-  the kit it was split from, and a harvested part's row names the device it was
-  harvested from. That row names the kit or device itself, replacement or not. The
-  share row names the origin. Invariant S9 ties the two together: every carved row is
-  carved from the origin of the item its `lineage` row names.
+**A part harvested from a complete device has no share of its own.** Its cost is inside
+what was paid for the device, and in M1 nobody divides that. So:
 
-The share check is what holds this. Explicit shares carved from an item add up to no
-more than that item's own share, on the same line. A replacement's own share is 0, so
-nothing can be carved from it. A replacement whose predecessor is not recorded has no
-origin to carve at: its split or harvested items go on its own line with null shares,
-and the operation that later records the predecessor moves those rows to the origin's
-line. They hold no amount, so nothing is relabelled by the move.
+- the part has a *harvested from* row, no row in `acquisition_line_items`, and a cost
+  that is unknown and says why: "inside the cost of the device it was harvested from";
+- the device keeps its whole share, and its figure is marked "includes a removed part
+  with no allocation", which is the brief's wording for pve02. The mark is read from
+  lineage: it is set when a *harvested from* row names the item, or names an item
+  whose cost it carries.
 
-**Correcting a replacement's predecessor moves the rows that depend on it, and clears
-their shares.** If R was recorded as replacing P and in fact replaced Q, every share
-carved for something that came out of R, or out of anything that later replaced R, is
-carved at the wrong origin once the `lineage` row changes. S9 reads that row, so the
-write that corrects it has to leave S9 true. In the same operation it:
-
-1. moves each such row, and the rows carved from it, to the new origin's line, carved
-   from the new origin. If the correction removes the predecessor and names no other,
-   they go to R's own line, carved from R;
-2. sets each moved share and its snapshot to unknown;
-3. writes a `corrections` row for each, so the amounts they held are kept.
-
-The row follows the hardware. The amount cannot follow, because it was an amount of
-P's receipt and would be read under Q's currency (amounts never travel). Unknown is
-the honest value until someone allocates again (rule 6). *Rejected: refusing the
-correction while such shares exist.* The only way through would be three corrections
-in a fixed order, with the parts unfunded in between.
+The cost is never invented and never split by guesswork (rule 6). Putting a known
+amount on such a part is M2's (#16).
 
 **Why the walk terminates.** Each step follows the one *replacement for* row an item
 can have (`uq_lineage_item_type`), so there is no branching. The chain is finite and
 loop-free, by the insert-time check above. The walk stops at the first item that was
-paid for, or at a carved row. The query also carries a `CYCLE` clause, so that even a
-corrupt chain ends in an integrity error and not in a loop.
+paid for. The query also carries a `CYCLE` clause, so that even a corrupt chain ends in
+an integrity error and not in a loop.
 
-**A replacement kit that is then split.** The case that tests the definition. A RAM
-kit K0 was bought for AUD 339.00. It failed and was replaced under warranty by kit K1.
-Later K1 is split into two modules.
-
-| Row in `acquisition_line_items` | `via` | Carved from | Share | Attributed cost |
-| --- | --- | --- | ---: | ---: |
-| K0, on its purchase line (339.00) | `funded` | | 339.00 | 339.00 before the split, 0.00 after |
-| K1, on its replacement line (0.00) | `funded` | | 0.00 | K0's: 339.00 before the split, 0.00 after |
-| Module 1, on K0's purchase line | `split` | K0 | 170.00 | 170.00 |
-| Module 2, on K0's purchase line | `split` | K0 | 169.00 | 169.00 |
-
-Each module also has a `lineage` row, *split from* K1. The modules' shares divide the
-AUD 339.00 that K0 cost and K1 carried. A system holding both modules shows 339.00
-before and after the split. If one module later fails and is replaced under warranty,
-its replacement's origin is the module, and it carries 170.00. If the shares are left
-null, each module's cost is unknown and the kit's figure is marked: the cost is never
-invented and never silently lost. Inventory spending is 339.00 throughout: it reads
-the lines, 339.00 and 0.
+**Correcting a replacement's predecessor moves no money.** If R was recorded as
+replacing P and in fact replaced Q, the correction changes one `lineage` row. R's cost
+is read through that row, so from then on it is Q's. No share is rewritten, because no
+share was ever written for R but its own zero.
 
 ### Two totals that share nothing (rule 8)
 
@@ -1907,7 +1848,7 @@ the lines, 339.00 and 0.
 | Also reads | `acquisitions`, for the date and the currency | `installations` and `lineage`, and `acquisitions.kind` and `currency` through the line, to tell a replacement from a purchase |
 | Never reads | `acquisition_line_items`, `lineage`, `installations` | `acquisition_lines.amount_minor` |
 | A warranty replacement | Its line is 0, so it adds nothing | Carries the cost of the item it replaced |
-| A kit split or a harvested part | Changes nothing: shares divide a line and never add to it | Each item carries its own share |
+| A part harvested from a device | Changes nothing: no line is written | The device keeps its whole share, marked. The part's cost is unknown |
 
 **Inventory spending** is the sum of `amount_minor` over lines of kind `item`, grouped
 by currency:
@@ -1930,7 +1871,7 @@ because an item is on one line (`uq_acquisition_line_items_item`) and a line is 
 once.
 
 **Current system hardware cost** is one query. It walks the tree, follows each item to
-its origin, and prices it by the three steps of the definition. It returns one row per
+its origin, and prices it by the two steps of the definition. It returns one row per
 item in the tree, with its amount, its currency and where the amount came from:
 
 ```sql
@@ -1949,7 +1890,6 @@ chain AS (
   SELECT c.installed_item, l.predecessor_item_id, c.hops + 1, c.tree_cycle
   FROM chain c
   JOIN acquisition_line_items li ON li.tenant_id = :tenant_id AND li.item_id = c.chain_item
-                                AND li.via = 'funded'
   JOIN acquisition_lines al ON al.tenant_id = li.tenant_id AND al.id = li.line_id
   JOIN acquisitions a ON a.tenant_id = al.tenant_id AND a.id = al.acquisition_id
                      AND a.kind = 'warranty_replacement'
@@ -1962,19 +1902,22 @@ origin AS (
   FROM chain ORDER BY installed_item, hops DESC
 ),
 flags AS (
-  SELECT installed_item, bool_or(tree_cycle) AS tree_cycle, bool_or(lineage_cycle) AS lineage_cycle
-  FROM chain GROUP BY installed_item
+  SELECT c.installed_item, bool_or(c.tree_cycle) AS tree_cycle,
+         bool_or(c.lineage_cycle) AS lineage_cycle,
+         -- a part was harvested from this item, or from an item whose cost it carries
+         bool_or(EXISTS (SELECT 1 FROM lineage h
+                         WHERE h.tenant_id = :tenant_id AND h.type = 'harvested_from'
+                           AND h.predecessor_item_id = c.chain_item)) AS part_removed
+  FROM chain c GROUP BY c.installed_item
 ),
 priced AS (
   SELECT o.installed_item, o.origin_item, o.hops, it.form,
-         li.id AS origin_row, li.via, a.kind, a.currency, li.allocated_minor,
+         li.id AS origin_row, a.kind, a.currency, li.allocated_minor,
          li.allocated_ref_minor, li.allocated_ref_currency,
-         (SELECT coalesce(sum(k.allocated_minor), 0)::bigint FROM acquisition_line_items k
-           WHERE k.tenant_id = :tenant_id AND k.carved_from_item_id = o.origin_item) AS carved_minor,
-         (SELECT count(*) FROM acquisition_line_items k
-           WHERE k.tenant_id = :tenant_id AND k.carved_from_item_id = o.origin_item
-             AND k.allocated_minor IS NULL) AS carved_unknown,
-         f.tree_cycle, f.lineage_cycle
+         EXISTS (SELECT 1 FROM lineage h
+                 WHERE h.tenant_id = :tenant_id AND h.type = 'harvested_from'
+                   AND h.item_id = o.origin_item) AS harvested,
+         f.part_removed, f.tree_cycle, f.lineage_cycle
   FROM origin o
   JOIN flags f ON f.installed_item = o.installed_item
   JOIN items it ON it.tenant_id = :tenant_id AND it.id = o.installed_item
@@ -1983,19 +1926,22 @@ priced AS (
   LEFT JOIN acquisitions a ON a.tenant_id = :tenant_id AND a.id = al.acquisition_id
 )
 SELECT installed_item, origin_item, origin_row, hops, kind, currency,
-       CASE WHEN form = 'assembly' OR origin_row IS NULL OR allocated_minor IS NULL
-                 OR (via = 'funded' AND kind = 'warranty_replacement') THEN NULL
-            ELSE allocated_minor - carved_minor END AS attributed_minor,
+       CASE WHEN form = 'assembly' OR origin_row IS NULL OR kind = 'warranty_replacement'
+            THEN NULL ELSE allocated_minor END AS attributed_minor,
        CASE WHEN form = 'assembly' THEN 'assembly: no cost of its own'
+            WHEN origin_row IS NULL AND harvested
+              THEN 'unknown: inside the cost of the device it was harvested from'
             WHEN origin_row IS NULL THEN 'unknown: no acquisition recorded'
-            WHEN via = 'funded' AND kind = 'warranty_replacement'
+            WHEN kind = 'warranty_replacement'
               THEN 'unknown: a warranty replacement with no predecessor recorded'
             WHEN allocated_minor IS NULL THEN 'unknown: share not recorded'
-            WHEN carved_unknown > 0 THEN 'includes a removed part with no allocation'
+            WHEN part_removed THEN 'includes a removed part with no allocation'
             WHEN hops > 0 THEN 'carried from the item it replaced'
-            WHEN via <> 'funded' THEN 'its share of the item it came from'
             ELSE 'own acquisition' END AS basis,
-       allocated_ref_minor, allocated_ref_currency,
+       CASE WHEN form = 'assembly' OR origin_row IS NULL OR kind = 'warranty_replacement'
+            THEN NULL ELSE allocated_ref_minor END AS attributed_ref_minor,
+       CASE WHEN form = 'assembly' OR origin_row IS NULL OR kind = 'warranty_replacement'
+            THEN NULL ELSE allocated_ref_currency END AS attributed_ref_currency,
        tree_cycle, lineage_cycle
 FROM priced;
 -- a true tree_cycle or lineage_cycle on any row is an integrity error, not a result
@@ -2004,9 +1950,9 @@ FROM priced;
 **The total is a sum of `attributed_minor` over distinct `origin_row`, by currency,** so
 if a failed drive and its replacement were ever both in one tree, the cost they have
 in common would count once. It is returned with its working (rule 9): the rows above,
-each with its basis ("own acquisition", "its share of the item it came from", "carried
-from the item it replaced", "includes a removed part with no allocation"), the items
-whose cost is unknown, and any amount that could not be converted.
+each with its basis ("own acquisition", "carried from the item it replaced", "includes
+a removed part with no allocation"), the items whose cost is unknown, and any amount
+that could not be converted.
 
 **The query carries two cycle flags and the service checks both.** `tree_cycle` comes
 from the containment walk and `lineage_cycle` from the walk along *replacement for*.
@@ -2019,8 +1965,6 @@ Consequences worth stating:
 - **A no-charge replacement leaves the system's cost unchanged.** pve02's failed drive
   comes out and its replacement goes in: the replacement's origin is the failed
   drive, whose share is AUD 379.00.
-- **Splitting or harvesting from a replacement loses nothing,** and moves no amount:
-  the shares are carved at the origin, as in the kit above.
 - **An empty slot costs nothing.** Between the removal and the replacement, the drive
   is not in pve02, and pve02's total is lower by its share. The total describes what
   is installed now, as the brief defines it.
@@ -2030,6 +1974,9 @@ Consequences worth stating:
   show the same share only if a failed original and its replacement were installed in
   both at once. Each total is still right about its own tree, and inventory spending
   still counts the purchase once.
+- **A harvested part adds nothing and takes nothing.** Reinstalled in the device it
+  came out of, or installed in another system, it is listed with an unknown cost. The
+  device's share is counted once, whole, wherever the device is.
 
 ### Expansions, shared equipment and builds
 
@@ -2057,18 +2004,16 @@ calculation (the owner's decision, 2026-11-21). It comes after M1, as issue #11 
 
 - what has been in a system, and when: `installations`, open and closed, with their
   events;
-- what each item cost: its share in `acquisition_line_items`, and what was carved
-  from it;
+- what each item cost: its share in `acquisition_line_items`;
 - repairs: `case_costs`, through `cases.item_id` and `cases.system_item_id`;
 - bought coverage: the `coverage` lines behind the coverages on an item.
 
-Whoever specifies it starts from three things review of an earlier draft of this
-section established. The system's own purchase counts as well as its contents'. An
+Whoever specifies it starts from two things review of an earlier draft of this
+section established. The system's own purchase counts as well as its contents'. And an
 item carried into a system inside its parent has no event of its own naming that
 system, so membership over time has to come from installations, and cannot always be
 decided where dates are approximate or unknown
-([Events and corrections](#events-and-corrections)). And a share carved out of a
-member comes off that member's cost only when the carved item is also being counted.
+([Events and corrections](#events-and-corrections)).
 
 **"The system" always means the system and its contents.** `system_item_id` is null
 on a row about the root itself, so every read over a system selects on both columns:
@@ -2085,25 +2030,24 @@ origin row, and joins a total in reporting currency R in one of three ways:
 - otherwise it is listed as not converted, with the amount and currency it does have.
 
 `allocated_ref_minor` and its currency are written when the share is set, as the
-share's proportion of the snapshot of what it divides. That snapshot is always on the
-same line: the line's `ref_minor` and `ref_currency` for a funded row, and the parent
-row's `allocated_ref_minor` and `allocated_ref_currency` for a carved one. If the
-parent has no snapshot, neither has the share. The figure is rounded down, with the
-remainder given to the largest shares, so that explicit shares that add up to the
-whole also add up to its snapshot. It is never derived from a later rate, and never
-given a currency other than the one its parent snapshot has.
+share's proportion of its line's snapshot (`ref_minor`, in `ref_currency`). If the
+line has no snapshot, neither has the share. The figure is rounded down, except that
+the share which brings a line's explicit shares up to the line's amount takes what is
+left of the snapshot, so that shares that add up to the line also add up to its
+snapshot. It is never derived from a later rate, and never given a currency other than
+the one its line's snapshot has.
 
-**The case that tests it.** A kit is bought for USD 100.00 while the reference currency
-is AUD, with a snapshot of AUD 150.00. The reference currency is later changed to EUR.
-The kit is then replaced under warranty, and the replacement is split into two equal
-modules. The modules' rows go on the **USD purchase line**, carved from the original
-kit: `allocated_minor = 5000` under an acquisition whose `currency` is USD, and
-`allocated_ref_minor = 7500` with `allocated_ref_currency = 'AUD'`. A total in USD
-counts 50.00 each. A total in AUD counts 75.00 each. A total in EUR lists both as not
-converted. Nothing anywhere reads 75.00 as EUR: the replacement's acquisition holds a
-zero line and no share of anyone's money.
+**The case that tests it.** A drive is bought for USD 100.00 while the reference
+currency is AUD, with a snapshot of AUD 150.00. The reference currency is later
+changed to EUR. The drive then fails and is replaced under warranty, on a replacement
+acquisition recorded in EUR. The replacement's own row is its zero. Its cost is read
+from the original's row, on the **USD purchase line**: `allocated_minor = 10000` under
+an acquisition whose `currency` is USD, and `allocated_ref_minor = 15000` with
+`allocated_ref_currency = 'AUD'`. A total in USD counts 100.00. A total in AUD counts
+150.00. A total in EUR lists it as not converted. Nothing anywhere reads 150.00 as EUR:
+the replacement's acquisition holds a zero line and no share of anyone's money.
 
-### Kit splits and shares
+### How a line is divided
 
 A share is explicit or unknown, never invented:
 
@@ -2112,29 +2056,46 @@ A share is explicit or unknown, never invented:
   price. The receipt states it, so it is explicit.
 - **A bundle** (one price, several different things) leaves each share null until
   someone enters it.
-- **A split** carves the new items' shares out of the kit's share, each explicit or
-  null.
-- **A kit with no recorded acquisition can still be split.** The brief lets a part be
-  recorded with identity and placement first, and its purchase later, so such a kit
-  is valid. It has no row here, so there is nothing to carve from: its units get no
-  row either, keep their *split from* lineage, and cost unknown. No acquisition is
-  invented for them. When the kit's acquisition is recorded later, the operation that
-  links the kit to its line also writes a row for each unit split from it, carved from
-  the kit with a null share, to be allocated when someone decides it. A part taken
-  out of a device with no recorded purchase already has its own route: the `harvest`
-  acquisition in [Shares, splits and harvests](#shares-splits-and-harvests).
+- **A kit** (a RAM pair, a fan three-pack) is one item with a `unit_count`, and has one
+  share. Units that might later be moved or claimed separately are recorded as
+  separate items when they are bought, each with its own row on the line.
 
-These sums are invariant S8, and any write to a column it reads checks it: a share, a
-line's amount, what a row is carved from, or an acquisition's kind.
+These sums are invariant S8, and any write to a column it reads checks it: a share or
+a line's amount.
 
-- The explicit shares funded directly by a line add up to no more than the line's
-  amount.
-- The explicit shares carved from an item add up to no more than that item's own
-  share. Both sides of each sum are on one line, so each is a sum in one currency.
-- No explicit share is accepted under an unknown amount or an unknown parent share, or
-  carved from a row that a warranty-replacement line funds: a part cannot be a known
-  fraction of an unknown whole, or any fraction of a zero.
-- A carve leads back to a funded row, so two rows cannot be carved from each other.
+- The explicit shares a line funds add up to no more than the line's amount.
+- No explicit share is accepted under an unknown amount: a part cannot be a known
+  fraction of an unknown whole.
+
+What a line's explicit shares leave over belongs to no item. It is shown on the
+acquisition as not allocated, and is in inventory spending and in no system's cost.
+
+### What moved to M2
+
+Two operations are not in M1, by the owner's decision of 2026-11-21, and are issue #16
+in the M2 milestone:
+
+- **Splitting a kit into tracked units.** A kit bought as one item stays one item.
+- **Putting a known amount on a newly tracked factory part.** The part is recorded,
+  with its lineage and an unknown cost, as above.
+
+Both divide a share after its line was recorded. An earlier draft of this document did
+that by carving shares out of shares: a row could divide another row's share, and an
+item's cost was its share less what had been carved from it. Review kept finding
+defects in that mechanism, each in a combination the pass before had not tried. A
+design review of it (on PR #6, 2026-11-21) put the cause in the representation: the
+rows stored gross budgets and a parent for each share, the same parentage was derived
+again from lineage, and every write had to keep the two in agreement, in two
+currencies. Revision 001 therefore stores no share that is a part of another share.
+What that removes: the carve parent and its key, the nested checks on shares, the
+invariant that tied a carved share to lineage, and the relocation of shares when a
+replacement's predecessor was corrected.
+
+What M1 keeps is everything that reads a share and nothing that divides one twice: a
+tracked part moves and keeps its acquisition, a no-charge replacement reads its cost
+through *replacement for* to any depth, and a line divides among its items when it is
+recorded. M2 designs redistribution, and [Later milestones](#later-milestones) says
+where it starts.
 
 ## Ownership, assignment, support and roles
 
@@ -2385,21 +2346,15 @@ Indexes: `ix_acquisition_lines_acquisition` (`tenant_id`, `acquisition_id`).
 | --- | --- | --- | --- |
 | `line_id` | uuid | no | The line. → `acquisition_lines`. |
 | `item_id` | uuid | no | The item. → `items`. |
-| `via` | text, `line_item_via` | no | `funded`: the line bought the item. `split`: the item was split from a kit the line bought. `harvest`: the item was taken out of a device the line bought. |
-| `carved_from_item_id` | uuid | yes | The item, on the same line, whose share this one divides: the kit or device it came out of, or, when that was a warranty replacement, the origin its cost comes from. Null: the item is funded by the line directly. |
-| `allocated_minor` | bigint | yes | The item's share, in the acquisition's currency: of the line's amount when funded, and of the share of the item it is carved from otherwise. Null: unknown. Never invented, and never read as 0. |
-| `allocated_ref_minor` | bigint | yes | The share's part of the snapshot of what it divides (the line's, or the share's it is carved from), set when the share is set and then left alone. Null: no snapshot. |
-| `allocated_ref_currency` | text | yes | The snapshot's own currency, copied from the snapshot it is part of. Null exactly when the snapshot is. |
+| `allocated_minor` | bigint | yes | The item's share of the line's amount, in the acquisition's currency. Null: unknown. Never invented, and never read as 0. |
+| `allocated_ref_minor` | bigint | yes | The share's part of the line's snapshot, set when the share is set and then left alone. Null: no snapshot. |
+| `allocated_ref_currency` | text | yes | The snapshot's own currency, copied from the line's snapshot. Null exactly when the snapshot is. |
 
 Standard columns: `id`, `tenant_id`, `created_at`, `updated_at`.
 
 Keys and constraints, beyond the standard ones:
 
 - `uq_acquisition_line_items_item`: unique (`tenant_id`, `item_id`). An item is funded once (rule 8).
-- `uq_acquisition_line_items_line_item`: unique (`tenant_id`, `line_id`, `item_id`). The target of the carve key below.
-- `fk_acquisition_line_items_carved_from`: (`tenant_id`, `line_id`, `carved_from_item_id`) → `acquisition_line_items` (`tenant_id`, `line_id`, `item_id`). A share is carved from an item on the same line. So it is an amount of the same receipt as the share it divides, in the same currency.
-- `ck_acquisition_line_items_carved_unless_funded`: `(via = 'funded') = (carved_from_item_id IS NULL)`. A funded item is carved from nothing. A split or harvested item is carved from something.
-- `ck_acquisition_line_items_not_carved_from_itself`: `carved_from_item_id <> item_id`. The one-row loop.
 - `ck_acquisition_line_items_allocated_non_negative`: `allocated_minor >= 0 AND allocated_ref_minor >= 0`. Amounts are not negative.
 - `ck_acquisition_line_items_allocated_ref_needs_amount`: `allocated_ref_minor IS NULL OR allocated_minor IS NOT NULL`. A snapshot is of an amount.
 - `ck_acquisition_line_items_allocated_ref_pair`: `(allocated_ref_minor IS NULL) = (allocated_ref_currency IS NULL)`. A snapshot and its currency travel together.
@@ -2451,50 +2406,45 @@ header total to disagree with the lines.
 - **A used bundle** is one `item` line at the price actually paid, with a row per item
   and shares left null until someone decides them.
 
-### Shares, splits and harvests
+### Shares and harvests
 
 `acquisition_line_items` is where "nothing is counted twice" is held:
 
-- **An item is funded once:** `uq_acquisition_line_items_item`. An item has one row
-  here in its life.
-- **A carved share is part of another share on the same receipt:** a carved row points
-  at another row *on the same line* (`fk_acquisition_line_items_carved_from`). So no
-  share can be taken from one receipt and counted, or labelled, under another.
+- **An item is funded once:** `uq_acquisition_line_items_item`. An item has at most one
+  row here in its life.
+- **A share is a part of one line:** a row names a line and an item, and nothing else.
 - **Shares never add to a total:** inventory spending does not read this table.
-- **Only an `item` line funds items,** and never an assembly. Both are service checks,
-  since the line's kind and the item's form are on other tables.
+- **Only an `item` line funds items,** and never an assembly. Both are service checks
+  (invariant S10), since the line's kind and the item's form are on other tables.
 
-`via` says how the item came to be on the line:
-
-| `via` | Meaning | `carved_from_item_id` |
-| --- | --- | --- |
-| `funded` | The line bought the item | Null |
-| `split` | The item was split from a kit whose cost comes from this line | The kit, or its origin when the kit was a warranty replacement |
-| `harvest` | The item was taken out of a complete device whose cost comes from this line, and is now tracked separately | The device, or its origin likewise |
-
-**Harvest, in both of the brief's senses.**
+**Harvest, in the brief's senses.** Each is what M1 records; the owner's answer to Q8,
+as revised on 2026-11-21.
 
 - **Moving a tracked part** out of one machine and into another, or into spares, is a
   movement: `remove`, then `install` or a placement. The part keeps its row here and so
-  keeps its acquisition. Nothing in this section changes.
+  keeps its acquisition. Nothing in this section changes. pve02's 512 GB boot drive is
+  this case.
 - **Starting to track a part that came inside a complete device** (pve02's factory
-  drive) gives the part a *harvested from* row in `lineage`, a `harvest` row carved from the
-  device on the device's own purchase line, and a closed installation in the device,
-  so that its time in the machine is history too. Its share is whatever the owner allocates, or null. Null leaves the
-  device's own cost whole and marked "includes a removed part with no allocation",
-  which is the brief's wording for pve02.
-- **A part harvested from a machine that has no purchase in the inventory** has nothing
-  to be carved from. It gets an acquisition of kind `harvest`, which names the source
-  machine if it is a record, with one `item` line whose amount is null: how it arrived
-  is known and what it cost is not. That keeps it out of "items missing an
-  acquisition" without inventing a price. If the source machine is a record, the
-  part also has its *harvested from* row.
+  drive) gives the part a *harvested from* row in `lineage` and a closed installation
+  in the device, so that its time in the machine is history too. It gets no row here:
+  what it cost is inside what the device cost. The part's cost is unknown, and the
+  device's own cost stays whole and marked "includes a removed part with no
+  allocation". RAM pulled from a bought system for another build is the same case.
+- **A part harvested from a machine that has no purchase in the inventory** gets an
+  acquisition of kind `harvest`, which names the source machine if it is a record,
+  with one `item` line whose amount is null: how it arrived is known and what it cost
+  is not. If the source machine is a record, the part also has its *harvested from*
+  row. A working part pulled from a device with no known purchase date or price is
+  this case.
 
-The owner confirmed these three cases (Q8), with two scenarios. A working part pulled
-from a device with no known purchase date or price is the third case: the part's cost
-is unknown. RAM pulled from a bought system for another build is the second: the
-system's price is known, the RAM is carved from it with a null share, and it has no
-definite cost until someone allocates one.
+Two service checks keep a harvested part from being paid for twice (invariant S10). A
+`harvest` acquisition's `item` lines have no amount. And an item with a *harvested
+from* row is funded, if at all, by a `harvest` acquisition: it cannot also be put on a
+purchase line, because its price is already in the device's.
+
+**"Items missing an acquisition"** in the attention view are items with no row here
+and no *harvested from* row. A harvested part is not missing one: how it arrived is
+recorded.
 
 **A warranty replacement** is an acquisition of kind `warranty_replacement`, naming the
 claim, with an `item` line of amount 0 and the replacement funded by it at 0. The zero
@@ -2978,7 +2928,7 @@ a confirmed drive, currently installed in another machine, into it.
 What `observed` holds for each kind of live record touched: an item being installed,
 moved or placed has its open installation and open placement; an expansion being
 attached has its open *attached to* link; a slot being filled on a confirmed parent
-has its occupant; a kit being split has its open installation and its share. Two
+has its occupant. Two
 drafts that both want the same live drive can both be valid as drafts. The first to
 confirm wins, and the second fails at step 4.
 
@@ -3398,13 +3348,12 @@ from the code.
 | S5 | No item is an expansion and a host at once. | `links.type`, `links.from_item_id`, `links.to_item_id`, `links.closed_event_id` | 8 |
 | S6 | A slot is used by one item. | `installations.slot_id`, `installations.item_id`, `installations.closed_event_id`, `links.from_item_id`, `links.from_slot_id`, `links.to_slot_id`, `links.closed_event_id` | 1 |
 | S7 | The known date ranges of one item's installations do not overlap, and neither do those of one slot's. | `installations.item_id`, `installations.slot_id`, `installations.opened_event_id`, `installations.closed_event_id`, `events.occurred_at`, `events.occurred_at_latest`, `events.occurred_precision` | 1 |
-| S8 | Shares divide and never add: funded shares fit their line, carved shares fit the share they divide, nothing explicit sits under an unknown whole or is carved from a replacement, and every carve leads back to a funded row. | `acquisition_lines.amount_minor`, `acquisition_lines.acquisition_id`, `acquisition_line_items.line_id`, `acquisition_line_items.item_id`, `acquisition_line_items.via`, `acquisition_line_items.carved_from_item_id`, `acquisition_line_items.allocated_minor`, `acquisitions.kind` | 8 |
-| S9 | A share is carved at the origin: every carved row is carved from the origin of the item its *split from* or *harvested from* row names, and its kind matches that row's. | `acquisition_line_items.item_id`, `acquisition_line_items.via`, `acquisition_line_items.carved_from_item_id`, `acquisition_line_items.line_id`, `lineage.type`, `lineage.item_id`, `lineage.predecessor_item_id`, `acquisition_lines.acquisition_id`, `acquisitions.kind` | 7, 8 |
-| S10 | *Replacement for* forms no loop. | `lineage.type`, `lineage.item_id`, `lineage.predecessor_item_id` | 8 |
-| S11 | Only an `item` line funds items, an assembly is never funded, and a warranty replacement's `item` lines are 0. | `acquisition_line_items.line_id`, `acquisition_line_items.item_id`, `acquisition_lines.kind`, `acquisition_lines.amount_minor`, `acquisition_lines.acquisition_id`, `acquisitions.kind`, `items.form` | 8, 13 |
-| S12 | A device or assembly that is not installed and not disposed has exactly one open primary assignee. Every item has an open ownership. | `items.form`, `items.stage`, `installations.item_id`, `installations.closed_event_id`, `assignments.item_id`, `assignments.kind`, `assignments.closed_event_id`, `ownerships.item_id`, `ownerships.closed_event_id` | None numbered |
-| S13 | Every membership has a person who is not archived. | The rows of `membership`, `people.membership_id`, `people.archived_at` | 6, 15 |
-| S14 | The place tree has no loop. | `places.parent_id` | 15 |
+| S8 | Shares divide and never add: the explicit shares a line funds fit the line, and nothing explicit sits under an unknown amount. | `acquisition_lines.amount_minor`, `acquisition_line_items.line_id`, `acquisition_line_items.allocated_minor` | 8 |
+| S9 | Lineage forms no loop: no item is its own predecessor by any chain of *replacement for* and *harvested from*. | `lineage.item_id`, `lineage.predecessor_item_id` | 8 |
+| S10 | Only an `item` line funds items, and an assembly is never funded. A warranty replacement's `item` lines are 0 and a harvest's have no amount. A harvested part is funded, if at all, by a harvest. | `acquisition_line_items.line_id`, `acquisition_line_items.item_id`, `acquisition_lines.kind`, `acquisition_lines.amount_minor`, `acquisition_lines.acquisition_id`, `acquisitions.kind`, `items.form`, `lineage.type`, `lineage.item_id` | 8, 13 |
+| S11 | A device or assembly that is not installed and not disposed has exactly one open primary assignee. Every item has an open ownership. | `items.form`, `items.stage`, `installations.item_id`, `installations.closed_event_id`, `assignments.item_id`, `assignments.kind`, `assignments.closed_event_id`, `ownerships.item_id`, `ownerships.closed_event_id` | None numbered |
+| S12 | Every membership has a person who is not archived. | The rows of `membership`, `people.membership_id`, `people.archived_at` | 6, 15 |
+| S13 | The place tree has no loop. | `places.parent_id` | 15 |
 
 What is not in this table is held by a constraint, and the [rule map](#the-rule-map)
 says which. A rule about one write alone, such as "no writer supplies a recorded
@@ -3511,101 +3460,31 @@ WHERE a.start_precision <> 'unknown' AND b.start_precision <> 'unknown'
 ```
 
 ```sql
--- S8: shares that add to more than what they divide
-WITH RECURSIVE up AS (
-  SELECT tenant_id, line_id, item_id AS start_item, carved_from_item_id AS at_item
-  FROM acquisition_line_items
-  WHERE carved_from_item_id IS NOT NULL
-  UNION ALL
-  SELECT u.tenant_id, u.line_id, u.start_item, p.carved_from_item_id
-  FROM up u
-  JOIN acquisition_line_items p ON p.tenant_id = u.tenant_id AND p.line_id = u.line_id
-                               AND p.item_id = u.at_item
-  WHERE p.carved_from_item_id IS NOT NULL
-) CYCLE at_item SET is_cycle USING path
-SELECT li.tenant_id, li.line_id, NULL::uuid AS item_id,
-       'funded shares exceed the line, or are explicit under an unknown amount' AS why
+-- S8: shares that add to more than their line
+SELECT li.tenant_id, li.line_id,
+       'shares exceed the line, or are explicit under an unknown amount' AS why
 FROM acquisition_line_items li
 JOIN acquisition_lines al ON al.tenant_id = li.tenant_id AND al.id = li.line_id
-WHERE li.carved_from_item_id IS NULL
 GROUP BY li.tenant_id, li.line_id, al.amount_minor
 HAVING sum(li.allocated_minor) > al.amount_minor
-    OR (al.amount_minor IS NULL AND count(li.allocated_minor) > 0)
-UNION ALL
-SELECT c.tenant_id, c.line_id, c.carved_from_item_id,
-       'carved shares exceed the share they divide, or are explicit under an unknown one'
-FROM acquisition_line_items c
-JOIN acquisition_line_items p ON p.tenant_id = c.tenant_id AND p.line_id = c.line_id
-                             AND p.item_id = c.carved_from_item_id
-GROUP BY c.tenant_id, c.line_id, c.carved_from_item_id, p.allocated_minor
-HAVING sum(c.allocated_minor) > p.allocated_minor
-    OR (p.allocated_minor IS NULL AND count(c.allocated_minor) > 0)
-UNION ALL
-SELECT c.tenant_id, c.line_id, c.item_id, 'an explicit share carved from a replacement'
-FROM acquisition_line_items c
-JOIN acquisition_line_items p ON p.tenant_id = c.tenant_id AND p.line_id = c.line_id
-                             AND p.item_id = c.carved_from_item_id
-JOIN acquisition_lines al ON al.tenant_id = p.tenant_id AND al.id = p.line_id
-JOIN acquisitions a ON a.tenant_id = al.tenant_id AND a.id = al.acquisition_id
-WHERE c.allocated_minor IS NOT NULL AND p.via = 'funded' AND a.kind = 'warranty_replacement'
-UNION ALL
-SELECT DISTINCT tenant_id, line_id, start_item, 'a carve that leads back to itself'
-FROM up WHERE at_item = start_item;
+    OR (al.amount_minor IS NULL AND count(li.allocated_minor) > 0);
 ```
 
 ```sql
--- S9: shares carved from something other than the origin of what the item came out of
-WITH RECURSIVE chain AS (
-  -- from what each carved item came out of, back along replacement for
-  SELECT c.tenant_id, c.id AS row_id, c.via, c.carved_from_item_id,
-         s.type AS source_type, s.predecessor_item_id AS chain_item, 0 AS hops
-  FROM acquisition_line_items c
-  LEFT JOIN lineage s ON s.tenant_id = c.tenant_id AND s.item_id = c.item_id
-                     AND s.type IN ('split_from', 'harvested_from')
-  WHERE c.carved_from_item_id IS NOT NULL
-  UNION ALL
-  SELECT ch.tenant_id, ch.row_id, ch.via, ch.carved_from_item_id,
-         ch.source_type, l.predecessor_item_id, ch.hops + 1
-  FROM chain ch
-  JOIN acquisition_line_items li ON li.tenant_id = ch.tenant_id AND li.item_id = ch.chain_item
-                                AND li.via = 'funded'
-  JOIN acquisition_lines al ON al.tenant_id = li.tenant_id AND al.id = li.line_id
-  JOIN acquisitions a ON a.tenant_id = al.tenant_id AND a.id = al.acquisition_id
-                     AND a.kind = 'warranty_replacement'
-  JOIN lineage l ON l.tenant_id = ch.tenant_id AND l.item_id = ch.chain_item
-                AND l.type = 'replacement_for'
-) CYCLE chain_item SET is_cycle USING path,
-origin AS (
-  SELECT DISTINCT ON (row_id) tenant_id, row_id, via, carved_from_item_id, source_type,
-         chain_item AS origin_item
-  FROM chain ORDER BY row_id, hops DESC
-)
-SELECT tenant_id, row_id, 'not carved from the origin of what the item came out of' AS why
-FROM origin
-WHERE origin_item IS DISTINCT FROM carved_from_item_id
-UNION ALL
-SELECT tenant_id, row_id, 'the kind of carve does not match the kind of lineage'
-FROM origin
-WHERE (via = 'split') IS DISTINCT FROM (source_type = 'split_from');
-```
-
-```sql
--- S10: replacements that close a loop
+-- S9: lineage that closes a loop
 WITH RECURSIVE walk AS (
   SELECT tenant_id, item_id AS start_item, predecessor_item_id AS at_item
   FROM lineage
-  WHERE type = 'replacement_for'
   UNION ALL
   SELECT w.tenant_id, w.start_item, l.predecessor_item_id
   FROM walk w
   JOIN lineage l ON l.tenant_id = w.tenant_id AND l.item_id = w.at_item
-                AND l.type = 'replacement_for'
 ) CYCLE at_item SET is_cycle USING path
 SELECT DISTINCT tenant_id, start_item AS item_id FROM walk WHERE at_item = start_item;
 ```
 
 ```sql
--- S11: funding that is not an item line's, an assembly's, or a replacement's zero
+-- S10: funding that breaks a rule about what a line can fund
 SELECT li.tenant_id, li.id AS row_id, 'a share on a line that is not an item line' AS why
 FROM acquisition_line_items li
 JOIN acquisition_lines al ON al.tenant_id = li.tenant_id AND al.id = li.line_id
@@ -3620,11 +3499,24 @@ SELECT al.tenant_id, al.id, 'a warranty replacement''s item line is not 0'
 FROM acquisition_lines al
 JOIN acquisitions a ON a.tenant_id = al.tenant_id AND a.id = al.acquisition_id
 WHERE a.kind = 'warranty_replacement' AND al.kind = 'item'
-  AND al.amount_minor IS DISTINCT FROM 0;
+  AND al.amount_minor IS DISTINCT FROM 0
+UNION ALL
+SELECT al.tenant_id, al.id, 'a harvest''s item line has an amount'
+FROM acquisition_lines al
+JOIN acquisitions a ON a.tenant_id = al.tenant_id AND a.id = al.acquisition_id
+WHERE a.kind = 'harvest' AND al.kind = 'item' AND al.amount_minor IS NOT NULL
+UNION ALL
+SELECT li.tenant_id, li.id, 'a harvested part is on a line that is not a harvest''s'
+FROM acquisition_line_items li
+JOIN lineage h ON h.tenant_id = li.tenant_id AND h.item_id = li.item_id
+              AND h.type = 'harvested_from'
+JOIN acquisition_lines al ON al.tenant_id = li.tenant_id AND al.id = li.line_id
+JOIN acquisitions a ON a.tenant_id = al.tenant_id AND a.id = al.acquisition_id
+WHERE a.kind <> 'harvest';
 ```
 
 ```sql
--- S12: systems with no single primary assignee, and items with no owner
+-- S11: systems with no single primary assignee, and items with no owner
 SELECT i.tenant_id, i.id AS item_id, 'not exactly one open primary assignee' AS why
 FROM items i
 WHERE i.form IN ('device', 'assembly') AND i.stage <> 'disposed'
@@ -3643,7 +3535,7 @@ WHERE NOT EXISTS (SELECT 1 FROM ownerships o
 ```
 
 ```sql
--- S13: memberships with no person
+-- S12: memberships with no person
 SELECT m.tenant_id, m.id AS membership_id
 FROM membership m
 WHERE NOT EXISTS (SELECT 1 FROM people p
@@ -3652,7 +3544,7 @@ WHERE NOT EXISTS (SELECT 1 FROM people p
 ```
 
 ```sql
--- S14: places that close a loop
+-- S13: places that close a loop
 WITH RECURSIVE walk AS (
   SELECT tenant_id, id AS start_place, parent_id AS at_place
   FROM places
@@ -3666,7 +3558,7 @@ WITH RECURSIVE walk AS (
 SELECT DISTINCT tenant_id, start_place AS place_id FROM walk WHERE at_place = start_place;
 ```
 
-Four notes on what these say:
+Three notes on what these say:
 
 - **S6 counts the item a link is a fact about.** A port named as `to_slot_id` is used by
   the link's `from` item, and so is a port named as `from_slot_id`. A module installed
@@ -3678,11 +3570,7 @@ Four notes on what these say:
   day it can have started to the earliest day it can have ended. Two installations
   overlap when those spans share more than a day. A start or an end of unknown
   precision is never compared (rule 6).
-- **S9 treats a carved row with no *came out of* row as broken.** The first query's
-  comparison is null-safe, so a carved item with no `lineage` row has no origin and
-  is returned. That a carved row is on its origin's line needs no query: the carve
-  key holds a row to the line of the row it is carved from.
-- **S12 leaves out disposed items.** A device that has been sold or recycled keeps its
+- **S11 leaves out disposed items.** A device that has been sold or recycled keeps its
   owner and needs no assignee.
 
 ## The rule map
@@ -3698,15 +3586,15 @@ and a service part, both are listed, and both are tested.
 
 | Rule | Held by | Proved by |
 | --- | --- | --- |
-| **1. Containment is a tree** | **Constraints:** `uq_installations_one_open` (one open installation per item). `ck_installations_not_in_itself`. `uq_installations_slot_open` and `fk_installations_slot_id_item_slots` (a slot holds one item, and is the parent's own). `uq_links_one_open_attachment` (one open *attached to* per expansion) and `uq_links_one_open_reservation` (one open *reserved for* per part). **Service checks under the write gate:** the walk up from the proposed parent refuses a loop ([The loop check](#the-loop-check)). Invariants S1, S4, S5, S6, S7 and S14 ([The invariants the service holds](#the-invariants-the-service-holds)): no loop, nothing at either end of an attachment is installed, nothing is an expansion and a host at once, a slot is used by one item, and known date ranges do not overlap. **Structure:** *used with* is a row of `links`, not of `installations`. Every walk carries a `CYCLE` clause and hands back `is_cycle`, and the service raises on it. | **001:** a second open installation of one item is refused. An item installed in itself is refused. A second item in an occupied slot is refused. A slot of another item is refused. A second open *attached to* link is refused, and so is a second open *reserved for* link. Each is red with its constraint removed. **M1:** a loop three deep (a part in a part in a system, then the system into the innermost part) is refused through each writer, and the refusal names the loop. Two concurrent installs that would close a loop together leave one refused. "What's in X?" on a tree three deep returns each item once. With a two-row loop written straight into the database, every printed walk reports it on a returned row (the tree walk, the walk up, the cost query's `tree_cycle`, the coverage read), and the service raises an integrity error and returns no rows. Each invariant is driven for every column in its read set, by an insert, an update and a delete that would break it, including through a correction. For S1: correcting an installation's parent so that it closes a loop. For S4: installing an expansion, installing a host, attaching an installed item, attaching to an installed item, and correcting a link's source to an installed item. For S5: attaching to something that is itself attached, and attaching something that already has an expansion attached to it, which is the chain made in reverse order. |
-| **2. Moves are atomic** | **One transaction per operation,** in one service function that takes the write gate first ([Moves are single transactions](#moves-are-single-transactions-rule-2)). **Constraints as the backstop:** the one-open indexes on `installations`, `placements` and `links` refuse a second open row even if the service were wrong. `uq_installations_opened_event` and `uq_installations_closed_event`. **Structure:** an operation's events share `operation_id`. | **M1:** for each of install, remove, move, move contents, replace, harvest, split a kit while installed, and attach and re-attach: a fault injected after the first write leaves every table as it was, and the completed operation leaves exactly one open installation or placement per item touched. The assertion names the row, not "somewhere in the tree". A half-applied move of contents (some parts chosen to move, some to spares, some to stay) either lands whole or not at all. **001:** the two event-uniqueness constraints. |
+| **1. Containment is a tree** | **Constraints:** `uq_installations_one_open` (one open installation per item). `ck_installations_not_in_itself`. `uq_installations_slot_open` and `fk_installations_slot_id_item_slots` (a slot holds one item, and is the parent's own). `uq_links_one_open_attachment` (one open *attached to* per expansion) and `uq_links_one_open_reservation` (one open *reserved for* per part). **Service checks under the write gate:** the walk up from the proposed parent refuses a loop ([The loop check](#the-loop-check)). Invariants S1, S4, S5, S6, S7 and S13 ([The invariants the service holds](#the-invariants-the-service-holds)): no loop, nothing at either end of an attachment is installed, nothing is an expansion and a host at once, a slot is used by one item, and known date ranges do not overlap. **Structure:** *used with* is a row of `links`, not of `installations`. Every walk carries a `CYCLE` clause and hands back `is_cycle`, and the service raises on it. | **001:** a second open installation of one item is refused. An item installed in itself is refused. A second item in an occupied slot is refused. A slot of another item is refused. A second open *attached to* link is refused, and so is a second open *reserved for* link. Each is red with its constraint removed. **M1:** a loop three deep (a part in a part in a system, then the system into the innermost part) is refused through each writer, and the refusal names the loop. Two concurrent installs that would close a loop together leave one refused. "What's in X?" on a tree three deep returns each item once. With a two-row loop written straight into the database, every printed walk reports it on a returned row (the tree walk, the walk up, the cost query's `tree_cycle`, the coverage read), and the service raises an integrity error and returns no rows. Each invariant is driven for every column in its read set, by an insert, an update and a delete that would break it, including through a correction. For S1: correcting an installation's parent so that it closes a loop. For S4: installing an expansion, installing a host, attaching an installed item, attaching to an installed item, and correcting a link's source to an installed item. For S5: attaching to something that is itself attached, and attaching something that already has an expansion attached to it, which is the chain made in reverse order. |
+| **2. Moves are atomic** | **One transaction per operation,** in one service function that takes the write gate first ([Moves are single transactions](#moves-are-single-transactions-rule-2)). **Constraints as the backstop:** the one-open indexes on `installations`, `placements` and `links` refuse a second open row even if the service were wrong. `uq_installations_opened_event` and `uq_installations_closed_event`. **Structure:** an operation's events share `operation_id`. | **M1:** for each of install, remove, move, move contents, replace, harvest, and attach and re-attach (splitting a kit joins the list in M2, #16): a fault injected after the first write leaves every table as it was, and the completed operation leaves exactly one open installation or placement per item touched. The assertion names the row, not "somewhere in the tree". A half-applied move of contents (some parts chosen to move, some to spares, some to stay) either lands whole or not at all. **001:** the two event-uniqueness constraints. |
 | **3. Condition, placement and claim progress are independent, and lifecycle is a fourth** | **Structure:** four places and no shared column: `items.condition`, `items.stage` (with `items.disposition`), an open `installations` or `placements` row, `claims.status`. **Constraint:** `ck_items_disposition_matches_stage` is the only coupling, and it is inside lifecycle. | **001:** an item that is `failed`, has an open installation, and has a case with a claim `waiting_on_supplier` is accepted, and no column of `items` is named `status`. A disposed item with no disposition is refused. **M1:** recording a failure changes `condition` and nothing else. Removing the part with no new stage given changes placement and nothing else. Removing it "to spares" also writes one `stage_changed` event in the same operation, and no operation changes a stage it was not asked to. Updating the claim changes `claims` and nothing else. |
 | **4. History is fact** | **Constraints:** every foreign key is `ON DELETE RESTRICT` except the cascades listed in [Appendix B](#cascades), so a referenced item, product, party or acquisition cannot be deleted. **Structure:** `corrections` is a table of its own, and a correction writes no event. Drafts live in `changesets.manifest`, and no table has an `is_draft` column. `ck_audit_log_no_draft_images` keeps a draft's contents out of the permanent audit log, and `fk_audit_log_changeset_id_changesets` lets an audit row name a confirmed changeset only, so nothing permanent points at a draft. **Service:** no delete operation exists for items, products, parties, acquisitions, people, places or sections. | **001:** deleting an item an event refers to, a party an acquisition names, a product an item uses, and an acquisition with lines are each refused. The database's cascading foreign keys are exactly the literal list. No table has an `is_draft` column. Deleting a draft changeset removes its reserved tags and staged files and nothing else. An audit row about a changeset that carries an image or a `changeset_id` is refused. An audit row whose `changeset_id` names a draft is refused at commit. A draft with audit rows about it can be deleted, and a confirmed changeset that audit rows name cannot be deleted or made a draft again. **M1:** a correction leaves a `corrections` row with before and after, an audit row, and no new row in `events`. A discarded draft leaves no row in any live table, and a distinctive string placed in its manifest, its source notes, a staged file's name and a reserved tag is found in no table afterwards, `audit_log` included. The test drives a draft that was created, edited and then discarded, not only one discarded untouched. |
 | **5. Every event has two dates** | **Constraints:** `events.occurred_at`, `occurred_at_latest` and `occurred_precision`, held to three shapes by `ck_events_occurred_date_shape`. `events.recorded_at` is not null and defaults to the database clock. `case_entries` has the same pair. **Service:** no writer supplies a recorded time, so the default is the only value it gets. Every other dated fact has the same triple ([Appendix B](#dated-fact-columns)). | **001:** each precision is accepted in its shape. An exact date with no date, an unknown date with a date, and an approximate date whose ends are equal or reversed are each refused. For every dated fact in Appendix B, a known precision with the upper date missing and with the lower date missing is refused, for `exact` and for `approximate`: four cases a fact. `recorded_at` cannot be null. **M1:** a backdated event keeps today's `recorded_at`, and writes no correction. No request model, MCP tool or CSV column accepts a recorded time, for `events`, `case_entries`, `corrections` or `audit_log`: each writer is driven with one and it is refused or ignored, never stored. "Late 2025" is stored and returned as a range, and sorts after a date in February 2025. A drafted event's `recorded_at` is its confirmation. |
 | **6. Unknown is not zero** | **Constraints:** no `…_minor` column has a default, and each is nullable where unknown is possible ([Appendix B](#money-columns)). `items.condition`, `acquisitions.seller_type`, `acquisitions.condition` and every `…_precision` default to `unknown`. `ck_acquisition_lines_amount_known_unless_item_or_coverage`. **Structure:** no coverage row means unknown coverage. No value row means an unrecorded specification. **Service:** every total reports its unknowns. "Expired" means `ends_on_latest` is before today. | **001:** no money column has a default. A new item's condition is `unknown`. A shipping line with no amount is refused. **M1:** a total over a tree with one unknown share reports the share as unknown and does not add 0 for it. An item with no coverage is in the data-debt view and not in "expired". Coverage with an unknown end is never expired. Each is driven with the null and with the default value. |
-| **7. Money is stored once, as entered** | **Constraints:** every amount is `bigint` minor units ([Appendix B](#money-columns)). Currency codes are checked against `^[A-Z]{3}$`. Amount and currency pairs are null together, and so is every snapshot with its own currency (`ck_acquisition_lines_ref_pair`, `ck_acquisition_line_items_allocated_ref_pair`, and the pairs on `case_costs` and `disposals`). Amounts are not negative. The only `numeric` or floating-point columns are the three listed in [Conventions → Money](#money). **Structure:** an acquisition's currency is on the acquisition once. A snapshot is a stored pair with its own currency, and no code path writes one except entry and correction. Amounts never travel: a carved share is on the same line as the share it divides (`fk_acquisition_line_items_carved_from`), and an inherited cost is read through lineage, never copied. **Service checks under the write gate:** a share is carved at the origin, never from a row a warranty-replacement line funds. A carved share's snapshot takes its parent snapshot's currency. Correcting an acquisition's currency clears the snapshots under it. An audit image or a correction's image of a line or a share includes the acquisition's currency at the write. | **001:** the columns named `…_minor` are exactly the literal list and are all `bigint`. The `numeric` and floating-point columns are exactly the literal list, each with its type. A lower-case or four-letter code is refused. A negative amount is refused. A snapshot without its currency, or a currency without its snapshot, is refused on each of the four tables that hold one. **M1:** changing the reference currency changes no stored row. A kit bought in one currency with a snapshot in a second, replaced under warranty after the reference currency became a third, then split: each unit's share is in the first currency and its snapshot in the second, a total in the third lists both as not converted, and no amount is stored under the replacement's acquisition. Driven with the snapshot present and absent. After an acquisition's currency is corrected, the audit image of an earlier write to one of its lines still shows the old currency beside the amount. A total then lists the old amounts as not converted. An amount is rendered in the currency stored with it. |
-| **8. Nothing is counted twice** | **Structure:** inventory spending reads `acquisition_lines` and system cost reads `installations`, `acquisition_line_items` and `lineage`, and the two sum different amount columns: `acquisition_lines.amount_minor` and `acquisition_line_items.allocated_minor` ([Two totals that share nothing](#two-totals-that-share-nothing-rule-8)). **Constraints:** `uq_acquisition_line_items_item` (an item is funded once). `fk_acquisition_line_items_carved_from` (a share divides its own line). `uq_lineage_item_type` and `uq_lineage_one_replacement` (a cost is carried by one chain). `uq_lineage_one_source` (an item came out of one thing). `uq_acquisition_lines_one_untracked`. `uq_links_one_open_attachment` (an expansion has one host). **Service, invariants S4, S5 and S8 to S11:** nothing at either end of an attachment is installed and nothing is an expansion and a host at once, which is what makes an expansion count towards one system and leaves none out. explicit shares add up to no more than their line, or than the share of the row they are carved from. A share is carved at the origin. A *replacement for* loop is refused. A warranty replacement's item lines are 0. A system total sums distinct origin rows. | **001:** a second funding row for one item, a second replacement for one predecessor, an item both split from a kit and harvested from a device, a share carved from another line, a second untracked line and a second open attachment are each refused. **M1:** the pve02 fixture: AUD 1,767.00 before and after the replacement, with inventory spending counting AUD 379.00 once. A replacement of a replacement still carries the original share. A warranty-replacement kit that is then split: its units' rows are on the origin's line, the system holding them costs the same before and after, a unit that is itself replaced carries its share, and shares that would exceed the origin's are refused. The same for a part harvested from a replacement device. Correcting a replacement's predecessor moves the shares that depend on it to the new origin's line and sets them to unknown, the system's total names them as unknown and does not count the old amounts, and each old amount is in `corrections`. A bundle whose shares would exceed its line is refused. A dock moved between two systems moves its subtotal and is never in both. An enclosure installed in one system cannot be attached to another, so its cost cannot be in one system's core and another's expansion subtotal. An enclosure with another attached to it cannot be attached to a system, in either order, so nothing attached is left off the system's as-connected total. *Used with* equipment is in no system total. A kit split leaves inventory spending unchanged. |
-| **9. Derived values show their basis** | **Constraints:** `coverages.end_basis`, with `ck_coverages_basis_when_end_known`, `ck_coverages_calculated_matches_inputs` and `ck_coverages_confirmed_has_note`. **Structure:** a system's specification and every total are computed on read, never stored. **Service:** a total returns its working: the items it counted and where each amount came from, the items it could not price, and the amounts it could not convert. A derived specification names the parts. | **001:** a calculated end that is not the start plus the term is refused. A start between 30 and 31 January with a one-month term is stored with an exact end of 29 February, and is refused when stored as approximate. An end date with no basis is refused. A provider-confirmed date with no note is refused. **M1:** a total over a tree with an unknown share, a carved part with no allocation and an unconvertible amount names all three. A derived specification lists the parts it came from, and changes when a part is replaced. |
+| **7. Money is stored once, as entered** | **Constraints:** every amount is `bigint` minor units ([Appendix B](#money-columns)). Currency codes are checked against `^[A-Z]{3}$`. Amount and currency pairs are null together, and so is every snapshot with its own currency (`ck_acquisition_lines_ref_pair`, `ck_acquisition_line_items_allocated_ref_pair`, and the pairs on `case_costs` and `disposals`). Amounts are not negative. The only `numeric` or floating-point columns are the three listed in [Conventions → Money](#money). **Structure:** an acquisition's currency is on the acquisition once. A snapshot is a stored pair with its own currency, and no code path writes one except entry and correction. Amounts never travel: a share is an amount of its own line and of nothing else, and an inherited cost is read through lineage, never copied. **Service checks under the write gate:** a share's snapshot takes its line's snapshot currency. Correcting an acquisition's currency clears the snapshots under it. An audit image or a correction's image of a line or a share includes the acquisition's currency at the write. | **001:** the columns named `…_minor` are exactly the literal list and are all `bigint`. The `numeric` and floating-point columns are exactly the literal list, each with its type. A lower-case or four-letter code is refused. A negative amount is refused. A snapshot without its currency, or a currency without its snapshot, is refused on each of the four tables that hold one. **M1:** changing the reference currency changes no stored row. A drive bought in one currency with a snapshot in a second, replaced under warranty after the reference currency became a third: the replacement's cost is the original's share in the first currency with its snapshot in the second, a total in the third lists it as not converted, and no amount is stored under the replacement's acquisition. Driven with the snapshot present and absent. After an acquisition's currency is corrected, the audit image of an earlier write to one of its lines still shows the old currency beside the amount. A total then lists the old amounts as not converted. An amount is rendered in the currency stored with it. |
+| **8. Nothing is counted twice** | **Structure:** inventory spending reads `acquisition_lines` and system cost reads `installations`, `acquisition_line_items` and `lineage`, and the two sum different amount columns: `acquisition_lines.amount_minor` and `acquisition_line_items.allocated_minor` ([Two totals that share nothing](#two-totals-that-share-nothing-rule-8)). A share is a part of one line and of no other share, so no figure is reached by subtraction. **Constraints:** `uq_acquisition_line_items_item` (an item is funded once). `uq_lineage_item_type` and `uq_lineage_one_replacement` (a cost is carried by one chain, and a part is harvested from one device). `uq_acquisition_lines_one_untracked`. `uq_links_one_open_attachment` (an expansion has one host). **Service, invariants S4, S5, S8, S9 and S10:** nothing at either end of an attachment is installed and nothing is an expansion and a host at once, which is what makes an expansion count towards one system and leaves none out. The explicit shares a line funds add up to no more than the line. A loop in lineage is refused. A warranty replacement's item lines are 0, a harvest's have no amount, and a harvested part is on no purchase line. A system total sums distinct origin rows. | **001:** a second funding row for one item, a second replacement for one predecessor, a second *harvested from* row for one item, a second untracked line and a second open attachment are each refused. **M1:** the pve02 fixture: AUD 1,767.00 before and after the replacement, with inventory spending counting AUD 379.00 once. A replacement of a replacement still carries the original share. A part harvested from a device has an unknown cost that names the device, and the device's total is unchanged and marked, also when the device is itself a warranty replacement. A harvested part put on a purchase line is refused, and so is an amount on a harvest's line. Correcting a replacement's predecessor changes whose share the replacement reads and rewrites no share. A bundle whose shares would exceed its line is refused. A dock moved between two systems moves its subtotal and is never in both. An enclosure installed in one system cannot be attached to another, so its cost cannot be in one system's core and another's expansion subtotal. An enclosure with another attached to it cannot be attached to a system, in either order, so nothing attached is left off the system's as-connected total. *Used with* equipment is in no system total. |
+| **9. Derived values show their basis** | **Constraints:** `coverages.end_basis`, with `ck_coverages_basis_when_end_known`, `ck_coverages_calculated_matches_inputs` and `ck_coverages_confirmed_has_note`. **Structure:** a system's specification and every total are computed on read, never stored. **Service:** a total returns its working: the items it counted and where each amount came from, the items it could not price, and the amounts it could not convert. A derived specification names the parts. | **001:** a calculated end that is not the start plus the term is refused. A start between 30 and 31 January with a one-month term is stored with an exact end of 29 February, and is refused when stored as approximate. An end date with no basis is refused. A provider-confirmed date with no note is refused. **M1:** a total over a tree with an unknown share, a device with a removed part with no allocation and an unconvertible amount names all three. A derived specification lists the parts it came from, and changes when a part is replaced. |
 | **10. Archived is hidden, never gone** | **Structure:** archived means `stage` is `retired` or `disposed`, and the predicate is written once, in the visibility rule. An archived item keeps every row that points at it, because nothing is deleted (rule 4). **Constraint:** `ck_items_disposition_matches_stage`, so an archived result can say why. | **001:** the disposition check, in each stage. **M1:** a disposed item is absent from the default list and the attention view, and present with the archive toggle, in history and in an export. Its installations, acquisition and owner are intact. The result says "disposed: sold to" and the new owner. |
 | **11. Visibility is decided in one place** | **Service:** one visibility rule, given a principal and its tenant. **What the schema gives it:** `tenant_id` on every tenant-owned row. `membership.role`. Token scopes. `items.stage` and `items.visible_early`. `assignments` and `ownerships`. `attachments.kind`, reached only through `attachment_links`. **Where a cost or an acquisition can be read**, which is every place the rule has to cover: `acquisitions`, `acquisition_lines`, `acquisition_line_items`, `case_costs`, `disposals` (proceeds), `coverages.acquisition_line_id`, the before and after images in `corrections` and `audit_log`, `changesets.manifest` and `result`, and attachments of kind `evidence`. | **M1:** the visibility suite, with a second tenant: nothing of tenant B in tenant A's lists, search, item and system pages, exports, MCP answers, notifications or digests, including through a link from a visible record. A token without the sensitive scope gets no evidence attachment. The user-role cases are M3's, and they are driven over each place in the list of where a cost can be read: an archive reason shows no proceeds, and a correction or a changeset shown to a user shows no amount. |
 | **12. Sections don't mix** | **Constraints:** `items.section_id` is not null and a foreign key. `fk_items_category_id_categories` holds the category to the item's section. `ck_events_section_change_shape`. **Structure:** a role is a row of `role_periods` and touches no section. | **001:** an item with no section is refused. An item with a category from another section is refused. A `section_changed` event that names one section is refused. **M1:** a section's list, attention view and search return only its items by default. Moving an item writes one `section_changed` event. Changing a role writes none. |
@@ -3795,7 +3683,7 @@ ATLAS and is findable where it went. ATLAS's row is untouched.
 | `asset_tags` | `tag = 'LAB00019'`, `state = 'assigned'`, `origin = 'explicit'`, the item |
 | `acquisitions` | `kind = 'purchase'`, `acquired_on = 2025-08-18` (`exact`), `condition = 'used'`, `currency = 'AUD'`, `marketplace_party_id` → the marketplace's row in `parties`, `seller_party_id` → the seller's own row, `seller_type` as recorded for this sale |
 | `acquisition_lines` | `kind = 'item'`, `amount_minor = 230000` |
-| `acquisition_line_items` | the line, the item, `via = 'funded'`, `allocated_minor = 230000` |
+| `acquisition_line_items` | the line, the item, `allocated_minor = 230000` |
 | `coverages` | `type = 'manufacturer_warranty'`, `starts_on = 2022-06-14` (`exact`), `duration_months = 12`, `ends_on = 2023-06-14` (`exact`), `end_basis = 'calculated'` |
 | `coverage_items` | the coverage, the item |
 | `ownerships` | the current owner, opened by an `ownership_changed` event dated 2025-08-18 |
@@ -3823,10 +3711,10 @@ from its own start, so nothing else has to be edited to compensate.
 
 | Item | Acquisition | Line amount | Row in `acquisition_line_items` | Installed |
 | --- | --- | ---: | --- | --- |
-| pve02 (`device`, `LAB00024`) | purchase, 12/02/2025, new | 999.00 | `via = 'funded'`, share 999.00 | is the root |
-| Factory 1 TB drive, with a `lineage` row *harvested from* pve02 | the same line as pve02 | | `via = 'harvest'`, carved from pve02, share **null** | a closed installation in pve02, both dates unknown. Now: whereabouts unknown |
-| 512 GB boot drive | purchase, `acquired_on = 2018-03-01`, `acquired_on_latest = 2018-03-31`, `approximate` | 389.00 | `via = 'funded'`, share 389.00 | pve02, "M.2 slot 1", purpose "Boot" |
-| 4 TB drive | purchase, 12/02/2025, from Example Computers, `seller_type = 'business'` | 379.00 | `via = 'funded'`, share 379.00 | pve02, "M.2 slot 2", purpose "VM storage" |
+| pve02 (`device`, `LAB00024`) | purchase, 12/02/2025, new | 999.00 | share 999.00 | is the root |
+| Factory 1 TB drive, with a `lineage` row *harvested from* pve02 | none of its own: it came inside pve02 | | **no row.** Its cost is unknown | a closed installation in pve02, both dates unknown. Now: whereabouts unknown |
+| 512 GB boot drive | purchase, `acquired_on = 2018-03-01`, `acquired_on_latest = 2018-03-31`, `approximate` | 389.00 | share 389.00 | pve02, "M.2 slot 1", purpose "Boot" |
+| 4 TB drive | purchase, 12/02/2025, from Example Computers, `seller_type = 'business'` | 379.00 | share 379.00 | pve02, "M.2 slot 2", purpose "VM storage" |
 
 Coverage: pve02 has a manufacturer warranty of 24 months from 12/02/2025, ending
 12/02/2027, calculated. The 4 TB drive has one of 60 months from 12/02/2025, ending
@@ -3836,8 +3724,8 @@ Coverage: pve02 has a manufacturer warranty of 24 months from 12/02/2025, ending
 
 **The read, before.** The tree is pve02 and two drives:
 
-- pve02: its share is 999.00. One row is carved from it with a null share, so nothing
-  is subtracted and the line is marked "includes a removed part with no allocation".
+- pve02: its share is 999.00, whole. A *harvested from* row names it, so the figure is
+  marked "includes a removed part with no allocation".
 - Boot drive: 389.00, "own acquisition".
 - 4 TB drive: 379.00, "own acquisition".
 - **999.00 + 389.00 + 379.00 = AUD 1,767.00,** with the brief's flag.
@@ -3866,7 +3754,7 @@ installed.
 | `items` | the replacement drive, with its own serial |
 | `acquisitions` | `kind = 'warranty_replacement'`, `claim_id` → the claim |
 | `acquisition_lines` | `kind = 'item'`, `amount_minor = 0` |
-| `acquisition_line_items` | the line, the replacement, `via = 'funded'`, `allocated_minor = 0` |
+| `acquisition_line_items` | the line, the replacement, `allocated_minor = 0` |
 | `lineage` | `type = 'replacement_for'`, `item_id` → the replacement, `predecessor_item_id` → the failed drive |
 | `installations` | the replacement in pve02, "M.2 slot 2" |
 | `items` (the failed drive) | `stage = 'disposed'`, `disposition = 'returned_in_claim'`, with its `stage_changed` event |
@@ -4089,6 +3977,15 @@ above, and none moves existing data.
   when the field's type is `secret`, encrypted with an instance key as
   `notification_targets.url_ciphertext` is. A secret value is never in an ordinary
   export, never in `audit_log.before` or `after`, and needs the sensitive scope.
+- **Redistribution (#16): splitting a kit into tracked units, and putting a known
+  amount on a factory part that is harvested and tracked on its own.** The owner moved
+  both out of M1 on 2026-11-21, and M2 designs them. The direction to start from is the
+  design review's flat allocation plans (on PR #6, its alternative A): one current
+  plan for each paid share, whose cells each point at that share and never at another
+  cell, replaced whole when a split or an allocation changes it, with nothing
+  subtracted on read. What it adds here is new tables beside `acquisition_line_items`,
+  the *split from* value of `lineage_type`, a `split` event type and a `split`
+  disposition. No column of revision 001 changes meaning.
 - **Network fields and physical links** are a field group and the link types that
   already exist (`uplinks_to`, `powered_by`). "Mounted in a rack at a U position" is a
   placement with a position.
@@ -4145,6 +4042,7 @@ Each is absent on purpose:
 | A header total on acquisitions, and a quantity on lines | Each would be a second copy of what the lines and their rows already say. |
 | Triggers, stored functions, native enums, row-level security | Nothing clever in the data layer. Row-level security waits for a second tenant, as the brief says. |
 | Stock, consumables, cabling, software entitlements, setups | Out of scope or deferred in the brief. |
+| Splitting a kit, and a share that is a part of another share | The owner's decision: moved to M2 as issue #16 ([What moved to M2](#what-moved-to-m2)). A kit is one item, and a harvested factory part's cost is unknown. |
 | A definition of historical spending | The owner's decision: not specified here ([Lineage and cost](#expansions-shared-equipment-and-builds)). It comes after M1, as issue #11. |
 | A lending feature, or a loans table | The owner's decision (Q5): never. To lend something, record the borrower as a person and assign the item to them, with a note. |
 | Age policies, planned build lines | Not in M1's scope list. Each is an added table later. |
@@ -4211,10 +4109,13 @@ that is enough. There is no `recorded_in_error` disposition.
 
 **Q8. Is a harvest an acquisition or a movement? The schema's three cases.**
 **Decision:** they match what the owner means
-([Shares, splits and harvests](#shares-splits-and-harvests)), with two scenarios: a
+([Shares and harvests](#shares-and-harvests)), with two scenarios: a
 working part pulled from a device with no known purchase date or price has an unknown
 cost, and RAM pulled from a bought system for another build has no definite cost
-while the system's price is known.
+while the system's price is known. **Revised on 2026-11-21:** in the second case the
+schema as first answered let the owner allocate part of the device's cost to the part,
+or leave it unknown. In M1 it is always unknown, and the device keeps its whole cost,
+marked. Allocating a known amount is M2's (#16). The three cases themselves stand.
 
 **Q9. What is in inventory spending, and may a receipt have shipping and discount
 lines? The document's way.** **Decision:** every receipt line keeps its kind (`item`,
@@ -4223,8 +4124,9 @@ lines only, with the other kinds reported beside it by name. The owner's reason:
 an item goes back for a refund, the amount that matters is what that item cost. So an
 order discount lowers what was paid and lowers no item's cost.
 
-**Q10. A split kit is "retired". As the brief says.** **Decision:** the schema stands.
-A split kit is `retired` with disposition `split`.
+**Q10. A split kit is "retired". As the brief says.** **Decision:** a split kit is
+`retired` with disposition `split`. Splitting moved to M2 on 2026-11-21 (#16), and the
+`split` disposition arrives with it: revision 001's vocabulary does not have it.
 
 **Q11. "Without a schema change." The as-built design is acceptable.** *Tenancy
 readiness* says a membership table lets a technician later belong to several tenants
@@ -4249,24 +4151,23 @@ interface proposes the obvious one, and nothing applies it silently
 ([Moves are single transactions](#moves-are-single-transactions-rule-2)). So a part
 can be `in_service` and on a shelf until someone says otherwise.
 
-**Q14. How is "what a harvested part came out of" stored? As a third lineage kind.**
-Invariant S9 says a share is carved at the origin of the item it came out of. For a
-split unit that was a `lineage` row. For a harvested part it was only a closed
-installation, which is history and marks nothing, so S9 could not be written over
-stored rows, and a correction to a replacement's predecessor could not tell which
-shares had to follow it. **Decision:** *harvested from* is a third lineage kind, beside
-*replacement for* and *split from*. A correction to a predecessor moves the shares
-that depend on it to the new origin's line and sets them to unknown, keeping the old
-amounts in `corrections`. *In the schema:* the `lineage_type` vocabulary,
-`uq_lineage_one_source`, and S9 as a query with a read set
-([The invariants the service holds](#the-invariants-the-service-holds)). *In the
-brief:* the line that named two lineage kinds is edited in the same PR.
+**Q14. How is "what a harvested part came out of" stored? As a lineage kind.** For a
+harvested part it was only a closed installation, which is history and marks nothing.
+**Decision:** *harvested from* is a lineage kind, beside *replacement for*. *In the
+schema:* the `lineage_type` vocabulary. *In the brief:* the line that named two
+lineage kinds is edited in the same PR. **Revised on 2026-11-21:** the answer had a
+second half, that a correction to a replacement's predecessor moves the shares that
+depend on it to the new origin's line and sets them to unknown. That procedure existed
+because shares were carved out of other shares. Revision 001 has no such shares
+([What moved to M2](#what-moved-to-m2)), so there is nothing to move, and the
+procedure is gone. The first half stands: the lineage row is what marks a device's
+cost as including a removed part.
 
 ## Appendix A: vocabularies
 
 Every vocabulary, as a literal list. Each column in "Used by" has a check constraint
 named `ck_<table>_<column>` that allows exactly these values. There are
-50.
+49.
 
 | Vocabulary | Values | Used by |
 | --- | --- | --- |
@@ -4287,19 +4188,18 @@ named `ck_<table>_<column>` that allows exactly these values. There are
 | `item_form` | `device`, `assembly`, `part` | `items.form` |
 | `item_stage` | `planned`, `ordered`, `in_transit`, `in_hand`, `building`, `in_service`, `retired`, `disposed` | `items.stage`, `events.from_stage`, `events.to_stage` |
 | `item_condition` | `working`, `degraded`, `failed`, `unknown` | `items.condition`, `events.from_condition`, `events.to_condition` |
-| `item_disposition` | `sold`, `given_away`, `recycled`, `lost`, `returned_in_claim`, `split` | `items.disposition`, `events.to_disposition` |
+| `item_disposition` | `sold`, `given_away`, `recycled`, `lost`, `returned_in_claim` | `items.disposition`, `events.to_disposition` |
 | `system_role` | `desktop`, `laptop`, `server`, `headless_host`, `handheld`, `tablet` | `role_periods.role` |
 | `asset_tag_state` | `reserved`, `assigned`, `retired` | `asset_tags.state` |
 | `asset_tag_origin` | `auto`, `explicit` | `asset_tags.origin` |
-| `event_type` | `installed`, `removed`, `moved`, `linked`, `unlinked`, `placed`, `ownership_changed`, `assignment_changed`, `support_started`, `support_ended`, `role_changed`, `stage_changed`, `condition_changed`, `section_changed`, `verified`, `split`, `rebuilt`, `note` | `events.type` |
+| `event_type` | `installed`, `removed`, `moved`, `linked`, `unlinked`, `placed`, `ownership_changed`, `assignment_changed`, `support_started`, `support_ended`, `role_changed`, `stage_changed`, `condition_changed`, `section_changed`, `verified`, `rebuilt`, `note` | `events.type` |
 | `link_type` | `used_with`, `attached_to`, `connected_to`, `uplinks_to`, `powered_by`, `reserved_for` | `links.type` |
-| `lineage_type` | `replacement_for`, `split_from`, `harvested_from` | `lineage.type` |
+| `lineage_type` | `replacement_for`, `harvested_from` | `lineage.type` |
 | `assignment_kind` | `primary`, `secondary` | `assignments.kind` |
 | `acquisition_kind` | `purchase`, `gift`, `trade`, `warranty_replacement`, `harvest` | `acquisitions.kind` |
 | `acquisition_condition` | `new`, `used`, `refurbished`, `unknown` | `acquisitions.condition` |
 | `seller_type` | `business`, `private`, `unknown` | `acquisitions.seller_type` |
 | `acquisition_line_kind` | `item`, `coverage`, `shipping`, `discount`, `untracked` | `acquisition_lines.kind` |
-| `line_item_via` | `funded`, `split`, `harvest` | `acquisition_line_items.via` |
 | `coverage_type` | `manufacturer_warranty`, `extended_warranty`, `marketplace_protection` | `coverage_templates.type`, `coverages.type` |
 | `coverage_end_basis` | `recorded`, `calculated`, `provider_confirmed` | `coverages.end_basis` |
 | `usage_metric` | `data_written`, `power_on_hours`, `page_count`, `distance` | `coverage_usage_limits.metric` |
@@ -4361,7 +4261,7 @@ and each of those is about the instance or about signing in.
 
 ### Foreign keys between tenant-owned tables
 
-All 102. Every one starts with the tenant key on both sides.
+All 101. Every one starts with the tenant key on both sides.
 
 | Table | Columns | References | Columns |
 | --- | --- | --- | --- |
@@ -4427,7 +4327,6 @@ All 102. Every one starts with the tenant key on both sides.
 | `acquisition_lines` | `tenant_id`, `acquisition_id` | `acquisitions` | `tenant_id`, `id` |
 | `acquisition_line_items` | `tenant_id`, `line_id` | `acquisition_lines` | `tenant_id`, `id` |
 | `acquisition_line_items` | `tenant_id`, `item_id` | `items` | `tenant_id`, `id` |
-| `acquisition_line_items` | `tenant_id`, `line_id`, `carved_from_item_id` | `acquisition_line_items` | `tenant_id`, `line_id`, `item_id` |
 | `coverage_templates` | `tenant_id`, `provider_party_id` | `parties` | `tenant_id`, `id` |
 | `coverage_templates` | `tenant_id`, `product_id` | `products` | `tenant_id`, `id` |
 | `coverage_templates` | `tenant_id`, `claim_via_party_id` | `parties` | `tenant_id`, `id` |

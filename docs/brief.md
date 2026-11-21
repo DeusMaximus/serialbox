@@ -89,7 +89,7 @@ If it proves itself in homelabs, it may attract small businesses and MSPs. They 
 
 "Component", "accessory" and "peripheral" remain useful descriptions and filters, but they don't create separate feature sets. A monitor, keyboard and SSD can all have purchases, coverage, attachments and history.
 
-**Tracking depth is optional.** ORION's soldered memory stays a specification. ATLAS's RAM can start as one tracked kit. If the modules ever need to move or be claimed separately, the kit splits. Splitting is one defined transition, so history stays intact: the kit is retired with disposition *split*, each new item references the same acquisition line and carries a *split from* link to the kit, and the kit's cost is allocated across them explicitly or marked unknown (never invented, never added to). The kit's earlier installation history stays on the kit, and each new item's timeline starts at the split. Kits are usually split *while installed*, because one stick has died. So, like *move contents*, the split closes the kit's installation and, for each new item, the administrator chooses whether it stays installed in the same parent, goes to spares or goes out on a claim. All of it happens in one transaction. Anything with a serial number that might fail, move or be claimed separately is an individual item. The NAS drives are the obvious case.
+**Tracking depth is optional.** ORION's soldered memory stays a specification. ATLAS's RAM can start as one tracked kit. If the modules ever need to move or be claimed separately, the kit splits (from M2: in M1 a kit stays one item, and units that might be separated are recorded as separate items when they are bought). Splitting is one defined transition, so history stays intact: the kit is retired with disposition *split*, each new item references the same acquisition line and carries a *split from* link to the kit, and the kit's cost is allocated across them explicitly or marked unknown (never invented, never added to). The kit's earlier installation history stays on the kit, and each new item's timeline starts at the split. Kits are usually split *while installed*, because one stick has died. So, like *move contents*, the split closes the kit's installation and, for each new item, the administrator chooses whether it stays installed in the same parent, goes to spares or goes out on a claim. All of it happens in one transaction. Anything with a serial number that might fail, move or be claimed separately is an individual item. The NAS drives are the obvious case.
 
 **Not everything is worth tracking.** The test is whether it's likely to be replaced, swapped, moved or claimed on. Switches, access points, SFP modules and drives pass. Patch panels, keystones, blanking plates, patch cables, cable runs and thermal paste don't: they live in the rack or the wall until they rust, and recording them would make the inventory an admin project. There's no stock or consumables tracking. If one of those things ever matters, it can be recorded as an ordinary item.
 
@@ -140,7 +140,7 @@ Every relationship between items is one of four kinds, so queries and the visibi
 | - | - | - |
 | **Containment** | A strict tree (invariant 1). Optional slot or bay. Moves are atomic. Cost rolls up to the root. | An NVMe drive in the motherboard's "M.2 slot 2", the motherboard and case in ATLAS, NOVA's graphics card in its OCuLink eGPU dock, a NAS drive in bay 3 of nas01 |
 | **Typed links** | Many-to-many and dated. Never roll up into a system's core cost. Types: *used with*, *attached to*, *connected to*, *uplinks to*, *powered by*, *reserved for*. *Attached to* and *reserved for* are the exceptions: an expansion has at most one open *attached to* link, and its cost shows as a separate subtotal (see Cost), and a part is reserved for at most one build at a time. | The monitor used with ATLAS and ORION, the eGPU dock attached to NOVA over OCuLink, a four-bay enclosure attached to VEGA, a keyboard connected to a USB switch, a switch powered by a UPS outlet, a motherboard reserved for Alex's build |
-| **Lineage** | Where an item came from: *replacement for*, *split from*, *harvested from* | The warranty replacement for pve02's 4 TB drive, RAM modules split from a kit, pve02's factory drive harvested from it |
+| **Lineage** | Where an item came from: *replacement for*, *split from* (from M2, with kit splitting), *harvested from* | The warranty replacement for pve02's 4 TB drive, RAM modules split from a kit, pve02's factory drive harvested from it |
 | **Placement** | Where it physically is. An installed item's place is derived from the root of its tree, so only uninstalled items carry a place of their own. A place can have a position (a rack at a U position). | A spare drive in "Home › garage › spares box", the USW Enterprise 24 PoE mounted in the rack at U12 |
 
 Ownership, assignment and support are facts about people, not relationships between items (see Ownership, support and lifecycle). Lending has no feature of its own: to lend something, record the borrower as a person and assign the item to them, with a note.
@@ -203,7 +203,7 @@ A part removed from an old machine keeps its acquisition history. Harvesting it 
 The system view leads with **current hardware acquisition cost** and shows the working.
 
 - **Assembly:** the attributable acquisition cost of every item currently installed anywhere in its tree, including the case.
-- **Complete device:** the device's acquisition plus tracked upgrades. If a factory part has been removed and tracked separately, the owner can allocate part of the device's cost to it or leave that allocation unknown. The view says so instead of implying precision.
+- **Complete device:** the device's acquisition plus tracked upgrades. If a factory part has been removed and tracked separately, its allocation is unknown in M1 and the device keeps its whole cost. From M2 the owner can allocate part of the device's cost to it. Either way the view says so instead of implying precision.
 
 - **Warranty replacements carry their predecessor's cost.** A no-charge replacement's attributed cost follows its *replacement for* lineage back to the original paid acquisition, however many replacements deep (a replacement can fail and be replaced too). Swapping pve02's failed AUD 379.00 drive for a free replacement therefore leaves pve02's hardware cost unchanged.
 - **The two totals never share a calculation.** *Inventory spending* sums acquisitions directly, where a warranty replacement is AUD 0, so nothing is ever counted twice. *Current system hardware cost* sums the attributed cost of what's installed now, walking lineage. Because they're separate, both stay correct whether or not the failed original has been marked disposed yet.
@@ -555,7 +555,7 @@ Two data problems are already visible:
 - **Acquisition page:** an order and every item it funded, with evidence.
 - **Adding something** starts from the situation: complete device, assembled system, standalone part, batch of identical parts (each still gets its own serial), or "harvested from…". Only identity and placement are required at first. Purchases, photos and coverage can be added later, and the data-debt view keeps track of what's missing.
 - **Web only, permanently.** There will be no native app. The UI is designed desktop-first, but from the first release it must work on a phone: lists, item pages, search and (from M3) report a problem have to be usable on a small screen without a separate mobile site. A mobile-specific layout, QR scanning and camera capture belong to the UI design milestone (see Scope). Until then, photos and receipts are uploaded through the web UI.
-- **Common actions:** install, remove, move, move contents, replace, harvest, split a kit, attach or detach an expansion, confirm or discard a changeset, transfer ownership, start or end support, record failure, open claim, sell, retire. Each is one operation with a reviewable history.
+- **Common actions:** install, remove, move, move contents, replace, harvest, split a kit (from M2), attach or detach an expansion, confirm or discard a changeset, transfer ownership, start or end support, record failure, open claim, sell, retire. Each is one operation with a reviewable history.
 - **For users:** a simple "my devices" view, split into "mine" (primary) and "shared with me" (secondary), with coverage status and a **report a problem** button.
 
 Custom fields exist for unusual needs. Core dates, relationships and coverage are always structured fields, never custom fields.
@@ -667,7 +667,7 @@ Either way, the data that general-purpose tools collect is messy in predictable 
 - Installation history with atomic install, remove, move, move contents, replace and harvest, plus backdating
 - Acquisitions with multiple lines, used purchases, seller and seller type, evidence, harvested parts and untracked amounts
 - **Draft changesets** (acquisitions, items, assemblies, installations, links, backdated events) with review, all-at-once confirm and discard, used by MCP and imports, and auto-increment tags allocated on confirm. Stored as staging manifests apart from the live tables, previewed by a rolled-back dry run, with a tag reservation table
-- Kits, and splitting a kit into linked items, including while installed. This is the first thing to move to M2 if M1 gets heavy: until then a kit can simply be one item.
+- Kits, each tracked as one item. Splitting a kit moved to M2 on 21/11/2026: until then, units that might be separated are recorded as separate items when they are bought.
 - Attached expansions (eGPU docks, drive enclosures) with core, expansion and as-connected subtotals
 - Structured coverage: multiple per item, bought coverage, time limits alerted. Usage limits (TBW, hours) stored but not alerted until M4
 - Failure cases, and claims as a status plus a follow-up date
@@ -688,6 +688,7 @@ Either way, the data that general-purpose tools collect is messy in predictable 
 
 - The Infrastructure section with its lighter feature set
 - Stackable custom field groups, including secret fields
+- Redistributing a cost after its purchase is recorded: splitting a kit into linked items, including while installed, and allocating part of a complete device's cost to a factory part that is removed and tracked separately
 - The network spreadsheet, converted to the Serialbox CSV format and imported
 
 **M3: household users**
@@ -725,7 +726,7 @@ Either way, the data that general-purpose tools collect is messy in predictable 
 | What users can do | Notes, photos and report a problem only | Can users edit anything else? |
 | Support window | Supported flag with optional end date | Is an end date useful, or is a simple yes/no enough? |
 | System identity after a rebuild | Owner chooses: keep identity and record a rebuild event | When should the app suggest a new system instead? |
-| Kits | Allow kits (a RAM pair, a fan three-pack). Splitting retires the kit (disposition: split) and creates linked items with explicit or unknown cost allocation (see Tracking depth) | Which categories default to individual tracking (drives always)? |
+| Kits | Allow kits (a RAM pair, a fan three-pack), each one item in M1. From M2, splitting retires the kit (disposition: split) and creates linked items with explicit or unknown cost allocation (see Tracking depth) | Which categories default to individual tracking (drives always)? |
 | Confirming drafts through MCP | UI only in M1, so every agent write gets a human look | Whether a trusted, explicitly scoped MCP confirmation is worth adding later |
 | Bundle and complete-device cost | Preserve actual transactions; allocations explicit; unknowns visible | Default policy for removed factory parts |
 | Coverage certainty | Separate recorded, calculated and provider-confirmed | What evidence marks coverage confirmed or transferable? |
