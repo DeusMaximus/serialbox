@@ -11,8 +11,7 @@ turn, which is why it isn't in `AGENTS.md`.
 
 Nothing is built yet. A section whose subject doesn't exist yet has its heading and
 one line naming the M0 issue that creates it. That issue replaces the line with the
-procedure. Until the M0 drafts are filed as issues they're cited by title. Replace
-each title with its issue number when the issues are filed.
+procedure.
 
 Contents: [Running the suites](#running-the-suites) ·
 [More than one session at a time](#more-than-one-session-at-a-time) ·
@@ -25,7 +24,7 @@ Contents: [Running the suites](#running-the-suites) ·
 
 ## Running the suites
 
-Created by M0 *Starter template*: the table of suites with their commands and the
+Created by #2 (starter template): the table of suites with their commands and the
 counts on `main`, the from-empty e2e run, and the cloud-session notes.
 
 Two rules hold from the first suite:
@@ -54,7 +53,7 @@ servers' ports. Every session gets its own of each.
 
 The variables and the recipe (`N` for anything unique to the session, usually the
 issue number, and `LANE` for the lane, with the main checkout keeping the defaults)
-are created by M0 *Starter template*. When the session ends, drop its databases and
+are created by #2 (starter template). When the session ends, drop its databases and
 remove its worktree.
 
 ---
@@ -135,7 +134,7 @@ confirm write too, so races are in scope. These held up in the sibling projects:
 
 ## Fixtures
 
-- **The second-tenant fixture** is created by M0 *Migration 001*, whose tests insert a
+- **The second-tenant fixture** is created by #4 (migration 001), whose tests insert a
   second tenant to prove the composite foreign keys and the per-tenant uniqueness
   rules. The visibility suite that uses it for lists, search, exports, MCP and
   digests (brief → *Tenancy readiness*) is M1's.
@@ -143,14 +142,14 @@ confirm write too, so races are in scope. These held up in the sibling projects:
   is a visible contract change) is created by the M1 issue that declares the
   Serialbox CSV format.
 - **The worked examples** (ATLAS, ORION, pve02, the NAS drives, the new PC, the
-  network spreadsheet) are traced through the schema by M0 *Schema design*. Turning
+  network spreadsheet) are traced through the schema by #3 (schema design). Turning
   them into fixtures is M1's.
 
 ---
 
 ## Mutation testing
 
-Created by M0 *Starter template*, which copies the hand-rolled, tracked harness with
+Created by #2 (starter template), which copies the hand-rolled, tracked harness with
 no cases. Each case is a label, a file, an exact source string, its replacement, and
 the test selection that must go red. A PR adds the cases for the rules it implements.
 
@@ -165,8 +164,8 @@ Two rules hold from the first case:
 
 ## CI
 
-Created by M0 *Starter template* (the jobs) and M0 *CI* (when each job runs, sized for
-a private repository's Actions minutes until the repository is public). *CI* writes
+Created by #2 (starter template: the jobs) and #5 (CI: when each job runs, sized for
+a private repository's Actions minutes until the repository is public). #5 writes
 the table of what runs on which event here, and the switch to make when the
 repository goes public.
 
@@ -199,7 +198,7 @@ of its loop). State the call and the reason in the hand-off entry.
   - **Greptile** reviews a PR's first push on its own, and that pass is a bonus:
     answer what it finds, and don't wait on or ask for another. Re-runs are the
     owner's to trigger, and the plan caps them each month.
-  - Both need enabling on this repository first. That's the owner's to-do.
+  - Both are enabled on this repository (2026-11-21).
 - **A briefed round** is the review this repository relies on: Codex, GPT-6.1 Sol on
   high, started through T3 Code (below). Browser and Docker legs run there, so the
   route doesn't depend on the kind of change. When you're unsure whether a PR owes
@@ -307,7 +306,7 @@ refused, hand over the command rather than routing around it through the API.
 
 ## The release gate
 
-Created by M0 *Starter template*, which copies the candidate-and-promotion release
+Created by #2 (starter template), which copies the candidate-and-promotion release
 workflows and the deployment gate. The first alpha is the gate's first run, and the
 runbook goes into `releases.md` then (`README.md` → "Add these when first needed").
 

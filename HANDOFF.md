@@ -42,6 +42,34 @@ Template:
 
 ---
 
+## 2026-11-21 — Claude Code (Opus 5.5) — PR #1 merged; M0 filed as #2–#5, with labels and milestones
+
+- **Done:**
+  - PR #1 (the bootstrap) merged into `main` as `b6a4569`, a merge commit, by the owner. The branch is deleted.
+  - Created, at the owner's word:
+    - labels `briefed-review` and `owner`;
+    - milestones M0 to M4 (numbers 1–5), each described from the brief's Scope;
+    - four M0 issues, filed verbatim from the drafts, each in readiness shape.
+  - The M0 issues:
+    - [#2](https://github.com/DeusMaximus/serialbox/issues/2) Starter template (`briefed-review`)
+    - [#3](https://github.com/DeusMaximus/serialbox/issues/3) Schema design (`briefed-review`, `owner`; design seat)
+    - [#4](https://github.com/DeusMaximus/serialbox/issues/4) Migration 001 (`briefed-review`; depends on #2, and on #3 closed and signed off)
+    - [#5](https://github.com/DeusMaximus/serialbox/issues/5) CI (no label; depends on #2)
+  - `.agents/testing-and-review.md` now cites #2–#5 by number instead of by title.
+- **Decisions:** none new. The previous entry's decisions stand.
+- **State:**
+  - `main` holds documents only: no code and no CI.
+  - The Codex connector is on: it reviewed PR #1 at `1f56263` and found nothing. A re-review was requested at `830ccde`; whether it posted before the merge wasn't checked.
+  - Greptile is on but out of free usage until 2026-11-22, so no Greptile pass is expected before then.
+  - No ruleset on `main` yet.
+- **Waiting on the owner:**
+  - Decide whether `main` gets a ruleset. On a private repository that needs a paid plan.
+  - Before #3 starts: it carries `owner`, so an orchestrator asks before starting it.
+- **Next:** an orchestrator session (Fable 5.2) from `.agents/orchestration.md` step 1.
+  - #2 is ready: it has no dependencies and no `owner` label, so it goes first, on the implementer seat in lane 1.
+  - #3 follows on the design seat, once the owner says go. It could run beside #2 only if the owner raises the lane count to two.
+  - #4 and #5 wait on #2. #4 also waits on #3's sign-off.
+
 ## 2026-11-21 — Claude Code (Opus 5.5) — bootstrap: process documents, agent rules and four brief fixes on `0-bootstrap` (PR #1); M0 drafted, not filed
 
 - **Done:**
