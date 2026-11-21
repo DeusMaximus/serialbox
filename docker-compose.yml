@@ -1,0 +1,109 @@
+# Pull-only stack. Release bundles replace the three image references below
+# with the digests tested for that release. In a source checkout, explicitly add
+# docker-compose.build.yml; the unpublished placeholder cannot install by accident.
+#
+# Only `web` is published. The API and the database stay on the compose network,
+# so an instance has exactly one door, bound to loopback by default. The browser
+# needs a sign-in, and REST scripts and MCP clients need a personal access token
+# or, in OIDC mode, an MCP OAuth grant.
+#
+# Developing on it instead? Add `docker-compose.dev.yml` explicitly; it publishes
+# only Postgres on loopback while the API and frontend run from source.
+services:
+  db:
+    image: ${SERIALBOX_DB_IMAGE:-postgres:16}
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-serialbox}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-serialbox}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP on purpose. On a fresh volume the image runs a temporary
+      # server for its init scripts and shuts it down before starting the real
+      # one; that server answers the Unix socket but listens on no TCP address
+      # (the entrypoint's `listen_addresses=''`), so a socket probe let
+      # `up -d db --wait` return between the two and the next command — the
+      # runbook's pg_restore, Alembic — met "the database system is shutting
+      # down" (found by the release gate's restore phase; upstream #228).
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-serialbox} -d ${POSTGRES_DB:-serialbox}",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Migrations run as their own step, to completion, before the API starts.
+  # Doing it in the API's entrypoint instead would turn a failed migration into
+  # a crash-looping API rather than a stopped deploy with a readable error.
+  migrate:
+    image: ${SERIALBOX_API_IMAGE:-ghcr.io/deusmaximus/serialbox-api:unreleased}
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    env_file: .env
+    environment:
+      # Beats .env, which points the source-run API at the published dev port.
+      # Containers always use db:5432 internally.
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    image: ${SERIALBOX_API_IMAGE:-ghcr.io/deusmaximus/serialbox-api:unreleased}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      # The API port is unpublished; nginx overwrites this internal header on
+      # every proxied path after resolving TRUSTED_PROXIES for rate limiting.
+      SERIALBOX_BUNDLED_INGRESS: "true"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      # /readyz, not /healthz: this has to fail while Postgres is unreachable,
+      # or compose reports a stack healthy that can't serve a single request.
+      # Written in python because the slim image has no curl and doesn't need one.
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz').read()",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+  web:
+    image: ${SERIALBOX_WEB_IMAGE:-ghcr.io/deusmaximus/serialbox-web:unreleased}
+    restart: unless-stopped
+    environment:
+      # The ingress builds its Host allowlist from these (frontend/nginx/), the
+      # same keys the API reads from .env for its own copy of the check. Only
+      # These identity/rate-limit inputs reach the web container — it has no
+      # business with the database password.
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      WEB_BIND: ${WEB_BIND:-127.0.0.1}
+    ports:
+      # The one published port. WEB_BIND decides who can connect; ALLOWED_HOSTS
+      # decides which names the instance answers to (a request for any other
+      # name is 421). Loopback by default — the right value on your own machine
+      # and behind a TLS proxy on this host. Before widening it on Linux, note
+      # that a published port is not covered by the host firewall.
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  db-data:

@@ -1,0 +1,11 @@
+{
+  "note": "Language registry for the interface catalogues. Read by src/i18n/catalogue.test.ts (validation + coverage), scripts/i18n-report.mjs (CI coverage table), and the backend's settings test, which asserts the enabled tags here equal the interface languages PATCH /settings accepts: enabling a language means flipping `enabled` AND extending the backend's list, in one PR. The catalogues the runtime actually loads come from src/i18n/registry.ts, and the tests hold this file and that registry to the same language list.",
+  "languages": [
+    {
+      "tag": "en-AU",
+      "nativeName": "English (Australia)",
+      "direction": "ltr",
+      "enabled": true
+    }
+  ]
+}

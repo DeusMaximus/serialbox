@@ -85,11 +85,11 @@ The readiness comment is what a worker builds to. It opens with the attribution 
 
 ## Lanes
 
-**One worker at a time** (the owner's starting position, 2026-11-21; raise it only on
-the owner's word). A worker is a lane, with its own checkout, test database and ports.
-`.agents/testing-and-review.md` → "More than one session at a time" has the setup, and
-the brief gives the worker its `N` and `LANE`. Lane 1 is the worker. A reviewer takes a
-lane number from 3 up, so lane 2 stays free for when the owner raises the count. The
+**Two workers at a time** (the owner raised it from one on 2026-11-21, to run #3, which
+is docs-only, beside #2; raise it again only on the owner's word). A worker is a lane,
+with its own checkout, test database and ports. `.agents/testing-and-review.md` → "More
+than one session at a time" has the setup, and the brief gives the worker its `N` and
+`LANE`. Lanes 1 and 2 are the workers. A reviewer takes a lane number from 3 up. The
 main checkout, yours, keeps the defaults.
 
 When there is more than one lane, two issues share a wave when all of these hold:
@@ -145,7 +145,7 @@ What is already known, so you do not have to rediscover it:
 Scope: only what issue #‹N› lists. ‹Name the neighbouring issue that owns the nearest out-of-scope work.›
 
 Rules beyond `AGENTS.md`:
-- Treat the repository as public. Commits and the PR carry no person's name, real domain, home-network detail, purchase record, or local path containing a username.
+- Treat the repository as public. Commits and the PR carry no person's name, real domain outside rule 23's allowances, home-network detail, purchase record, or local path containing a username.
 - Open one PR against `‹base›` that closes #‹N›, its body in the shape `.agents/review-brief.md` gives. It owes ‹the automatic reviews only / the automatic reviews and a briefed round, which the orchestrator starts and briefs: write no review brief›.
 - Wait for CI and for the Codex connector's review. Answer every finding posted by then, Greptile's included, as `.agents/testing-and-review.md` → "Responding to a review" says. After a fix commit, comment `@codex review` on the PR.
 - If the work shows the brief or a spec is wrong, change it in the same PR and list the change under Deliberate calls. Never design around it.
@@ -188,8 +188,8 @@ A worker's report is a claim. Before telling the owner a PR is ready:
       under the PR's Deliberate calls.
 - [ ] A change to `docs/brief.md` or a spec is listed under Deliberate calls, and you
       have named it in your report to the owner.
-- [ ] The diff, the PR body and every comment carry no person's name, real domain,
-      home-network detail, purchase record, or local path.
+- [ ] The diff, the PR body and every comment carry no person's name, real domain
+      outside rule 23's allowances, home-network detail, purchase record, or local path.
 - [ ] You checked the counts and procedural claims in the hand-off entry against the
       repo.
 - [ ] For `briefed-review`: the verdict is GO at the current head.

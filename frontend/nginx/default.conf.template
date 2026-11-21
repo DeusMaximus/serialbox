@@ -1,0 +1,452 @@
+# The single ingress for the bundled stack (design notes upstream §8 and upstream §5.5): static
+# frontend here, API and MCP proxied to the api service. Nothing else is
+# published to the host, so this file is the whole public surface of an instance.
+#
+# It is an envsubst TEMPLATE. The nginx image renders /etc/nginx/templates/
+# *.template into /etc/nginx/conf.d/ when the container starts, substituting
+# only ${SERIALBOX_*} names (NGINX_ENVSUBST_FILTER in the Dockerfile), so nginx's
+# own $host, $uri and friends pass through untouched. SERIALBOX_SERVER_NAMES is
+# assembled by 15-serialbox-server-names.envsh from PUBLIC_BASE_URL, WEB_BIND and
+# ALLOWED_HOSTS — the same inputs the API derives its allowlist from.
+
+# OAuth callbacks carry one-use credentials in the query. Log the public path
+# before nginx rewrites it, with method/status/timing, but no query or headers
+# (Referer can carry a callback URL too). nginx's error diagnostics cannot be
+# formatted and include the raw request, even on a limiter refusal. Discard
+# those request diagnostics; access records still expose 429/5xx and upstream
+# status/timing. Configuration/startup failures still reach nginx's stderr.
+map $request_uri $serialbox_log_path {
+    ~^([^?]*) $1;
+}
+log_format serialbox '$remote_addr [$time_local] "$request_method $serialbox_log_path $server_protocol" '
+                      '$status $body_bytes_sent upstream=$upstream_status request_time=$request_time upstream_time=$upstream_response_time';
+error_log /dev/null;
+
+# TRUSTED_PROXIES is rendered as validated `set_real_ip_from` directives by the
+# same startup script. Only those peers may supply X-Forwarded-For; after nginx's
+# real-ip module resolves the chain, `$binary_remote_addr` is the per-client key
+# for the four deliberately bounded route families (upstream §5.6, T8). The maps read a
+# server-rewrite snapshot of nginx's normalised URI: raw `$request_uri` lets
+# doubled-slash, dot-segment and percent-encoded spellings reach a real handler
+# with an empty key, while live `$uri` has already lost `/api/` by the limit phase.
+${SERIALBOX_TRUSTED_PROXY_DIRECTIVES}
+real_ip_header X-Forwarded-For;
+real_ip_recursive on;
+
+map $serialbox_normalized_request_uri $serialbox_family_2_key {
+    default "";
+    ~^/api/auth/session$ $binary_remote_addr;
+}
+
+map $serialbox_normalized_request_uri $serialbox_family_3_key {
+    default "";
+    ~^/api/auth/(setup|login|logout|oidc/start|oidc/callback)$ $binary_remote_addr;
+}
+
+map $serialbox_normalized_request_uri $serialbox_family_8_key {
+    default "";
+    ~^/\.well-known/(oauth-protected-resource/mcp/|oauth-authorization-server/mcp|openid-configuration/mcp)$ $binary_remote_addr;
+    ~^/mcp/(authorize|token|register|consent|auth/callback|revoke)$ $binary_remote_addr;
+}
+
+map $serialbox_normalized_request_uri $serialbox_family_9_key {
+    default "";
+    ~^/api/healthz$ $binary_remote_addr;
+}
+
+limit_req_zone $serialbox_family_2_key zone=serialbox_family_2:1m rate=10r/s;
+limit_req_zone $serialbox_family_3_key zone=serialbox_family_3:1m rate=5r/m;
+limit_req_zone $serialbox_family_8_key zone=serialbox_family_8:1m rate=10r/s;
+limit_req_zone $serialbox_family_9_key zone=serialbox_family_9:1m rate=5r/s;
+
+# Default deny (upstream §5.6, Host spoofing and DNS rebinding). A request whose Host is
+# not a name this instance answers to is refused here, before any location is
+# considered and before it reaches the API process; the app repeats the check
+# (app/ingress.py), because nothing is "protected by nginx" (upstream §5.5). The body is
+# the API's error envelope, naming the setting that fixes it.
+server {
+    # Override the image's http-level combined log; another http-level
+    # access_log would append a second destination and retain the raw query.
+    access_log /var/log/nginx/access.log serialbox;
+    listen 80 default_server;
+    server_name _;
+    default_type application/json;
+    return 421 '{"detail":"This instance does not answer to that host name. Add the name you use to ALLOWED_HOSTS in .env, then run `docker compose up -d`.","code":"ingress.host_not_allowed","params":{"setting":"ALLOWED_HOSTS"}}';
+}
+
+server {
+    # Override the image's http-level combined log; another http-level
+    # access_log would append a second destination and retain the raw query.
+    access_log /var/log/nginx/access.log serialbox;
+    listen 80;
+    server_name ${SERIALBOX_SERVER_NAMES};
+
+    # Server-level rewrite directives run before location selection and the
+    # `/api/` prefix rewrite. This captures nginx's already-normalised path for
+    # the limiter maps without losing the public namespace.
+    set $serialbox_normalized_request_uri $uri;
+
+    root /usr/share/nginx/html;
+    index index.html;
+
+    # Emit relative Location headers. nginx redirects /api to /api/ on its own,
+    # and by default rebuilds that as an absolute URL from server_name — dropping
+    # the port, so anyone on a non-default WEB_PORT (or behind another proxy) is
+    # bounced to a URL that isn't their instance. Relative redirects resolve
+    # against whatever the client actually asked for. That 301 is the one
+    # ingress-produced redirect, kept deliberately (upstream §5.6, proxy trust); the app
+    # itself produces none.
+    absolute_redirect off;
+
+    # Docker's embedded DNS. This is here for a specific failure: with a literal
+    # hostname in proxy_pass, nginx resolves it once at startup and caches it
+    # forever, so when `docker compose up -d` recreates the api container onto a
+    # different address — which is exactly what upgrading does — every request
+    # 502s until the web container is restarted too. Resolving through a variable
+    # forces re-resolution instead, at the cost of having to rewrite URIs by hand
+    # below (nginx skips the automatic prefix substitution when proxy_pass holds
+    # a variable).
+    resolver 127.0.0.11 valid=10s ipv6=off;
+
+    # A CSV archive from a large collection is well over nginx's 1 MB default.
+    # The API's own 10 MB limit should be the thing that rejects an oversized
+    # import, with its explanatory error — not a bare 413 from the proxy.
+    client_max_body_size 32m;
+
+    # Empty map keys are not accounted, so these four directives affect only
+    # families 2, 3, 8 and 9. `nodelay` refuses excess work immediately; the
+    # app's separate global failure budget still makes password guesses pay an
+    # exponential delay even when they arrive from several addresses.
+    limit_req_status 429;
+    limit_req zone=serialbox_family_2 burst=20 nodelay;
+    limit_req zone=serialbox_family_3 burst=10 nodelay;
+    limit_req zone=serialbox_family_8 burst=20 nodelay;
+    limit_req zone=serialbox_family_9 burst=10 nodelay;
+
+    # Security headers on everything served here (upstream §5.5, family 1; upstream §5.6,
+    # clickjacking). `always` so error responses carry them too. nginx's
+    # add_header does not accumulate: a location with add_header lines of its
+    # own inherits none of these, which is why the SPA location repeats them.
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options DENY always;
+    add_header Referrer-Policy strict-origin-when-cross-origin always;
+    add_header Content-Security-Policy "frame-ancestors 'none'" always;
+
+    # The API's error envelope for the 404s this file answers itself, so a
+    # client sees the same shape an unrouted path earns from the app.
+    error_page 404 = @not_found;
+    location @not_found {
+        default_type application/json;
+        return 404 '{"detail":"Not Found"}';
+    }
+
+    # Every bounded family shares this refusal profile. OAuth failures keep
+    # the registry's no-store envelope (upstream #212 f4); the other families receive
+    # the same protection. add_header does not inherit, so headers repeat here.
+    error_page 429 = @rate_limited;
+    location @rate_limited {
+        default_type application/json;
+        add_header Cache-Control "no-store" always;
+        add_header Retry-After 1 always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header X-Frame-Options DENY always;
+        add_header Referrer-Policy strict-origin-when-cross-origin always;
+        add_header Content-Security-Policy "frame-ancestors 'none'" always;
+        return 429 '{"detail":"Too many requests to this endpoint from your address; try again in a moment.","code":"ingress.rate_limited","params":{}}';
+    }
+
+    # A body past a route's budget (the generated exact locations below; upstream #221
+    # item 1) is the same envelope the app answers, with the same profile.
+    error_page 413 = @too_large;
+    location @too_large {
+        default_type application/json;
+        add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header X-Frame-Options DENY always;
+        add_header Referrer-Policy strict-origin-when-cross-origin always;
+        add_header Content-Security-Policy "frame-ancestors 'none'" always;
+        return 413 '{"detail":"The request body is larger than this endpoint accepts.","code":"ingress.body_too_large","params":{}}';
+    }
+
+    # react-router owns the path space: a deep link like /orders is not a file,
+    # and must return the app rather than a 404.
+    location / {
+        try_files $uri $uri/ /index.html;
+        add_header X-Content-Type-Options nosniff always;
+        add_header X-Frame-Options DENY always;
+        add_header Referrer-Policy strict-origin-when-cross-origin always;
+        # The bundle's policy: same-origin scripts, styles and API calls; data:
+        # and blob: images for inline SVG assets and future photo previews.
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+    }
+
+    # >>> generated: /api alias rejections (app/auth/registry.py) — do not edit
+    # One spelling per family (upstream §5.5). The generic /api/ rewrite below makes every
+    # root path of the API process reachable under /api/, so the families whose
+    # canonical spelling is elsewhere are refused here first — after nginx has
+    # merged slashes and percent-decoded, so /api//mcp/, /api/%6dcp/ and
+    # /api/mcp%2f land on these too. An alias would reach the same handler under
+    # the same app policy; what it would shed is this file's per-family settings
+    # (buffering, timeouts, the readiness block). Generated from the route policy
+    # registry — see the markers above.
+    location ^~ /api/mcp {
+        return 404;
+    }
+    location ^~ /api/.well-known {
+        return 404;
+    }
+    location = /api/openapi.json {
+        return 404;
+    }
+    # Readiness is for the container healthcheck, which reaches the API from
+    # inside its own container (upstream §5.5, family 10). The app answers 404 to any
+    # other peer; this is the same decision, duplicated, so a stranger cannot
+    # probe whether the database is up. Liveness (/api/healthz) stays open.
+    location = /api/readyz {
+        return 404;
+    }
+    # <<< end generated
+
+    # The docs page at /api/docs fetches its schema from an absolute /openapi.json,
+    # which would otherwise hit the SPA fallback above and be handed index.html —
+    # a 200 that Swagger then fails to parse. One exact path, so the app keeps the
+    # rest of the root namespace; it is the schema's only spelling.
+    location = /openapi.json {
+        set $upstream http://api:8000;
+        proxy_pass $upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Serialbox-Client-Address $remote_addr;
+    }
+
+    # OAuth discovery (upstream §5.5, family 8) lives at the root, installed on the API by
+    # M6-7 — three documents in OIDC mode, the same three paths answering 404
+    # themselves in local mode. Exact locations, so nothing else under
+    # /.well-known/ is ever handed the SPA's index.html as a 200.
+    location ^~ /.well-known/ {
+        return 404;
+    }
+    # The resource is `…/mcp/`, slash included, and clients ask for exactly that
+    # (the pointer in the 401 challenge names it). Without this block nginx
+    # answers the slash-less spelling with its own 301 onto the proxied location
+    # — a second ingress-produced redirect the design allows only for /api
+    # (upstream §5.6, proxy trust; the upstream #190 spike measured it), so it is 404 instead.
+    location = /.well-known/oauth-protected-resource/mcp {
+        return 404;
+    }
+    location = /.well-known/oauth-protected-resource/mcp/ {
+        set $upstream http://api:8000;
+        proxy_pass $upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Serialbox-Client-Address $remote_addr;
+    }
+    location = /.well-known/oauth-authorization-server/mcp {
+        set $upstream http://api:8000;
+        proxy_pass $upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Serialbox-Client-Address $remote_addr;
+    }
+    location = /.well-known/openid-configuration/mcp {
+        set $upstream http://api:8000;
+        proxy_pass $upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Serialbox-Client-Address $remote_addr;
+    }
+
+    # Strips the /api prefix, exactly as the Vite dev proxy does — so the
+    # client's fetch paths are identical in development and in the container.
+    # The rewrite carries the query string over untouched. Host is forwarded
+    # whole ($http_host keeps the port; $host drops it), because the app's
+    # same-origin rule compares Origin against scheme://Host and a browser's
+    # Origin carries the port.
+    location /api/ {
+        set $upstream http://api:8000;
+        rewrite ^/api/(.*)$ /$1 break;
+        proxy_pass $upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Serialbox-Client-Address $remote_addr;
+    }
+
+    # MCP clients that forget the trailing slash get served rather than
+    # redirected. A redirect here is a real problem, not a cosmetic one: it
+    # arrives in response to a POST, and not every client re-sends the body.
+    # This is the ingress-only spelling of family 7: the source-run app has no
+    # slash redirect and answers bare /mcp with 404. It carries every setting
+    # the canonical block below carries (upstream §5.5: what an alias sheds is the
+    # family's per-location configuration, and Claude web posts to this
+    # spelling — upstream #190), so the two spellings are one family at this layer;
+    # tests/test_ingress_generation.py holds them equal. The 1 h timeouts are
+    # the family's settings, not a measured need: the SDK's streams send a
+    # ping every 15 s, so nginx's 60 s default would not have cut them.
+    location = /mcp {
+        set $upstream http://api:8000;
+        rewrite ^ /mcp/ break;
+        proxy_pass $upstream;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 1h;
+        proxy_send_timeout 1h;
+        proxy_set_header Connection "";
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Serialbox-Client-Address $remote_addr;
+    }
+
+    # Streamable HTTP. proxy_buffering must stay off — with it on, nginx holds
+    # the response until the upstream closes it, and the client sits waiting for
+    # bytes the proxy is already sitting on. It presents as a hang, not an error.
+    location /mcp/ {
+        set $upstream http://api:8000;
+        proxy_pass $upstream;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_cache off;
+        # Long-lived streams: the default 60s read timeout would cut an idle
+        # session. Connection "" clears the hop-by-hop header so keepalive works.
+        proxy_read_timeout 1h;
+        proxy_send_timeout 1h;
+        proxy_set_header Connection "";
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Serialbox-Client-Address $remote_addr;
+    }
+
+    # >>> generated: body budgets (app/auth/registry.py, max_body_bytes) — do not edit
+    # Body budgets (upstream §5.6, resource exhaustion; upstream #221 item 1).
+    # Each anonymous route
+    # that takes a body has one in the route policy registry, enforced by the app
+    # before any parser; these exact locations duplicate the cheap half here, so
+    # an oversized body is refused before nginx spools it. Every block carries its
+    # family's settings from the canonical location above it — an exact location
+    # inherits none — plus the budget. Generated from the registry; see the
+    # markers above.
+    location = /api/auth/setup {
+        client_max_body_size 32k;
+        set $upstream http://api:8000;
+        rewrite ^/api/(.*)$ /$1 break;
+        proxy_pass $upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Serialbox-Client-Address $remote_addr;
+    }
+    location = /api/auth/login {
+        client_max_body_size 32k;
+        set $upstream http://api:8000;
+        rewrite ^/api/(.*)$ /$1 break;
+        proxy_pass $upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Serialbox-Client-Address $remote_addr;
+    }
+    location = /api/auth/logout {
+        client_max_body_size 32k;
+        set $upstream http://api:8000;
+        rewrite ^/api/(.*)$ /$1 break;
+        proxy_pass $upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Serialbox-Client-Address $remote_addr;
+    }
+    location = /api/auth/oidc/start {
+        client_max_body_size 32k;
+        set $upstream http://api:8000;
+        rewrite ^/api/(.*)$ /$1 break;
+        proxy_pass $upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Serialbox-Client-Address $remote_addr;
+    }
+    location = /mcp/register {
+        client_max_body_size 16k;
+        set $upstream http://api:8000;
+        proxy_pass $upstream;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 1h;
+        proxy_send_timeout 1h;
+        proxy_set_header Connection "";
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Serialbox-Client-Address $remote_addr;
+    }
+    location = /mcp/authorize {
+        client_max_body_size 16k;
+        set $upstream http://api:8000;
+        proxy_pass $upstream;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 1h;
+        proxy_send_timeout 1h;
+        proxy_set_header Connection "";
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Serialbox-Client-Address $remote_addr;
+    }
+    location = /mcp/consent {
+        client_max_body_size 16k;
+        set $upstream http://api:8000;
+        proxy_pass $upstream;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 1h;
+        proxy_send_timeout 1h;
+        proxy_set_header Connection "";
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Serialbox-Client-Address $remote_addr;
+    }
+    location = /mcp/token {
+        client_max_body_size 16k;
+        set $upstream http://api:8000;
+        proxy_pass $upstream;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 1h;
+        proxy_send_timeout 1h;
+        proxy_set_header Connection "";
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Serialbox-Client-Address $remote_addr;
+    }
+    location = /mcp/revoke {
+        client_max_body_size 16k;
+        set $upstream http://api:8000;
+        proxy_pass $upstream;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 1h;
+        proxy_send_timeout 1h;
+        proxy_set_header Connection "";
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Serialbox-Client-Address $remote_addr;
+    }
+    # <<< end generated body budgets
+}
