@@ -1,0 +1,196 @@
+"""Hand-rolled mutation testing, tracked with the code.
+
+Standard mutation testing, in the mutmut / cosmic-ray sense, written by hand
+because the mutants worth trying here are semantic rather than syntactic. Each
+case first runs its selection UNMUTATED and requires it to pass (a broken
+environment — a test database migrated past this tree's Alembic head — otherwise
+reads as a wall of kills), then introduces one deliberate fault, runs the tests
+that should detect it, and restores the file. A **kill** is a test FAILURE:
+pytest exit 1, "failed" in the summary, no errors — a mutant that stops the file
+importing "fails" every test without any assertion running, which proves a
+syntax accident, not coverage. A mutant that **survives** (tests stay green) is
+the finding; SICK, NONE and ERROR verdicts are harness findings, not kills.
+
+    uv run python mutation_test.py           # every case
+    uv run python mutation_test.py -k auth-3 # cases whose label contains "auth-3"
+
+A surviving mutant means one of two things, and both are worth knowing:
+
+* the condition is **dead** — some other condition already decides the outcome,
+  so it can never change behaviour and no test could ever have covered it;
+* the condition is live but **untested** — the case that would exercise it is
+  missing from the suite.
+
+**Adding cases is the point.** The starter template carries the harness with no
+cases (#2). A PR that implements a rule appends that rule's cases to `CASES`:
+`(label, file, exact source to replace, replacement, pytest -k expression that
+must fail)`. An anchor matching zero or two places is reported as a failure
+rather than skipped quietly — a mutant that never got applied is not a mutant
+that was killed. `tests/test_mutation_anchors.py` counts every anchor on every
+run of the suite, so a change that moves an anchored line fails in its own PR.
+
+Restores from a backup in a `finally`, and refuses to start unless the tree is
+clean, so an interrupted run is obvious in `git status`.
+"""
+
+import argparse
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+from collections.abc import Iterable
+
+ROOT = pathlib.Path(__file__).resolve().parent
+#: Paths outside `app/`, `tests/` and `alembic/` that a case may mutate. Each one
+#: joins the clean-tree check, so a failed restore there is visible too.
+EXTRA_TARGETS: list[pathlib.Path] = [
+    ROOT.parent / "frontend/src/lib/__fixtures__/api-error-codes.json",
+    ROOT.parent / "frontend/nginx/default.conf.template",
+    ROOT.parent / "frontend/nginx/15-serialbox-server-names.envsh",
+    ROOT / "Dockerfile",
+    ROOT / "ingress_matrix.py",
+]
+
+#: The cases: `(label, file, exact source to replace, replacement, -k expression)`.
+#: Empty in the starter template; each rule's PR adds its own.
+CASES: list[tuple[str, pathlib.Path, str, str, str]] = []
+
+#: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
+#: a case never needs a file list kept beside it.
+TEST_FILES = ["tests"]
+
+
+def anchor_problems(cases: Iterable[tuple[str, pathlib.Path, str, str, str]]) -> list[str]:
+    """Every case whose anchor does not match exactly one place in its file,
+    as `label — path: anchor matched N times`. Shared by the harness, which
+    refuses to run such a case, and by `tests/test_mutation_anchors.py`, which
+    fails the suite on one."""
+    texts: dict[pathlib.Path, str] = {}
+    stale = []
+    for label, path, anchor, _replacement, _expr in cases:
+        if path not in texts:
+            texts[path] = path.read_text() if path.exists() else ""
+        count = texts[path].count(anchor)
+        if count != 1:
+            where = path.resolve().relative_to(ROOT.parent)
+            stale.append(f"{label} — {where}: anchor matched {count} times")
+    return stale
+
+
+#: pytest's exit status when collection found tests but `-k` deselected them all.
+#: Non-zero, and not a failure — a harness that reads "anything but 0" as a kill
+#: reports a mutant nothing ran against as killed. Same trap as an empty
+#: parametrize being a skip, one layer further out.
+NO_TESTS_SELECTED = 5
+
+
+def run(expr: str) -> tuple[int, str]:
+    targets = list(TEST_FILES)
+    proc = subprocess.run(
+        [
+            "uv",
+            "run",
+            "pytest",
+            *targets,
+            "-q",
+            "-k",
+            expr,
+            "-x",
+            "--no-header",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    return proc.returncode, proc.stdout.strip().splitlines()[-1] if proc.stdout else ""
+
+
+def tree_is_clean() -> bool:
+    proc = subprocess.run(
+        ["git", "status", "--porcelain", "app", "tests", "alembic", *map(str, EXTRA_TARGETS)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    return not proc.stdout.strip()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("-k", dest="filter", default="", help="substring of the case label")
+    args = parser.parse_args()
+
+    if not tree_is_clean():
+        print("app/, tests/, alembic/ or one of EXTRA_TARGETS has uncommitted changes —")
+        print("commit first, so that a restore that doesn't happen is visible rather")
+        print("than mixed in with your edits.")
+        return 2
+
+    failures = []
+    if not CASES:
+        print("no mutation cases yet: each rule's PR adds its own (see the docstring)")
+        return 0
+    selected = [case for case in CASES if args.filter in case[0]]
+    if not selected:
+        print(f"no case label contains {args.filter!r}")
+        return 2
+
+    for label, path, old, new, expr in selected:
+        original = path.read_text()
+        if original.count(old) != 1:
+            print(f"SKIP  {label}: anchor matched {original.count(old)} times")
+            failures.append(label)
+            continue
+        # The unmutated selection has to PASS before the mutant means anything:
+        # a broken environment — a test DB migrated past
+        # this tree's alembic head, a stale fixture — fails every selection
+        # before the named assertion runs, and "any non-zero exit is a kill"
+        # counted exactly that as 63 kills once. This also subsumes the NONE
+        # check: exit 5 on a clean tree means the expression selects nothing.
+        base_code, base_summary = run(expr)
+        if base_code == NO_TESTS_SELECTED:
+            print(
+                f"NONE  {label}\n        -> -k {expr!r} selected no test in {', '.join(TEST_FILES)}"
+            )
+            failures.append(label)
+            continue
+        if base_code != 0:
+            print(f"SICK  {label}\n        -> unmutated selection did not pass: {base_summary}")
+            failures.append(label)
+            continue
+        backup = tempfile.mktemp()
+        shutil.copy(path, backup)
+        try:
+            path.write_text(original.replace(old, new))
+            code, summary = run(expr)
+        finally:
+            shutil.copy(backup, path)
+        if code == 0:
+            print(f"GREEN {label}\n        -> {summary}")
+            failures.append(label)
+            continue
+        # A kill is a test FAILURE on the named assertion — pytest exit 1 with a
+        # summary saying "failed" and no errors. A mutant that stops the file
+        # importing, or breaks collection, produces errors, not failures, and an
+        # error proves the mutant is a syntax accident rather than a semantic
+        # fault the suite caught.
+        killed = code == 1 and "failed" in summary and "error" not in summary
+        if killed:
+            print(f"RED   {label}\n        -> {summary}")
+        else:
+            print(f"ERROR {label}\n        -> exit {code}: {summary}")
+            failures.append(label)
+    if not tree_is_clean():
+        print("\nWARNING: the tree is dirty after the run — a restore failed. `git diff`.")
+        return 2
+    if failures:
+        print("\nFAILURES (surviving, sick, none, or error — each one a finding):")
+        print(*(f"  - {label}" for label in failures), sep="\n")
+        return 1
+    print(f"\nall {len(selected)} mutants were killed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

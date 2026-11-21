@@ -1,0 +1,241 @@
+import asyncio
+import os
+
+import pytest
+from alembic.config import Config
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
+
+from alembic import command
+from app.config import Settings
+
+# Point the app at a dedicated test database BEFORE app.db creates its engine.
+# By default the connection follows the same .env/POSTGRES_* configuration as
+# source development, but uses a sibling database that tests can safely reset.
+_configured_url = make_url(Settings().database_url)
+_default_test_url = _configured_url.set(
+    database=f"{_configured_url.database}_test"
+).render_as_string(hide_password=False)
+os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL", _default_test_url)
+
+# Each test runs in its own event loop; pooled asyncpg connections are loop-bound,
+# so disable pooling entirely for tests.
+os.environ["DATABASE_POOL"] = "null"
+
+from app.db import get_sessionmaker  # noqa: E402
+from app.main import app  # noqa: E402
+from app.services.instance_settings import DEFAULTS as _SETTINGS_DEFAULTS  # noqa: E402
+
+_TABLES = (
+    # Auth and tenancy tables. Never portable, but they accumulate across tests:
+    # setup claims the instance and login/setup write principals, memberships,
+    # credentials, sessions and audit rows.
+    "principal, membership, credential, session, personal_access_token, audit_event, "
+    "oidc_login, "
+    # The MCP OAuth proxy's state store (upstream #192): registrations, transactions
+    # and encrypted upstream tokens an OIDC-mode test leaves behind.
+    "mcp_oauth_state"
+)
+
+#: The default tenant is seeded once by the migration and found by its
+#: `is_default` mark. Between tests every *other* tenant goes — a test that needs
+#: a second tenant inserts one — and the default stays, with its id, as it would
+#: on a real instance.
+_DROP_OTHER_TENANTS = "DELETE FROM tenant WHERE NOT is_default"
+
+# The instance_settings singleton is deliberately NOT in _TABLES — truncating it
+# would delete the row migrations created, which nothing at runtime can do.
+# It is reset to its bootstrap values instead, the same shape the migration seeds.
+_RESET_SETTINGS = (
+    "INSERT INTO instance_settings (id, interface_language, date_style, hour_cycle) "
+    "VALUES (1, :interface_language, :date_style, :hour_cycle) "
+    "ON CONFLICT (id) DO UPDATE SET "
+    "interface_language = EXCLUDED.interface_language, "
+    "date_style = EXCLUDED.date_style, "
+    "hour_cycle = EXCLUDED.hour_cycle"
+)
+
+
+async def _ensure_test_database() -> None:
+    """Create the configured test database if it is missing."""
+    url = make_url(os.environ["DATABASE_URL"])
+    admin = create_async_engine(
+        url.set(database="postgres"), isolation_level="AUTOCOMMIT", poolclass=NullPool
+    )
+    async with admin.connect() as conn:
+        exists = await conn.scalar(
+            text("SELECT 1 FROM pg_database WHERE datname = :name"), {"name": url.database}
+        )
+        if not exists:
+            await conn.execute(text(f'CREATE DATABASE "{url.database}"'))
+    await admin.dispose()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def apply_migrations():
+    """Exercise the real migrations (both directions) on every test run."""
+    asyncio.run(_ensure_test_database())
+    cfg = Config("alembic.ini")
+    command.downgrade(cfg, "base")
+    command.upgrade(cfg, "head")
+
+
+@pytest.fixture(autouse=True)
+async def clean_tables(apply_migrations):
+    yield
+    async with get_sessionmaker()() as session:
+        await session.execute(text(f"TRUNCATE {_TABLES} CASCADE"))
+        await session.execute(text(_DROP_OTHER_TENANTS))
+        await session.execute(text(_RESET_SETTINGS), _SETTINGS_DEFAULTS)
+        await session.commit()
+
+
+# The shipped `app` is default-deny. The suite drives it with an injected
+# **administrator** principal by default (the in-process seam the shipped image
+# never sets), so a test about a route keeps exercising it without a real login;
+# an injected principal is not cookie-borne, so the CSRF controls do not apply to
+# it. The default injection names no principal record — the instance stays
+# unclaimed — so a test that needs one (minting a token) asks for `admin`, which
+# claims a real principal and injects it. Tests about authentication itself use
+# `anon_client` (no principal) or build a real session; `test_authorization.py`
+# manages injection per request on its own app.
+from app.auth import administrator  # noqa: E402
+from app.auth.budget import FailureBudgets  # noqa: E402
+from app.auth.mcp_auth import INJECTED_MCP_PRINCIPAL_ATTR  # noqa: E402
+from app.auth.resolver import INJECTED_PRINCIPAL_ATTR  # noqa: E402
+from app.auth.setup_token import setup_token_state  # noqa: E402
+from app.mcp import mcp as mcp_server  # noqa: E402
+from app.routers.auth import BUDGET_ATTR  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _inject_administrator():
+    """Every test starts with an injected administrator on the shipped app, cleared after
+    so a test that removes it (the auth-flow tests) cannot leak anonymity into
+    the next test. The process-level auth state that also lives on `app.state` —
+    the login/setup failure budget and the announced setup token — is reset too,
+    so one test's throttle or issued token cannot reach the next (both persist on
+    the module app otherwise). The MCP server gets the same principal for in-memory
+    tool calls (`Client(mcp)`), which carry no bearer — the seam the tool-scope
+    middleware reads only when no HTTP request is in flight (upstream #189)."""
+    setattr(app.state, INJECTED_PRINCIPAL_ATTR, administrator())
+    setattr(mcp_server, INJECTED_MCP_PRINCIPAL_ATTR, administrator())
+    setattr(app.state, BUDGET_ATTR, FailureBudgets())
+    setup_token_state(app).consume()
+    yield
+    if hasattr(app.state, INJECTED_PRINCIPAL_ATTR):
+        delattr(app.state, INJECTED_PRINCIPAL_ATTR)
+    if hasattr(mcp_server, INJECTED_MCP_PRINCIPAL_ATTR):
+        delattr(mcp_server, INJECTED_MCP_PRINCIPAL_ATTR)
+
+
+@pytest.fixture
+async def client():
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        yield c
+
+
+@pytest.fixture
+async def http_client():
+    """`client`, but an unhandled exception comes back as a 500 response instead of
+    being re-raised into the test.
+
+    The default transport re-raises, so a test asserting `== 422` against a route
+    that actually 500s fails as an *error* naming some internal exception. That
+    still goes red, but it pins nothing about the status contract, and the next
+    person to read it can't tell whether 500 or 422 is the agreed answer. Use this
+    wherever the point of the test is which status a bad upload earns (rule 6).
+    """
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
+    async with AsyncClient(transport=transport, base_url="http://test") as c:
+        yield c
+
+
+@pytest.fixture
+async def anon_client():
+    """The shipped app with **no** injected principal — a real anonymous caller.
+    Used by the auth-flow tests, which then present real cookies. Clears the
+    autouse administrator injection for the duration."""
+    had = hasattr(app.state, INJECTED_PRINCIPAL_ATTR)
+    if had:
+        delattr(app.state, INJECTED_PRINCIPAL_ATTR)
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
+    async with AsyncClient(transport=transport, base_url="http://test") as c:
+        yield c
+
+
+async def claim_principal(
+    *, login_name: str = "admin", tenant_id=None, role=None, oidc: tuple[str, str] | None = None
+):
+    """A real principal and its membership — in the default tenant unless
+    `tenant_id` names another — committed, through the tenancy service. Returns
+    `(principal_id, tenant_id)`."""
+    from app.models import Role, Tenant
+    from app.services import tenancy
+
+    async with get_sessionmaker()() as session:
+        tenant = (
+            await session.get(Tenant, tenant_id)
+            if tenant_id is not None
+            else await tenancy.default_tenant(session)
+        )
+        principal = await tenancy.create_principal(
+            session,
+            tenant=tenant,
+            role=role or Role.ADMINISTRATOR,
+            login_name=login_name,
+            oidc_issuer=oidc[0] if oidc else None,
+            oidc_subject=oidc[1] if oidc else None,
+        )
+        await session.commit()
+        return principal.id, tenant.id
+
+
+async def second_tenant(name: str = "Second") -> object:
+    """A tenant beside the default one — the second-tenant fixture's seed. The
+    teardown deletes every tenant but the default."""
+    from app.models import Tenant
+
+    async with get_sessionmaker()() as session:
+        tenant = Tenant(name=name, is_default=False)
+        session.add(tenant)
+        await session.commit()
+        return tenant.id
+
+
+async def mint_bearer(scopes=None, *, name: str = "test", principal=None) -> tuple[str, object]:
+    """A real personal access token, minted through the service for `principal`
+    — or for a fresh administrator in the default tenant. Returns `(raw, row)`."""
+    import uuid as _uuid
+
+    from app.auth.principal import Scope
+    from app.services import tokens as token_service
+
+    if principal is None:
+        principal_id, tenant_id = await claim_principal(
+            login_name=f"holder-{_uuid.uuid4().hex[:8]}"
+        )
+        principal = administrator(principal_id=principal_id, tenant_id=tenant_id)
+    async with get_sessionmaker()() as session:
+        return await token_service.mint_token(
+            session,
+            name=name,
+            scopes=set(scopes) if scopes is not None else {Scope.WRITE},
+            principal=principal,
+        )
+
+
+@pytest.fixture
+async def admin():
+    """A claimed instance: a real administrator principal in the default tenant,
+    injected as the shipped app's caller (and the in-memory MCP caller) with its
+    ids, so a write that needs a principal behind it — minting a token — has
+    one. Returns the injected `Principal`."""
+    principal_id, tenant_id = await claim_principal()
+    principal = administrator(principal_id=principal_id, tenant_id=tenant_id)
+    setattr(app.state, INJECTED_PRINCIPAL_ATTR, principal)
+    setattr(mcp_server, INJECTED_MCP_PRINCIPAL_ATTR, principal)
+    return principal

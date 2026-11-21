@@ -1,0 +1,50 @@
+[project]
+name = "serialbox-backend"
+# Keep in step with app/__init__.py — that one is what /meta and the MCP
+# handshake report, so a mismatch is visible to clients.
+version = "0.1.0"
+description = "Serialbox API + MCP server"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "sqlalchemy[asyncio]>=2.0.30",
+    "asyncpg>=0.29",
+    "alembic>=1.13",
+    "pydantic>=2.7",
+    "pydantic-settings>=2.3",
+    "fastmcp>=4.0",
+    # The browser login (services/oidc.py) and the MCP OAuth proxy's provider-side
+    # revocation own their HTTP client; FastMCP 4 no longer ships httpx (upstream #241).
+    "httpx>=0.27",
+    # FastAPI needs it for any form or upload route; the envelope suite drives the
+    # parser-stage 400 through one, and the M1 importer's upload is one.
+    "python-multipart>=0.0.9",
+    "argon2-cffi>=25.1.0",
+    "joserfc>=1.7",
+]
+
+[dependency-groups]
+dev = [
+    "jsonschema>=4.26",
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.6",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

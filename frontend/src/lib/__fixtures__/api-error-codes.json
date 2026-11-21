@@ -1,0 +1,114 @@
+{
+  "note": "The stable wire codes, shared by both sides: the backend's test pins its error-code registry to exactly this list, and src/i18n/catalogue.test.ts pins the en-AU catalogue to it (every code has an api.* entry, and no entry interpolates a placeholder outside that code's declared params). `params` lists the keys GUARANTEED present on every emission of the code. A raise site may send more, never less; a translation may use less. Adding a code touches all three files; renaming one is a breaking API change.",
+  "codes": {
+    "auth.bearer_invalid": {
+      "params": []
+    },
+    "auth.csrf_failed": {
+      "params": []
+    },
+    "auth.forbidden": {
+      "params": []
+    },
+    "auth.login_failed": {
+      "params": []
+    },
+    "auth.login_name_invalid": {
+      "params": [
+        "field"
+      ]
+    },
+    "auth.mcp_registrations_full": {
+      "params": []
+    },
+    "auth.not_in_this_mode": {
+      "params": []
+    },
+    "auth.oidc_provider_unavailable": {
+      "params": []
+    },
+    "auth.origin_required": {
+      "params": []
+    },
+    "auth.password_too_long": {
+      "params": [
+        "max"
+      ]
+    },
+    "auth.password_too_short": {
+      "params": [
+        "min"
+      ]
+    },
+    "auth.setup_claimed": {
+      "params": []
+    },
+    "auth.setup_token_invalid": {
+      "params": []
+    },
+    "auth.token_expiry_in_past": {
+      "params": []
+    },
+    "auth.token_not_found": {
+      "params": []
+    },
+    "auth.token_scope_invalid": {
+      "params": []
+    },
+    "auth.too_many_attempts": {
+      "params": [
+        "retry_after"
+      ]
+    },
+    "auth.unauthenticated": {
+      "params": []
+    },
+    "ingress.body_too_large": {
+      "params": []
+    },
+    "ingress.host_not_allowed": {
+      "params": [
+        "setting"
+      ]
+    },
+    "ingress.origin_not_allowed": {
+      "params": [
+        "setting"
+      ]
+    },
+    "ingress.rate_limited": {
+      "params": []
+    },
+    "name.blank": {
+      "params": []
+    },
+    "request.body_invalid": {
+      "params": []
+    },
+    "request.text_unstorable": {
+      "params": [
+        "field"
+      ]
+    },
+    "request.validation": {
+      "params": [
+        "errors"
+      ]
+    },
+    "settings.field_required": {
+      "params": [
+        "field"
+      ]
+    },
+    "settings.value_invalid": {
+      "params": [
+        "field"
+      ]
+    },
+    "value.out_of_range": {
+      "params": [
+        "value"
+      ]
+    }
+  }
+}
