@@ -402,8 +402,8 @@ async def test_an_ordinary_422_names_the_field_and_echoes_no_value(http_client):
 
 
 async def test_a_credential_field_on_any_route_echoes_no_value():
-    """Off the auth actions, a finding on a field named like a credential, or
-    one whose echoed object holds one, still loses its input."""
+    """Off the auth actions too: no finding echoes its input, whatever the field
+    is named (`app.refusals`; #9). Kept from #7 as the case it was written for."""
     from fastapi import FastAPI
     from httpx import ASGITransport, AsyncClient
     from pydantic import BaseModel, Field
