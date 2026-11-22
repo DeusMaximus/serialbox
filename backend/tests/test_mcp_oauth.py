@@ -69,7 +69,7 @@ from app.auth.resolver import INVALID_TOKEN_CHALLENGE
 from app.config import Settings
 from app.db import get_sessionmaker
 from app.main import create_app
-from app.models import AuditEvent
+from app.models import SecurityEvent
 from app.services import audit
 from app.services import oidc as oidc_module
 from app.services.oidc import OidcProvider
@@ -177,9 +177,15 @@ def _audit_reference(value: str) -> str:
     return "sha256:" + hashlib.sha256(value.encode()).hexdigest()
 
 
-async def _events(event_type: str) -> list[AuditEvent]:
+async def _events(event_type: str) -> list[SecurityEvent]:
     async with get_sessionmaker()() as session:
-        rows = await session.execute(select(AuditEvent).where(AuditEvent.event_type == event_type))
+        # In the order they were written: a select has no order of its own, and a
+        # row can land in space a deleted one freed.
+        rows = await session.execute(
+            select(SecurityEvent)
+            .where(SecurityEvent.event_type == event_type)
+            .order_by(SecurityEvent.occurred_at)
+        )
         return list(rows.scalars())
 
 

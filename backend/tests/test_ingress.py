@@ -62,7 +62,7 @@ from app.ingress import (
     normalize_origin,
 )
 from app.main import build_mcp_app, create_app
-from app.models import AuditEvent
+from app.models import SecurityEvent
 from app.services import audit
 
 SERVER_NAMES_SCRIPT = (
@@ -122,12 +122,12 @@ async def running_client(
             yield client
 
 
-async def _audit_rows(*event_types: str) -> list[AuditEvent]:
+async def _audit_rows(*event_types: str) -> list[SecurityEvent]:
     async with get_sessionmaker()() as session:
         rows = await session.execute(
-            select(AuditEvent)
-            .where(AuditEvent.event_type.in_(event_types))
-            .order_by(AuditEvent.occurred_at, AuditEvent.event_type)
+            select(SecurityEvent)
+            .where(SecurityEvent.event_type.in_(event_types))
+            .order_by(SecurityEvent.occurred_at, SecurityEvent.event_type)
         )
         return list(rows.scalars().all())
 

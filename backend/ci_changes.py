@@ -39,6 +39,7 @@ RULES: tuple[tuple[str, frozenset[str], str], ...] = (
     (".agents/deployment-gate/*", BACKEND, "read by test_deployment_hygiene"),
     ("deploy/*", BACKEND, "read by the deployment gate and its tests"),
     ("release.env.example", BACKEND, "read by test_release_artifacts"),
+    ("docs/schema.md", BACKEND, "the schema spec; the schema tests read its lists"),
     ("docker-compose.yml", BACKEND | INTEGRATION, "the packaged stack; release tests"),
     ("docker-compose.build.yml", BACKEND | INTEGRATION, "the packaged stack; release tests"),
     ("docker-compose.dev.yml", INTEGRATION, "the e2e database"),
@@ -46,7 +47,7 @@ RULES: tuple[tuple[str, frozenset[str], str], ...] = (
     ("frontend/nginx/*", BACKEND | INTEGRATION, "the ingress; generated from the registry"),
     ("frontend/src/lib/__fixtures__/*", BACKEND | FRONTEND, "the fixtures both suites read"),
     ("frontend/src/i18n/manifest.json", ALL, "the language manifest; read by test_settings"),
-    # Documentation: no suite reads a Markdown file but the one above.
+    # Documentation: no suite reads a Markdown file but the two above.
     ("*.md", NONE, "documentation"),
     # Backend: tests and offline helpers run in Backend only; the app runs in both.
     ("backend/tests/*", BACKEND, "the backend suite"),

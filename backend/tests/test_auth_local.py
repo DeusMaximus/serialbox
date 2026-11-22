@@ -46,7 +46,7 @@ from app.config import Settings
 from app.db import get_sessionmaker
 from app.exceptions import RateLimitedError
 from app.main import app, create_app
-from app.models import AuditEvent, Credential, Membership, PrincipalRecord, Role, Tenant
+from app.models import Credential, Membership, PrincipalRecord, Role, SecurityEvent, Tenant
 from app.models import Session as SessionRow
 from app.routers.auth import BUDGET_ATTR
 from app.services import audit
@@ -96,7 +96,9 @@ async def claim(client, *, password: str = PASSWORD) -> str:
 async def _audit_count(event_type: str) -> int:
     async with get_sessionmaker()() as session:
         return await session.scalar(
-            select(func.count()).select_from(AuditEvent).where(AuditEvent.event_type == event_type)
+            select(func.count())
+            .select_from(SecurityEvent)
+            .where(SecurityEvent.event_type == event_type)
         )
 
 
@@ -165,7 +167,7 @@ async def test_setup_creates_one_principal_with_an_administrator_membership_in_t
         sessions = (await session.execute(select(SessionRow))).scalars().all()
         claimed = (
             await session.execute(
-                select(AuditEvent).where(AuditEvent.event_type == audit.SETUP_CLAIMED)
+                select(SecurityEvent).where(SecurityEvent.event_type == audit.SETUP_CLAIMED)
             )
         ).scalar_one()
     assert len(principals) == 1
@@ -392,9 +394,11 @@ async def test_repeated_failures_throttle_then_a_success_resets(anon_client):
         rows = (
             (
                 await session.execute(
-                    select(AuditEvent)
-                    .where(AuditEvent.event_type.in_((audit.LOGIN_FAILED, audit.LOGIN_THROTTLED)))
-                    .order_by(AuditEvent.occurred_at)
+                    select(SecurityEvent)
+                    .where(
+                        SecurityEvent.event_type.in_((audit.LOGIN_FAILED, audit.LOGIN_THROTTLED))
+                    )
+                    .order_by(SecurityEvent.occurred_at)
                 )
             )
             .scalars()
@@ -510,7 +514,7 @@ async def test_the_verification_budget_bounds_the_instance_not_the_caller(anon_c
         rows = (
             (
                 await session.execute(
-                    select(AuditEvent).where(AuditEvent.event_type == audit.LOGIN_THROTTLED)
+                    select(SecurityEvent).where(SecurityEvent.event_type == audit.LOGIN_THROTTLED)
                 )
             )
             .scalars()
@@ -755,7 +759,9 @@ async def test_recovery_reset_password_claims_and_revokes(anon_client):
         events = (
             (
                 await session.execute(
-                    select(AuditEvent).where(AuditEvent.event_type == audit.SESSIONS_REVOKED)
+                    select(SecurityEvent)
+                    .where(SecurityEvent.event_type == audit.SESSIONS_REVOKED)
+                    .order_by(SecurityEvent.occurred_at)
                 )
             )
             .scalars()
@@ -825,7 +831,7 @@ async def test_recovery_revoke_sessions_is_audited_with_its_count(anon_client):
         events = (
             (
                 await session.execute(
-                    select(AuditEvent).where(AuditEvent.event_type == audit.SESSIONS_REVOKED)
+                    select(SecurityEvent).where(SecurityEvent.event_type == audit.SESSIONS_REVOKED)
                 )
             )
             .scalars()
@@ -974,7 +980,7 @@ async def test_a_known_browser_is_admitted_from_the_reserved_bucket_under_a_floo
         rows = (
             (
                 await session.execute(
-                    select(AuditEvent).where(AuditEvent.event_type == audit.LOGIN_THROTTLED)
+                    select(SecurityEvent).where(SecurityEvent.event_type == audit.LOGIN_THROTTLED)
                 )
             )
             .scalars()

@@ -1,7 +1,7 @@
 """The tenancy and authentication tables (upstream §5.5–upstream §5.6; brief → *Tenancy readiness*;
 #2).
 
-What this pins that no other suite does: the shape of the provisional tables —
+What this pins that no other suite does: the shape of the starter template's tables —
 the migration seeds **one default tenant and no principal**, the fail-closed
 state a fresh install starts in; a principal holds exactly one membership; an
 OIDC identity names one principal; every credential belongs to a principal;
@@ -19,12 +19,12 @@ from sqlalchemy.exc import IntegrityError
 
 from app.db import get_sessionmaker
 from app.models import (
-    AuditEvent,
     Credential,
     Membership,
     PersonalAccessToken,
     PrincipalRecord,
     Role,
+    SecurityEvent,
     Session,
     Tenant,
 )
@@ -148,11 +148,11 @@ async def test_secret_columns_are_digests_not_recoverable_secrets():
     assert "password" not in cred_columns and "secret" not in cred_columns
 
 
-def test_audit_event_is_append_only_carries_no_body_and_can_carry_a_tenant():
+def test_security_event_is_append_only_carries_no_body_and_can_carry_a_tenant():
     """Audit rows have no `updated_at` (append-only) and no column that would
     hold a request body or a secret — only the who/where/what upstream §5.6 lists —
     and they carry the tenant key wherever an event has one (rules 15, 17)."""
-    columns = set(AuditEvent.__table__.columns.keys())
+    columns = set(SecurityEvent.__table__.columns.keys())
     assert "updated_at" not in columns
     assert {
         "event_type",
@@ -164,5 +164,5 @@ def test_audit_event_is_append_only_carries_no_body_and_can_carry_a_tenant():
         "target",
     } <= columns
     assert not any(c in columns for c in ("body", "payload", "secret", "token"))
-    tenant = AuditEvent.__table__.columns["tenant_id"]
+    tenant = SecurityEvent.__table__.columns["tenant_id"]
     assert {fk.column.table.name for fk in tenant.foreign_keys} == {"tenant"}

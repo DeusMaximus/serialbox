@@ -27,7 +27,7 @@ from app.auth.budget import (
 from app.config import Settings
 from app.db import get_sessionmaker
 from app.main import REFUSAL_BUDGET_ATTR, app
-from app.models import AuditEvent
+from app.models import SecurityEvent
 from app.services import audit
 
 pytestmark = pytest.mark.anyio
@@ -42,12 +42,12 @@ def _client_from(address: str) -> AsyncClient:
     )
 
 
-async def _rows(*event_types: str) -> list[AuditEvent]:
+async def _rows(*event_types: str) -> list[SecurityEvent]:
     async with get_sessionmaker()() as session:
         rows = await session.execute(
-            select(AuditEvent)
-            .where(AuditEvent.event_type.in_(event_types))
-            .order_by(AuditEvent.occurred_at)
+            select(SecurityEvent)
+            .where(SecurityEvent.event_type.in_(event_types))
+            .order_by(SecurityEvent.occurred_at)
         )
         return list(rows.scalars().all())
 
@@ -146,8 +146,8 @@ async def test_the_budget_never_changes_the_refusal_itself(clock):
 
 
 async def test_prune_retained_deletes_rows_older_than_the_configured_days():
-    old = AuditEvent(event_type="test.old", occurred_at=datetime.now(UTC) - timedelta(days=31))
-    kept = AuditEvent(event_type="test.kept", occurred_at=datetime.now(UTC) - timedelta(days=29))
+    old = SecurityEvent(event_type="test.old", occurred_at=datetime.now(UTC) - timedelta(days=31))
+    kept = SecurityEvent(event_type="test.kept", occurred_at=datetime.now(UTC) - timedelta(days=29))
     async with get_sessionmaker()() as session:
         session.add_all((old, kept))
         await session.commit()

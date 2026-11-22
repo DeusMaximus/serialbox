@@ -35,7 +35,7 @@ a large jump either way is worth a look.
 | Frontend build | `npm run build` | `tsc -b` then Vite; also the compile-time check on every static `t("…")` key. |
 | Frontend lint | `npm run lint` | oxlint, then `scripts/check-palette.mjs`: colours come from the tokens in `src/index.css`, never a stock Tailwind palette utility. |
 | E2E (~13) | `npm run test:e2e` | Playwright; reuses an API on `DEV_API_PORT` (8000) and Vite on `DEV_WEB_PORT` (5173), else starts both. The `setup` project claims an **unclaimed** instance through `recovery reset-password --login-name` (`E2E_LOGIN_NAME`, `E2E_PASSWORD`; see `e2e/api.ts`) and only signs into a claimed one. `npx playwright install chromium` once. |
-| Mutation harness | `uv run python mutation_test.py` | 77 cases: the CI classifier's (#5; `-k ci-`, about 12 minutes) and the sign-in name rule's (#10; `-k login-`); see "Mutation testing". |
+| Mutation harness | `uv run python mutation_test.py` | 432 cases: the CI classifier's 73 (#5; `-k ci-`, about 12 minutes), the sign-in name rule's 6 (#10; `-k login-`) and revision 001's 353 (#4; `-k db-`, about an hour); see "Mutation testing". |
 
 **One pytest session per database.** Two runs against one database interfere: the
 conftest truncates between tests and migrates at session start, and the failure mode
@@ -201,9 +201,17 @@ confirm write too, so races are in scope. These held up in the sibling projects:
 
 ## Fixtures
 
-- **The second-tenant fixture** is created by #4 (migration 001), whose tests insert a
-  second tenant to prove the composite foreign keys and the per-tenant uniqueness
-  rules. The visibility suite that uses it for lists, search, exports, MCP and
+- **The second-tenant fixture** is `Rows.second()` in `backend/tests/db_rows.py`,
+  created by #4 (migration 001): a tenant beside the default one, with its settings
+  row, inside the test's own rolled-back transaction. `test_schema_tenancy.py` uses it
+  to prove the composite foreign keys and the per-tenant uniqueness rules. For a test
+  that commits, `second_tenant()` in `conftest.py` inserts one that the teardown
+  removes.
+- **Rows written straight into the database** (`Rows.add(table, **values)` in
+  `db_rows.py`): one valid row of any table, with whatever it points at, so a schema
+  test changes one value and asserts the constraint that refused it by name. The
+  literal lists those tests compare with are read from `docs/schema.md` by
+  `tests/schema_doc.py`, never from the models or the migration. The visibility suite that uses it for lists, search, exports, MCP and
   digests (brief → *Tenancy readiness*) is M1's.
 - **The golden archive** (an export pinned member for member, so that a format change
   is a visible contract change) is created by the M1 issue that declares the
@@ -219,7 +227,10 @@ confirm write too, so races are in scope. These held up in the sibling projects:
 `backend/mutation_test.py` is the hand-rolled, tracked harness. #2 carried it with no
 cases; #5 added the first, the CI classifier's (`ci-*`), and #10 the sign-in name
 rule's service side (`login-*`; the harness runs pytest only, so the browser side's
-mutants are vitest's, run by hand and listed in the PR). Each case is a label, a file, an exact source string, its replacement, and the
+mutants are vitest's, run by hand and listed in the PR). #4 added revision 001's
+(`db-*`): each check, unique key and tenant-to-tenant foreign key the document names,
+removed from the revision, with the schema test that must go red. Those anchors are
+found by parsing the revision, from names read out of `docs/schema.md`. Each case is a label, a file, an exact source string, its replacement, and the
 `-k` expression over `tests/` that must go red. A PR adds the cases for the rules it
 implements. `uv run python mutation_test.py` runs every case, `-k <label part>` some;
 it refuses to start on a dirty tree (`app/`, `tests/`, `alembic/` and the paths in
@@ -278,7 +289,7 @@ What a path asks for (`RULES` in `backend/ci_changes.py`; first match wins):
 | Paths | Jobs |
 | --- | --- |
 | `ci.yml`, `backend/ci_changes.py`, `.gitattributes`, and any path no rule matches | all three |
-| `backend/tests/`, `backend/deployment_gate.py`, `promote_release.py`, `mutation_test.py`; the files outside `backend/` the backend suite reads (`release.env.example`, `deploy/`, `.agents/deployment-gate/`, the release workflows) | Backend |
+| `backend/tests/`, `backend/deployment_gate.py`, `promote_release.py`, `mutation_test.py`; the files outside `backend/` the backend suite reads (`release.env.example`, `deploy/`, `.agents/deployment-gate/`, the release workflows, `docs/schema.md`) | Backend |
 | the rest of `backend/` | Backend, Integration |
 | `frontend/nginx/`, `docker-compose.yml`, `docker-compose.build.yml` | Backend, Integration |
 | `frontend/src/lib/__fixtures__/` (the fixtures both suites read: error codes, sign-in names) | Backend, Frontend |
@@ -286,7 +297,7 @@ What a path asks for (`RULES` in `backend/ci_changes.py`; first match wins):
 | `frontend/src/**/*.test.ts(x)`, `frontend/scripts/` | Frontend |
 | the rest of `frontend/` (the app, `e2e/`, the Dockerfile, the lockfile) | Frontend, Integration |
 | `docker-compose.dev.yml`, `.env.example` | Integration |
-| `*.md` (but the deployment-gate README), `docs/`, `.agents/`, `LICENSE`, `.claude/`, `.gitignore` | none |
+| `*.md` (but the deployment-gate README and `docs/schema.md`), `docs/`, `.agents/`, `LICENSE`, `.claude/`, `.gitignore` | none |
 
 A skipped job reports as skipped, which a required check accepts as passing, so a
 docs-only PR is mergeable with no suite run. Its cost is the one billed minute of
