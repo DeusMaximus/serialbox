@@ -240,11 +240,14 @@ mechanism.
     *Prevents:* a vocabulary that can't change inside a transaction; a value the
     database accepts and the code doesn't know.
 20. **Services raise domain errors, never HTTP exceptions.** The REST handler and
-    MCP's tool-error conversion translate them. A refusal names the field and the rule.
-    It never echoes a credential or a secret value. (brief → *Architecture carried
-    over*.)
+    MCP's tool-error conversion translate them. A refusal names the field and the rule,
+    in the server's words. It never echoes a value the caller sent, at any depth,
+    because nothing tells the server which of them is a credential (`app/refusals.py`
+    is the policy), and never a credential or a secret value from anywhere else.
+    (brief → *Architecture carried over*.)
     *Prevents:* a service that only works behind HTTP; an MCP client getting a 500
-    for bad input.
+    for bad input; a refusal that hands back a password sent in the wrong field, under
+    a name no list holds, or inside an object or a list.
 21. **The import/export shape is declared once.** That declaration *is* the
     Serialbox CSV format: documented, versioned, and the only import path. Export,
     import and the templates all read it. Never hand-write a header or a parser
