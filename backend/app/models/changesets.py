@@ -20,10 +20,9 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.models.base import Base, UUIDPrimaryKeyMixin
+from app.models.base import JSON_DOCUMENT, Base, UUIDPrimaryKeyMixin
 from app.models.vocabularies import one_of
 
 
@@ -45,11 +44,11 @@ class Changeset(UUIDPrimaryKeyMixin, Base):
     source_notes: Mapped[str | None] = mapped_column(Text)
     #: The ordered operations with their temporary local ids, and the rows an import skipped
     #: (Changesets -> The manifest).
-    manifest: Mapped[Any] = mapped_column(JSONB)
+    manifest: Mapped[Any] = mapped_column(JSON_DOCUMENT)
     #: Bumped on every edit to the draft, so two editors cannot overwrite each other.
     revision: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     #: Written at confirm: each local id and the record it became. Null: still a draft.
-    result: Mapped[Any | None] = mapped_column(JSONB)
+    result: Mapped[Any | None] = mapped_column(JSON_DOCUMENT)
     #: Who opened it. Null: scheduled work with no signed-in caller.
     created_by_principal_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("principal.id", ondelete="RESTRICT")

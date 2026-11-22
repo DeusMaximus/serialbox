@@ -20,10 +20,9 @@ from sqlalchemy import (
     Uuid,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.models.base import Base, UUIDPrimaryKeyMixin
+from app.models.base import JSON_DOCUMENT, Base, UUIDPrimaryKeyMixin
 from app.models.vocabularies import one_of
 
 
@@ -171,9 +170,9 @@ class Correction(UUIDPrimaryKeyMixin, Base):
     #: Why the earlier record was wrong.
     reason: Mapped[str] = mapped_column(Text)
     #: The row as it was.
-    before: Mapped[Any] = mapped_column(JSONB)
+    before: Mapped[Any] = mapped_column(JSON_DOCUMENT)
     #: The row as it is now. Null: the row was removed.
-    after: Mapped[Any | None] = mapped_column(JSONB)
+    after: Mapped[Any | None] = mapped_column(JSON_DOCUMENT)
     #: When the correction was made.
     recorded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")

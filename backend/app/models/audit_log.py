@@ -18,10 +18,9 @@ from sqlalchemy import (
     Uuid,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.models.base import Base, UUIDPrimaryKeyMixin
+from app.models.base import JSON_DOCUMENT, Base, UUIDPrimaryKeyMixin
 from app.models.vocabularies import one_of
 
 
@@ -67,9 +66,9 @@ class AuditLog(UUIDPrimaryKeyMixin, Base):
     summary: Mapped[str] = mapped_column(Text)
     #: The row before. Null: it was created, or the row is about a changeset. Secret values are
     #: never written here.
-    before: Mapped[Any | None] = mapped_column(JSONB)
+    before: Mapped[Any | None] = mapped_column(JSON_DOCUMENT)
     #: The row after. Null: it was deleted, or the row is about a changeset.
-    after: Mapped[Any | None] = mapped_column(JSONB)
+    after: Mapped[Any | None] = mapped_column(JSON_DOCUMENT)
 
     __table_args__ = (
         one_of("source", "write_source"),

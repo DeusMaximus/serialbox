@@ -267,6 +267,15 @@ def _database_cases() -> list[tuple[str, pathlib.Path, str, str, str]]:
 
 
 CASES += _database_cases()
+CASES.append(
+    (
+        "db-json-none-is-sql-null",
+        ROOT / "app/models/base.py",
+        "JSON_DOCUMENT = JSONB(none_as_null=True)",
+        "JSON_DOCUMENT = JSONB()",
+        "test_none_through_the_orm_is_sql_null",
+    )
+)
 
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.

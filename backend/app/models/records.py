@@ -24,10 +24,9 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.models.base import Base, UUIDPrimaryKeyMixin
+from app.models.base import JSON_DOCUMENT, Base, UUIDPrimaryKeyMixin
 from app.models.vocabularies import one_of
 
 
@@ -335,7 +334,7 @@ class Field(UUIDPrimaryKeyMixin, Base):
     #: The default unit for a number. Null: the field has no unit.
     unit: Mapped[str | None] = mapped_column(Text)
     #: The allowed values of a `select` field. Null: not a select.
-    options: Mapped[Any | None] = mapped_column(JSONB)
+    options: Mapped[Any | None] = mapped_column(JSON_DOCUMENT)
     #: Null: current.
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
