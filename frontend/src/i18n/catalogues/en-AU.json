@@ -23,7 +23,7 @@
     "setupTokenLabel": "Setup token",
     "setupTokenHint": "Printed in the API log at startup — `docker compose logs api`.",
     "loginNameLabel": "Sign-in name",
-    "loginNameHint": "Letters, digits, dots, underscores or hyphens, up to 64.",
+    "loginNameHint": "Up to 64 letters, digits, dots, underscores or hyphens, starting with a letter or digit.",
     "loginTitle": "Sign in",
     "loginIntro": "Enter your sign-in name and password for this instance.",
     "passwordLabel": "Password",
@@ -56,7 +56,7 @@
   },
   "validation": {
     "nameRequired": "Name is required",
-    "loginNameInvalid": "Use 1 to 64 letters, digits, dots, underscores or hyphens",
+    "loginNameInvalid": "Use 1 to 64 letters, digits, dots, underscores or hyphens, starting with a letter or digit",
     "request": {
       "missing": "{{field}} is required.",
       "string_type": "{{field}} must be text.",
@@ -114,7 +114,7 @@
       "csrf_failed": "This request didn't carry a valid session token. Reload the page and try again.",
       "forbidden": "Your access doesn't allow that action.",
       "login_failed": "That sign-in name or password isn't right.",
-      "login_name_invalid": "A sign-in name is 1 to 64 letters, digits, dots, underscores or hyphens.",
+      "login_name_invalid": "A sign-in name is 1 to 64 letters, digits, dots, underscores or hyphens, starting with a letter or digit.",
       "mcp_registrations_full": "This instance cannot register another MCP client right now; unused registrations expire after a day.",
       "not_in_this_mode": "This instance doesn't sign in that way.",
       "oidc_provider_unavailable": "The identity provider couldn't be reached. Existing sessions still work; try again shortly.",

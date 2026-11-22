@@ -28,14 +28,14 @@ a large jump either way is worth a look.
 
 | What | Command | Notes |
 | --- | --- | --- |
-| Backend (~1690) | `uv run pytest` | Creates `<POSTGRES_DB>_test` (or the database `TEST_DATABASE_URL` names), runs `alembic downgrade base` + `upgrade head` at session start, truncates the auth tables and drops every tenant but the default between tests. Needs the dev `db` container up. The MCP OAuth suites are most of the run time. |
+| Backend (~1850) | `uv run pytest` | Creates `<POSTGRES_DB>_test` (or the database `TEST_DATABASE_URL` names), runs `alembic downgrade base` + `upgrade head` at session start, truncates the auth tables and drops every tenant but the default between tests. Needs the dev `db` container up. The MCP OAuth suites are most of the run time. |
 | Lint + format | `uv run ruff check --fix . && uv run ruff format .` | Before every commit. CI checks both. |
 | Ingress template | `uv run python scripts/render_ingress.py --check` | The suite holds it too (`test_ingress_generation.py`); run the script without `--check` after a registry change. |
-| Frontend unit (~144) | `npm test` (in `frontend/`) | vitest, including the i18n catalogue checks against the shared error-code fixture. |
+| Frontend unit (~187) | `npm test` (in `frontend/`) | vitest, including the i18n catalogue checks against the shared error-code fixture and the setup screen's sign-in name check against the shared sign-in name fixture. |
 | Frontend build | `npm run build` | `tsc -b` then Vite; also the compile-time check on every static `t("…")` key. |
 | Frontend lint | `npm run lint` | oxlint, then `scripts/check-palette.mjs`: colours come from the tokens in `src/index.css`, never a stock Tailwind palette utility. |
 | E2E (~13) | `npm run test:e2e` | Playwright; reuses an API on `DEV_API_PORT` (8000) and Vite on `DEV_WEB_PORT` (5173), else starts both. The `setup` project claims an **unclaimed** instance through `recovery reset-password --login-name` (`E2E_LOGIN_NAME`, `E2E_PASSWORD`; see `e2e/api.ts`) and only signs into a claimed one. `npx playwright install chromium` once. |
-| Mutation harness | `uv run python mutation_test.py` | 425 cases: the CI classifier's 73 (#5; `-k ci-`, about 12 minutes) and revision 001's 352 (#4; `-k db-`, about an hour); see "Mutation testing". |
+| Mutation harness | `uv run python mutation_test.py` | 432 cases: the CI classifier's 73 (#5; `-k ci-`, about 12 minutes), the sign-in name rule's 6 (#10; `-k login-`) and revision 001's 353 (#4; `-k db-`, about an hour); see "Mutation testing". |
 
 **One pytest session per database.** Two runs against one database interfere: the
 conftest truncates between tests and migrates at session start, and the failure mode
@@ -225,7 +225,9 @@ confirm write too, so races are in scope. These held up in the sibling projects:
 ## Mutation testing
 
 `backend/mutation_test.py` is the hand-rolled, tracked harness. #2 carried it with no
-cases; #5 added the first, the CI classifier's (`ci-*`); #4 added revision 001's
+cases; #5 added the first, the CI classifier's (`ci-*`), and #10 the sign-in name
+rule's service side (`login-*`; the harness runs pytest only, so the browser side's
+mutants are vitest's, run by hand and listed in the PR). #4 added revision 001's
 (`db-*`): each check, unique key and tenant-to-tenant foreign key the document names,
 removed from the revision, with the schema test that must go red. Those anchors are
 found by parsing the revision, from names read out of `docs/schema.md`. Each case is a label, a file, an exact source string, its replacement, and the
@@ -290,7 +292,7 @@ What a path asks for (`RULES` in `backend/ci_changes.py`; first match wins):
 | `backend/tests/`, `backend/deployment_gate.py`, `promote_release.py`, `mutation_test.py`; the files outside `backend/` the backend suite reads (`release.env.example`, `deploy/`, `.agents/deployment-gate/`, the release workflows, `docs/schema.md`) | Backend |
 | the rest of `backend/` | Backend, Integration |
 | `frontend/nginx/`, `docker-compose.yml`, `docker-compose.build.yml` | Backend, Integration |
-| `frontend/src/lib/__fixtures__/` (the shared error-code fixture) | Backend, Frontend |
+| `frontend/src/lib/__fixtures__/` (the fixtures both suites read: error codes, sign-in names) | Backend, Frontend |
 | `frontend/src/i18n/manifest.json` | all three |
 | `frontend/src/**/*.test.ts(x)`, `frontend/scripts/` | Frontend |
 | the rest of `frontend/` (the app, `e2e/`, the Dockerfile, the lockfile) | Frontend, Integration |
