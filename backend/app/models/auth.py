@@ -1,9 +1,14 @@
-"""Tenancy, authentication and audit tables — the starter template's provisional
-schema (#2).
+"""Tenancy, authentication and the security-event log — the starter template's ten
+tables (#2), in the form `docs/schema.md` signs off (→ *Tenancy and sign-in*,
+*The starter template's tables*) and revision 001 creates.
 
-Their design belongs to *Schema design* (#3), because rule 15 is held there, and
-*Migration 001* (#4) folds them into revision 001 in their signed-off form. What
-is here is only as much as brief → *Tenancy readiness* requires of the template:
+They are as the template built them, plus what a rule requires: the composite-key
+target on `membership` (rule 15), the vocabulary checks on `credential.algorithm`,
+`personal_access_token.scopes` and `security_event.principal_kind`, the format check
+on `security_event.event_type` (rule 19), and the rename of `audit_event` to
+`security_event`, because rule 17's audit log of record is `audit_log`
+(`app/models/audit_log.py`) and a pruned table called `audit_event` beside it is a
+trap. In outline:
 
 - **`tenant`** — one row, the default tenant, created by the migration. Nothing
   outside the service layer reads it (`app/services/tenancy.py`), and nothing in
@@ -19,7 +24,7 @@ is here is only as much as brief → *Tenancy readiness* requires of the templat
 - **`credential`**, **`session`**, **`personal_access_token`** — each belongs to
   exactly one principal. An MCP OAuth grant belongs to one principal too: its
   binding carries the principal id (`app/auth/mcp_oauth.py`).
-- **`audit_event`** — the security-event log, carrying the tenant key wherever an
+- **`security_event`** — the security-event log, carrying the tenant key wherever an
   event has a tenant, and the principal wherever one acted (rules 15 and 17).
 
 These tables are **never** portable (rule 21): an export cannot become a
@@ -53,7 +58,8 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
-from app.models.enums import AuthMode, Role, text_enum
+from app.models.enums import AuthMode, Role, TextEnum
+from app.models.vocabularies import one_of
 
 
 class Tenant(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -125,7 +131,14 @@ class Membership(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     tenant_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("tenant.id", ondelete="RESTRICT"), index=True
     )
-    role: Mapped[Role] = mapped_column(text_enum(Role, "role"))
+    role: Mapped[Role] = mapped_column(TextEnum(Role))
+
+    __table_args__ = (
+        one_of("role", "membership_role"),
+        # The target of the composite foreign key from `people` (rule 15): a person
+        # names a membership of their own tenant.
+        UniqueConstraint("tenant_id", "id", name="uq_membership_tenant_id_id"),
+    )
 
 
 class Credential(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -146,6 +159,8 @@ class Credential(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     secret_hash: Mapped[str]
     algorithm: Mapped[str] = mapped_column(default="argon2id")
 
+    __table_args__ = (one_of("algorithm", "credential_algorithm"),)
+
 
 class Session(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """A principal's browser session.
@@ -164,10 +179,12 @@ class Session(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ForeignKey("principal.id", ondelete="RESTRICT"), index=True
     )
     token_hash: Mapped[str] = mapped_column(unique=True, index=True)
-    auth_mode: Mapped[AuthMode] = mapped_column(text_enum(AuthMode, "auth_mode"))
+    auth_mode: Mapped[AuthMode] = mapped_column(TextEnum(AuthMode))
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (one_of("auth_mode", "auth_mode"),)
 
 
 class PersonalAccessToken(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -191,14 +208,22 @@ class PersonalAccessToken(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     token_prefix: Mapped[str] = mapped_column(unique=True, index=True)
     secret_hash: Mapped[str]
     name: Mapped[str]
-    #: Canonical scope identifiers, comma-separated, validated by the service.
+    #: Canonical scope identifiers, comma-separated, validated by the service. The
+    #: check holds the stored form to the `token_scope` vocabulary (rule 19).
     scopes: Mapped[str]
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
+    __table_args__ = (
+        CheckConstraint(
+            "scopes ~ '^(read|write|admin|sensitive)(,(read|write|admin|sensitive))*$'",
+            name="scopes",
+        ),
+    )
 
-class AuditEvent(UUIDPrimaryKeyMixin, Base):
+
+class SecurityEvent(UUIDPrimaryKeyMixin, Base):
     """One security-relevant event (rule 17's security half).
 
     Each row carries the principal kind, the credential subject, the client
@@ -210,12 +235,14 @@ class AuditEvent(UUIDPrimaryKeyMixin, Base):
     that grows with the features that emit it. Retention is a documented prune.
     No `updated_at`: audit rows are append-only.
 
-    This is the security-event log the template copies. Rule 17's audit log of
-    every domain write — who wrote, through what, and the changeset — is #3's to
-    design and M1's to fill; it is not this table.
+    This is the security-event log the template copies, built there as
+    `audit_event`. Rule 17's audit log of every write to a tenant-owned record —
+    who wrote, through what, and the changeset — is `audit_log`; writes to the
+    sign-in tables and to instance settings are recorded here, permanently
+    (`docs/schema.md` → *The audit log*).
     """
 
-    __tablename__ = "audit_event"
+    __tablename__ = "security_event"
 
     occurred_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -240,6 +267,12 @@ class AuditEvent(UUIDPrimaryKeyMixin, Base):
     target: Mapped[str | None]
     #: A short structured note the event carries — never a body or a secret.
     detail: Mapped[str | None] = mapped_column(String(500))
+
+    __table_args__ = (
+        one_of("principal_kind", "principal_kind"),
+        # An open vocabulary owned by the code: a format, not a list.
+        CheckConstraint("event_type ~ '^[a-z]+(\\.[a-z_]+)+$'", name="event_type_shape"),
+    )
 
 
 class OidcLogin(UUIDPrimaryKeyMixin, Base):

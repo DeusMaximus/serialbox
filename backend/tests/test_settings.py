@@ -280,13 +280,13 @@ async def test_an_update_waits_its_turn_on_the_write_gate():
 async def _settings_events():
     from sqlalchemy import select
 
-    from app.models import AuditEvent
+    from app.models import SecurityEvent
 
     async with get_sessionmaker()() as session:
         rows = await session.execute(
-            select(AuditEvent)
-            .where(AuditEvent.event_type == "settings.updated")
-            .order_by(AuditEvent.occurred_at)
+            select(SecurityEvent)
+            .where(SecurityEvent.event_type == "settings.updated")
+            .order_by(SecurityEvent.occurred_at)
         )
         return list(rows.scalars())
 

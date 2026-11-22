@@ -695,7 +695,7 @@ def phase_trusted_proxies(ctx: Context) -> None:
     password = ctx.load("local-password")
     credential = sign_in_when_allowed(ctx.base, password)
     rows = host.psql(
-        "select client_address from audit_event where event_type = 'auth.login_succeeded'"
+        "select client_address from security_event where event_type = 'auth.login_succeeded'"
         " order by occurred_at desc limit 1;"
     )
     recorded = rows[0] if rows else ""
@@ -1062,7 +1062,7 @@ def t13_counters(ctx: Context) -> dict[str, int]:
         ),
         "grants": int(
             host.psql(
-                "select count(*) from audit_event where event_type = 'auth.mcp_grant_issued';"
+                "select count(*) from security_event where event_type = 'auth.mcp_grant_issued';"
             )[0]
         ),
         "clients": int(
@@ -1263,7 +1263,7 @@ def phase_tunnel(ctx: Context) -> None:
     # minted tokens through the tunnel, so the newest mint's audit row must name
     # the same visitor — the tunnel counterpart of the trusted-proxies phase.
     minted = host.psql(
-        "select client_address from audit_event where event_type = 'auth.token_minted'"
+        "select client_address from security_event where event_type = 'auth.token_minted'"
         " order by occurred_at desc limit 1;"
     )
     recorded = minted[0] if minted else ""

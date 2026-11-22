@@ -41,7 +41,7 @@ from app.auth.setup_token import setup_token_state
 from app.db import get_sessionmaker
 from app.main import app, create_app
 from app.mcp import mcp as mcp_server
-from app.models import AuditEvent, PersonalAccessToken
+from app.models import PersonalAccessToken, SecurityEvent
 from app.routers.auth import BUDGET_ATTR
 from app.services import audit
 from app.services import tokens as token_service
@@ -72,12 +72,12 @@ async def _mint(client, *, name="script", scopes=WRITE, expires_at=None) -> tupl
     return payload["token"], payload
 
 
-async def _audit_rows(event_type: str) -> list[AuditEvent]:
+async def _audit_rows(event_type: str) -> list[SecurityEvent]:
     async with get_sessionmaker()() as session:
         rows = await session.execute(
-            select(AuditEvent)
-            .where(AuditEvent.event_type == event_type)
-            .order_by(AuditEvent.occurred_at)
+            select(SecurityEvent)
+            .where(SecurityEvent.event_type == event_type)
+            .order_by(SecurityEvent.occurred_at)
         )
         return list(rows.scalars().all())
 
@@ -344,7 +344,7 @@ async def test_mint_and_revoke_are_audited_without_the_secret(client, admin):
         ("session", f"/auth/tokens/{minted['id']}", f"token={minted['id']}")
     ]
     async with get_sessionmaker()() as session:
-        for event in (await session.execute(select(AuditEvent))).scalars():
+        for event in (await session.execute(select(SecurityEvent))).scalars():
             assert raw not in (event.detail or "") and raw not in (event.target or "")
 
 
@@ -962,7 +962,7 @@ async def test_a_full_token_run_leaves_no_secret_in_the_logs(anon_client):
         for secret in secrets_:
             assert secret not in line, line
     async with get_sessionmaker()() as session:
-        events = (await session.execute(select(AuditEvent))).scalars().all()
+        events = (await session.execute(select(SecurityEvent))).scalars().all()
     assert events
     for event in events:
         for secret in secrets_:

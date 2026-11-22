@@ -207,9 +207,9 @@ mechanism.
     defect. Where a write is recorded depends on what it writes, permanently: a write
     to a tenant-owned record is in the audit log (`audit_log`, which revision 001
     creates), and a write to a sign-in table or to instance settings (claims,
-    sign-ins, tokens, instance settings) is in the security-event log. That log is
-    `audit_event` on `main` today, and `security_event` once revision 001 (#4) renames
-    it. A deliberate exception is declared in this rule, by name, with its reason.
+    sign-ins, tokens, instance settings) is in the security-event log, `security_event`
+    (built by the starter template as `audit_event`, renamed by revision 001 (#4)). A
+    deliberate exception is declared in this rule, by name, with its reason.
     Declared (#2): protocol bookkeeping no person decides, which records no row of
     its own — the in-flight OIDC login transactions (`oidc_login`), the MCP OAuth
     proxy's state store (client registrations, consent transactions, authorization
@@ -470,8 +470,12 @@ docker compose down                   # add -v ONLY to destroy the database
 
 Schema changes: edit the models, `uv run alembic revision --autogenerate -m "…"`,
 **hand-check the generated migration** (constraint names, `ondelete`, enum CHECKs:
-rule 19), `upgrade head`, and run the suite, which migrates both directions. Until
-*Migration 001* (#4) lands, the template's tables live in one provisional revision.
+rule 19), `upgrade head`, and run the suite, which migrates both directions. Revision
+001 creates every table in `docs/schema.md` at once; a vocabulary is a `text` column
+with a check `one_of` builds (`app/models/vocabularies.py`), so `alembic check` has no
+enum to misread and the suite's drift test is the same comparison. A database stamped
+with the template's removed provisional revision (`0a1b2c3d4e5f`) cannot migrate: drop
+it and let it be created again.
 
 ## Layout
 
@@ -494,14 +498,17 @@ backend/
     auth/              # principal, route policy registry, default-deny dependency,
                        #   pre-routing gate, sessions, tokens, setup token, recovery,
                        #   MCP bearer and tool scopes, MCP OAuth proxy
-    models/            # SQLAlchemy 2.0 async models: tenancy, auth, audit, settings
+    models/            # SQLAlchemy 2.0 async models: every table in docs/schema.md, by
+                       #   area (auth, settings, records, items, history, relationships,
+                       #   acquisitions, coverage, cases, changesets, provenance,
+                       #   attention, audit_log), and the vocabularies (rule 19)
     schemas/           # Pydantic v2 request/response models (RequestModel is the base)
     services/          # ALL business logic (rule 16): tenancy, auth, oidc, tokens,
                        #   audit, instance settings, write gate, read snapshot, text
     routers/           # REST endpoints, thin over services
     mcp.py             # MCP tools, thin over services (get_meta only, for now)
     ingress.py         # Host/Origin guard, forwarded-client resolution (rule 22)
-  alembic/             # migrations; one provisional revision until #4
+  alembic/             # migrations: revision 001 creates every table and the seed rows
   scripts/render_ingress.py  # writes the nginx template's generated regions
   ingress_matrix.py    # T2: the ingress matrix against a running packaged stack
   deployment_gate.py   # the release gate's deployment harness (.agents/deployment-gate/)
@@ -509,6 +516,8 @@ backend/
   release_artifacts.py, promote_release.py  # the release workflows' helpers
   ci_changes.py        # CI's first job: which jobs a change runs
   tests/               # pytest against real Postgres; oidc_fake.py is the fake provider
+                       #   schema_doc.py reads docs/schema.md's literal lists; db_rows.py
+                       #   writes valid rows straight into the database (test_schema_*)
 frontend/
   Dockerfile           # node build, then nginx
   nginx/               # THE ingress: default.conf.template (its generated regions come

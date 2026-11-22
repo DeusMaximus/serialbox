@@ -29,15 +29,27 @@ from app.db import get_sessionmaker  # noqa: E402
 from app.main import app  # noqa: E402
 from app.services.instance_settings import DEFAULTS as _SETTINGS_DEFAULTS  # noqa: E402
 
-_TABLES = (
-    # Auth and tenancy tables. Never portable, but they accumulate across tests:
-    # setup claims the instance and login/setup write principals, memberships,
-    # credentials, sessions and audit rows.
-    "principal, membership, credential, session, personal_access_token, audit_event, "
-    "oidc_login, "
-    # The MCP OAuth proxy's state store (upstream #192): registrations, transactions
-    # and encrypted upstream tokens an OIDC-mode test leaves behind.
-    "mcp_oauth_state"
+#: Auth and tenancy tables, in an order their keys allow. Never portable, but they
+#: accumulate across tests: setup claims the instance and login/setup write principals,
+#: memberships, credentials, sessions and security events; the MCP OAuth proxy's state
+#: store (upstream #192) keeps registrations, transactions and encrypted upstream tokens
+#: an OIDC-mode test leaves behind.
+#:
+#: Deleted rather than truncated. A `TRUNCATE … CASCADE` of `principal` now cascades
+#: through every table revision 001 keys to a principal or a membership (`people`,
+#: `changesets`, `audit_log` and what hangs off them), about forty tables, on every test,
+#: which cost the suite about half its run time again. No test leaves a row in those
+#: tables (revision 001's tests roll back), so a plain delete suffices, and one that ever
+#: does fails here loudly on the foreign key instead of being wiped unseen.
+_CLEANUP = (
+    "DELETE FROM security_event",
+    "DELETE FROM session",
+    "DELETE FROM personal_access_token",
+    "DELETE FROM credential",
+    "DELETE FROM oidc_login",
+    "DELETE FROM mcp_oauth_state",
+    "DELETE FROM membership",
+    "DELETE FROM principal",
 )
 
 #: The default tenant is seeded once by the migration and found by its
@@ -87,7 +99,8 @@ def apply_migrations():
 async def clean_tables(apply_migrations):
     yield
     async with get_sessionmaker()() as session:
-        await session.execute(text(f"TRUNCATE {_TABLES} CASCADE"))
+        for statement in _CLEANUP:
+            await session.execute(text(statement))
         await session.execute(text(_DROP_OTHER_TENANTS))
         await session.execute(text(_RESET_SETTINGS), _SETTINGS_DEFAULTS)
         await session.commit()

@@ -71,6 +71,7 @@ _CI_RULES = [
     ("ci-deployment-gate", ".agents/deployment-gate/*", "BACKEND", "NONE"),
     ("ci-deploy", "deploy/*", "BACKEND", "NONE"),
     ("ci-release-env", "release.env.example", "BACKEND", "INTEGRATION"),
+    ("ci-schema-doc", "docs/schema.md", "BACKEND", "NONE"),
     ("ci-compose", "docker-compose.yml", "BACKEND | INTEGRATION", "BACKEND"),
     ("ci-compose-build", "docker-compose.build.yml", "BACKEND | INTEGRATION", "BACKEND"),
     ("ci-compose-dev", "docker-compose.dev.yml", "INTEGRATION", "NONE"),
@@ -144,6 +145,128 @@ CASES += [
     ),
     ("ci-output-written", _CI, "    if target:\n", "    if not target:\n", "ci_changes"),
 ]
+
+# --- #4: revision 001, held by the schema tests against the database itself. ---
+# One case per rule the database holds: each check, each unique key or index, and each
+# foreign key between tenant-owned tables, removed from revision 001, must turn its
+# test red. The names come from `docs/schema.md` (tests/schema_doc.py), never from the
+# migration, so a constraint missing from the revision is an anchor problem, not a
+# mutant quietly dropped. The anchor is the constraint's own call in the revision,
+# found by parsing it.
+_REVISION = ROOT / "alembic/versions/20261122_001_every_table_in_docs_schema.py"
+_PROBE = "test_the_database_refuses_the_violation_by_name"
+_VOCABULARY = "test_each_value_is_accepted_and_one_outside_is_refused"
+_SHAPE = "test_each_broken_shape_is_refused_by_the_facts_own_check"
+_CROSSING = "test_a_key_that_crosses_tenants_is_refused"
+_CATALOG = "test_every_key_check_and_index_is_named_as_the_document_names_it"
+#: Removed, these leave every row's outcome as it was, because another constraint
+#: refuses the same rows first; only the catalog test sees them go. A dated fact's
+#: precision is held to its three values by the fact's shape check as well, which sorts
+#: first; an interval row's item key is implied by its opening event's three-column key.
+_SHADOWED = {
+    "ck_products_end_of_life_precision",
+    "ck_items_original_purchase_precision",
+    "ck_items_manufactured_precision",
+    "ck_events_occurred_precision",
+    "ck_acquisitions_acquired_precision",
+    "ck_coverages_starts_precision",
+    "ck_coverages_ends_precision",
+    "ck_cases_first_symptoms_precision",
+    "ck_cases_resolved_precision",
+    "ck_case_entries_occurred_precision",
+    "ck_case_costs_incurred_precision",
+    "fk_installations_item_id_items",
+    "fk_placements_item_id_items",
+    "fk_links_from_item_id_items",
+    "fk_ownerships_item_id_items",
+    "fk_assignments_item_id_items",
+    "fk_support_periods_item_id_items",
+    "fk_role_periods_item_id_items",
+    "fk_disposals_item_id_items",
+}
+#: The unique keys that contain the primary key, each a composite key's target: no row
+#: can break one, and removing it stops revision 001 applying (tests/test_schema_constraints).
+_KEY_TARGET_SUFFIX = "_id_id"
+_KEY_TARGETS = {
+    "uq_categories_tenant_id_section_id_id",
+    "uq_fields_tenant_id_id_data_type",
+    "uq_item_slots_tenant_id_item_id_id",
+    "uq_events_tenant_id_item_id_id",
+    "uq_installations_tenant_id_item_id_id",
+    "uq_claims_tenant_id_case_id_id",
+    "uq_changesets_tenant_id_id_status",
+}
+
+
+def _revision_calls() -> dict[str, str]:
+    """name -> the exact source of the call in revision 001 that creates it, with the
+    comma that follows a constraint inside `op.create_table`."""
+    import ast
+
+    source = _REVISION.read_text()
+    tree = ast.parse(source)
+    out: dict[str, str] = {}
+    kinds = {"CheckConstraint", "UniqueConstraint", "create_index", "create_foreign_key"}
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+            continue
+        if node.func.attr not in kinds:
+            continue
+        for inner in ast.walk(node):
+            if (
+                isinstance(inner, ast.Call)
+                and isinstance(inner.func, ast.Attribute)
+                and inner.func.attr == "f"
+                and inner.args
+                and isinstance(inner.args[0], ast.Constant)
+            ):
+                segment = ast.get_source_segment(source, node)
+                in_table = node.func.attr in ("CheckConstraint", "UniqueConstraint")
+                out[inner.args[0].value] = segment + ("," if in_table else "")
+                break
+    return out
+
+
+def _database_cases() -> list[tuple[str, pathlib.Path, str, str, str]]:
+    sys.path.insert(0, str(ROOT))
+    from tests import schema_doc as doc
+
+    calls = _revision_calls()
+    vocabulary = {f"ck_{t}_{c}": f"{t}.{c}" for t, c in doc.vocabulary_columns()}
+    vocabulary["ck_audit_log_entity_type"] = "audit_log.entity_type"
+    vocabulary["ck_corrections_entity_type"] = "corrections.entity_type"
+    shapes = {f.check: f"{f.table}.{f.base}" for f in doc.dated_facts()}
+    tenant_keys = {k.name for k in doc.tenant_foreign_keys()}
+    named = set().union(*doc.named_objects().values()) | set(vocabulary) | set(shapes)
+    rules = {
+        x
+        for x in named
+        if x.startswith(("ck_", "uq_"))
+        or (x.startswith("ix_") and "unique=True" in calls.get(x, ""))
+    } | tenant_keys
+    rules -= _KEY_TARGETS
+    rules -= {f"uq_{t}_tenant_id_id" for t in doc.tenant_owned_tables()}
+    cases = []
+    for name in sorted(rules):
+        if name in _SHADOWED:
+            expr = f"{_CATALOG}"
+        elif name == "ck_personal_access_token_scopes":
+            expr = "test_token_scopes_hold_the_stored_list_to_the_vocabulary"
+        elif name in vocabulary:
+            expr = f"{_VOCABULARY} and {vocabulary[name]}"
+        elif name in shapes:
+            expr = f"{_SHAPE} and {shapes[name]}"
+        elif name in tenant_keys:
+            expr = f"{_CROSSING} and {name}"
+        else:
+            expr = f"{_PROBE} and {name}"
+        anchor = calls.get(name, f"<{name} is not in revision 001>")
+        replacement = "" if anchor.endswith(",") else "None"
+        cases.append((f"db-{name}", _REVISION, anchor, replacement, expr))
+    return cases
+
+
+CASES += _database_cases()
 
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.

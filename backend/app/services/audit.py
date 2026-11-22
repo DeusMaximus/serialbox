@@ -27,7 +27,7 @@ from app.auth.budget import REFUSAL_WINDOW, RefusalBudget
 from app.auth.principal import Principal, anonymous, internal
 from app.db import get_sessionmaker, session_scope
 from app.ingress import CLIENT_ADDRESS_KEY, IngressPolicy, client_address_from_scope
-from app.models import AuditEvent
+from app.models import SecurityEvent
 from app.services.write_gate import acquire_write_gate
 
 # --- local sign-in vocabulary --------------------------------------------------------
@@ -128,7 +128,7 @@ async def record_event(
     detail: str | None = None,
     client_address: str | None = None,
     tenant_id: uuid.UUID | None = None,
-) -> AuditEvent:
+) -> SecurityEvent:
     """Append one event to the caller's transaction. `detail` is capped at the
     column's 500 characters; nothing here ever formats a body or a secret into it.
 
@@ -136,7 +136,7 @@ async def record_event(
     them — every signed-in caller does, from the resolver. `tenant_id` names the
     tenant explicitly for an event whose actor has none yet: a claim, a login,
     a refusal of a known principal."""
-    event = AuditEvent(
+    event = SecurityEvent(
         event_type=event_type,
         tenant_id=tenant_id
         if tenant_id is not None
@@ -212,7 +212,7 @@ async def prune_events(
     appended after the delete so it cannot remove itself.
     """
     await acquire_write_gate(session)
-    result = await session.execute(delete(AuditEvent).where(AuditEvent.occurred_at < before))
+    result = await session.execute(delete(SecurityEvent).where(SecurityEvent.occurred_at < before))
     deleted = result.rowcount or 0
     await record_event(
         session,

@@ -44,7 +44,7 @@ from app.config import Settings
 from app.db import get_sessionmaker
 from app.main import app as local_app
 from app.main import create_app
-from app.models import AuditEvent, Membership, OidcLogin, PrincipalRecord, Role, Tenant
+from app.models import Membership, OidcLogin, PrincipalRecord, Role, SecurityEvent, Tenant
 from app.models import Session as SessionRow
 from app.routers.auth import BUDGET_ATTR, OIDC_PROVIDER_ATTR
 from app.services import audit, oidc
@@ -146,9 +146,15 @@ async def _administrator() -> AdministratorView:
     )
 
 
-async def _events(event_type: str) -> list[AuditEvent]:
+async def _events(event_type: str) -> list[SecurityEvent]:
     async with get_sessionmaker()() as session:
-        rows = await session.execute(select(AuditEvent).where(AuditEvent.event_type == event_type))
+        # In the order they were written: a select has no order of its own, and a
+        # row can land in space a deleted one freed.
+        rows = await session.execute(
+            select(SecurityEvent)
+            .where(SecurityEvent.event_type == event_type)
+            .order_by(SecurityEvent.occurred_at)
+        )
         return list(rows.scalars())
 
 
@@ -1103,7 +1109,7 @@ async def test_nothing_secret_reaches_the_log_or_the_audit_rows(monkeypatch):
             rejected = await _callback(other, state="zzz", code="leaky-code")
             assert _auth_error(rejected) == CallbackError.EXPIRED
     async with get_sessionmaker()() as session:
-        rows = (await session.execute(select(AuditEvent))).scalars()
+        rows = (await session.execute(select(SecurityEvent))).scalars()
         details = [row.detail or "" for row in rows]
     haystack = "\n".join(records + details)
     for secret in (CLIENT_SECRET, FakeIdp.GOOD_CODE, "leaky-code", bad_token):

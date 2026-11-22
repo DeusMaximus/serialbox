@@ -11,6 +11,9 @@ from sqlalchemy.engine import URL
 from app.hostnames import is_loopback_host, validate_host_pattern
 from app.models.enums import AuthMode
 
+#: An ISO 4217 code, as `ck_tenant_settings_reference_currency_code` holds it.
+_CURRENCY_RE = re.compile(r"[A-Z]{3}")
+
 #: The two authentication modes (upstream §5.4): a password held here, or an identity a
 #: configured OpenID Connect provider asserts. Never a third, "off" one (upstream §5.6).
 AUTH_MODES = tuple(mode.value for mode in AuthMode)
@@ -119,6 +122,12 @@ class Settings(BaseSettings):
     # start and daily after (upstream #221 item 3). Unset: kept until the host-side
     # `prune-audit` command runs — the pre-#221 behaviour.
     audit_retention_days: int | None = None
+    # The default tenant's reference currency, read once: revision 001 seeds it into
+    # the tenant's settings row, and from then on that row is the setting. Editing
+    # this after the first migration changes nothing. A converted amount stores the
+    # currency it was converted into, so the setting never restates a stored amount
+    # (rule 7; `docs/schema.md` → *Settings by scope*).
+    reference_currency: str = "AUD"
     # Internal compose contract: the API port is unpublished and the bundled
     # nginx overwrites X-Serialbox-Client-Address with the client address it
     # resolved. Every peer on that private Compose network is inside this trust
@@ -317,6 +326,14 @@ class Settings(BaseSettings):
                     f"TRUSTED_PROXIES entries are IP addresses or CIDR ranges (got {entry!r})"
                 ) from exc
         return value
+
+    @field_validator("reference_currency")
+    @classmethod
+    def _validate_reference_currency(cls, value: str) -> str:
+        code = value.strip().upper()
+        if not _CURRENCY_RE.fullmatch(code):
+            raise ValueError(f"REFERENCE_CURRENCY must be a 3-letter ISO 4217 code (got {value!r})")
+        return code
 
     @model_validator(mode="after")
     def _require_oidc_settings(self) -> "Settings":

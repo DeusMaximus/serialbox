@@ -44,6 +44,7 @@ PINNED = {
     ".agents/deployment-gate/README.md": BACK,  # read by test_deployment_hygiene
     "deploy/caddy/Caddyfile": BACK,  # read by deployment_gate.py
     "release.env.example": BACK,  # read by test_release_artifacts
+    "docs/schema.md": BACK,  # read by tests/schema_doc.py, the schema tests' literal lists
     "docker-compose.yml": BACK | INTEG,  # the packaged stack; read by test_release_artifacts
     "docker-compose.build.yml": BACK | INTEG,  # COMPOSE_FILE in the Integration leg
     "docker-compose.dev.yml": INTEG,  # the leg's "Start Postgres" step
@@ -85,7 +86,9 @@ def test_every_rule_has_a_pinned_path():
     [
         # Docs-only: the hand-off commits, a spec edit, agent material.
         (["HANDOFF.md", ".agents/handoff/2026-11.md"], set()),
-        (["docs/schema.md", "docs/brief.md", "AGENTS.md", "frontend/README.md"], set()),
+        (["docs/brief.md", "AGENTS.md", "frontend/README.md"], set()),
+        # The schema spec is the one doc a suite reads: its lists are the tests' literals.
+        (["docs/schema.md", "AGENTS.md"], BACK),
         # A change runs the union of its paths' jobs, whatever order they come in.
         (["backend/alembic/versions/x.py", "docs/schema.md"], BACK | INTEG),
         (["docs/schema.md", "frontend/src/lib/format.test.ts", "backend/tests/x.py"], BACK | FRONT),

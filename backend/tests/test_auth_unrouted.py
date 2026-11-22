@@ -43,7 +43,7 @@ from app.config import get_settings
 from app.db import get_sessionmaker
 from app.ingress import ForwardedClientMiddleware, HostOriginGuardMiddleware
 from app.main import create_app
-from app.models import AuditEvent
+from app.models import SecurityEvent
 from app.services import audit
 from app.services import tokens as token_service
 
@@ -332,7 +332,9 @@ async def test_a_real_bearer_reaches_the_dependency_with_its_scopes():
 async def _audit_count(event_type: str) -> int:
     async with get_sessionmaker()() as session:
         return await session.scalar(
-            select(func.count()).select_from(AuditEvent).where(AuditEvent.event_type == event_type)
+            select(func.count())
+            .select_from(SecurityEvent)
+            .where(SecurityEvent.event_type == event_type)
         )
 
 

@@ -961,7 +961,7 @@ Keys and constraints, beyond the standard ones:
 - `uq_fields_key`: unique (`tenant_id`, `target`, `key`). One field per key and target.
 - `uq_fields_tenant_id_id_data_type`: unique (`tenant_id`, `id`, `data_type`). The target of the three-column key from `product_field_values`, which holds a value to its field's type.
 - `ck_fields_options_for_select`: `(data_type = 'select') = (options IS NOT NULL)`. Only a select has options.
-- `ck_fields_options_is_a_list`: `CASE WHEN options IS NULL THEN true WHEN jsonb_typeof(options) = 'array' THEN jsonb_array_length(options) > 0 AND NOT jsonb_path_exists(options, '$[*] ? (@.type() != "string")') ELSE false END`. The options are a JSON array with at least one element, and every element is a string.
+- `ck_fields_options_is_a_list`: `CASE WHEN options IS NULL THEN true WHEN jsonb_typeof(options) = 'array' THEN jsonb_array_length(options) > 0 AND NOT jsonb_path_exists(options, 'strict $[*] ? (@.type() != "string")') ELSE false END`. The options are a JSON array with at least one element, and every element is a string. The path is in strict mode: lax mode unwraps a nested array and tests its elements instead, so it would pass `["one", ["two"]]`.
 - `ck_fields_unit_for_number`: `unit IS NULL OR data_type = 'number'`. Only a number has a unit.
 
 #### `product_field_values`
@@ -2887,7 +2887,7 @@ Keys and constraints, beyond the standard ones:
 
 - `uq_changesets_tenant_id_id_status`: unique (`tenant_id`, `id`, `status`). The target of the three-column key from `audit_log`, which lets an audit row name a confirmed changeset and never a draft.
 - `ck_changesets_confirmed_fields`: `(status = 'confirmed') = (confirmed_at IS NOT NULL) AND (status = 'confirmed') = (result IS NOT NULL) AND (status = 'confirmed') = (confirmed_by_principal_id IS NOT NULL)`. A confirmed changeset says when, by whom and what it became. A draft says none of them.
-- `ck_changesets_manifest_has_version`: `COALESCE(jsonb_typeof(manifest -> 'version') = 'number' AND (manifest ->> 'version') ~ '^[1-9][0-9]*$', false)`. The manifest says which version of the format it is: a whole number from 1. The version is stored once, inside the manifest.
+- `ck_changesets_manifest_has_version`: `CASE WHEN jsonb_typeof(manifest -> 'version') = 'number' THEN (manifest ->> 'version')::numeric >= 1 AND (manifest ->> 'version')::numeric = trunc((manifest ->> 'version')::numeric) ELSE false END`. The manifest says which version of the format it is: a whole number from 1. The version is stored once, inside the manifest. The check reads the number's value, not how it is written, so `1.0` is 1, as JSON has it. The `CASE` casts only a number, and makes a missing or non-numeric version a refusal.
 - `ck_changesets_revision_non_negative`: `revision >= 0`. A counter: 0 until the first edit.
 
 Indexes: `ix_changesets_status` (`tenant_id`, `status`, `created_at`).
@@ -2911,6 +2911,7 @@ Keys and constraints, beyond the standard ones:
 
 - `uq_changeset_files_local_id`: unique (`tenant_id`, `changeset_id`, `local_id`). Local ids are unique in a draft.
 - `ck_changeset_files_byte_size_non_negative`: `byte_size >= 0`. A size is not negative. An empty file is 0.
+- `ck_changeset_files_sha256_shape`: `sha256 ~ '^[0-9a-f]{64}$'`. The digest is 64 lower-case hexadecimal digits, because the file's storage key is made from it.
 
 ### Staging apart from the live tables
 
@@ -3179,6 +3180,7 @@ Keys and constraints, beyond the standard ones:
 - `ck_attachments_stored_has_name`: `storage <> 'stored' OR (filename IS NOT NULL AND media_type IS NOT NULL)`. A stored file has a name and a media type.
 - `ck_attachments_byte_size_non_negative`: `byte_size >= 0`. A size is not negative. An empty file is 0.
 - `ck_attachments_linked_shape`: `(storage = 'linked') = (external_source IS NOT NULL) AND (storage = 'linked') = (external_id IS NOT NULL)`. A linked document names its system and its id there.
+- `ck_attachments_sha256_shape`: `sha256 ~ '^[0-9a-f]{64}$'`. The digest is 64 lower-case hexadecimal digits, because the file's storage key is made from it. A linked document has none.
 
 Indexes: `ix_attachments_sha256` (`tenant_id`, `sha256`).
 
@@ -3213,7 +3215,9 @@ its bytes are, never the bytes:
   from the tenant and the content digest (`sha256`), so the same file uploaded twice
   is stored once. The key is not a column: it is computed from the two columns it is
   made of, so a row cannot name another tenant's bytes or bytes that do not match its
-  digest. Which store it is (a volume, an object store) is instance configuration,
+  digest. `ck_attachments_sha256_shape` and `ck_changeset_files_sha256_shape` hold the
+  digest to 64 lower-case hexadecimal digits, so a key made from it is always one shape
+  and never carries a path separator or a second spelling of the same digest. Which store it is (a volume, an object store) is instance configuration,
   which M1 chooses. A row never names the backend, so changing or moving the store
   rewrites no row.
 - **`linked`:** the document lives in another system (a receipt in a document
@@ -3837,7 +3841,7 @@ the list as known at sign-off, like the invariants above.
 - a link names only the ports its type has (`ck_links_ports_by_type`), so a *used
   with* link cannot occupy a slot;
 - a draft record holds at most one reserved tag, a manifest says its version, a stored
-  file has a name, a webhook's hint is a scheme and a host and nothing else, an
+  file has a name and a digest of one shape, a webhook's hint is a scheme and a host and nothing else, an
   acknowledgement has its person, a maintenance case has no failure event, a
   correction to an item is about that item, and an audit row's images and principal
   fit its action.

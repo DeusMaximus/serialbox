@@ -440,7 +440,7 @@ jobs:
       - name: Check the refusal budget bounded the audit rows
         run: |
           ROWS="$(docker compose exec -T db sh -c 'exec psql -At -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
-          SELECT count(*) FROM audit_event WHERE event_type = 'ingress.origin_rejected';
+          SELECT count(*) FROM security_event WHERE event_type = 'ingress.origin_rejected';
           SQL
           )"
           echo "ingress.origin_rejected rows after the run: $ROWS"

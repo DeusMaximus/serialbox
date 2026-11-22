@@ -1,6 +1,7 @@
 import enum
 
-from sqlalchemy import Enum as SAEnum
+from sqlalchemy import Text
+from sqlalchemy.types import TypeDecorator
 
 
 class DateStyle(enum.StrEnum):
@@ -46,14 +47,22 @@ class Role(enum.StrEnum):
     USER = "user"
 
 
-def text_enum(enum_cls: type[enum.StrEnum], name: str) -> SAEnum:
-    """Text column + CHECK constraint instead of a native Postgres enum, so future
-    taxonomy changes are a data migration rather than an ALTER TYPE dance (rule 19)."""
-    return SAEnum(
-        enum_cls,
-        name=name,
-        native_enum=False,
-        create_constraint=True,
-        values_callable=lambda e: [m.value for m in e],
-        length=20,
-    )
+class TextEnum(TypeDecorator):
+    """A vocabulary column read and written as a Python `StrEnum`: `text` in the
+    database, never a native Postgres enum (rule 19). The column's values are held by
+    the check constraint `one_of` builds (`app/models/vocabularies.py`), which the
+    model declares beside it, so the list a vocabulary allows is stated once per
+    table and is the list in `docs/schema.md` → *Appendix A*."""
+
+    impl = Text
+    cache_ok = True
+
+    def __init__(self, enum_cls: type[enum.StrEnum]) -> None:
+        super().__init__()
+        self.enum_cls = enum_cls
+
+    def process_bind_param(self, value, dialect):
+        return None if value is None else self.enum_cls(value).value
+
+    def process_result_value(self, value, dialect):
+        return None if value is None else self.enum_cls(value)
