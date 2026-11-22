@@ -42,6 +42,31 @@ Template:
 
 ---
 
+## 2026-11-22 — Claude Code (Opus 5.5) — #4 revision 001: PR #18 GO at `63269f9`, merged with main at `4c9fc74`, CI green
+
+- **Done:**
+  - [PR #18](https://github.com/DeusMaximus/serialbox/pull/18) on `4-migration-001` (lane 1), closes #4. Commits: `71f86f9`, `63269f9`; `4c9fc74` merges `origin/main` (#10 `d3bb810`, hand-off `bc9c62a`).
+  - The merge resolved two appends, keeping both sides (`mutation_test.py`, `.agents/testing-and-review.md`; harness now 432 cases), and changes nothing else.
+  - Revision `001`: 55 tables, 155 foreign keys, 199 checks, 104 unique; seeds the default tenant, the instance settings, the default tenant's settings (`REFERENCE_CURRENCY`) and its Devices section. The provisional `0a1b2c3d4e5f` is removed. Models by area in `app/models/`; vocabularies as `text` plus `one_of()`; JSON columns are `JSON_DOCUMENT`; `audit_event` renamed `security_event`.
+  - Tests: 737 new across nine `test_schema_*.py` files, the expected side read from `docs/schema.md` (`tests/schema_doc.py`), rows from `tests/db_rows.py` (`Rows.second()` is the second-tenant fixture).
+  - Mutation: 353 `db-` cases, all killed (352 at `71f86f9`, `db-json` at `63269f9`); `ci-schema-doc` 2/2; on the merged tree `-k login-` 6/6 and one `db-` case.
+  - `docs/schema.md`: the options check in strict mode, the manifest version read by value, and the `sha256` shape check (my decision). `ci_changes.py`: `docs/schema.md` runs Backend.
+  - **Merged:** `bdaf1f8`, squashed at `4c9fc74` on the owner's sign-off (2026-11-22), which approved the three `docs/schema.md` changes with it. The Codex connector: a P2 at `71f86f9`, fixed, and a clean second pass at `63269f9`. Greptile: the same finding, answered. The briefed round (GPT-6.1 Sol): GO at `63269f9` with two P3s, both left as proposed follow-ups. The orchestrator checked the merge-only head against a mechanical merge of its parents and ran one mutant of its own on it (`fk_events_item_id_items` made `CASCADE`: two tests red). #4 is closed. No follow-up is filed yet.
+- **Decisions:** PR #18 Deliberate calls 1–13.
+- **State:**
+  - Head `4c9fc74`: CI green; backend 2,586 passed, 1 xfailed; ruff clean; `alembic heads` is `001`.
+  - Codex connector: P2 at `71f86f9`, fixed in `63269f9`; pass 2 clean at `63269f9`; both passes spent.
+  - Greptile: P1 at `71f86f9` (the same finding), answered and resolved.
+  - Briefed round (Codex, GPT-6.1 Sol): **GO at `63269f9`**, two P3s, answered on the PR. Both proposed as follow-ups; neither changes revision 001.
+  - After merge, drop every database stamped `0a1b2c3d4e5f`, the main checkout's dev database included.
+  - `.dev/3/schema-check/` no longer rebuilds `docs/schema.md` byte for byte: the document has the three changes above. Lane 1's databases are dropped; the worktree is left for the orchestrator.
+- **Waiting on the owner:**
+  - Merge, after the orchestrator's check of the merge-only head `4c9fc74`.
+  - Approval of the `docs/schema.md` changes (Deliberate calls 1–3).
+  - Whether to keep the 19 shadowed constraints (call 11).
+  - Proposed issues, not filed: `REFERENCE_CURRENCY` in `release.env.example`, with a test; compare every column row and full vocabulary set in `docs/schema.md` with the catalog; the rule-19 null-case sweep for every non-vocabulary check.
+- **Next:** merge; recreate dev databases; M1 builds on the tables (invariants S1–S16 and *Left for M1*).
+
 ## 2026-11-22 — Claude Code (Opus 5.5, worker, lane 2) — #10: the browser and the service agree on a sign-in name; PR #17 open, green
 
 - **Done:**
@@ -186,44 +211,3 @@ Template:
 - **Next:**
   - After the merge, check that the first hand-off push to `main` runs Changes only.
   - #4 adds a `docs/schema.md` → Backend rule and a pinned row; the guard will demand it.
-
-## 2026-11-21 — Claude Code (Opus 5.5) — #2 starter template: PR #7 at `21cda1b`, CI green, Codex clean, short briefed round next
-
-- **Done:**
-  - [PR #7](https://github.com/DeusMaximus/serialbox/pull/7) on `2-starter-template` (lane 1), closes #2.
-  - It copies plamotrack's plumbing from `main` at `e256f8e`; each copied area's source and changes are in `PROVENANCE.md`. Everything Gunpla-specific is removed.
-  - Principals are tenant-aware: `tenant` (one default, found by `is_default`), `principal` (an instance record) and `membership` (one per principal, the role in a tenant), in one provisional revision `0a1b2c3d4e5f`. Sessions, tokens and MCP grants resolve to their principal's tenant and role. Scopes are read, write, admin and sensitive; a credential holds its grant intersected with its role's scopes. Local sign-in takes a sign-in name.
-  - Codex connector: 2 × P1 at `addcc0f` (credentials echoed in 422s; settings changes not audited), fixed in `474bcec`. Clean at `474bcec` and at `21cda1b`.
-  - `f55b9ad` fixed an order-dependent copied test and retargeted copied tests off removed routes; `721e47b` removed a dead helper.
-  - Briefed round 1 (Codex, GPT-6.1 Sol): GO at `721e47b` with six P3s, all reproduced by the author.
-  - The owner's decisions on the six: findings 3, 4 and 5 folded in `21cda1b` (documentation only):
-    - rule 17's bootstrap exception;
-    - rule 23 widened to the RFC 2606/6761 reserved names and `home.arpa`, plus working endpoints, with its restatements swept;
-    - `PROVENANCE.md` corrected for `deploy/caddy/`.
-  - Findings 1, 2 and 6 filed as #8, #9 and #10. The reply was posted once, in the review's numbering.
-  - PR body current: counts (1711 passed / 1 xfailed; 12 review-fix cases), Deliberate calls 1–14, the coverage record with round 1.
-  - **Merged:** squashed into `main` as `b7b1a50` by the orchestrator on the owner's sign-off, at head `21cda1b`. #2 is closed.
-    - Reviews: Codex connector clean at `21cda1b`; briefed round GO at `721e47b`. No second round ran: `21cda1b` is documents only, and the orchestrator checked it by reading its diff.
-    - Re-measured by the orchestrator at `721e47b`: the 12 tenancy and write-gate tests, mutant `ten-10`, and one mutant of its own (an OIDC identity matched on subject alone), both killed.
-    - Follow-ups filed: #8, #9, #10.
-- **Decisions:**
-  - The PR's Deliberate calls. Calls 12–14 are `AGENTS.md` rule edits (rule 17's exceptions, its bootstrap exception, rule 23) for the owner to approve at merge.
-  - Call 14 leaves the brief's line "Placeholder domains only in code, docs and tests" unedited.
-- **State:**
-  - Head `21cda1b`, CI green (Backend, Frontend, Integration), tree clean, nothing pushed since.
-  - No table has changed since `addcc0f`, the head #3's PR #6 adopts.
-  - Not verified anywhere: a real browser through the OIDC flow, the deployment gate's TLS/tunnel/restore phases, the release workflows.
-- **Waiting on the owner:**
-  - The short briefed round on `f55b9ad`, `721e47b` and `21cda1b`.
-  - Approval of the rule edits (calls 12–14), and whether the brief's placeholder line changes too.
-  - Filing the proposed issues:
-    1. the brief's instance/tenant settings contradiction, for #3;
-    2. rule 17's domain audit log;
-    3. per-principal grant purge on rebind;
-    4. `alembic check`'s enum false positive;
-    5. restating cited upstream reasoning in the specs.
-  - Merge.
-- **Next:**
-  - The short round; answer its findings, pushing nothing while it runs.
-  - After the merge: #4 folds the provisional revision into revision 001; #5 sizes the CI triggers; #8, #9 and #10 are ready to pick up.
-  - Left for the orchestrator to remove after the merge: the lane 1 Postgres container (stopped) with `serialbox_test_2` and `serialbox_e2e_2`, and this worktree.
