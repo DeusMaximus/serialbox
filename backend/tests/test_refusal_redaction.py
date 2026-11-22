@@ -127,19 +127,38 @@ class _Collector(logging.Handler):
 def _every_log_line() -> Iterator[list[str]]:
     """Every record any logger writes meanwhile, at every level. FastMCP's loggers don't
     propagate to the root, so they get the handler too; debug is switched on, since an
-    operator may switch it on."""
+    operator may switch it on. And every logger is enabled: the suite's migrations run
+    Alembic's `fileConfig`, which disables each logger that already exists (FastMCP's
+    among them), while the shipped API process never runs it."""
     collector = _Collector()
     loggers = [logging.getLogger(), logging.getLogger("fastmcp"), logging.getLogger("mcp")]
+    existing = [
+        logger
+        for logger in logging.root.manager.loggerDict.values()
+        if isinstance(logger, logging.Logger)
+    ]
     saved = [(logger, logger.level) for logger in loggers]
+    disabled = [logger for logger in existing if logger.disabled]
     for logger in loggers:
         logger.addHandler(collector)
         logger.setLevel(logging.DEBUG)
+    for logger in disabled:
+        logger.disabled = False
     try:
         yield collector.lines
     finally:
         for logger, level in saved:
             logger.removeHandler(collector)
             logger.setLevel(level)
+        for logger in disabled:
+            logger.disabled = True
+
+
+def test_the_log_capture_hears_fastmcp():
+    """Without the re-enabling above, every log assertion here would pass on silence."""
+    with _every_log_line() as lines:
+        logging.getLogger("fastmcp.server.server").warning("heard %s", "this")
+    assert lines == ["heard this"]
 
 
 async def _events_echo() -> list[str]:
@@ -361,6 +380,10 @@ def _formats_its_value(value: dict) -> dict:
     raise ValueError(f"no good: {value!r}")
 
 
+def _formats_its_numbers(value: list[int]) -> list[int]:
+    raise ValueError(f"no good: {value}")
+
+
 def _clean_rule(value: int) -> int:
     if value % 2:
         raise ValueError("must be even")
@@ -381,6 +404,7 @@ class _Dog(BaseModel):
 
 class _Probe(BaseModel):
     note: Annotated[dict, AfterValidator(_formats_its_value)] | None = None
+    numbers: Annotated[list[int], AfterValidator(_formats_its_numbers)] | None = None
     even: Annotated[int, AfterValidator(_clean_rule)] | None = None
     custom: Annotated[str, AfterValidator(_custom_type)] | None = None
     pet: Annotated[_Cat | _Dog, Field(discriminator="kind")] | None = None
@@ -416,6 +440,18 @@ async def test_a_validator_s_message_that_holds_the_value_is_withheld(probe_clie
     nested three levels down in a dict is still found in the sentence."""
     finding = await _probe(probe_client, {"note": {"wrapped": shape}})
     assert finding == {"type": "value_error", "loc": ["body", "note"], "msg": "Value error"}
+
+
+async def test_a_mapping_key_is_part_of_the_value(probe_client):
+    """The key is the value's only string here: nothing else would give it away."""
+    finding = await _probe(probe_client, {"note": {SECRET: None}})
+    assert finding["msg"] == "Value error"
+
+
+async def test_a_number_is_part_of_the_value(probe_client):
+    """A PIN: the value holds no string at all."""
+    finding = await _probe(probe_client, {"numbers": [SECRET_NUMBER]})
+    assert finding["msg"] == "Value error"
 
 
 async def test_a_validator_s_own_words_stand(probe_client):
