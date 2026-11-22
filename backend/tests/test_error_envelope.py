@@ -389,17 +389,21 @@ async def test_a_credential_route_s_422_names_the_field_and_echoes_no_value(
     assert all("input" not in finding for finding in body_out["detail"])
 
 
-async def test_an_ordinary_422_still_echoes_its_input(http_client):
-    """The redaction is the credential's, not every refusal's: a settings 422
-    still echoes what was sent, so a client can see what it got wrong."""
+async def test_an_ordinary_422_names_the_field_and_echoes_no_value(http_client):
+    """No 422 finding echoes a value, a credential or not (`app.refusals`; #9): the server
+    can't tell a password typed into the wrong field from a typo. The finding names the
+    field and the rule, which is what a client needs to see what it got wrong."""
     resp = await http_client.patch("/settings", json={"date_style": "sideways"})
     assert resp.status_code == 422
-    assert [finding.get("input") for finding in resp.json()["detail"]] == ["sideways"]
+    [finding] = resp.json()["detail"]
+    assert "input" not in finding
+    assert (finding["loc"], finding["type"]) == (["body", "date_style"], "enum")
+    assert "sideways" not in resp.text
 
 
 async def test_a_credential_field_on_any_route_echoes_no_value():
-    """Off the auth actions, a finding on a field named like a credential, or
-    one whose echoed object holds one, still loses its input."""
+    """Off the auth actions too: no finding echoes its input, whatever the field
+    is named (`app.refusals`; #9). Kept from #7 as the case it was written for."""
     from fastapi import FastAPI
     from httpx import ASGITransport, AsyncClient
     from pydantic import BaseModel, Field

@@ -39,7 +39,7 @@ from app.auth.mcp_oauth import (
 )
 from app.auth.mode import OIDC_PROVIDER_ATTR, auth_mode_of
 from app.auth.prerouting import DispatchTable, PreRoutingAuthMiddleware
-from app.auth.registry import AUTH_BODY_ROUTES, build_route_index
+from app.auth.registry import build_route_index
 from app.config import Settings, get_settings
 from app.db import SessionDep, get_sessionmaker
 from app.exceptions import (
@@ -63,6 +63,7 @@ from app.ingress import (
 )
 from app.log_hygiene import install_log_hygiene
 from app.mcp import mcp
+from app.refusals import findings as refusal_findings
 from app.routers import auth, meta, settings, tokens
 from app.schemas.errors import ERROR_RESPONSES
 from app.services.audit import retention_loop
@@ -161,60 +162,29 @@ async def unhandled_error_envelope(request: Request, exc: Exception) -> JSONResp
 
 
 class _EchoResponse(JSONResponse):
-    """A 422 echoes what was sent, and JSON can spell what a response can't: an unpaired
-    surrogate has no UTF-8 form, and Python reads `1e999` as an infinity JSON has no
-    spelling for (upstream #346, upstream #353). Such a finding leaves without its `input` and
-    names the
-    field all the same, and what is left goes out as ASCII, since a surrogate can also
-    be a key in `loc`. Every other body keeps the default's bytes, which clients have
-    been promised."""
+    """A 422 names the field, and a key in `loc` is the caller's own spelling when the
+    key is what was refused: JSON can spell an unpaired surrogate, which has no UTF-8
+    form (upstream #346, upstream #353). Such a body goes out as ASCII. Every other
+    body keeps the default's bytes, which clients have been promised. No value the
+    caller sent is in a finding to fail here (`app.refusals`)."""
 
     def render(self, content: Any) -> bytes:
         try:
             return super().render(content)
         except ValueError:  # `UnicodeEncodeError` is one, and so is `allow_nan=False`'s
-            findings = [
-                {key: value for key, value in finding.items() if key != "input"}
-                for finding in content["detail"]
-            ]
-            return json.dumps(
-                {**content, "detail": findings}, allow_nan=False, separators=(",", ":")
-            ).encode("ascii")
-
-
-#: Request fields that carry a credential: a 422 never echoes their value (rule 20).
-CREDENTIAL_FIELDS = frozenset({"password", "token", "setup_token", "secret", "client_secret"})
-
-
-def _without_credentials(request: Request, finding: dict) -> dict:
-    """A 422 finding with its echoed `input` removed wherever it could hold a
-    credential (rule 20: a refusal never echoes a credential or a secret value).
-    On the family-3 actions that take a credential in their body, every finding
-    loses its input — a missing `login_name` echoes the whole body, password
-    included, and an over-long password echoes itself. Elsewhere, a finding on a
-    credential field, or one whose input is an object holding one, loses it too.
-    The finding still names the field and the rule; only the value goes."""
-    if "input" not in finding:
-        return finding
-    loc = finding.get("loc") or []
-    echoed = finding["input"]
-    holds_credential = (
-        request.url.path in AUTH_BODY_ROUTES
-        or (bool(loc) and str(loc[-1]) in CREDENTIAL_FIELDS)
-        or (isinstance(echoed, dict) and not CREDENTIAL_FIELDS.isdisjoint(echoed))
-    )
-    if not holds_credential:
-        return finding
-    return {key: value for key, value in finding.items() if key != "input"}
+            return json.dumps(content, allow_nan=False, separators=(",", ":")).encode("ascii")
 
 
 async def request_validation_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
     """FastAPI's 422, in the envelope. `detail` stays the default list body —
     its list-vs-string shape against a service 422 is load-bearing for clients
-    and tests — while `code`/`params` make it machine-readable (upstream #25)."""
-    findings = [
-        _without_credentials(request, finding) for finding in jsonable_encoder(exc.errors())
-    ]
+    and tests — while `code`/`params` make it machine-readable (upstream #25).
+
+    Each finding is what `app.refusals` lets a refusal say (rule 20): where and
+    which rule, never a value the caller sent. That holds on every route and for
+    every source (body, query, path, header, cookie), whatever the field is named;
+    `loc` still spells the caller's own keys (rule 20 states that limit)."""
+    findings = jsonable_encoder(refusal_findings(exc.errors()))
     return _EchoResponse(
         status_code=422,
         content={

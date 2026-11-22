@@ -28,14 +28,14 @@ a large jump either way is worth a look.
 
 | What | Command | Notes |
 | --- | --- | --- |
-| Backend (~1850) | `uv run pytest` | Creates `<POSTGRES_DB>_test` (or the database `TEST_DATABASE_URL` names), runs `alembic downgrade base` + `upgrade head` at session start, truncates the auth tables and drops every tenant but the default between tests. Needs the dev `db` container up. The MCP OAuth suites are most of the run time. |
+| Backend (~2,700) | `uv run pytest` | Creates `<POSTGRES_DB>_test` (or the database `TEST_DATABASE_URL` names), runs `alembic downgrade base` + `upgrade head` at session start, truncates the auth tables and drops every tenant but the default between tests. Needs the dev `db` container up. The MCP OAuth suites are most of the run time. |
 | Lint + format | `uv run ruff check --fix . && uv run ruff format .` | Before every commit. CI checks both. |
 | Ingress template | `uv run python scripts/render_ingress.py --check` | The suite holds it too (`test_ingress_generation.py`); run the script without `--check` after a registry change. |
 | Frontend unit (~187) | `npm test` (in `frontend/`) | vitest, including the i18n catalogue checks against the shared error-code fixture and the setup screen's sign-in name check against the shared sign-in name fixture. |
 | Frontend build | `npm run build` | `tsc -b` then Vite; also the compile-time check on every static `t("…")` key. |
 | Frontend lint | `npm run lint` | oxlint, then `scripts/check-palette.mjs`: colours come from the tokens in `src/index.css`, never a stock Tailwind palette utility. |
 | E2E (~13) | `npm run test:e2e` | Playwright; reuses an API on `DEV_API_PORT` (8000) and Vite on `DEV_WEB_PORT` (5173), else starts both. The `setup` project claims an **unclaimed** instance through `recovery reset-password --login-name` (`E2E_LOGIN_NAME`, `E2E_PASSWORD`; see `e2e/api.ts`) and only signs into a claimed one. `npx playwright install chromium` once. |
-| Mutation harness | `uv run python mutation_test.py` | 439 cases: the CI classifier's 73 (#5; `-k ci-`, about 12 minutes), the sign-in name rule's 6 (#10; `-k login-`), the MCP grant tenant's 7 (#8; `-k grant-`, about 3 minutes) and revision 001's 353 (#4; `-k db-`, about an hour); see "Mutation testing". |
+| Mutation harness | `uv run python mutation_test.py` | 456 cases: the CI classifier's 73 (#5; `-k ci-`, about 12 minutes), the sign-in name rule's 6 (#10; `-k login-`), the MCP grant tenant's 7 (#8; `-k grant-`, about 3 minutes), revision 001's 353 (#4; `-k db-`, about an hour) and the refusal-redaction policy's 17 (#9; `-k redact-`); see "Mutation testing". |
 
 **One pytest session per database.** Two runs against one database interfere: the
 conftest truncates between tests and migrates at session start, and the failure mode
@@ -232,7 +232,11 @@ mutants are vitest's, run by hand and listed in the PR). #4 added revision 001's
 removed from the revision, with the schema test that must go red. Those anchors are
 found by parsing the revision, from names read out of `docs/schema.md`. #8 added the
 MCP grant tenant's (`grant-*`): each path that ends a grant, each place the grant
-record's tenant is written or carried, and the tenant put in an issued token. Each case is a label, a file, an exact source string, its replacement, and the
+record's tenant is written or carried, and the tenant put in an issued token. #9 added the
+refusal-redaction policy's (`redact-*`): each part of `app/refusals.py` broken on its
+own, and each caller (the REST handler, the MCP conversion, `_build`, the log hygiene,
+the settings service's sentences) bypassing it, all held by
+`tests/test_refusal_redaction.py`. Each case is a label, a file, an exact source string, its replacement, and the
 `-k` expression over `tests/` that must go red. A PR adds the cases for the rules it
 implements. `uv run python mutation_test.py` runs every case, `-k <label part>` some;
 it refuses to start on a dirty tree (`app/`, `tests/`, `alembic/` and the paths in

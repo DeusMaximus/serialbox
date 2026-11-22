@@ -70,7 +70,7 @@ def canonical_locale(raw: str) -> str:
     match = _LOCALE_RE.fullmatch(value)
     if match is None:
         raise ValueError(
-            f"'{raw}' is not a locale tag — use a BCP 47 tag like en-AU, ja or zh-Hans-TW "
+            "not a locale tag — use a BCP 47 tag like en-AU, ja or zh-Hans-TW "
             "(extension subtags such as -u-… aren't accepted here)"
         )
     parts = [match["language"].lower()]
@@ -83,7 +83,7 @@ def canonical_locale(raw: str) -> str:
         if len(set(variants)) != len(variants):
             # BCP 47 forbids a repeated variant and `Intl` throws on one — a
             # stored tag the formatter refuses is not a formatting preference.
-            raise ValueError(f"'{raw}' repeats a variant subtag — each may appear once")
+            raise ValueError("the tag repeats a variant subtag — each may appear once")
         # Sorted because that is UTS 35's canonical order — `Intl` sorts them, the
         # order carries no meaning, and 'sl-rozaj-biske' / 'sl-biske-rozaj' must
         # not be storable as two different settings.
@@ -95,9 +95,7 @@ def validate_interface_language(raw: str) -> str:
     value = canonical_locale(raw)
     if value not in SUPPORTED_INTERFACE_LANGUAGES:
         supported = ", ".join(SUPPORTED_INTERFACE_LANGUAGES)
-        raise ValueError(
-            f"'{raw}' is not an interface language this build ships — currently: {supported}"
-        )
+        raise ValueError(f"not an interface language this build ships — currently: {supported}")
     return value
 
 
@@ -159,8 +157,9 @@ async def update_instance_settings(
             try:
                 value = validator(value)
             except ValueError as exc:
+                # The validator's words name the rule, never the value (rule 20).
                 raise InvalidInputError(
-                    str(exc),
+                    f"{field}: {exc}",
                     code=error_codes.SETTINGS_VALUE_INVALID,
                     params={"field": field},
                 ) from exc

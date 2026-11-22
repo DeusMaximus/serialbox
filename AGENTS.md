@@ -241,10 +241,27 @@ mechanism.
     database accepts and the code doesn't know.
 20. **Services raise domain errors, never HTTP exceptions.** The REST handler and
     MCP's tool-error conversion translate them. A refusal names the field and the rule.
-    It never echoes a credential or a secret value. (brief → *Architecture carried
-    over*.)
+    It never echoes a value the caller sent in a request body or a tool's arguments: a
+    REST 422 finding carries no `input`, and its message and parameters are the
+    schema's or the server's own (`app/refusals.py`); an MCP tool's argument refusal
+    says the same as one line; a service never formats a submitted value into a
+    `DomainError`. Never a credential or a secret value from anywhere else. Where a
+    caller's own text can still come back, by design or not yet covered:
+    - **the field path** names the caller's keys, a key inside a mapping-typed field
+      included (a limit);
+    - **a URL path** is kept by the access log and in `security_event.target`; the
+      query never is (a declared exception: the path is the request's address);
+    - **the MCP OAuth routes** answer in the protocol's error bodies, which name public
+      parameters back (a client_id, a redirect URI, a requested scope) and never a
+      credential parameter (a declared exception);
+    - **the MCP transport's** refusal of a malformed JSON-RPC envelope, its refusal of
+      a tool, resource, prompt or session it doesn't hold, and the MCP libraries'
+      scalar and preformatted diagnostics repeat what was sent (defects: #34).
+
+    (brief → *Architecture carried over*.)
     *Prevents:* a service that only works behind HTTP; an MCP client getting a 500
-    for bad input.
+    for bad input; a 422 that hands back a password sent in the wrong field, under a
+    name no list holds, or inside an object or a list.
 21. **The import/export shape is declared once.** That declaration *is* the
     Serialbox CSV format: documented, versioned, and the only import path. Export,
     import and the templates all read it. Never hand-write a header or a parser

@@ -140,8 +140,9 @@ async def test_ordinary_text_is_still_stored_as_written(http_client, admin, valu
 
 
 async def test_the_refusal_can_echo_a_surrogate_in_a_field_the_model_never_declared(http_client):
-    """The 422 echoes what was sent, and that is what used to fail: rendering the
-    body as UTF-8, which is a 500 from the handler the 422 was on its way out of."""
+    """The 422 names the undeclared key it refuses, and that is what used to fail:
+    rendering the body as UTF-8, which is a 500 from the handler the 422 was on its way
+    out of."""
     resp = await http_client.patch(
         "/settings",
         content='{"\\ud800": "\\ud800"}',
@@ -193,10 +194,11 @@ async def test_an_anonymous_route_refuses_it_too(http_client):
 
 
 async def test_an_ordinary_422_keeps_the_default_bytes(http_client):
-    """`_EchoResponse` is the surrogate's path alone: non-ASCII still leaves as UTF-8."""
+    """`_EchoResponse` is the surrogate's path alone: non-ASCII still leaves as UTF-8.
+    A 422 finding echoes no value (#9), so the non-ASCII is a key the finding names."""
     resp = await http_client.patch(
         "/settings",
-        content='{"date_style": "サーバー", "rating_typo": 1}',
+        content='{"date_style": "sideways", "サーバー": 1}',
         headers={"content-type": "application/json"},
     )
     assert resp.status_code == 422, resp.text

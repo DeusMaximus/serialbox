@@ -387,6 +387,146 @@ CASES.append(
     )
 )
 
+# --- #9: the refusal-redaction policy (app/refusals.py) and each place that calls it,
+# held by tests/test_refusal_redaction.py with the shared credential-shape fixture. One
+# case per part of the policy, and one per caller, so a fix that reaches one place and
+# not another shows as a survivor.
+_REFUSALS = ROOT / "app/refusals.py"
+_REDACT = "refusal_redaction"
+CASES += [
+    # The finding keeps the caller's value.
+    (
+        "redact-input",
+        _REFUSALS,
+        'FINDING_KEYS = ("type", "loc")',
+        'FINDING_KEYS = ("type", "loc", "input")',
+        _REDACT,
+    ),
+    # The parameters pydantic read from the input survive (a UUID's wrong character, a tag).
+    (
+        "redact-context-input-keys",
+        _REFUSALS,
+        "kept = {key: item for key, item in ctx.items() if key in SCHEMA_CONTEXT}",
+        "kept = dict(ctx)",
+        _REDACT,
+    ),
+    # A custom error type's parameters pass by name, as if pydantic had chosen them.
+    (
+        "redact-context-custom-type",
+        _REFUSALS,
+        "    if not ctx or error_type not in _TEMPLATES:",
+        "    if not ctx:",
+        _REDACT,
+    ),
+    # A custom validator's message is kept as its `error` parameter whatever it holds.
+    (
+        "redact-context-custom-words",
+        _REFUSALS,
+        '        if not carries_value(own, value):\n            kept["error"] = own',
+        '        if True:\n            kept["error"] = own',
+        _REDACT,
+    ),
+    # Pydantic's own sentence is passed on instead of rendered from the kept parameters.
+    (
+        "redact-message-own-sentence",
+        _REFUSALS,
+        "        return _render(error_type, kept)\n    if not carries_value(msg, value):",
+        "        return msg\n    if not carries_value(msg, value):",
+        _REDACT,
+    ),
+    # Anyone else's words (a custom error type's) stand whatever they hold.
+    (
+        "redact-message-custom-words",
+        _REFUSALS,
+        "    if not carries_value(msg, value):\n        return msg",
+        "    if True:\n        return msg",
+        _REDACT,
+    ),
+    # The value is searched one level deep, not at every depth.
+    (
+        "redact-leaves-depth",
+        _REFUSALS,
+        "        for key, item in value.items():\n"
+        "            yield from _leaves(key)\n"
+        "            yield from _leaves(item)",
+        "        return",
+        _REDACT,
+    ),
+    # A mapping key in the value is not looked for.
+    (
+        "redact-leaves-keys",
+        _REFUSALS,
+        "            yield from _leaves(key)\n",
+        "",
+        _REDACT,
+    ),
+    # A number in the value is not looked for.
+    ("redact-leaves-numbers", _REFUSALS, "        yield str(value)", "        return", _REDACT),
+    # REST's 422 handler bypasses the policy.
+    (
+        "redact-rest-handler",
+        ROOT / "app/main.py",
+        "findings = jsonable_encoder(refusal_findings(exc.errors()))",
+        "findings = jsonable_encoder(exc.errors())",
+        _REDACT,
+    ),
+    # FastMCP's own refusal of a tool's arguments goes out as pydantic wrote it.
+    (
+        "redact-mcp-arguments",
+        ROOT / "app/mcp.py",
+        "            raise ArgumentsRefused(sentence(cause), log_level=logging.WARNING) from None",
+        "            raise",
+        _REDACT,
+    ),
+    # A schema built in a tool body is refused with pydantic's own text.
+    (
+        "redact-mcp-build",
+        ROOT / "app/mcp.py",
+        "raise ToolError(sentence(exc, argument)) from None",
+        "raise ToolError(str(exc)) from None",
+        _REDACT,
+    ),
+    # The log line FastMCP writes beside a refused call keeps its arguments.
+    (
+        "redact-log-args",
+        ROOT / "app/log_hygiene.py",
+        "record.args = tuple(_private_arg(arg) for arg in record.args)",
+        "record.args = record.args",
+        _REDACT,
+    ),
+    # ...or keeps the findings as pydantic made them.
+    (
+        "redact-log-findings",
+        ROOT / "app/log_hygiene.py",
+        "        return findings(value)",
+        "        return value",
+        _REDACT,
+    ),
+    # The settings service formats the refused value into its sentence again: the
+    # starter template's over-long echo, and its two siblings.
+    (
+        "redact-service-locale-tag",
+        ROOT / "app/services/instance_settings.py",
+        '            "not a locale tag — use',
+        "            f\"'{raw}' is not a locale tag — use",
+        _REDACT,
+    ),
+    (
+        "redact-service-variant",
+        ROOT / "app/services/instance_settings.py",
+        'raise ValueError("the tag repeats a variant subtag',
+        "raise ValueError(f\"'{raw}' repeats a variant subtag",
+        _REDACT,
+    ),
+    (
+        "redact-service-language",
+        ROOT / "app/services/instance_settings.py",
+        'f"not an interface language this build ships',
+        "f\"'{raw}' is not an interface language this build ships",
+        _REDACT,
+    ),
+]
+
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.
 TEST_FILES = ["tests"]

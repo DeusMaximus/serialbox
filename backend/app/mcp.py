@@ -8,19 +8,24 @@ Settled decisions), and each one declares its scope in
 `app/auth/registry.MCP_TOOL_SCOPES`, or the enumeration test fails.
 """
 
+import logging
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
+import mcp.types as mt
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
+from fastmcp.exceptions import ValidationError as ArgumentsRefused
+from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import __version__
 from app.db import session_scope
 from app.exceptions import DomainError
+from app.refusals import sentence
 from app.schemas.base import RequestModel
 from app.services.meta import instance_meta
 
@@ -34,6 +39,31 @@ mcp = FastMCP(
         "This build has no inventory tools yet; get_meta reports the version."
     ),
 )
+
+
+class ArgumentRefusals(Middleware):
+    """A tool's arguments refused as REST refuses a body (rule 20; #9): naming the
+    argument and the rule, never a value the caller sent. FastMCP validates the
+    arguments before the body runs and answers a failure with pydantic's own text,
+    which spells each refused value (`input_value='…'`) at any depth. Outermost, so
+    it sees every call's refusal; the log line FastMCP writes beside it is
+    `app.log_hygiene`'s."""
+
+    async def on_call_tool(
+        self,
+        context: MiddlewareContext[mt.CallToolRequestParams],
+        call_next: CallNext[mt.CallToolRequestParams, object],
+    ):
+        try:
+            return await call_next(context)
+        except ArgumentsRefused as exc:
+            cause = exc.__cause__
+            if not isinstance(cause, ValidationError):
+                raise ArgumentsRefused("invalid arguments", log_level=logging.WARNING) from None
+            raise ArgumentsRefused(sentence(cause), log_level=logging.WARNING) from None
+
+
+mcp.add_middleware(ArgumentRefusals())
 
 
 # Per-tool scope from the registry's tool map (upstream §5.5 family 7; upstream #189): every
@@ -74,19 +104,14 @@ def _build[M: RequestModel](schema: type[M], argument: str | None, /, **fields: 
     the tool argument `fields` came from (a wrapper object's name), or None where
     each field is an argument of its own.
 
-    Each finding is the schema's own message, which names the rule and not the
-    value: the `input` a REST 422 echoes is left out, as `_EchoResponse` leaves
-    out one it cannot encode. The first write tool brings the test that fails on
-    a request schema called in this module other than through here."""
+    Each finding is what `app.refusals` lets a refusal say (rule 20): the argument
+    and the rule, never the value, as a REST 422 says it. The first write tool brings
+    the test that fails on a request schema called in this module other than through
+    here."""
     try:
         return schema(**fields)
     except ValidationError as exc:
-        findings = []
-        for error in exc.errors(include_url=False):
-            path = ".".join(str(part) for part in (argument, *error["loc"]) if part is not None)
-            message = error["msg"].removeprefix("Value error, ")
-            findings.append(f"invalid {path}: {message}" if path else message)
-        raise ToolError("; ".join(findings)) from None
+        raise ToolError(sentence(exc, argument)) from None
 
 
 @mcp.tool
