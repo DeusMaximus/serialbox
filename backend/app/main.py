@@ -182,7 +182,8 @@ async def request_validation_handler(request: Request, exc: RequestValidationErr
 
     Each finding is what `app.refusals` lets a refusal say (rule 20): where and
     which rule, never a value the caller sent. That holds on every route and for
-    every source (body, query, path, header, cookie), whatever the field is named."""
+    every source (body, query, path, header, cookie), whatever the field is named;
+    `loc` still spells the caller's own keys (rule 20 states that limit)."""
     findings = jsonable_encoder(refusal_findings(exc.errors()))
     return _EchoResponse(
         status_code=422,

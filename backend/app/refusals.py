@@ -1,11 +1,12 @@
 """What a refusal may say about what the caller sent (rule 20).
 
 A refusal answers in the server's words. It says **where**: the path to the field,
-spelled with the schema's names, or with the caller's own key when that key is what
-is refused, since an undeclared field can only be named by its spelling. It says
-**which rule**: the error type, the rule in words, and the rule's own parameters (a
-bound, a pattern, the expected values). It never carries a **value** the caller sent,
-at any depth: not as an echoed `input`, not inside a message, not inside a parameter.
+spelled with the schema's names, or with the caller's own keys, since an undeclared
+field can only be named by its spelling (a key inside a mapping-typed field is named
+too: rule 20 states that limit). It says **which rule**: the error type, the rule in
+words, and the rule's own parameters (a bound, a pattern, the expected values). It
+never carries a **value** the caller sent in a request body or a tool's arguments: not
+as an echoed `input`, not inside a message, not inside a parameter.
 
 Why every value and not the credentials among them: a refused value is exactly one
 the server could not classify. A password pasted into the wrong field, a token under
@@ -28,10 +29,18 @@ The policy is three parts, one function each, so each can be broken on its own:
   looked for recursively through the whole value, keys included (`_leaves`). A
   validator that formats the value into its message loses that message.
 
+What the policy does not yet establish (rule 20; #34): a parameter's origin is read
+from its error type's name, so a custom error raised under a built-in type's name
+keeps its parameters. The MCP transport's refusals of a malformed envelope or of an
+identifier it doesn't hold, and the MCP libraries' scalar and preformatted
+diagnostics, are not rendered here.
+
 The same rule binds a service's refusal (`DomainError`): its message is written by
 the server and never formats in a submitted value. There is no value to strip there,
-so it is held by test: `tests/test_refusal_redaction.py` drives the shared fixture of
-credential-bearing shapes into every field of every request model and every MCP tool.
+so it is a rule for the code that raises. `tests/test_refusal_redaction.py` drives the
+shared fixture of credential-bearing shapes into every field of every request model
+and every MCP tool, which is evidence for today's services, not a proof: a shape sent
+alone never reaches a service behind a required sibling (#35).
 
 Callers: REST's 422 handler (`app.main`), the MCP tool-error conversion and `_build`
 (`app.mcp`), and the library log records written beside them (`app.log_hygiene`).

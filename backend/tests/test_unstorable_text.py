@@ -195,7 +195,7 @@ async def test_an_anonymous_route_refuses_it_too(http_client):
 
 async def test_an_ordinary_422_keeps_the_default_bytes(http_client):
     """`_EchoResponse` is the surrogate's path alone: non-ASCII still leaves as UTF-8.
-    A refusal echoes no value (#9), so the non-ASCII is a key the finding names."""
+    A 422 finding echoes no value (#9), so the non-ASCII is a key the finding names."""
     resp = await http_client.patch(
         "/settings",
         content='{"date_style": "sideways", "サーバー": 1}',

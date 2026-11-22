@@ -1,9 +1,14 @@
-"""A refusal never echoes a value the caller sent, at any depth (rule 20; #9).
+"""A refusal never echoes a value the caller sent in a body or a tool's arguments (rule
+20; #9).
 
 `app/refusals.py` is the policy: a refusal says where and which rule, in the server's
-words, and never carries a value the caller sent. This file holds it on every surface
-the issue names, each driven with the shared fixture of credential-bearing shapes
-(`tests/fixtures/credential_shapes.json`):
+words, and never carries a value the caller sent in a body or a tool's arguments. This
+file holds it on every surface the issue names, within the limits rule 20 states, each
+driven with the shared fixture of credential-bearing shapes
+(`tests/fixtures/credential_shapes.json`). What it does not hold is #34's (the MCP
+transport's envelope and identifier refusals, the libraries' scalar diagnostics,
+caller-chosen paths, parameter provenance) and #35's (an inventory independent of the
+route table, and each shape in an otherwise valid request):
 
 - REST: every field of every request body, an undeclared field, the whole body, the
   raw body in other encodings, a path parameter, and the parser-stage refusals that
@@ -11,7 +16,7 @@ the issue names, each driven with the shared fixture of credential-bearing shape
 - MCP: a tool's arguments as FastMCP validates them, over the in-memory client and the
   HTTP transport; a request schema built inside a tool body (`_build`); a service's
   refusal converted to a tool error (`_tool_session`); and the SDK's own refusal of
-  malformed params.
+  `arguments` that aren't an object.
 - The log lines and security events written beside each.
 - The parts of the policy one at a time, through a probe app: a custom validator that
   formats the value into its message, a `PydanticCustomError`, a discriminated union.

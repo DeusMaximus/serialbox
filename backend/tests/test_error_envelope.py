@@ -390,7 +390,7 @@ async def test_a_credential_route_s_422_names_the_field_and_echoes_no_value(
 
 
 async def test_an_ordinary_422_names_the_field_and_echoes_no_value(http_client):
-    """No refusal echoes a value, a credential or not (`app.refusals`; #9): the server
+    """No 422 finding echoes a value, a credential or not (`app.refusals`; #9): the server
     can't tell a password typed into the wrong field from a typo. The finding names the
     field and the rule, which is what a client needs to see what it got wrong."""
     resp = await http_client.patch("/settings", json={"date_style": "sideways"})
