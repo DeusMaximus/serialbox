@@ -690,16 +690,19 @@ def _grant_principal(caller: tenancy.Caller | None, subject: str | None):
     )
 
 
-def _binding_principal(binding: IdentityBinding):
+def _binding_principal(binding: IdentityBinding, tenant_id: uuid.UUID | None):
     """An audit row's principal for a grant known only by its binding (a
-    revocation, a grant the upstream ended): the principal id it carries,
-    without a tenant lookup — a revocation reduces authority and asks nothing
-    of the database."""
+    revocation, a grant the upstream ended): the principal id the binding
+    carries and the tenant the grant record carries — the tenant it was issued
+    in (`GrantRecord.tenant_id`) — without a lookup of either: a revocation
+    reduces authority and asks nothing of the membership, the binding or the
+    provider, so a grant whose principal lost any of them still ends, and its
+    row still names its tenant (#8; rules 15 and 17)."""
     try:
         principal_id = uuid.UUID(binding.principal_id)
     except ValueError:
         principal_id = None
-    return mcp_principal(subject=binding.subject, principal_id=principal_id)
+    return mcp_principal(subject=binding.subject, principal_id=principal_id, tenant_id=tenant_id)
 
 
 @dataclass(frozen=True)
@@ -857,13 +860,15 @@ class _Transition:
     route, the binding it holds — the one established a moment ago at
     issuance, or the one the presented token carries, replaced by the record's
     own once the gate has read it — the handles it knows (the record's id, the
-    presented token's JTI, the refresh token's hash), and what it learned on
-    the way (`outcome`: `ended`, or `refused`)."""
+    presented token's JTI, the refresh token's hash), the grant's tenant — the
+    issuing principal's at issuance, the record's once the gate has read it —
+    and what it learned on the way (`outcome`: `ended`, or `refused`)."""
 
     kind: str
     client_id: str
     target: str
     binding: IdentityBinding | None = None
+    tenant_id: uuid.UUID | None = None
     grant_id: str | None = None
     jti: str | None = None
     refresh_hash: str | None = None
@@ -949,9 +954,17 @@ class GrantRecord(UpstreamTokenSet):
     and refresh tokens, their expiry, the raw response — plus the identity the
     set was verified for. `identity` is the durable binding: the `(iss, sub)`,
     the principal it named, and the digest of the id_token that established or
-    last renewed it. A record without one ends at its next refresh."""
+    last renewed it. A record without one ends at its next refresh.
+    `tenant_id` is the tenant the grant was issued in, written at issuance and
+    carried across every refresh, so whatever ends the grant can audit it in its
+    tenant without asking the membership (#8; rules 15 and 17). It lives here,
+    encrypted with the rest of the record, and never in an issued token: the
+    proxy's JWTs are signed, not encrypted, and their payload is the client's
+    to read (rule 15: the tenant key is never exposed). `None` only for a
+    record written before it existed."""
 
     identity: IdentityBinding | None = None
+    tenant_id: uuid.UUID | None = None
 
 
 class GrantRecords:
@@ -1016,6 +1029,9 @@ class GrantRecords:
             current = await self._inner.get(key=key)
             if current is None or current.identity is None:
                 raise _GrantEnded()
+            # The record's tenant, before anything can refuse: an ending this
+            # transition meets audits the grant in it.
+            transition.tenant_id = current.tenant_id
             established = current.identity
             if established.identity != transition.binding.identity:
                 raise _GrantEnded()
@@ -1035,6 +1051,7 @@ class GrantRecords:
         transition.binding = binding
         record = value if isinstance(value, GrantRecord) else GrantRecord(**value.model_dump())
         record.identity = binding
+        record.tenant_id = transition.tenant_id
         await self._inner.put(key=key, value=record, collection=collection, ttl=ttl)
 
 
@@ -2344,6 +2361,9 @@ class SerialboxOAuthProxy(OAuthProxy):
                 await self._record_refusal(verdict, transition)
                 raise self._refusal_error(verdict)
             transition.binding = verdict.binding
+            # The grant's tenant, for the record the SDK writes next.
+            assert verdict.caller is not None
+            transition.tenant_id = verdict.caller.tenant_id
             tokens = await super().exchange_authorization_code(client, authorization_code)
             # A grant links the client: its record outlives the unlinked
             # lifetime from here (upstream #221 item 2).
@@ -2437,7 +2457,7 @@ class SerialboxOAuthProxy(OAuthProxy):
                 await self._refresh_token_store.delete(key=transition.refresh_hash)
             await self._record(
                 audit.MCP_GRANT_REVOKED,
-                principal=_binding_principal(transition.binding),
+                principal=_binding_principal(transition.binding, transition.tenant_id),
                 detail=(
                     f"client={audit.external_reference(transition.client_id)} "
                     f"ended_by={ENDED_BY_UPSTREAM}"
@@ -2643,7 +2663,7 @@ class SerialboxOAuthProxy(OAuthProxy):
             return
         await self._record(
             audit.MCP_GRANT_REVOKED,
-            principal=_binding_principal(handle[1]),
+            principal=_binding_principal(handle[1], getattr(grant, "tenant_id", None)),
             detail=f"client={audit.external_reference(token.client_id)} presented={presented}",
             target=f"{MCP_MOUNT}/revoke",
         )

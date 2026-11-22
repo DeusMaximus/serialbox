@@ -58,6 +58,7 @@ import logging
 import math
 import secrets
 import time
+import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -934,8 +935,9 @@ async def _purge_mcp_grants(
     left (the rotated refresh token, not the one the provider just retired) and
     nothing writes it back afterwards; then the records read for what the
     provider can be asked to revoke; then the delete, and one
-    `auth.mcp_grant_revoked` row per grant. An authorization code issued and
-    not yet exchanged is read the same way — it already carries the provider's
+    `auth.mcp_grant_revoked` row per grant, in the tenant its record names (#8;
+    none when the record went unread). An authorization code issued and not yet
+    exchanged is read the same way — it already carries the provider's
     token response, the credential a grant would hold five minutes later — for
     the provider half only: nothing was granted, so no grant row, and no lock
     (an exchange in flight moves the same tokens into a grant record, which is
@@ -986,9 +988,11 @@ async def _purge_mcp_grants(
     for grant_id in grant_ids:
         record = records.get(grant_id)
         detail = f"ended_by={ENDED_BY_REBIND}"
+        tenant_id = None
         if record is not None:
             client_id = str(record.get("client_id") or "")
             detail = f"client={audit.external_reference(client_id)} {detail}"
+            tenant_id = _grant_tenant(record)
             token, hint = _upstream_credential(record)
             if token is not None:
                 upstream.append(PurgedGrant(client_id=client_id, token=token, token_type_hint=hint))
@@ -999,6 +1003,7 @@ async def _purge_mcp_grants(
             target="recovery rebind-oidc",
             detail=detail,
             client_address="host",
+            tenant_id=tenant_id,
         )
     for record in pending:
         # The code record's tokens are the provider's response, under `idp_tokens`.
@@ -1007,6 +1012,20 @@ async def _purge_mcp_grants(
             client_id = str(record.get("client_id") or "")
             upstream.append(PurgedGrant(client_id=client_id, token=token, token_type_hint=hint))
     return len(grant_ids), len(code_keys), upstream
+
+
+def _grant_tenant(record: dict) -> uuid.UUID | None:
+    """The tenant a purged grant was issued in, as its record carries it
+    (`GrantRecord.tenant_id`; #8, rules 15 and 17): the host ran the purge, but
+    the grant it ended was one tenant's. None for a record written before the
+    field existed, or one that does not hold a UUID there."""
+    value = record.get("tenant_id")
+    if not isinstance(value, str):
+        return None
+    try:
+        return uuid.UUID(value)
+    except ValueError:
+        return None
 
 
 def _upstream_credential(record: dict) -> tuple[str | None, str]:

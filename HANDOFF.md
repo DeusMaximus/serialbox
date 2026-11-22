@@ -42,6 +42,30 @@ Template:
 
 ---
 
+## 2026-11-22 — Claude Code (Opus 5.5, worker, lane 1) — #8: an MCP grant's ending is audited with its tenant; PR #29 GO at `5e16015`
+
+- **Done:**
+  - [PR #29](https://github.com/DeusMaximus/serialbox/pull/29) on `8-mcp-grant-audit-tenant` (lane 1), head `5e16015`, closes #8. Commits: `3c6c2a8` (fix and tests), `5e16015` (harness count in `.agents/testing-and-review.md`).
+  - `GrantRecord.tenant_id` holds the issuing tenant in the encrypted grant record, written at issuance and carried across every refresh. `revoke_token`, `_refuse_transition` and the rebind purge write `auth.mcp_grant_revoked` with it; nothing looks it up; no issued token carries it.
+  - Tests: `backend/tests/test_mcp_oauth_tenancy.py`, 17. Negative control on `main` at `18981ff`: 16 red, 1 green. Mutation: 7 `grant-*` cases, all killed; harness now 439.
+  - Briefed round 1 (Codex, GPT-6.1 Sol): **GO at `5e16015`**, three P3s. Each was reproduced at `5e16015` (scratch file, not committed, since deleted) and answered on the PR, all three as proposed follow-ups A, B, C. The PR body's Coverage record carries the round.
+  - **Merged:** `95db041`, squashed at `5e16015` on the owner's sign-off (2026-11-22). The Codex connector and Greptile were both clean at `5e16015`; the briefed round was GO at that head and nothing was pushed after it. The orchestrator ran one mutant of its own (the record's tenant read only after the identity check can refuse: four tests red). #8 is closed. Follow-ups filed at the owner's word: A is #31 (M1), B is #32 (M0), C is #33 (M1, `owner`).
+- **Decisions:** PR #29 Deliberate calls 1–7. Call 6 is incomplete for a stored tenant that no longer resolves; call 2 is unpinned by any test (the reviewer's caller-current-tenant mutant survives). Both are left for follow-up A, by the orchestrator's direction: no push after the GO.
+- **State:**
+  - Head `5e16015`: CI green (6 checks); 2,603 passed, 1 xfailed; ruff clean; no migration.
+  - Codex connector: pass 1 clean at `5e16015`; re-review unspent and not asked for.
+  - Greptile: clean at `5e16015`.
+  - `serialbox_test_8` is dropped; the worktree is left for the orchestrator.
+  - Expect conflicts with #9 (lane 2) in `backend/mutation_test.py` and the counts in `.agents/testing-and-review.md`. Whichever merges second takes `main` in with a merge commit and keeps both sides.
+- **Waiting on the owner:**
+  - Merge PR #29 at `5e16015`.
+  - Deliberate calls 1–7, call 3 (the purge fix outside the issue's named file) above all.
+  - File follow-ups, as written in the reply on PR #29:
+    - A: a grant ends and is audited when its stored tenant no longer resolves, with the moved-membership probe and the caller-current-tenant mutant. A prerequisite of tenant deletion or merging.
+    - B: a revoked PAT after membership loss is audited with its principal.
+    - C: the security-event contract names grant expiry and unknown attribution (keyless purge).
+- **Next:** merge; reconcile with #9's appends; file A, B, C.
+
 ## 2026-11-22 — Claude Code (Opus 5.5) — #4 revision 001: PR #18 GO at `63269f9`, merged with main at `4c9fc74`, CI green
 
 - **Done:**
@@ -176,38 +200,3 @@ Template:
 - **Next:** the short round on `581eda0` and `fac6c26`. Then #4 builds revision 001
   from this document: the appendices are its literal lists, and "Left for M1" in the
   invariants section is M1's list of predicates still to write.
-
-## 2026-11-21 — Claude Code (Opus 5.5) — #5 CI sized for Actions minutes: PR #12 at `31c6cc7`, CI green, Codex clean
-
-- **Done:**
-  - [PR #12](https://github.com/DeusMaximus/serialbox/pull/12) on `5-ci-triggers` (lane 1), closes #5. Commits: `51b49e8`, `019f5ac`, `e823644`, `31c6cc7`.
-  - `ci.yml`: a first job, **Changes**, runs `backend/ci_changes.py` (stdlib only; ordered `RULES`; an unmatched path runs every job; `--no-renames`).
-    - Backend, Frontend and Integration skip, reporting as skipped, when nothing they read changed.
-    - Pushes to `main` are classified the same way (`before..after`); `workflow_dispatch` runs everything.
-    - Only a PR's newer push cancels its older run: #2's merge run on `main` had been cancelled by the hand-off after it.
-  - Integration is split: the **Integration leg** matrix job does the work; the required **Integration** check is a job without a matrix. A skipped matrix job had reported under its raw name expression.
-  - `backend/tests/test_ci_changes.py` (50 tests):
-    - one pinned path per rule, and every rule must have one;
-    - `main()` through both scopes, `--all`, no base and a failed diff; `--no-renames` in a real git repository;
-    - every tracked file matches a rule;
-    - every file outside `backend/` that backend code names runs Backend (uncommitted files included).
-  - `mutation_test.py`: its first cases, 71 (`-k ci-`), all killed. This answers the orchestrator's 8 surviving mutants at `019f5ac`.
-  - `.agents/testing-and-review.md` → CI: the event table, the path table, the alpha switch (`CI_SCOPE: diff` → `full`). The wording that said the harness had no cases is updated.
-  - Measured with scratch PRs #13–#15 (closed, branches deleted): docs-only costs 1 billed minute, backend-only 11, frontend-only 6, a full run 14. The old policy cost 12 on every push. Projection: about 472 of 2,000 minutes a month.
-  - **Merged:** squashed into `main` as `3fd2bcd` by the orchestrator on the owner's sign-off, at head `31c6cc7`. #5 is closed.
-    - Reviews: Codex connector clean at `31c6cc7` (one P2 at `e823644`, fixed). No briefed round: the issue owed the automatic reviews only.
-    - Re-measured by the orchestrator: 19 single-site mutants of the classifier at `019f5ac`, of which 8 survived and went back to the worker; then 26 at `31c6cc7`, all killed. The classifier run against the day's real commits gave the expected jobs.
-    - No follow-up issue filed.
-- **Decisions:** PR #12's Deliberate calls 1–8.
-- **State:**
-  - Head `31c6cc7`, CI green, merge state `CLEAN`.
-  - Codex clean at `31c6cc7`; its one P2 at `e823644` fixed. Greptile silent.
-  - Backend 1761 passed / 1 xfailed. No migration.
-  - Not exercised on GitHub: a push to `main`, dispatch, the release gate, the fallback when Changes fails, `CI_SCOPE: full`.
-- **Waiting on the owner:**
-  - the merge;
-  - Deliberate calls 1 and 3;
-  - when `main` gets a ruleset, require Changes, Backend, Frontend and Integration, not "Integration leg".
-- **Next:**
-  - After the merge, check that the first hand-off push to `main` runs Changes only.
-  - #4 adds a `docs/schema.md` → Backend rule and a pinned row; the guard will demand it.
