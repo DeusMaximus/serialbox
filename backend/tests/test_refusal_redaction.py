@@ -394,6 +394,11 @@ def _custom_type(value: str) -> str:
     raise PydanticCustomError("probe_rule", "the probe refuses {what}", {"what": value})
 
 
+def _custom_type_with_a_schema_name(value: str) -> str:
+    # A parameter named as pydantic's own are, carrying the value (Greptile, PR #30).
+    raise PydanticCustomError("probe_named_rule", "Invalid value", {"expected": value})
+
+
 class _Cat(BaseModel):
     kind: Literal["cat"]
 
@@ -407,6 +412,7 @@ class _Probe(BaseModel):
     numbers: Annotated[list[int], AfterValidator(_formats_its_numbers)] | None = None
     even: Annotated[int, AfterValidator(_clean_rule)] | None = None
     custom: Annotated[str, AfterValidator(_custom_type)] | None = None
+    named: Annotated[str, AfterValidator(_custom_type_with_a_schema_name)] | None = None
     pet: Annotated[_Cat | _Dog, Field(discriminator="kind")] | None = None
     when: datetime | None = None
     tagged: list[Annotated[str, Field(max_length=4)]] | None = None
@@ -469,6 +475,16 @@ async def test_a_custom_error_type_keeps_neither_its_context_nor_a_message_with_
     assert await _probe(probe_client, {"custom": SECRET}) == {
         "type": "probe_rule",
         "loc": ["body", "custom"],
+        "msg": "Invalid value",
+    }
+
+
+async def test_a_custom_error_type_keeps_no_parameter_even_under_a_schema_name(probe_client):
+    """`SCHEMA_CONTEXT` names pydantic's parameters for pydantic's types: a custom type
+    chose its own, whatever it called them."""
+    assert await _probe(probe_client, {"named": SECRET}) == {
+        "type": "probe_named_rule",
+        "loc": ["body", "named"],
         "msg": "Invalid value",
     }
 

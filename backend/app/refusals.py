@@ -51,9 +51,9 @@ from pydantic_core import PydanticKnownError
 FINDING_KEYS = ("type", "loc")
 
 #: The parameters a pydantic error takes from the schema rather than the input: every
-#: context key `pydantic_core` defines whose value the field's declaration fixes. A key
-#: not named here is dropped, so a parameter pydantic adds later is withheld until
-#: someone decides it is the schema's.
+#: context key `pydantic_core` defines whose value the field's declaration fixes, for
+#: pydantic's own error types only (`context`). A key not named here is dropped, so a
+#: parameter pydantic adds later is withheld until someone decides it is the schema's.
 SCHEMA_CONTEXT = frozenset(
     {
         "class",
@@ -119,8 +119,11 @@ def carries_value(text: str, value: Any) -> bool:
 def context(error_type: str, ctx: dict | None, value: Any) -> dict:
     """The parameters a refusal may show: the schema's (`SCHEMA_CONTEXT`), never what
     pydantic read from the input. A custom validator's `error` is the validator's own
-    message, kept only while it holds nothing of the value (`carries_value`)."""
-    if not ctx:
+    message, kept only while it holds nothing of the value (`carries_value`). A type
+    `pydantic_core` doesn't know (a `PydanticCustomError`) keeps none: its parameters
+    are whatever its code put there, under whatever names, so a name in
+    `SCHEMA_CONTEXT` says nothing about where its value came from."""
+    if not ctx or error_type not in _TEMPLATES:
         return {}
     kept = {key: item for key, item in ctx.items() if key in SCHEMA_CONTEXT}
     if error_type in CUSTOM_MESSAGE_TYPES and "error" in ctx:

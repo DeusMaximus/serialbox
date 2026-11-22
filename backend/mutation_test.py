@@ -344,6 +344,14 @@ CASES += [
         "kept = dict(ctx)",
         _REDACT,
     ),
+    # A custom error type's parameters pass by name, as if pydantic had chosen them.
+    (
+        "redact-context-custom-type",
+        _REFUSALS,
+        "    if not ctx or error_type not in _TEMPLATES:",
+        "    if not ctx:",
+        _REDACT,
+    ),
     # A custom validator's message is kept as its `error` parameter whatever it holds.
     (
         "redact-context-custom-words",
