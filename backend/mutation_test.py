@@ -190,6 +190,72 @@ CASES += [
     ),
 ]
 
+# --- #8: an MCP grant's ending is audited with its tenant (rules 15 and 17), held by
+# tests/test_mcp_oauth_tenancy.py. One case per grant-ending path, each broken on its
+# own; one per place the grant record's tenant is written or carried; and one that
+# puts the tenant in an issued token, which the payload test must see.
+_MCP_OAUTH = ROOT / "app/auth/mcp_oauth.py"
+_OIDC = ROOT / "app/services/oidc.py"
+_GRANT_TENANCY = "mcp_oauth_tenancy"
+CASES += [
+    # The paths that end a grant: a client's revocation, either half…
+    (
+        "grant-revoke-no-tenant",
+        _MCP_OAUTH,
+        'principal=_binding_principal(handle[1], getattr(grant, "tenant_id", None)),',
+        "principal=_binding_principal(handle[1], None),",
+        _GRANT_TENANCY,
+    ),
+    # …a refresh whose response names another identity (exchange or request)…
+    (
+        "grant-upstream-no-tenant",
+        _MCP_OAUTH,
+        "principal=_binding_principal(transition.binding, transition.tenant_id),",
+        "principal=_binding_principal(transition.binding, None),",
+        _GRANT_TENANCY,
+    ),
+    # …and the host-side rebind purge.
+    (
+        "grant-purge-no-tenant",
+        _OIDC,
+        "tenant_id = _grant_tenant(record)",
+        "tenant_id = None",
+        _GRANT_TENANCY,
+    ),
+    # Where the record's tenant comes from: the issuing principal at issuance…
+    (
+        "grant-issued-no-tenant",
+        _MCP_OAUTH,
+        "transition.tenant_id = verdict.caller.tenant_id",
+        "transition.tenant_id = None",
+        _GRANT_TENANCY,
+    ),
+    # …the record itself at a refresh, read before anything can refuse…
+    (
+        "grant-refresh-drops-tenant",
+        _MCP_OAUTH,
+        "transition.tenant_id = current.tenant_id",
+        "transition.tenant_id = None",
+        _GRANT_TENANCY,
+    ),
+    # …and the write that keeps it in the record.
+    (
+        "grant-record-no-tenant",
+        _MCP_OAUTH,
+        "record.tenant_id = transition.tenant_id",
+        "record.tenant_id = None",
+        _GRANT_TENANCY,
+    ),
+    # The tenant in an issued token's payload, under a key that does not say so.
+    (
+        "grant-token-carries-tenant",
+        _MCP_OAUTH,
+        "return transition.binding.as_claims()",
+        'return {**transition.binding.as_claims(), "t": str(transition.tenant_id)}',
+        _GRANT_TENANCY,
+    ),
+]
+
 # --- #4: revision 001, held by the schema tests against the database itself. ---
 # One case per rule the database holds: each check, each unique key or index, and each
 # foreign key between tenant-owned tables, removed from revision 001, must turn its
