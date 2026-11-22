@@ -42,6 +42,66 @@ Template:
 
 ---
 
+## 2026-11-23 — Claude Code (Fable 5.2, orchestrator) — #4, #8, #9 and #10 merged; #19 to #35 filed; nothing in flight
+
+- **Done:**
+  - Four merges on the owner's sign-off, each squashed at its reviewed head: #10 as `d3bb810` (PR #17), #4 as `bdaf1f8` (PR #18, revision 001), #8 as `95db041` (PR #29), #9 as `e5fd5c5` (PR #30). The workers' entries below carry each one's detail.
+  - Briefed rounds on #4, #8 and #9 (Codex, GPT-6.1 Sol): all GO, P3s only, each filed as a follow-up.
+  - Filed at the owner's word: #19 to #22 and #32, #34, #35 (M0); #23 to #28, #31 and #33 (M1).
+  - Both lanes are free. Every worker worktree and branch is removed and every scratch database dropped.
+- **Decisions:**
+  - `AGENTS.md` rule 20 was qualified after #9's round, with the owner's approval: it now states what the code keeps, two declared exceptions (a URL path in the access log and `security_event.target`; OAuth public parameters) and two defects that #34 owns. A 422 carries no `input`.
+  - #9's four findings in the refusal policy were not patched in the PR. They are one design question (what a refusal's parts may be built from, and which outputs the rule covers), and it is #34.
+- **State:**
+  - `main` at `e5fd5c5`. CI was green on PR #30's head `63e939e`; the run on `e5fd5c5` was still going when this was written, so check it first. Revision 001 is the only migration. Mutation harness: 456 cases.
+  - PR #30's squash commit title still says "at any depth". Rule 20's text is the authority.
+  - Nothing is in flight and no PR is open.
+- **Waiting on the owner:**
+  - #34's two questions (caller-chosen path components; the OAuth public-parameter exception), before a worker can start it. It should land before M1's first service.
+  - Whether to start the ready M0 issues: #19, #20, #21, #22, #32 and #35 need no decision.
+  - #33's question (grant expiry: a declared exception or an event of its own), #27 and #11 (which also has no milestone).
+  - Not filed, from #9's worker: MCP client registration accepts private key material in `jwks` and returns it in the 201; the copied SDK's registration refusal echoes the requested scope; FastMCP's `logger.exception` logs a failing tool body's exception text (before M1's first write tool); Alembic's `fileConfig` disables existing loggers, so other suites' log assertions may pass on silence.
+  - Not filed, older: port occupancy for uplinks (M2); `recovery rebind-oidc` and the grant purge (M3); a brief sentence about the stage table.
+  - Whether rules 2 and 18 should say that splitting a kit is M2's (#16), and the stale "Nothing is built yet" paragraph at the top of `AGENTS.md`.
+- **Next:** take the owner's answers above, then run two lanes from the ready M0 list. `.agents/orchestration.md` is the loop.
+
+## 2026-11-22 — Claude Code (Opus 5.5, worker, lane 2) — #9: PR #30 at `63e939e`, rule 20 qualified and approved, CI green; #34 and #35 filed
+- **Done:**
+  - [PR #30](https://github.com/DeusMaximus/serialbox/pull/30) on `9-refusal-redaction`, head `63e939e`, closes #9.
+  - `backend/app/refusals.py` replaces `_without_credentials`. It is called by:
+    - the 422 handler;
+    - `ArgumentRefusals` and `_build`;
+    - the MCP log hygiene.
+  - The settings service's sentences no longer carry the value. `tests/test_refusal_redaction.py` has 107 tests, the fixture `tests/fixtures/credential_shapes.json` has 11 shapes, and there are 17 `redact-*` mutants.
+  - Briefed round 1 (Codex, GPT-6.1 Sol): GO at `c6ad661`, five P3s. All were reproduced and answered on the PR (issuecomment-7078110260); none is fixed here.
+  - `44d0445` merges `origin/main` (#8) and nothing else; the harness has 456 cases.
+  - `63e939e` is prose only:
+    - `AGENTS.md` rule 20 is the qualified text the owner approved;
+    - the docstrings that stated the withdrawn absolute now follow it.
+  - PR body updated; comment issuecomment-7079569462.
+  - **Merged:** `e5fd5c5`, squashed at `63e939e` on the owner's sign-off (2026-11-23). The briefed GO was at `c6ad661`; the orchestrator checked `44d0445` against the mechanical merge of its parents and read every hunk of `63e939e` as docstring or markdown text. #9 is closed. `serialbox_test_9` is dropped.
+- **Decisions:**
+  - PR #30 Deliberate calls 1–9, with the round's corrections marked *(round 1)*.
+  - The owner chose to ship as scoped. The structural work went to #34 (the provenance and output contract, findings 1–4) and #35 (the route walk's inventory and valid-request placements, finding 5).
+- **State:**
+  - CI green on `63e939e` (5 checks).
+  - On the merged tree `44d0445`: backend 2,710 passed, 1 xfailed; ruff clean; `-k redact-` 17/17 killed; `-k grant-revoke-no-tenant` killed. Negative control 62 red / 45 green.
+  - `63e939e`: docstring-blanked syntax trees equal `44d0445`'s; anchors clean; the four affected test files pass (230).
+  - One known surviving mutant outside the harness: `validate_name` formatting `name`. It is #35's.
+  - Codex connector: both passes spent, clean. Greptile: one P2, fixed at `c6ad661`.
+  - No migration. `serialbox_test_9` is kept; the PR is unwatched.
+- **Waiting on the owner:**
+  - Merge PR #30 at `63e939e`.
+  - Deliberate call 2: no `input` in any 422.
+  - Proposed issues, not filed:
+    - private key material in `jwks` accepted and returned by registration;
+    - the SDK's registration scope echo;
+    - FastMCP's `logger.exception` for a tool body that raises unexpectedly, before M1's first write tool;
+    - suites whose log assertions may pass on silence (Alembic's `fileConfig` disables existing loggers).
+- **Next:**
+  - After the merge, check that #9 closed and that #34 and #35 stay open.
+  - #34 and #35 take the structural work. #34 is the design question: what a refusal's parts may be built from, and which sinks the rule covers.
+
 ## 2026-11-22 — Claude Code (Opus 5.5, worker, lane 1) — #8: an MCP grant's ending is audited with its tenant; PR #29 GO at `5e16015`
 
 - **Done:**
@@ -119,84 +179,3 @@ Template:
   - After the merge, check that #10 closed.
   - #4 (lane 1) doesn't touch these files, so there is no conflict expected.
 
-## 2026-11-21 — Claude Code (Fable 5.2, orchestrator) — #2, #3 and #5 merged; the automatic review gets two passes; nothing in flight
-
-- **Done:**
-  - Merged on the owner's sign-off, each squashed at its reviewed head: #2 (PR #7, `b7b1a50`), #5 (PR #12, `3fd2bcd`), #3 (PR #6, `236b132`). Each has its own entry below or in the archive.
-  - Filed at the owner's word: #8, #9, #10 (the starter template's review follow-ups, M0), #11 (historical spending, no milestone, `owner`), #16 (redistribution, M2).
-  - Posted on #4: what it now has to carry (its comment of 2026-11-21).
-  - Process, agreed with the owner after a walk-through of #3 and committed as `d7c8764`: the Codex connector gets two passes on a PR; two knockbacks in a row turn it over to a briefed round; a recurrence gets a diagnosis brief; a design-seat issue names its bar and asks its questions first. The case is `.agents/lessons.md`, the first entry there.
-  - Each reviewer's measured record is started in `.agents/testing-and-review.md` → "Which reviewer".
-- **Decisions (the owner's, 2026-11-21):**
-  - Two lanes. Whether two stays the count was never answered: ask before running two again.
-  - Redistribution left M1 (#16), and a schema document is judged on what revision 001 creates.
-  - `AGENTS.md` rules 17 and 23 were edited through PRs #7 and #6.
-  - Visibility stays private for now. #5 projects about 470 of 2,000 Actions minutes a month, so nothing forces the question.
-- **State:**
-  - `main` is green. It holds the starter template, the schema spec and the CI policy. A docs-only push runs the Changes job alone.
-  - Nothing is in flight. No PR is open, both lanes are free, and no worktree or lane database is left.
-  - The main checkout owns the shared Postgres container (`serialbox-db-1`), stopped at session end with its volume kept. Its `.env` is in the main checkout. Start it with the command in `AGENTS.md` → Commands before launching a worker.
-  - Scratch kept in `.dev/`: the schema harness (`.dev/3/schema-check/`, which rebuilds `docs/schema.md`), every review and its brief (`.dev/2/`, `.dev/3/`).
-  - `AGENTS.md` still opens with "Nothing is built yet", which stopped being true at `b7b1a50`. Not edited: it is the owner's wording.
-  - Greptile's free usage returns on 2026-11-22. It posted on nothing today.
-- **Waiting on the owner:**
-  - A milestone for #11.
-  - Follow-ups proposed by workers and not filed, none blocking:
-    - M1's predicate list as a tracking issue (the ten rules `docs/schema.md` leaves for M1);
-    - the rule 17 declarations owed by M1's three scheduled writers;
-    - claiming creates the administrator's person once `people` exists;
-    - a second database role, so the audit log is append-only by privilege;
-    - how the CSV format recognises a row with no external reference on re-import;
-    - M1 fixtures from the six worked examples;
-    - port occupancy for uplinks (M2);
-    - `recovery rebind-oidc` purges every principal's MCP grants (M3);
-    - a sentence under the brief's stage table saying a stage is set by a person, never by a move.
-  - Two defects copied from plamotrack that it still has: a credential echoed by an over-long value in a 422, and the order-dependent refusal-budget test.
-  - Whether `AGENTS.md` rules 2 and 18 should say splitting a kit is M2's.
-- **Next:** the loop from step 1, under the new rules.
-  - Ready: #4 (`briefed-review`, implementer seat, both dependencies met), #8 and #9 (`briefed-review`), #10.
-  - A first wave I would propose: #4 in lane 1. It adds the migration, so nothing else that adds one runs beside it. #8, #9 and #10 each touch different files from #4 and from each other.
-  - #4's brief needs these facts: the note on the issue; the classifier rule it owes for `docs/schema.md`; that the harness in `.dev/3/` is the author's artefact and the document is the contract.
-
-## 2026-11-21 — Claude (Fable 5.2) — #3: the schema spec, GO at 943b87d, final head fac6c26
-- **Done:** PR #6 at `fac6c26`: `docs/schema.md`, the M0 schema spec. 55 tables, every
-  rule mapped to a constraint, an invariant query or a named M1 obligation, six worked
-  examples, 16 invariants each printed as SQL with a read set. Three briefed rounds
-  (NO-GO, NO-GO, GO under the owner's revision-001 bar at `943b87d`) and a design
-  review of cost. `main` merged at `00abf95` as `581eda0`; round 3's four P3s fixed at
-  `fac6c26`. Thirteen brief lines and `AGENTS.md` rule 17 edited, each listed in the PR
-  body with before and after.
-  - **Merged:** squashed into `main` as `236b132` by the orchestrator on the owner's
-    sign-off, at head `fac6c26`. #3 is closed. The sign-off is recorded on PR #6 as a
-    comment, because #4 depends on it.
-    - Reviews at the final head: Codex connector clean at `fac6c26`; a short briefed
-      round on the two commits since the GO returned GO, with two P3s.
-    - Re-measured by the orchestrator at `fac6c26`, from a copy of the harness in a
-      database of its own: the rebuilt document equals the committed one; 150 of 150
-      probes; 16 invariants empty on the examples; pve02 AUD 1,767.00 before and after;
-      ATLAS AUD 4,499.00.
-    - Carried to #4 as a comment on that issue: the two P3s (a nested array still
-      passes as a select option; the manifest version check refuses `1.0`), a proposed
-      digest-shape check, the `alembic check` false positive, and the CI rule #4 owes
-      for `docs/schema.md`.
-    - Filed during the work: #11 (historical spending) and #16 (redistribution, M2).
-- **Decisions:** the owner's, all 2026-11-21: Q1 to Q14 (Q8 and Q14 revised);
-  redistribution (kit splitting, allocating a factory part's cost) is M2's, #16;
-  historical spending is #11; the invariant list is what is known at sign-off and M1
-  adds what building finds; the rule 17 edit. Mine, in the PR body under Deliberate
-  calls 30, 32 and 33: shares are flat and hold no snapshot; four second copies of a
-  fact removed; about thirty single-row checks; three predicates and three S10 branches;
-  a device leaving a system is proposed its old root's assignee.
-- **State:** docs only, CI green (since #12 a docs-only change runs no suite).
-  Scratch check at `fac6c26`: 155 foreign keys, 197 checks, 104 unique indexes; 150 of
-  150 probes; 16 invariants, 89 read-set columns matching; 51 replays; pve02 AUD
-  1,767.00 before and after, ATLAS AUD 4,499.00. The harness is in
-  `.dev/3/schema-check/` and rebuilds the committed document byte for byte. Nothing
-  enforces an invariant yet: that is M1's service layer.
-- **Waiting on the owner:** sign-off and merge of PR #6, with the brief lines, the
-  rule 17 edit (one sentence reworded after approval, by round 3's finding 4) and the
-  Deliberate calls above. Whether `AGENTS.md` rules 2 and 18 should say splitting is
-  M2's. Q1a is M4's.
-- **Next:** the short round on `581eda0` and `fac6c26`. Then #4 builds revision 001
-  from this document: the appendices are its literal lists, and "Left for M1" in the
-  invariants section is M1's list of predicates still to write.
