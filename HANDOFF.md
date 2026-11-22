@@ -42,6 +42,34 @@ Template:
 
 ---
 
+## 2026-11-22 — Claude Code (Opus 5.5, worker, lane 2) — #10: the browser and the service agree on a sign-in name; PR #17 open, green
+
+- **Done:**
+  - PR #17 (`10-sign-in-name-fixture`, head `94a15ac`) closes #10.
+  - Shared fixture `frontend/src/lib/__fixtures__/login-names.json`: 42 rows, each the service's verdict.
+  - Read by `backend/tests/test_login_name_fixture.py` (the service and `POST /auth/setup`) and `frontend/src/lib/loginName.test.ts`.
+  - The setup screen's check is now `frontend/src/lib/loginName.ts`, which restates `canonical_login_name`. It sends the canonical name and the setup field lost `maxLength`.
+  - Six `login-*` cases added to `mutation_test.py`. The CI fixtures rule's description is broadened and the new file pinned.
+  - Counts updated in `.agents/testing-and-review.md`.
+  - **Merged:** `d3bb810`, squashed at `94a15ac` on the owner's sign-off (2026-11-22). The Codex connector's opening pass and Greptile's both reviewed `94a15ac` with no findings; no briefed round was owed. The orchestrator re-measured one mutant on each side of the check (5 of 43 frontend rows red, 10 of 85 backend tests red). #10 is closed. No follow-up is filed yet: the three below are with the owner.
+- **Decisions:**
+  - `canonical_login_name` is unchanged. The fixture records its verdict wherever Python and JavaScript disagree: U+0085, U+001C–U+001F, U+FEFF and the Kelvin sign. All are listed under the PR's Deliberate calls, for the owner.
+- **State:**
+  - CI is green on `94a15ac`. The Codex connector (PR opened) and Greptile both reviewed `94a15ac` with no findings, so the connector has no re-review owed.
+  - Local runs: backend 1847 passed, 1 xfailed; frontend 187; mutation cases `login-*` 6/6 and `ci-fixtures` 2/2.
+  - No migration. `serialbox_test_10` is dropped.
+  - Explicitly untested: `AuthGate.tsx`'s wiring of the check. The frontend has no component harness, and e2e never uses the setup form.
+- **Waiting on the owner:**
+  - Merge PR #17, at `94a15ac`.
+  - The Deliberate calls, the Kelvin sign above all.
+  - Follow-ups proposed, not filed:
+    - Password length is counted in UTF-16 units by the browser and in characters by the service, and the browser has no 1024 maximum.
+    - `maxLength` cuts pasted text before the trim on the sign-in field and the token-name field.
+    - A component or e2e test of the setup form's wiring.
+- **Next:**
+  - After the merge, check that #10 closed.
+  - #4 (lane 1) doesn't touch these files, so there is no conflict expected.
+
 ## 2026-11-21 — Claude Code (Fable 5.2, orchestrator) — #2, #3 and #5 merged; the automatic review gets two passes; nothing in flight
 
 - **Done:**
@@ -199,34 +227,3 @@ Template:
   - The short round; answer its findings, pushing nothing while it runs.
   - After the merge: #4 folds the provisional revision into revision 001; #5 sizes the CI triggers; #8, #9 and #10 are ready to pick up.
   - Left for the orchestrator to remove after the merge: the lane 1 Postgres container (stopped) with `serialbox_test_2` and `serialbox_e2e_2`, and this worktree.
-
-## 2026-11-21 — Claude Code (Fable 5.2, orchestrator) — #2 and #3 launched in two lanes; nothing merged
-
-- **Done:**
-  - Ran the loop from step 1. #2 was the only ready issue. #3 carries `owner`, and the owner started it.
-  - Launched two worker threads in T3 Code, each in a worktree cut from `origin/main` at `e83a0fa`:
-    - #2 (Starter template): implementer seat (Opus 5.5, high), lane 1, branch `2-starter-template`.
-    - #3 (Schema design): design seat (Fable 5.2, high), lane 2, branch `3-schema-design`.
-  - No readiness comments were posted: each issue body already had the parts.
-  - `.agents/orchestration.md` → Lanes now says two workers.
-- **Decisions (the owner's, 2026-11-21):**
-  - Two lanes, so that #3 runs beside #2. #3 is docs-only and needs no database or ports.
-  - The UI shell: Serialbox's layout, fonts, colours and design are undecided, and they won't be plamotrack's. Mechanisms such as light and dark mode are worth bringing over. The deliberate call in #2 stays the worker's to make and list.
-  - Visibility: the repository is private on a free plan. The owner is open to making it public before the first alpha if Actions minutes run out. Nothing is decided.
-- **State:**
-  - `main` holds documents only: no code and no CI. Neither branch has a PR yet.
-  - Measured today: plamotrack's `main` is still `e256f8e`. Its release workflows start only on `workflow_dispatch`, and its CI needs no repository secrets, so merging #2 writes to no registry.
-  - #2 brings plamotrack's CI over as it is: about 35–45 job-minutes a push on a private repository. The worker was told to batch its pushes. Once #2 merges, every commit on `main` runs the full CI until #5 lands.
-  - The lane recipe doesn't exist until #2 merges. #2's worker uses the sibling's arithmetic: API 8001, web 5174, databases `serialbox_test_2` and `serialbox_e2e_2`.
-  - #3's acceptance line about the template's tables stays open until #2's PR carries its provisional revision. Its thread is waiting to be told.
-  - Greptile is out of free usage until 2026-11-22. No ruleset on `main` until the repository is public, so a merge waits on green CI by hand.
-- **Waiting on the owner:**
-  - Nothing blocks the two workers.
-  - #3 ends in the owner's sign-off on its PR. #4 depends on that sign-off, not just the merge.
-  - Whether two lanes stays the count after #2 and #3 land.
-- **Next:**
-  - Step 6 for both: wait for each worker's final message, and watch each PR once it opens.
-  - When #2's PR has its provisional revision, tell #3's thread.
-  - #2 owes a briefed round (Sol, high, lane 3) once its CI is green and the first automatic pass is answered.
-  - #3's review order: the implementer seat's rule-by-rule check on the PR, then a briefed round, then the owner's sign-off.
-  - After #2 merges: #5 first, to stop full CI running on hand-off commits. #4 waits on #2 and on #3's sign-off.
