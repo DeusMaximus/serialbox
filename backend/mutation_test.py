@@ -46,6 +46,7 @@ ROOT = pathlib.Path(__file__).resolve().parent
 #: joins the clean-tree check, so a failed restore there is visible too.
 EXTRA_TARGETS: list[pathlib.Path] = [
     ROOT.parent / "frontend/src/lib/__fixtures__/api-error-codes.json",
+    ROOT.parent / "frontend/src/lib/__fixtures__/login-names.json",
     ROOT.parent / "frontend/nginx/default.conf.template",
     ROOT.parent / "frontend/nginx/15-serialbox-server-names.envsh",
     ROOT / "Dockerfile",
@@ -143,6 +144,49 @@ CASES += [
         "ci_changes",
     ),
     ("ci-output-written", _CI, "    if target:\n", "    if not target:\n", "ci_changes"),
+]
+
+# --- #10: the sign-in name rule, held by tests/test_login_name_fixture.py against the
+# fixture the frontend's src/lib/loginName.test.ts reads too. The service side only:
+# the browser's mutants are vitest's, which this harness does not run.
+_TENANCY = ROOT / "app/services/tenancy.py"
+_LOGIN_NAMES = ROOT.parent / "frontend/src/lib/__fixtures__/login-names.json"
+_LOGIN_CANON = "value = raw.strip().lower()"
+_LOGIN_RE = 'LOGIN_NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")'
+CASES += [
+    # The browser's old rule: punctuation may lead.
+    (
+        "login-leading-punctuation",
+        _TENANCY,
+        _LOGIN_RE,
+        'LOGIN_NAME_RE = re.compile(r"[a-z0-9._-]{1,64}")',
+        "login_name_fixture",
+    ),
+    (
+        "login-length",
+        _TENANCY,
+        _LOGIN_RE,
+        'LOGIN_NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,64}")',
+        "login_name_fixture",
+    ),
+    ("login-no-strip", _TENANCY, _LOGIN_CANON, "value = raw.lower()", "login_name_fixture"),
+    ("login-no-lower", _TENANCY, _LOGIN_CANON, "value = raw.strip()", "login_name_fixture"),
+    # JavaScript's trim() set in place of Python's: the rows the languages disagree on.
+    (
+        "login-js-whitespace",
+        _TENANCY,
+        _LOGIN_CANON,
+        'value = raw.strip(" \\t\\n\\r\\x0b\\x0c\\xa0\\u3000\\ufeff").lower()',
+        "login_name_fixture",
+    ),
+    # The fixture itself: a verdict flipped on one row.
+    (
+        "login-fixture-row",
+        _LOGIN_NAMES,
+        '"name": "_admin",\n      "canonical": null,',
+        '"name": "_admin",\n      "canonical": "_admin",',
+        "login_name_fixture",
+    ),
 ]
 
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so

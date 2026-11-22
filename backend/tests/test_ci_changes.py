@@ -50,6 +50,7 @@ PINNED = {
     ".env.example": INTEG,  # the leg's "Prepare CI configuration" step
     "frontend/nginx/default.conf.template": BACK | INTEG,  # test_ingress_generation; the web image
     "frontend/src/lib/__fixtures__/api-error-codes.json": BACK | FRONT,  # both catalogue suites
+    "frontend/src/lib/__fixtures__/login-names.json": BACK | FRONT,  # both sign-in name suites
     "frontend/src/i18n/manifest.json": EVERY,  # the app, and test_settings
     "HANDOFF.md": set(),
     "backend/tests/test_health.py": BACK,

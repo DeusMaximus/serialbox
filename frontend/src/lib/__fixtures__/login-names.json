@@ -1,0 +1,215 @@
+{
+  "note": "Sign-in names and the verdict both sides must give, shared by both suites: backend/tests/test_login_name_fixture.py drives every row through tenancy.canonical_login_name and POST /auth/setup, and src/lib/loginName.test.ts drives every row through the setup screen's check. `canonical` is the stored form, or null for a name the service refuses. The service is the authority: a row records what it does, and the browser follows. Changing a verdict here changes the rule on both sides at once.",
+  "names": [
+    {
+      "name": "",
+      "canonical": null,
+      "why": "empty"
+    },
+    {
+      "name": "   ",
+      "canonical": null,
+      "why": "spaces only"
+    },
+    {
+      "name": "\t\n\r ",
+      "canonical": null,
+      "why": "ASCII whitespace only"
+    },
+    {
+      "name": "\u00a0\u3000",
+      "canonical": null,
+      "why": "Unicode spaces only"
+    },
+    {
+      "name": "admin",
+      "canonical": "admin",
+      "why": "the name the backend suite claims with"
+    },
+    {
+      "name": "e2e-admin",
+      "canonical": "e2e-admin",
+      "why": "the e2e suite's default (E2E_LOGIN_NAME)"
+    },
+    {
+      "name": "_admin",
+      "canonical": null,
+      "why": "leading underscore"
+    },
+    {
+      "name": ".admin",
+      "canonical": null,
+      "why": "leading dot"
+    },
+    {
+      "name": "-admin",
+      "canonical": null,
+      "why": "leading hyphen"
+    },
+    {
+      "name": "  _admin",
+      "canonical": null,
+      "why": "leading underscore once the whitespace is trimmed"
+    },
+    {
+      "name": "_",
+      "canonical": null,
+      "why": "punctuation alone"
+    },
+    {
+      "name": "admin_",
+      "canonical": "admin_",
+      "why": "trailing underscore"
+    },
+    {
+      "name": "admin.",
+      "canonical": "admin.",
+      "why": "trailing dot"
+    },
+    {
+      "name": "admin-",
+      "canonical": "admin-",
+      "why": "trailing hyphen"
+    },
+    {
+      "name": "a.b_c-d",
+      "canonical": "a.b_c-d",
+      "why": "every punctuation mark, inside"
+    },
+    {
+      "name": "a..b",
+      "canonical": "a..b",
+      "why": "repeated punctuation, inside"
+    },
+    {
+      "name": "0",
+      "canonical": "0",
+      "why": "one digit"
+    },
+    {
+      "name": "9lives",
+      "canonical": "9lives",
+      "why": "a leading digit"
+    },
+    {
+      "name": "a",
+      "canonical": "a",
+      "why": "one letter: the shortest"
+    },
+    {
+      "name": "ADMIN",
+      "canonical": "admin",
+      "why": "upper case is lowered"
+    },
+    {
+      "name": "Admin",
+      "canonical": "admin",
+      "why": "mixed case is lowered"
+    },
+    {
+      "name": "E2E-Admin",
+      "canonical": "e2e-admin",
+      "why": "mixed case with a digit and a hyphen"
+    },
+    {
+      "name": "  admin  ",
+      "canonical": "admin",
+      "why": "surrounding spaces are trimmed"
+    },
+    {
+      "name": "\tadmin\n",
+      "canonical": "admin",
+      "why": "surrounding tab and newline are trimmed"
+    },
+    {
+      "name": "  ADMIN ",
+      "canonical": "admin",
+      "why": "trimmed and lowered"
+    },
+    {
+      "name": "\u00a0admin\u3000",
+      "canonical": "admin",
+      "why": "no-break and ideographic spaces are trimmed by both sides"
+    },
+    {
+      "name": "\u0085admin",
+      "canonical": "admin",
+      "why": "NEL: Python's strip() removes it, JavaScript's trim() does not"
+    },
+    {
+      "name": "\u001cadmin\u001f",
+      "canonical": "admin",
+      "why": "C0 separators: Python's strip() removes them, JavaScript's trim() does not"
+    },
+    {
+      "name": "\ufeffadmin",
+      "canonical": null,
+      "why": "a byte-order mark: JavaScript's trim() removes it, Python's strip() does not"
+    },
+    {
+      "name": "\u200badmin",
+      "canonical": null,
+      "why": "a zero-width space: neither side trims it"
+    },
+    {
+      "name": "ad min",
+      "canonical": null,
+      "why": "a space inside"
+    },
+    {
+      "name": "not a name!",
+      "canonical": null,
+      "why": "spaces and a bang"
+    },
+    {
+      "name": "admin@example.com",
+      "canonical": null,
+      "why": "an email address"
+    },
+    {
+      "name": "admin/x",
+      "canonical": null,
+      "why": "a slash"
+    },
+    {
+      "name": "\u212aadmin",
+      "canonical": "kadmin",
+      "why": "the Kelvin sign lowers to an ASCII k on both sides"
+    },
+    {
+      "name": "\u0130admin",
+      "canonical": null,
+      "why": "a dotted capital I lowers to i and a combining dot"
+    },
+    {
+      "name": "\uff41dmin",
+      "canonical": null,
+      "why": "a fullwidth letter"
+    },
+    {
+      "name": "caf\u00e9",
+      "canonical": null,
+      "why": "an accented letter"
+    },
+    {
+      "name": "n123456789012345678901234567890123456789012345678901234567890123",
+      "canonical": "n123456789012345678901234567890123456789012345678901234567890123",
+      "why": "64 characters: the longest"
+    },
+    {
+      "name": "N123456789012345678901234567890123456789012345678901234567890123",
+      "canonical": "n123456789012345678901234567890123456789012345678901234567890123",
+      "why": "64 characters, lowered"
+    },
+    {
+      "name": "  n123456789012345678901234567890123456789012345678901234567890123  ",
+      "canonical": "n123456789012345678901234567890123456789012345678901234567890123",
+      "why": "64 characters inside whitespace: the limit is on the trimmed name"
+    },
+    {
+      "name": "n123456789012345678901234567890123456789012345678901234567890123x",
+      "canonical": null,
+      "why": "65 characters"
+    }
+  ]
+}

@@ -517,7 +517,8 @@ frontend/
     api/               # hand-typed API client and types mirroring the backend schemas
     i18n/              # language manifest + en-AU catalogue (the canonical one)
     components/        # the placeholder shell (Layout), AuthGate, ThemeSwitch, ui
-    lib/               # API errors, formatting, theme, sign-out
+    lib/               # API errors, formatting, theme, sign-out, the sign-in name check;
+                       #   __fixtures__/ holds the fixtures the backend suite reads too
     pages/             # Home (a placeholder) and settings/ (language, tokens, about)
   e2e/                 # Playwright: setup claims and signs in; auth, tokens, settings, theme
 deploy/caddy/          # the reference TLS front end the deployment gate runs against

@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { ApiError, api, authSessionQuery, setCsrfToken } from "../api/client";
 import { providerName } from "../lib/labels";
+import { canonicalLoginName } from "../lib/loginName";
 import { Button, Card, ErrorBanner, Field, Input } from "./ui";
 
 /** The authentication boundary. Every render of the app passes through here:
@@ -215,10 +216,6 @@ function messageFor(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
 }
 
-/** The server's own rule, restated so a malformed name is refused before the
- *  round trip; the server lowercases what it accepts and is the authority. */
-const LOGIN_NAME = /^[A-Za-z0-9._-]{1,64}$/;
-
 function SetupScreen({ onDone }: { onDone: () => void }) {
   const { t } = useTranslation();
   const [error, setError] = useState<string | null>(null);
@@ -236,7 +233,10 @@ function SetupScreen({ onDone }: { onDone: () => void }) {
       return;
     }
     try {
-      await api.setup(values.token.trim(), values.loginName.trim(), values.password);
+      // The name the check judged, in the form the service stores: what the
+      // service then judges is exactly what the browser did.
+      const loginName = canonicalLoginName(values.loginName) ?? values.loginName;
+      await api.setup(values.token.trim(), loginName, values.password);
       await onDone();
     } catch (err) {
       setError(messageFor(err, t("common.requestFailed")));
@@ -266,10 +266,12 @@ function SetupScreen({ onDone }: { onDone: () => void }) {
               autoComplete="username"
               autoCapitalize="none"
               spellCheck={false}
-              maxLength={64}
+              // No `maxLength`: it would cut a pasted name at 64 before the
+              // trim, and the 64-character limit is on the trimmed name.
               {...register("loginName", {
                 required: t("validation.loginNameInvalid"),
-                validate: (value) => LOGIN_NAME.test(value.trim()) || t("validation.loginNameInvalid"),
+                validate: (value) =>
+                  canonicalLoginName(value) !== null || t("validation.loginNameInvalid"),
               })}
             />
           </Field>
