@@ -35,7 +35,7 @@ a large jump either way is worth a look.
 | Frontend build | `npm run build` | `tsc -b` then Vite; also the compile-time check on every static `t("…")` key. |
 | Frontend lint | `npm run lint` | oxlint, then `scripts/check-palette.mjs`: colours come from the tokens in `src/index.css`, never a stock Tailwind palette utility. |
 | E2E (~13) | `npm run test:e2e` | Playwright; reuses an API on `DEV_API_PORT` (8000) and Vite on `DEV_WEB_PORT` (5173), else starts both. The `setup` project claims an **unclaimed** instance through `recovery reset-password --login-name` (`E2E_LOGIN_NAME`, `E2E_PASSWORD`; see `e2e/api.ts`) and only signs into a claimed one. `npx playwright install chromium` once. |
-| Mutation harness | `uv run python mutation_test.py` | 458 cases: the CI classifier's 73 (#5; `-k ci-`, about 12 minutes), the sign-in name rule's 6 (#10; `-k login-`), the MCP grant tenant's 7 (#8; `-k grant-`, about 3 minutes), the revisions' 355 (#4, and #38 for revision 002's; `-k db-`, about an hour) and the refusal-redaction policy's 17 (#9; `-k redact-`); see "Mutation testing". |
+| Mutation harness | `uv run python mutation_test.py` | 460 cases: the CI classifier's 73 (#5; `-k ci-`, about 12 minutes), the sign-in name rule's 6 (#10; `-k login-`), the MCP grant tenant's 7 (#8; `-k grant-`, about 3 minutes), the revisions' 357 (#4, and #38 for revision 002's; `-k db-`, about an hour) and the refusal-redaction policy's 17 (#9; `-k redact-`); see "Mutation testing". |
 
 **One pytest session per database.** Two runs against one database interfere: the
 conftest truncates between tests and migrates at session start, and the failure mode

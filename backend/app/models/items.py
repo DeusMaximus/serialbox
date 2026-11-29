@@ -40,7 +40,7 @@ class Item(UUIDPrimaryKeyMixin, Base):
     #: Null: uncategorised. Held to the item's own section by a three-column key.
     category_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
     #: A complete device, an assembly, a part, an accessory or an expansion. Set when the item is
-    #: created, and never changed.
+    #: created. Nothing that happens changes it; one recorded wrongly is corrected (rule 4).
     form: Mapped[str] = mapped_column(Text)
     #: The model. Null: no model recorded, and always null for an assembly.
     product_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)

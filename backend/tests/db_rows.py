@@ -408,7 +408,12 @@ class Rows:
         return await self._item_and_event(o)
 
     async def _role_periods(self, o):
-        return {"role": "server", **await self._item_and_event(o)}
+        # A role is for a system, so the item is a device where the test names none.
+        item_id = await self._need(o, "item_id", "items", form="device")
+        out = {"role": "server", "item_id": item_id, "item_form": await self._form_of(item_id)}
+        if "opened_event_id" not in o:
+            out["opened_event_id"] = (await self.event(item_id))["id"]
+        return out
 
     async def _disposals(self, o):
         item_id = await self._need(o, "item_id", "items")

@@ -112,15 +112,11 @@ mechanism.
    things.
 4. **History is fact.** An item, product, supplier or acquisition that history
    references can be retired or corrected, never deleted. A correction is recorded as
-   a correction, never as an event. A correction that takes a mistaken row out keeps
-   what the row said, and an item's own row leaves that way in one case only: it was
-   recorded under the wrong form, and the thing has been recorded again
-   (`docs/schema.md` → *A form never changes*). A draft changeset isn't history yet:
-   until it's confirmed, it and everything in it can be discarded completely. (brief →
-   *Rules*, 4; *Core concepts*; *Data entry through MCP*.)
+   a correction, never as an event. A draft changeset isn't history yet: until it's
+   confirmed, it and everything in it can be discarded completely. (brief → *Rules*,
+   4; *Data entry through MCP*.)
    *Prevents:* a delete that orphans history; a correction that reads as something
-   that happened to the hardware; one thing left on two records because the first
-   could not be taken out.
+   that happened to the hardware.
 5. **Every event has two dates:** when it happened (`occurred_at`: exact,
    approximate or unknown) and when it was recorded. Backdating is a normal
    operation, not an edit. (brief → *Rules*, 5.)
@@ -238,11 +234,10 @@ mechanism.
     and its Devices section, which a migration inserts. No principal writes them, they
     are written before any request can be made, and they are the same on every
     instance. A data migration that changes or derives existing records is not covered
-    by this exception. Also declared (#38): the default a migration gives a new
-    settings column on a settings row that already exists, which is revision 002's four
-    `asset_tags_…` columns on `tenant_settings`. It is the column's own default, the
-    same on every instance, and nothing is derived from another row. An exception for a
-    write that a later PR adds is declared here by that PR, and not before. (brief → *Architecture carried over*.)
+    by this exception. Also declared (#38): revision 002's four `asset_tags_…` columns
+    on `tenant_settings`, which take their column default on rows that already exist,
+    the same on every instance. No other column. An exception for a write that a later
+    PR adds is declared here by that PR, and not before. (brief → *Architecture carried over*.)
     *Prevents:* an agent's write that nobody can review afterwards.
 18. **Read-decide-write operations take the write gate first.** An operation that
     decides from the current state of several rows (install, remove, move, move

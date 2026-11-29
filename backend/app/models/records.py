@@ -126,6 +126,9 @@ class Section(UUIDPrimaryKeyMixin, Base):
     #: What a new item's primary assignee defaults to: a person (Devices) or a place
     #: (Infrastructure).
     default_primary_assignee: Mapped[str] = mapped_column(Text)
+    #: Whether items in this section use asset tags. Null: the setting for the item's form
+    #: decides (`tenant_settings`). A category's own value comes first.
+    asset_tags_in_use: Mapped[bool | None] = mapped_column(Boolean)
     #: Position in the section switcher.
     sort_order: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     #: Null: current.
@@ -155,8 +158,8 @@ class Category(UUIDPrimaryKeyMixin, Base):
     section_id: Mapped[uuid.UUID] = mapped_column(Uuid)
     #: The category name.
     name: Mapped[str] = mapped_column(Text)
-    #: Whether items in this category use asset tags. Null: the setting for the item's form
-    #: decides (`tenant_settings`).
+    #: Whether items in this category use asset tags. Null: the section's value decides, and
+    #: then the setting for the item's form (`tenant_settings`).
     asset_tags_in_use: Mapped[bool | None] = mapped_column(Boolean)
     #: Null: current.
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

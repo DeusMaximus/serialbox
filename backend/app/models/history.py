@@ -163,8 +163,7 @@ class Correction(UUIDPrimaryKeyMixin, Base):
     #: The corrected row's id. Not a foreign key: a `removed` correction outlives the row.
     entity_id: Mapped[uuid.UUID] = mapped_column(Uuid)
     #: The item whose history the correction belongs to, for the item page. Null: the corrected row
-    #: has no single item, such as a product. Not a foreign key, like `entity_id`: a correction
-    #: outlives an item removed because it was recorded under the wrong form.
+    #: has no single item, such as a product.
     item_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
     #: `amended`: fields changed in place. `removed`: a mistaken row was taken out.
     kind: Mapped[str] = mapped_column(Text)
@@ -189,6 +188,12 @@ class Correction(UUIDPrimaryKeyMixin, Base):
         CheckConstraint(
             "entity_type <> 'items' OR item_id IS NOT DISTINCT FROM entity_id",
             name="item_is_itself",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "item_id"],
+            ["items.tenant_id", "items.id"],
+            name="fk_corrections_item_id_items",
+            ondelete="RESTRICT",
         ),
         Index("ix_corrections_entity", "tenant_id", "entity_type", "entity_id"),
         Index("ix_corrections_item", "tenant_id", "item_id"),

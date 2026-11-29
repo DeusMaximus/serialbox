@@ -114,6 +114,9 @@ async def _event(rows: Rows, item_id: uuid.UUID, **kw) -> uuid.UUID:
     return (await rows.event(item_id, **kw))["id"]
 
 
+#: The form a table's item has to have for a row to be valid at all: a role is for a system.
+ITEM_FOR = {"role_periods": {"form": "device"}}
+
 #: `item_form`'s five values (Appendix A), as a literal: the probes below name each.
 FORMS = ("device", "assembly", "part", "accessory", "expansion")
 
@@ -122,6 +125,10 @@ async def _end(rows: Rows, link_type: str, end: str) -> uuid.UUID:
     """An item of the form `link_type` takes at its `end`, or a part where it names none."""
     forms = LINK_ENDS.get(link_type, ("part", "part"))
     return await _item(rows, form=forms[0 if end == "from" else 1])
+
+
+async def _role_on(rows: Rows, form: str) -> dict:
+    return {"item_id": await _item(rows, form=form)}
 
 
 def installed(item: str = "part", parent: str = "part"):
@@ -173,7 +180,7 @@ def same_event(table: str, column: str = "item_id"):
     """`closed_event_id` equal to `opened_event_id`, on an event of the row's item."""
 
     async def build(rows: Rows) -> dict:
-        item_id = await _item(rows)
+        item_id = await _item(rows, **ITEM_FOR.get(table, {}))
         event_id = await _event(rows, item_id)
         return {column: item_id, "opened_event_id": event_id, "closed_event_id": event_id}
 
@@ -184,7 +191,7 @@ def closed(table: str, column: str = "item_id"):
     """A closed row: opened and closed by two events of its item."""
 
     async def build(rows: Rows) -> dict:
-        item_id = await _item(rows)
+        item_id = await _item(rows, **ITEM_FOR.get(table, {}))
         return {
             column: item_id,
             "opened_event_id": await _event(rows, item_id),
@@ -198,7 +205,7 @@ def second_open(table: str, column: str = "item_id", **extra):
     """A second open row for an item that already has one."""
 
     async def build(rows: Rows) -> dict:
-        item_id = await _item(rows)
+        item_id = await _item(rows, **ITEM_FOR.get(table, {}))
         await rows.add(table, **{column: item_id}, **extra)
         return {column: item_id, **extra}
 
@@ -209,7 +216,7 @@ def second_after_close(table: str, column: str = "item_id", **extra):
     """An open row beside a closed one for the same item: accepted."""
 
     async def build(rows: Rows) -> dict:
-        item_id = await _item(rows)
+        item_id = await _item(rows, **ITEM_FOR.get(table, {}))
         await rows.add(
             table,
             **{column: item_id},
@@ -1452,6 +1459,19 @@ PROBES: list[Probe | Statement] = [
         second_open("role_periods"),
         second_after_close("role_periods"),
     ),
+    # A role is for a system: a device or an assembly, and no other form.
+    *[
+        C(
+            "ck_role_periods_role_is_for_a_system",
+            "role_periods",
+            lambda r, form=form: _role_on(r, form),
+            lambda r: _role_on(r, "device"),
+            lambda r: _role_on(r, "assembly"),
+            label=form,
+        )
+        for form in FORMS
+        if form not in ("device", "assembly")
+    ],
     # --- disposals --------------------------------------------------------------------
     C(
         "ck_disposals_proceeds_pair",

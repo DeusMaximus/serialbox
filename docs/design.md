@@ -127,7 +127,7 @@ under Devices are views of one table, never separate kinds of record.
 
 | Entry | Lists |
 | --- | --- |
-| Systems | Every assembly, and every complete device that has a role, apart from smartphones and tablets, at every stage from planned to in service. Servers are here (brief → *Servers stay in Devices*). |
+| Systems | Every assembly and every complete device, at every stage from planned to in service, except those whose role is smartphone or tablet. A device with no role, such as a printer or a UPS, is here. Servers are here (brief → *Servers stay in Devices*). |
 | Phones & tablets | The same records, where the role is smartphone or tablet. |
 | Parts | Every part, installed or spare, with an Installed or Spare filter that opens on Spare. |
 | Accessories | Every accessory: equipment *used with* systems, such as a monitor, speakers or a keyboard, whether or not it is in use with anything. |
@@ -160,12 +160,13 @@ under Devices are views of one table, never separate kinds of record.
   physical*, *What may go in what*): complete device, assembly, part, accessory and
   expansion. Smartphone is one of the model's roles. #38 added the two forms and the
   role.
-- **A record never changes kind.** There is no "change kind" action anywhere. A record
-  made under the wrong kind is recorded again, and the mistaken one is removed as a
-  correction: its asset tag goes to the new record, its purchase and coverage stay to
-  be linked again, and what it said is kept with the correction (schema → *A form never
-  changes*). The flow for that isn't designed. What does change is a role, so a phone
-  that becomes a server moves from Phones & tablets to Systems and is the same record.
+- **A record never changes kind.** Nothing a record goes through moves it to another
+  kind, and no ordinary edit offers it. A kind that was recorded wrongly is corrected
+  on the same record, which keeps its tag, its purchase, its coverage and its history
+  (schema → *A form never changes*). The correction is refused while something depends
+  on the old kind, and it says what. The flow for that isn't designed. What does change
+  is a role, so a phone that becomes a server moves from Phones & tablets to Systems
+  and is the same record.
 - **Orders** is the menu's name for acquisitions. The model, the API and MCP keep
   "acquisition".
 
@@ -241,8 +242,8 @@ Brief → *Everyday experience*, System page. Schema → *Lineage and cost*,
 
 **Asset tags** (schema → *Which kinds use tags*). A tag is optional everywhere, and no
 screen treats a missing one as something to fix. Whether a kind of item uses tags is a
-setting: on for systems, off for parts, accessories and expansions, and a category can
-say otherwise.
+setting: on for systems, off for parts, accessories and expansions, and a section or a
+category can say otherwise.
 
 - **A record with a tag always shows it,** whatever the setting for its kind says.
 - **A record with no tag shows a tag field only where its kind uses tags.** Elsewhere
@@ -425,8 +426,8 @@ wrote a draft may still be adding to it. The screen needs that state.
   (`AGENTS.md` → Stack).
 - The item page, the acquisition page and the "adding something" flow. The session
   designed none of them.
-- The flow for recording a thing again when it was recorded under the wrong kind
-  (schema → *A form never changes*).
+- The flow for correcting a kind that was recorded wrongly, and how it shows what is
+  in the way (schema → *A form never changes*).
 - How an approximate or unknown date, and a total in more than one currency, are
   drawn.
 - The household user's view (M3).

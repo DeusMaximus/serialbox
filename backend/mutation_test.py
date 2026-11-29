@@ -263,7 +263,7 @@ CASES += [
 # never from a migration, so a constraint missing from the revisions is an anchor
 # problem, not a mutant quietly dropped. The anchor is the constraint's own call, found
 # by parsing the revisions. Where a later revision creates a name again (002 widens two
-# vocabularies and gives four keys a third column), the later call is the anchor: it is
+# vocabularies and gives five keys a third column), the later call is the anchor: it is
 # the one whose removal leaves the database without the rule.
 _REVISIONS = [
     ROOT / "alembic/versions/20261122_001_every_table_in_docs_schema.py",
@@ -279,8 +279,9 @@ _THREE_COLUMN = "test_a_three_column_key_holds_the_row_to_its_own_parent"
 #: refuses the same rows first; only the catalog test sees them go. A dated fact's
 #: precision is held to its three values by the fact's shape check as well, which sorts
 #: first; an interval row's item key is implied by its opening event's three-column key.
-#: Two interval tables are not here: `installations` and `links` name their items with
-#: the form as a third column (#38), and a form that disagrees is refused by nothing else.
+#: Three interval tables are not here: `installations`, `links` and `role_periods` name
+#: their items with the form as a third column (#38), and a form that disagrees is
+#: refused by nothing else.
 _SHADOWED = {
     "ck_products_end_of_life_precision",
     "ck_items_original_purchase_precision",
@@ -297,7 +298,6 @@ _SHADOWED = {
     "fk_ownerships_item_id_items",
     "fk_assignments_item_id_items",
     "fk_support_periods_item_id_items",
-    "fk_role_periods_item_id_items",
     "fk_disposals_item_id_items",
 }
 #: The unique keys that contain the primary key, each a composite key's target: no row
@@ -321,6 +321,7 @@ _FORM_KEYS = {
     "fk_installations_parent_item_id_items",
     "fk_links_from_item_id_items",
     "fk_links_to_item_id_items",
+    "fk_role_periods_item_id_items",
 }
 
 

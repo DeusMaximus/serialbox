@@ -388,17 +388,24 @@ Revision 002 is #38's. It adds no table and converts no row:
 | --- | --- | --- |
 | `item_form` gains `accessory` and `expansion` | `ck_items_form`, with the longer list | [One table for everything physical](#one-table-for-everything-physical) |
 | `system_role` gains `smartphone` | `ck_role_periods_role`, with the longer list | [Ownership, assignment, support and roles](#ownership-assignment-support-and-roles) |
-| What may be installed in what | `installations.item_form` and `parent_form`, the two keys to `items` with the form as a third column, `ck_installations_only_a_part_is_installed`, `ck_installations_nothing_in_an_accessory`, and `uq_items_tenant_id_id_form` as the keys' target | [What may go in what](#what-may-go-in-what) |
-| Which forms a link runs between | `links.from_form` and `to_form`, the two keys to `items` with the form as a third column, and `ck_links_ends_by_type` | [The six types](#the-six-types) |
-| Which kinds use asset tags | `tenant_settings.asset_tags_systems`, `asset_tags_parts`, `asset_tags_accessories` and `asset_tags_expansions`. `categories.asset_tags_in_use`, which replaces `tags_by_default` | [Which kinds use tags](#which-kinds-use-tags) |
-| A correction outlives the item it is about | `fk_corrections_item_id_items` is dropped | [A form never changes](#a-form-never-changes) |
+| What may be installed in what | `installations.item_form` and `parent_form`, the two keys to `items` with the form as a third column and `ON UPDATE CASCADE`, `ck_installations_only_a_part_is_installed`, `ck_installations_nothing_in_an_accessory`, and `uq_items_tenant_id_id_form` as the keys' target | [What may go in what](#what-may-go-in-what) |
+| Which forms a link runs between | `links.from_form` and `to_form`, the two keys to `items` with the form as a third column and `ON UPDATE CASCADE`, and `ck_links_ends_by_type` | [The six types](#the-six-types) |
+| A role is for a system | `role_periods.item_form`, its key to `items` with the form as a third column and `ON UPDATE CASCADE`, and `ck_role_periods_role_is_for_a_system` | [Ownership, assignment, support and roles](#ownership-assignment-support-and-roles) |
+| Which kinds use asset tags | `tenant_settings.asset_tags_systems`, `asset_tags_parts`, `asset_tags_accessories` and `asset_tags_expansions`. `sections.asset_tags_in_use`. `categories.asset_tags_in_use`, which replaces `tags_by_default` | [Which kinds use tags](#which-kinds-use-tags) |
 
-**It converts no row, on purpose.** The four form columns are `NOT NULL` with no
+**It converts no row, on purpose.** The five form columns are `NOT NULL` with no
 default, and nothing fills them in. `tags_by_default` is dropped, and its values are
-not carried over. No service writes `installations`, `links` or `categories` before M1,
-so all three are empty on every instance. A database where one is not was written by
-hand, and there the revision stops and does not guess: a migration that derived rows
-would be a write with no audit row (rule 17).
+not carried over. No service writes `installations`, `links`, `role_periods` or
+`categories` before M1, so all four are empty on every instance. A database where one
+is not was written by hand, and there the revision stops and does not guess: a
+migration that derived rows would be a write with no audit row (rule 17). The first
+three stop on their `NOT NULL` columns. `categories` has no such column, so the
+revision checks it first and stops if it holds a row.
+
+**Its downgrade stops where a row says what revision 001 cannot:** an item of a new
+form, a role period of the new role, a section or a category whose `asset_tags_in_use`
+is not null, or a tenant whose four settings are not the defaults. It drops nothing
+that was set.
 
 ## Tenancy and sign-in
 
@@ -703,7 +710,7 @@ currency and interface language on 2026-11-21 (Q2):
 | Formatting locale, time zone | Tenant | `tenant_settings` |
 | Reference currency | Tenant | `tenant_settings` |
 | Asset-tag prefix, number length, auto-increment and next number | Tenant | `tenant_settings` |
-| Which kinds use asset tags | Tenant | `tenant_settings`, one setting for each kind. `categories.asset_tags_in_use` says so for one category |
+| Which kinds use asset tags | Tenant | `tenant_settings`, one setting for each kind. `sections.asset_tags_in_use` says so for one section, and `categories.asset_tags_in_use` for one category |
 | Digest schedule, and the "coverage ending" window | Tenant | `tenant_settings` |
 | Sections and categories | Tenant | `sections`, `categories` |
 | Field definitions (and M2's field groups) | Tenant | `fields` |
@@ -875,6 +882,7 @@ position within a place (a rack unit) is on the placement, not the place.
 | `name` | text | no | The display name. |
 | `system_features` | boolean | no | Whether items here get roles, the building stage, assemblies and *used with* links. |
 | `default_primary_assignee` | text, `assignee_kind` | no | What a new item's primary assignee defaults to: a person (Devices) or a place (Infrastructure). |
+| `asset_tags_in_use` | boolean | yes | Whether items in this section use asset tags. Null: the section has no say, and the setting for the item's form decides. A category's own value comes first. |
 | `sort_order` | integer, default `0` | no | Position in the section switcher. |
 | `archived_at` | timestamptz | yes | Null: current. |
 
@@ -892,7 +900,7 @@ Keys and constraints, beyond the standard ones:
 | --- | --- | --- | --- |
 | `section_id` | uuid | no | The section the category belongs to. → `sections`. |
 | `name` | text | no | The category name. |
-| `asset_tags_in_use` | boolean | yes | Whether items in this category use asset tags. Null: the category has no say, and the setting for the item's form decides. |
+| `asset_tags_in_use` | boolean | yes | Whether items in this category use asset tags. Null: the category has no say, and its section's value decides, then the setting for the item's form. |
 | `archived_at` | timestamptz | yes | Null: current. |
 
 Standard columns: `id`, `tenant_id`, `created_at`, `updated_at`.
@@ -1055,7 +1063,7 @@ values of what is installed now, and the answer names the parts it came from (ru
 | --- | --- | --- | --- |
 | `section_id` | uuid | no | The one section the item belongs to (rule 12). → `sections`. |
 | `category_id` | uuid | yes | Null: uncategorised. Held to the item's own section by a three-column key. |
-| `form` | text, `item_form` | no | A complete device, an assembly, a part, an accessory or an expansion. Set when the item is created, and never changed. |
+| `form` | text, `item_form` | no | A complete device, an assembly, a part, an accessory or an expansion. Set when the item is created. Nothing that happens changes it, and one recorded wrongly is corrected (rule 4). |
 | `product_id` | uuid | yes | The model. Null: no model recorded, and always null for an assembly. → `products`. |
 | `name` | text | yes | A system's name, such as ATLAS. Null: unnamed. |
 | `serial` | text | yes | Null: none recorded. Whether the hardware has no serial or nobody typed it in is not distinguished, and nothing in M1 depends on the difference. |
@@ -1073,7 +1081,7 @@ Standard columns: `id`, `tenant_id`, `created_at`, `updated_at`.
 
 Keys and constraints, beyond the standard ones:
 
-- `uq_items_tenant_id_id_form`: unique (`tenant_id`, `id`, `form`). The target of the three-column keys from `installations` and `links`, which hold the form a row repeats to the item's own.
+- `uq_items_tenant_id_id_form`: unique (`tenant_id`, `id`, `form`). The target of the three-column keys from `installations`, `links` and `role_periods`, which hold the form a row repeats to the item's own.
 - `fk_items_category_id_categories`: (`tenant_id`, `section_id`, `category_id`) → `categories` (`tenant_id`, `section_id`, `id`). The category is one of the item's own section's. Moving an item to another section has to change or clear its category in the same statement.
 - `ck_items_unit_count_positive`: `unit_count >= 1`. A kit has at least two units, and anything else has one.
 - `ck_items_kit_is_a_part`: `unit_count = 1 OR form = 'part'`. Only a part can be a kit.
@@ -1113,7 +1121,11 @@ a device that happened to have *used with* links. The owner made both forms on
 
 **Which of the three it is** follows the brief's tests. Something that goes inside a
 machine is a part. Something that takes parts and changes what the machine is, from
-outside it, is an expansion. Anything else that is used with a machine is an accessory.
+outside it, is an expansion: a dock, in the brief's sense, is one. Anything else that
+is used with a machine is an accessory, and that includes the power adaptor that came
+with it, if it is recorded at all. An accessory is an end of no *powered by* link, so
+what a *powered by* link names as its source is a device or a part: a PoE switch, a
+UPS, a PoE injector.
 
 **Serials are not unique.** Two makers can issue the same serial, and plenty of
 hardware has none. `ix_items_serial` serves search and reconciliation, where a serial
@@ -1162,15 +1174,17 @@ M2's to say.
 | A *reserved for* link from anything but a part, or to anything but an assembly | The same check and keys |
 | An accessory at either end of a *connected to*, *uplinks to* or *powered by* link | The same check and keys |
 | A port named on a *used with* link | `ck_links_ports_by_type`, as in revision 001 |
-| A role on anything but a device or an assembly | The service: [left for M1](#what-is-not-in-this-list) |
+| A role on anything but a device or an assembly | `ck_role_periods_role_is_for_a_system`, through `fk_role_periods_item_id_items` |
 
 **The form is repeated on the row, and a key holds the copy.** A check constraint reads
 one row, and a form is on another. So an installation repeats the form of its item and
 of its parent (`item_form`, `parent_form`), and a link repeats the form at each end
-(`from_form`, `to_form`). Each is the third column of that row's key to `items`, whose
-target is `uq_items_tenant_id_id_form`, so the database holds the copy to the item's
-own form, as it holds `product_field_values.data_type` to its field's. The checks read
-the copy. A writer does not choose it: the service reads the form from the item, under
+(`from_form`, `to_form`). A role period repeats its system's (`item_form`). Each is the
+third column of that row's key to `items`, whose target is
+`uq_items_tenant_id_id_form`, so the database holds the copy to the item's own form,
+as it holds `product_field_values.data_type` to its field's. The checks read the copy,
+on open rows and closed rows alike. The keys are `ON UPDATE CASCADE`, so a corrected
+form reaches every copy ([A form never changes](#a-form-never-changes)). A writer does not choose it: the service reads the form from the item, under
 the write gate, with the rest of the state it decides from.
 
 *Rejected: a service check alone.* That is what revision 001's document had for the two
@@ -1192,8 +1206,9 @@ What follows from the table:
   a form a host can be, so the keys hold both
   ([The invariants](#the-invariants)).
 - **An accessory's ports are not recorded.** Nothing is installed in an accessory, a
-  *used with* link names no port, and no other link reaches one, so nothing can occupy
-  a slot of an accessory.
+  *used with* link names no port, and no other link reaches one, so nothing could
+  occupy a slot of an accessory. An accessory is given no `item_slots` rows, whatever
+  its product lists ([Slots](#slots)).
 - **A system is always a root,** so a *used with* or *attached to* link can no longer
   point at something inside a system.
 - **A section without system features** has no assemblies and no *used with* links, so
@@ -1202,74 +1217,70 @@ What follows from the table:
 
 ### A form never changes
 
-A form is set when the item is created, and no write changes it afterwards (the
-owner's answer, 2026-11-30). There is no "kind changed" event, and `form` is not a
-field a correction can amend. A tablet that ends its days as a wall display is still a
-device. What it is doing is its role, which is dated and can change or end.
+A form is set when the item is created, and nothing that happens to the hardware
+changes it. There is no "kind changed" event. A tablet that ends its days as a wall
+display is still a device. What it is doing is its role, which is dated and can change
+or end.
 
-- **In a draft a form can still be edited.** A draft is not a record yet (rule 4). The
-  form is set when the changeset is confirmed.
-- **The database refuses the change wherever a row repeats the form.** An installation
-  or a link that names the item holds its form through a key, so the item's row cannot
-  change under it.
-- **The service refuses it everywhere else.** No request model, MCP tool or CSV column
-  writes `form` on an existing item, and an import row that gives another form than
-  the record it found is refused in the preview, naming the field and the rule (rules
-  16, 20 and 21).
+**A form recorded wrongly is corrected, on the same record** (the owner's decision of
+2026-11-30, which replaced an earlier answer: remove the record and create it again).
+`form` is an identity field, so the change is an `amended` correction of the item's
+row (rule 4) and never an event. The record keeps its id, its asset tag, its
+acquisition, its coverage and its history.
 
-**A record made under the wrong form is recorded again.** The right record is created
-as any item is. Then the mistaken one is removed by a `removed` correction that names
-the record replacing it. The removal is one operation, under the write gate, in one
-transaction:
+- **The correction row** is of `entity_type` `items`, with the item as `entity_id` and
+  `item_id`. `before` and `after` are the item's row, so they hold the old form and the
+  new, and `reason` says why the first was wrong.
+- **It is refused while anything depends on the old form:** a row the new form could
+  not have. That is an installation of the item where the new form is not a part, an
+  installation in it where the new form is an accessory, a link the new form may not
+  be that end of, and a role where the new form is not a device or an assembly
+  ([What may go in what](#what-may-go-in-what)). The administrator clears those first,
+  each by its own operation or correction, and the refusal names what is in the way.
+- **What the new form can have stays.** ATLAS recorded as a device and corrected to an
+  assembly keeps its parts installed, its accessories and its role: nothing about
+  them depended on which of the two it was.
+- **A closed row counts as an open one does.** If the thing was really an accessory,
+  it was never installed in anything, and a closed installation that says it was
+  describes something that did not happen. It is removed by a correction of its own
+  first. The table holds for history as it holds for the present, so a backdated
+  installation of a device is refused like a current one.
+- **The item's own row has to fit the new form too:** an assembly has no serial and no
+  product, and only a part is a kit (`ck_items_assembly_has_no_identity`,
+  `ck_items_kit_is_a_part`).
+- **A tag already recorded stays.** If the corrected kind does not use tags, the tag
+  is read-only from then on, as any tag recorded on such a kind is
+  ([Which kinds use tags](#which-kinds-use-tags)).
 
-1. **It is refused while another record depends on the mistaken one:** something is or
-   was installed in it, a link points at it, a lineage row names it as a predecessor,
-   or a case is about it or about a part while it was in it. Each of those is corrected
-   first, as a correction of its own.
-2. **What identifies the physical thing goes to the replacement:** its asset tags,
-   current and retired, its external references and its attachment links. Each is an
-   `amended` correction of that row. A label on the hardware and an id in another tool
-   go on meaning the same thing, so a re-import still finds the record (rule 14).
-3. **Its links to a purchase and to coverage are released.** Its funding row and its
-   coverage links are removed. The acquisition and its lines, and the coverages, are
-   records of their own and are not touched: the line then shows its amount as not
-   allocated, and the coverage has no item, which are both states this schema accepts
-   ([What is not in this list](#what-is-not-in-this-list)). They are linked to the
-   replacement by the ordinary writes, which the operation may make in the same
-   transaction. Each is checked as an ordinary write: an assembly, for one, is never
-   funded.
-4. **Its own history is removed with it:** its events and the interval rows they bound,
-   its slots, its disposal and the lineage rows that are about it. `corrections` keeps
-   the image of every row that goes, the item's included, and the audit log has a row
-   for each.
+**How the copies follow.** An installation, a link and a role period each repeat the
+form of the item they name. The five keys that hold those copies are
+`ON UPDATE CASCADE`, the only keys in the schema that act on an update
+([Appendix B](#keys-that-follow-a-corrected-form)). Correcting `items.form` therefore
+updates every copy in the same statement, on open and closed rows alike, and the four
+checks then read the new value on each of those rows. So the database itself refuses a
+correction that would leave a row the table does not allow, by the check that holds
+that cell, and a correction that goes through leaves no copy behind.
 
-**History is not carried over.** What was recorded under the wrong form may not be
-valid under the right one: an accessory has no role, needs no assignee, and has
-nothing installed in it. So the replacement's history is entered on the replacement,
-backdated as any history can be (rule 5), and what the mistaken record said stays
-readable in `corrections`.
+*Rejected: keys that refuse the update.* Revision 002 was first written that way. With
+a closed installation or a closed link naming the item, its form could then never be
+corrected at all, because history is never deleted. *Rejected: checks that bind open
+rows only.* The correction would pass over closed rows untouched, but so would a
+backdated installation of a device, and the table would stop holding for history.
 
-**Why the row is removed and not retired.** A confirmed item that never existed is
-retired, with a correction (Q7), and stays in the archive. That is harmless, because
-nothing else records the thing. A thing recorded under the wrong form is recorded
-twice once it is recorded again, and rule 13 allows it one record, in the archive as
-anywhere else. So the removal is allowed only in favour of a named replacement, and
-Q7's answer still covers everything else.
+**What the database does not hold.** The keys keep each copy equal to the item's form.
+They do not keep the form from changing: an update of `items.form` that the checks
+allow is accepted. That a form changes only through a correction is the service's
+rule, for every writer: no request model, MCP tool or CSV column writes `form` on an
+existing item, and an import row that gives another form than the record it found is
+refused in the preview, naming the field and the rule (rules 16, 20 and 21). In a
+draft a form can still be edited, because a draft is not a record yet (rule 4).
 
-**The tag goes to the replacement.** "Never reused" exists so that a label never comes
-to mean a different thing. Here it is the same thing, so its tag rows move with it
-and nothing is retired or freed. If the replacement was given a tag of its own in the
-meantime, the caller says which of the two stays current, and the other becomes a
-retired tag of the replacement, which still resolves to it. The hand-over goes ahead
-whatever the replacement's kind says about tags
-([Which kinds use tags](#which-kinds-use-tags)): no writer supplies a tag here, and
-the tag was already recorded for this thing.
-
-**What the schema needs for it.** A correction must outlive the item it is about, so
-`corrections.item_id` is a plain id like `entity_id`, and revision 002 drops
-`fk_corrections_item_id_items`. `ck_corrections_item_is_itself` is unchanged: a
-correction to an item still names that item, whether or not the row is still there.
-The operation itself is M1's ([left for M1](#what-is-not-in-this-list)).
+**The operation** is M1's ([left for M1](#what-is-not-in-this-list)). It takes the
+write gate before it reads what depends on the form (rule 18), reads the item, its
+installations in both directions, its links at both ends and its role periods, refuses
+with the first thing in the way, and otherwise writes the item's row, the correction
+and the audit rows in one transaction. Each row whose copy followed gets its audit
+row like any other row written (rule 17).
 
 ### Stage, condition, placement and claim progress (rule 3)
 
@@ -1334,7 +1345,8 @@ when the hardware has been modified", and because "editing a product never rewri
 item's history": a part installed in "M.2 slot 2" must stay there whatever happens to
 the product later. Installations and link ends point at `item_slots` only.
 
-- Slots are created when an item is created with a product, or given one. Adding a
+- Slots are created when an item is created with a product, or given one, unless the
+  item is an accessory: nothing can occupy an accessory's port, so it has no slots. Adding a
   slot to a product offers it to that product's existing items, and never moves
   anything.
 - An assembly has no product, so it has slots only if someone adds them.
@@ -1426,8 +1438,9 @@ setting decides three things and no more: whether a writer may set a tag on such
 item, whether auto-increment gives it one, and whether the interface shows a tag field
 that is empty (the owner's answers of 2026-11-30).
 
-**An item uses tags when its category says so, and otherwise when the setting for its
-form does:** `COALESCE(categories.asset_tags_in_use, <the setting for the item's form>)`.
+**An item uses tags when its category says so, otherwise when its section does, and
+otherwise when the setting for its form does:**
+`COALESCE(categories.asset_tags_in_use, sections.asset_tags_in_use, <the setting for the item's form>)`.
 
 | Kind | Setting | Default |
 | --- | --- | --- |
@@ -1435,20 +1448,29 @@ form does:** `COALESCE(categories.asset_tags_in_use, <the setting for the item's
 | A part | `tenant_settings.asset_tags_parts` | Off |
 | An accessory | `tenant_settings.asset_tags_accessories` | Off |
 | An expansion | `tenant_settings.asset_tags_expansions` | Off |
+| The items of one section | `sections.asset_tags_in_use` | Null: the section has no say |
 | The items of one category | `categories.asset_tags_in_use` | Null: the category has no say |
 
 - **Every kind shares one sequence and one ledger.** The counter is one row, and
   `uq_asset_tags_tag` holds a tag unique across every kind.
-- **A category overrides its form in either direction.** "NAS drives" can use tags
-  while parts as a whole do not, which is the brief's "tags on parts, on per category".
-  An Infrastructure category can be off while devices are on: the owner's default for
-  that section is on for Network and off for everything else, which M2 seeds as its
-  categories' values ([Later milestones](#later-milestones)). This replaces the brief's
-  "Infrastructure items get a tag by default".
+- **A category overrides its section, and a section its form, in either direction.**
+  "NAS drives" can use tags while parts as a whole do not, which is the brief's "tags
+  on parts, on per category".
+- **The section's value is what holds the owner's Infrastructure default:** on for
+  Network and off for everything else. M2 seeds that section off and its Network
+  category on ([Later milestones](#later-milestones)). "Everything else" then covers an
+  item with no category and a category added later, which a value on each seeded
+  category could not: both would have fallen through to "on", because Infrastructure's
+  items are devices. This replaces the brief's "Infrastructure items get a tag by
+  default". The Devices section is seeded null, so its items follow their forms.
 - **`asset_tags_in_use` replaces `tags_by_default`,** which answered a narrower
   question (does a new part in this category get a tag?) with a yes or a no. The new
   column has a third answer, null, because a category that has no opinion is different
   from one that says no (rule 6), and a device's category needs to be able to say no.
+
+*Rejected: copying the section's value into a category when it is created.* The copy
+would not follow a later change to the section, and an uncategorised item would still
+have nothing to read.
 
 *Rejected: a table with one row for each kind.* It would need seed rows for every
 tenant and a rule about a kind with no row. Four columns on a row that already exists
@@ -1482,8 +1504,15 @@ have a value from the moment the tenant does.
   switched off for that kind in between, confirm is refused and names the record and
   the field.
 - **An item that moves to a kind that does not use tags keeps its tag,** read-only like
-  any other recorded there. Changing its category, or the category's setting, rewrites
-  no tag.
+  any other recorded there. Changing its category, a setting, or its form by a
+  correction rewrites no tag.
+- **The check reads the record as the write leaves it.** It uses the category, the
+  section and the settings the item will have once the operation is applied, ones the
+  same draft or the same write creates or changes included. So an archive that carries
+  a "NAS drives" category with tags on, and its tagged drives, imports in one
+  changeset, and one write that moves a part into such a category and sets its tag is
+  accepted. Whether the tenant's settings travel in an archive is the CSV format's to
+  declare (rule 21). Where they do not, the check reads the instance's own.
 
 **An import holds the same rule as every other writer.** A row that carries a tag for
 an item whose kind does not use tags is refused in the preview, and the refusal names
@@ -1625,7 +1654,7 @@ on read.
 | --- | --- | --- | --- |
 | `entity_type` | text, correctable tables | no | The table of the corrected row. |
 | `entity_id` | uuid | no | The corrected row's id. Not a foreign key: a `removed` correction outlives the row. |
-| `item_id` | uuid | yes | The item whose history the correction belongs to, for the item page. Null: the corrected row has no single item, such as a product. Not a foreign key, like `entity_id`: a correction outlives an item removed because it was recorded under the wrong form. |
+| `item_id` | uuid | yes | The item whose history the correction belongs to, for the item page. Null: the corrected row has no single item, such as a product. → `items`. |
 | `kind` | text, `correction_kind` | no | `amended`: fields changed in place. `removed`: a mistaken row was taken out. |
 | `reason` | text | no | Why the earlier record was wrong. |
 | `before` | jsonb | no | The row as it was. |
@@ -1667,16 +1696,14 @@ identity fact, after it is confirmed:
 
 - any row of the correctable tables: `items`, `item_slots`, `asset_tags`, `events`, `installations`, `placements`, `links`, `lineage`, `ownerships`, `assignments`, `support_periods`, `role_periods`, `disposals`, `acquisitions`, `acquisition_lines`, `acquisition_line_items`, `coverages`, `coverage_items`, `coverage_usage_limits`, `cases`, `claims`, `case_entries`, `case_costs`, `external_references`, `people`, `places`, `parties`, `products`;
 - within `items`, `products`, `parties`, `people` and `places`: identity fields only
-  (a serial, a product, a model number, a name that was wrong). A rename, a note or a
+  (a serial, a product, a model number, a name that was wrong, and an item's form:
+  [A form never changes](#a-form-never-changes)). A rename, a note or a
   preference is an ordinary audited update.
 
-**What a correction cannot remove.** A product, party, acquisition, person or place
-that anything refers to, and an item that another record depends on: the foreign keys
-refuse it. A `removed` correction applies to events and to the rows that hang off
-them, and it removes an event's interval rows with it or re-points them, in one
-transaction. It applies to an item in one case only: the item was recorded under the
-wrong form, and the thing has been recorded again
-([A form never changes](#a-form-never-changes)). A correction is the one
+**What a correction cannot remove.** An item, product, party, acquisition, person or
+place that anything refers to: the foreign keys refuse it. A `removed` correction
+applies to events and to the rows that hang off them, and it removes an event's
+interval rows with it or re-points them, in one transaction. A correction is the one
 place a closed row opens again: removing a mistaken `installed` event removes the
 closure it made, so the placement, assignment and support period it closed are open
 as they were, because the install never happened. An ordinary `remove` never does
@@ -1710,8 +1737,8 @@ Keys and constraints, beyond the standard ones:
 - `uq_installations_slot_open`: unique (`tenant_id`, `slot_id`) where `closed_event_id IS NULL AND slot_id IS NOT NULL`. At most one item installed in a slot at a time.
 - `uq_installations_opened_event`: unique (`tenant_id`, `opened_event_id`). An event opens at most one installation.
 - `uq_installations_closed_event`: unique (`tenant_id`, `closed_event_id`). An event closes at most one installation.
-- `fk_installations_item_id_items`: (`tenant_id`, `item_id`, `item_form`) → `items` (`tenant_id`, `id`, `form`). The form the row repeats is the item's own.
-- `fk_installations_parent_item_id_items`: (`tenant_id`, `parent_item_id`, `parent_form`) → `items` (`tenant_id`, `id`, `form`). The form the row repeats is the parent's own.
+- `fk_installations_item_id_items`: (`tenant_id`, `item_id`, `item_form`) → `items` (`tenant_id`, `id`, `form`), `ON UPDATE CASCADE`. The form the row repeats is the item's own, and follows it when it is corrected.
+- `fk_installations_parent_item_id_items`: (`tenant_id`, `parent_item_id`, `parent_form`) → `items` (`tenant_id`, `id`, `form`), `ON UPDATE CASCADE`. The form the row repeats is the parent's own, and follows it when it is corrected.
 - `fk_installations_slot_id_item_slots`: (`tenant_id`, `parent_item_id`, `slot_id`) → `item_slots` (`tenant_id`, `item_id`, `id`). The slot is one of the parent's own.
 - `fk_installations_opened_event_id_events`: (`tenant_id`, `item_id`, `opened_event_id`) → `events` (`tenant_id`, `item_id`, `id`). The event is one of the same item's (`item_id`).
 - `fk_installations_closed_event_id_events`: (`tenant_id`, `item_id`, `closed_event_id`) → `events` (`tenant_id`, `item_id`, `id`). The event is one of the same item's (`item_id`).
@@ -1967,8 +1994,8 @@ Keys and constraints, beyond the standard ones:
 - `uq_links_no_duplicate_open`: unique (`tenant_id`, `type`, `from_item_id`, `to_item_id`, `from_slot_id`, `to_slot_id`) where `closed_event_id IS NULL`, nulls not distinct. The same open link is not recorded twice. Nulls are not distinct.
 - `uq_links_to_slot_open`: unique (`tenant_id`, `to_slot_id`, `type`) where `closed_event_id IS NULL AND to_slot_id IS NOT NULL`. A port is the far end of at most one open link of a type.
 - `uq_links_from_slot_open`: unique (`tenant_id`, `from_slot_id`, `type`) where `closed_event_id IS NULL AND from_slot_id IS NOT NULL`. A port is the near end of at most one open link of a type.
-- `fk_links_from_item_id_items`: (`tenant_id`, `from_item_id`, `from_form`) → `items` (`tenant_id`, `id`, `form`). The form the row repeats is the `from` item's own.
-- `fk_links_to_item_id_items`: (`tenant_id`, `to_item_id`, `to_form`) → `items` (`tenant_id`, `id`, `form`). The form the row repeats is the `to` item's own.
+- `fk_links_from_item_id_items`: (`tenant_id`, `from_item_id`, `from_form`) → `items` (`tenant_id`, `id`, `form`), `ON UPDATE CASCADE`. The form the row repeats is the `from` item's own, and follows it when it is corrected.
+- `fk_links_to_item_id_items`: (`tenant_id`, `to_item_id`, `to_form`) → `items` (`tenant_id`, `id`, `form`), `ON UPDATE CASCADE`. The form the row repeats is the `to` item's own, and follows it when it is corrected.
 - `fk_links_from_slot_id_item_slots`: (`tenant_id`, `from_item_id`, `from_slot_id`) → `item_slots` (`tenant_id`, `item_id`, `id`). The near port is on the `from` item.
 - `fk_links_to_slot_id_item_slots`: (`tenant_id`, `to_item_id`, `to_slot_id`) → `item_slots` (`tenant_id`, `item_id`, `id`). The far port is on the `to` item.
 - `fk_links_opened_event_id_events`: (`tenant_id`, `from_item_id`, `opened_event_id`) → `events` (`tenant_id`, `item_id`, `id`). The event is one of the same item's (`from_item_id`).
@@ -1992,7 +2019,7 @@ closed by an `unlinked` event on the `from` item, written in the far item's oper
 | `attached_to` | An expansion: an eGPU dock, a drive enclosure | The host system: a device or an assembly | Optional | **At most one open per expansion** |
 | `connected_to` | A cable, or anything with a plug that is not an accessory | What is at the other end, which is not an accessory | `to_slot_id`: the far port | Any number |
 | `uplinks_to` | The downstream device | The upstream device | `from_slot_id` and `to_slot_id`: port to port | Any number |
-| `powered_by` | The powered device | The power source: a PoE switch, a UPS, an adaptor | `to_slot_id`: the PoE port or outlet | Any number |
+| `powered_by` | The powered device | The power source: a PoE switch, a UPS, a PoE injector. Never an accessory, so not the adaptor that came with a laptop | `to_slot_id`: the PoE port or outlet | Any number |
 | `reserved_for` | A part | The build it is held for: an assembly | None | **At most one open per part** |
 
 **The forms at each end** of the first, second and last are held by
@@ -2357,6 +2384,10 @@ A system page shows two figures, each from the same walk (the owner's answer of
   other systems, the items whose cost is unknown, and any amount that could not be
   converted.
 
+**Only open links count.** The second figure reads the *attached to* and *used with*
+links to the system that are open now. An expansion that has been detached, or an
+accessory no longer used with the system, is in neither figure.
+
 **Each attached expansion** is an open `attached_to` link whose `to` item is the
 system, and its subtotal is the total of the expansion's own tree. Moving the expansion
 moves its subtotal, because the subtotal belongs to the expansion. An expansion is
@@ -2622,7 +2653,8 @@ Indexes: `ix_support_periods_item` (`tenant_id`, `item_id`).
 
 | Column | Type | Null | Meaning, and what a null means |
 | --- | --- | --- | --- |
-| `item_id` | uuid | no | The system. → `items`. |
+| `item_id` | uuid | no | The system. → `items`, with `item_form`. |
+| `item_form` | text | no | The system's form, repeated here to be the third column of its key. A device or an assembly. |
 | `role` | text, `system_role` | no | The role. |
 | `opened_event_id` | uuid | no | The event that gave it the role. |
 | `closed_event_id` | uuid | yes | The event that ended it. Null: its current role. |
@@ -2632,6 +2664,8 @@ Standard columns: `id`, `tenant_id`.
 Keys and constraints, beyond the standard ones:
 
 - `uq_role_periods_one_open`: unique (`tenant_id`, `item_id`) where `closed_event_id IS NULL`. One role at a time.
+- `fk_role_periods_item_id_items`: (`tenant_id`, `item_id`, `item_form`) → `items` (`tenant_id`, `id`, `form`), `ON UPDATE CASCADE`. The form the row repeats is the system's own, and follows it when it is corrected.
+- `ck_role_periods_role_is_for_a_system`: `item_form IN ('device', 'assembly')`. A role is for a system. A part, an accessory and an expansion have none.
 - `fk_role_periods_opened_event_id_events`: (`tenant_id`, `item_id`, `opened_event_id`) → `events` (`tenant_id`, `item_id`, `id`). The event is one of the same item's (`item_id`).
 - `fk_role_periods_closed_event_id_events`: (`tenant_id`, `item_id`, `closed_event_id`) → `events` (`tenant_id`, `item_id`, `id`). The event is one of the same item's (`item_id`).
 - `ck_role_periods_closed_by_another_event`: `closed_event_id <> opened_event_id`. A row is not opened and closed by one event.
@@ -2701,7 +2735,11 @@ closes one row and opens the next, and the new owner is who it went to.
   same transaction, and assigning an installed item is refused (S3). Only a part is
   ever installed, so only a part ever inherits. A loose part may have an assignment and
   need not (the owner's answer to Q4), and the same goes for an accessory and an
-  expansion: neither is installed, and neither is a system.
+  expansion: neither is installed, and neither is a system (the owner's answer of
+  2026-11-30, Q24). Before revision 002 a monitor was a device and had to have one.
+  What follows for M3 is accepted: a household user sees what is used with or attached
+  to their systems, so an accessory linked to nothing, or a detached expansion, with
+  no assignee of its own is visible to no household user until someone assigns it.
 - **Lending is an assignment.** There is no lending feature and no table for one. To
   lend something, record the borrower as a person and assign the item to them. The
   note that says it is a loan goes on the `assignment_changed` event (the owner's
@@ -2716,8 +2754,8 @@ was looked after stays looked after.
 **What is it doing?** `role_periods`. A role is a dated attribute of a system and has
 nothing to do with its section. A role change that should come with a new assignment
 is offered by the interface and is two writes in one operation, never an implied one.
-Only a device or an assembly has a role, which the service holds
-([left for M1](#what-is-not-in-this-list)). `smartphone` joined the roles in revision
+Only a device or an assembly has a role: `ck_role_periods_role_is_for_a_system`, which
+reads the form the row repeats ([What may go in what](#what-may-go-in-what)). `smartphone` joined the roles in revision
 002: a smartphone or a tablet is a system like any other, with parts, coverage and
 history, and only the menu lists those two roles apart from the rest. A phone whose
 role changes to `server` is still the same device.
@@ -3777,7 +3815,7 @@ the backup run.
 | `last_used_at` on sessions and tokens | A clock, not a decision | Declared |
 | The migration's seed rows: the default tenant and the instance-settings row | Written by the migration, before anyone can act | Declared |
 | The migration's seed rows: the default tenant's settings and its Devices section | The same | Declared |
-| The default revision 002 gives its four `asset_tags_…` settings on a `tenant_settings` row that already exists | A column's own default, the same on every instance. No row is derived from another, and revision 002 converts none | Declared (#38) |
+| Revision 002's four `asset_tags_…` columns on `tenant_settings`, which take their column default on rows that already exist | A column's own default, the same on every instance. No row is derived from another. No other column of revision 002 writes a value: the two `asset_tags_in_use` columns are added null, the five form columns and the dropped `tags_by_default` are on tables the revision requires to be empty | Declared (#38), for these four columns and no others |
 | `alert_deliveries` | A record of what a scheduled run sent | By the M1 PR that adds notification delivery |
 | `alert_states` rows created and pruned by the scheduled attention run | The run computes a condition, and decides nothing. A person's acknowledgement or snooze is audited | By the M1 PR that adds the attention run |
 | `backup_runs` | A record of a scheduled run | By the M1 PR that adds the backup run |
@@ -4170,8 +4208,9 @@ the list as known at sign-off, like the invariants above.
   *attached to* or *reserved for* link runs between the forms its type names
   (`ck_installations_only_a_part_is_installed`,
   `ck_installations_nothing_in_an_accessory`, `ck_links_ends_by_type`, each reading a
-  form that a key holds to the item's own). Revision 002 moved these here, and S4 and
-  S5 with them;
+  form that a key holds to the item's own), and a role is for a device or an assembly
+  (`ck_role_periods_role_is_for_a_system`, the same way). Revision 002 moved these
+  here, and S4 and S5 with them;
 - a draft record holds at most one reserved tag, a manifest says its version, a stored
   file has a name and a digest of one shape, a webhook's hint is a scheme and a host and nothing else, an
   acknowledgement has its person, a maintenance case has no failure event, a
@@ -4194,7 +4233,7 @@ says, or said. None is held equal by a query, and the table says why and what ke
 
 | Column | What it repeats | Why it is stored | What keeps it |
 | --- | --- | --- | --- |
-| `product_field_values.data_type`, `audit_log.changeset_status`, `installations.item_form` and `parent_form`, `links.from_form` and `to_form` | A column of the row it points at | To be the third column of a key | The key: the database holds them equal |
+| `product_field_values.data_type`, `audit_log.changeset_status`, `installations.item_form` and `parent_form`, `links.from_form` and `to_form`, `role_periods.item_form` | A column of the row it points at | To be the third column of a key | The key: the database holds them equal. The five form keys are `ON UPDATE CASCADE`, so a corrected form reaches its copies |
 | `events.system_item_id`, `cases.system_item_id` | The root of the item's tree, as it was at that moment | It cannot be derived later when dates are approximate or unknown ([Events are where dates live](#events-are-where-dates-live)) | A correction that changes when an installation began or ended, or what the item was installed in, resets it on the affected events and cases in the same transaction |
 | `events.from_stage`, `from_condition`, `from_section_id` | What the item's column held when the event was written | A backdated event has no chronological predecessor to read it from | Nothing compares it with an earlier event. It is a record of the write, not a link in a chain |
 | `items.stage`, `disposition`, `condition`, `section_id`, `last_verified_on` | The newest value among the item's events of that kind | "Newest" is not decidable by date when dates are approximate, and every read needs the present | One mutation path writes the column and its event together (rule 16). A correction to the event that set the present value corrects the column in the same transaction |
@@ -4233,11 +4272,10 @@ them, each through one mutation path, and M1's tests name them:
   row, and the image of a line or a share carries its currency;
 - `audit_log` and `corrections` are append-only, no audit summary quotes a draft, and
   a confirmed changeset's manifest is not edited;
-- a correction or an audit row names a row that exists, in its own tenant, or one that a
-  `removed` correction took out;
+- a correction or an audit row names a row that exists, in its own tenant;
 - no writer sets a tag on an item whose kind does not use tags, and auto-increment
   gives it none ([Which kinds use tags](#which-kinds-use-tags));
-- no write changes an item's form after it is created
+- an item's form changes only through a correction
   ([A form never changes](#a-form-never-changes)).
 
 **Left for M1.** Rules about stored rows that this document states, or leans on, and
@@ -4264,15 +4302,14 @@ the write it guards. #23 tracks the list.
 
 | Rule | What the service holds | Writers it binds |
 | --- | --- | --- |
-| No tag on a kind that does not use tags | Assigning, changing or retiring an item's tag is refused when `COALESCE(categories.asset_tags_in_use, the setting for the item's form)` is false. The refusal names the field and the rule and echoes no tag (rule 20). A tag already recorded is left as it is and stays readable | The interface and the API (REST), MCP, the CSV importer, and changeset preview and confirm: one check in the one path that writes `asset_tags` |
+| No tag on a kind that does not use tags | Assigning, changing or retiring an item's tag is refused when `COALESCE(categories.asset_tags_in_use, sections.asset_tags_in_use, the setting for the item's form)` is false, read as the write leaves the record: a category, a section or a setting the same draft or the same write creates or changes counts. There is no exception. The refusal names the field and the rule and echoes no tag (rule 20). A tag already recorded is left as it is and stays readable | The interface and the API (REST), MCP, the CSV importer, and changeset preview and confirm: one check in the one path that writes `asset_tags` |
 | A drafted tag is checked twice | An explicit tag is checked against the setting when the operation is added to a draft, and again at confirm, by the same function. A setting switched off in between refuses the confirm | MCP and the importer, which draft. Changeset preview and confirm |
 | Auto-increment skips those kinds | A new item whose kind does not use tags is given no number, and `asset_tag_next` does not move | Changeset confirm, and a direct create through REST |
-| An import row with a tag for such a kind | Refused in the preview, naming the field and the rule. The record is not imported without its tag. Tags of kinds that use them are kept exactly as given (rule 21) | The CSV importer, through changeset preview and confirm |
-| Which kinds use tags is readable | MCP's `get_meta` names the kinds that use tags: the four settings and each category that overrides them. An answer about an item with no tag, of a kind that does not use them, carries no tag field | MCP and REST reads |
+| An import row with a tag for such a kind | Refused in the preview, naming the field and the rule. The record is not imported without its tag. Tags of kinds that use them are kept exactly as given (rule 21). An archive whose own category says its items use tags imports those items' tags onto an instance with the default settings | The CSV importer, through changeset preview and confirm |
+| Which kinds use tags is readable | MCP's `get_meta` names the kinds that use tags: the four settings, and each section and category that overrides them. An answer about an item with no tag, of a kind that does not use them, carries no tag field | MCP and REST reads |
 | A missing tag is not a fault | No attention rule, data-debt entry or validation reads the absence of a tag, and an item with none is edited like any other (rule 6) | The attention calculation and digests, and every writer |
-| A form is never rewritten | No write changes `items.form` on a confirmed item, and `form` is not a field an `amended` correction takes. An import row that gives another form than the record it found is refused in the preview | REST, MCP, the CSV importer, corrections, and changeset confirm |
-| Recording again | The `removed` correction of an item recorded under the wrong form, in favour of a named replacement: what refuses it, what goes to the replacement, what is released and what is removed with it ([A form never changes](#a-form-never-changes)). Removing an item's row for any other reason is refused | REST and MCP. The importer never removes |
-| A role belongs to a system | A row of `role_periods` is for a device or an assembly. A part, an accessory or an expansion is refused a role | REST, MCP, the CSV importer, and changeset preview and confirm |
+| A form changes only through a correction | No ordinary write changes `items.form` on a confirmed item: no request model, MCP tool or CSV column carries it for an existing item. An import row that gives another form than the record it found is refused in the preview | REST, MCP, the CSV importer, and changeset preview and confirm |
+| Correcting a form | One operation, which takes the write gate before it reads what depends on the form (rule 18). It is refused, naming what is in the way, while an installation of the item or in it, a link at either end, a role period, or the item's own row (a serial or a product on what would be an assembly, a kit that would not be a part) is something the new form cannot have, open rows and closed alike. Otherwise it writes the item's row, an `amended` correction whose `before` and `after` hold the old form and the new, and the audit rows, in one transaction, and writes no event. The record keeps its id, tag, acquisition, coverage and history. The database refuses the same cases by its checks, so the service's refusal is the readable one, not the only one ([A form never changes](#a-form-never-changes)) | The correction operation, through REST and MCP. The importer never corrects a form |
 | The second cost figure | "With expansions and accessories" is the system's cost, each attached expansion's subtotal and each accessory used with the system, over distinct origin rows, returned with what it is made of. It is never returned as the system's cost, and no read adds it across systems ([Expansions, shared equipment and builds](#expansions-shared-equipment-and-builds)) | Reads: the system page through REST, MCP's `get_system`, exports and digests |
 
 ## The rule map
@@ -4289,10 +4326,10 @@ and a service part, both are listed, and both are tested.
 
 | Rule | Held by | Proved by |
 | --- | --- | --- |
-| **1. Containment is a tree** | **Constraints:** `uq_installations_one_open` (one open installation per item). `ck_installations_not_in_itself`. `uq_installations_slot_open` and `fk_installations_slot_id_item_slots` (a slot holds one item, and is the parent's own). `uq_links_one_open_attachment` (one open *attached to* per expansion) and `uq_links_one_open_reservation` (one open *reserved for* per part). What may go in what ([the table](#what-may-go-in-what)): `ck_installations_only_a_part_is_installed`, `ck_installations_nothing_in_an_accessory` and `ck_links_ends_by_type`, each reading a form that `fk_installations_item_id_items`, `fk_installations_parent_item_id_items`, `fk_links_from_item_id_items` or `fk_links_to_item_id_items` holds to the item's own. Together they also hold what S4 and S5 said: nothing at either end of an attachment is installed, and nothing is an expansion and a host at once. **Service checks under the write gate:** the walk up from the proposed parent refuses a loop ([The loop check](#the-loop-check)). Invariants S1, S6, S7 and S13 ([The invariants the service holds](#the-invariants-the-service-holds)): no loop, a slot is used by one item, and known date ranges do not overlap. **Structure:** *used with* is a row of `links`, not of `installations`. Every walk carries a `CYCLE` clause and hands back `is_cycle`, and the service raises on it. | **001:** a second open installation of one item is refused. An item installed in itself is refused. A second item in an occupied slot is refused. A slot of another item is refused. A second open *attached to* link is refused, and so is a second open *reserved for* link. Each is red with its constraint removed. **002:** installing a device, an assembly, an accessory or an expansion is refused, each by form, and a part is accepted. Installing a part in an accessory is refused, and in each of the other four forms accepted. For each of *used with*, *attached to* and *reserved for*: every wrong form at one end with a right form at the other is refused, every right pair is accepted, and each of the other three types refuses an accessory at either end and takes any other pair. A row whose repeated form is not its item's is refused by the key, for each of the four keys. A form cannot be changed under an installation or a link that names the item. A detached expansion keeps its form and its contents, takes another part, and attaches to another system. Each is red with its constraint removed. **M1:** a loop three deep (a part in a part in a system, then the system into the innermost part) is refused through each writer, and the refusal names the loop. Two concurrent installs that would close a loop together leave one refused. "What's in X?" on a tree three deep returns each item once. With a two-row loop written straight into the database, every printed walk reports it on a returned row (the tree walk, the walk up, the cost query's `tree_cycle`, the coverage read), and the service raises an integrity error and returns no rows. Each invariant is driven for every column in its read set, by an insert, an update and a delete that would break it, including through a correction. For S1: correcting an installation's parent so that it closes a loop. Each refusing cell of the table is driven through every writer, and the refusal names the field and the rule: installing an expansion, installing a system, installing into an accessory, a *used with* link from a part, and a correction that changes a link's source to an item of another form. |
+| **1. Containment is a tree** | **Constraints:** `uq_installations_one_open` (one open installation per item). `ck_installations_not_in_itself`. `uq_installations_slot_open` and `fk_installations_slot_id_item_slots` (a slot holds one item, and is the parent's own). `uq_links_one_open_attachment` (one open *attached to* per expansion) and `uq_links_one_open_reservation` (one open *reserved for* per part). What may go in what ([the table](#what-may-go-in-what)): `ck_installations_only_a_part_is_installed`, `ck_installations_nothing_in_an_accessory` and `ck_links_ends_by_type`, each reading a form that `fk_installations_item_id_items`, `fk_installations_parent_item_id_items`, `fk_links_from_item_id_items` or `fk_links_to_item_id_items` holds to the item's own. `ck_role_periods_role_is_for_a_system`, through `fk_role_periods_item_id_items`: a role is for a device or an assembly. Together they also hold what S4 and S5 said: nothing at either end of an attachment is installed, and nothing is an expansion and a host at once. **Service checks under the write gate:** the walk up from the proposed parent refuses a loop ([The loop check](#the-loop-check)). Invariants S1, S6, S7 and S13 ([The invariants the service holds](#the-invariants-the-service-holds)): no loop, a slot is used by one item, and known date ranges do not overlap. **Structure:** *used with* is a row of `links`, not of `installations`. Every walk carries a `CYCLE` clause and hands back `is_cycle`, and the service raises on it. | **001:** a second open installation of one item is refused. An item installed in itself is refused. A second item in an occupied slot is refused. A slot of another item is refused. A second open *attached to* link is refused, and so is a second open *reserved for* link. Each is red with its constraint removed. **002:** installing a device, an assembly, an accessory or an expansion is refused, each by form, and a part is accepted. Installing a part in an accessory is refused, and in each of the other four forms accepted. For each of *used with*, *attached to* and *reserved for*: every wrong form at one end with a right form at the other is refused, every right pair is accepted, and each of the other three types refuses an accessory at either end and takes any other pair. A role on a part, an accessory or an expansion is refused, and on a device or an assembly accepted. A row whose repeated form is not its item's is refused by the key, for each of the five keys, and those five are the only keys that act on an update. A corrected form is followed by every copy, on open and closed rows, and the correction is refused by the cell's own check while a row is one the new form could not have: nine cases, each with the control that the same correction of a loose item goes through. A detached expansion keeps its form and its contents, takes another part, and attaches to another system. Each is red with its constraint removed. **M1:** a loop three deep (a part in a part in a system, then the system into the innermost part) is refused through each writer, and the refusal names the loop. Two concurrent installs that would close a loop together leave one refused. "What's in X?" on a tree three deep returns each item once. With a two-row loop written straight into the database, every printed walk reports it on a returned row (the tree walk, the walk up, the cost query's `tree_cycle`, the coverage read), and the service raises an integrity error and returns no rows. Each invariant is driven for every column in its read set, by an insert, an update and a delete that would break it, including through a correction. For S1: correcting an installation's parent so that it closes a loop. Each refusing cell of the table is driven through every writer, and the refusal names the field and the rule: installing an expansion, installing a system, installing into an accessory, a *used with* link from a part, and a correction that changes a link's source to an item of another form. |
 | **2. Moves are atomic** | **One transaction per operation,** in one service function that takes the write gate first ([Moves are single transactions](#moves-are-single-transactions-rule-2)). **Constraints as the backstop:** the one-open indexes on `installations`, `placements` and `links` refuse a second open row even if the service were wrong. `uq_installations_opened_event` and `uq_installations_closed_event`. **Structure:** an operation's events share `operation_id`. | **M1:** for each of install, remove, move, move contents, replace, harvest, and attach and re-attach (splitting a kit joins the list in M2, #16): a fault injected after the first write leaves every table as it was, and the completed operation leaves exactly one open installation or placement per item touched. The assertion names the row, not "somewhere in the tree". A half-applied move of contents (some parts chosen to move, some to spares, some to stay) either lands whole or not at all. A part taken out of a system by remove, replace, harvest, a move of contents or a correction that removes its installation ends with an open support period exactly when the root it left was supported, and with no assignment of its own. Driven with a supported root, an unsupported one, and a root that is an expansion. **001:** the two event-uniqueness constraints. |
 | **3. Condition, placement and claim progress are independent, and lifecycle is a fourth** | **Structure:** four places and no shared column: `items.condition`, `items.stage` (with `items.disposition`), an open `installations` or `placements` row, `claims.status`. **Constraints:** `ck_items_disposition_matches_stage` is the only coupling, and it is inside lifecycle. `ck_events_disposition_with_disposal` holds the same rule on the event that records the change. | **001:** an item that is `failed`, has an open installation, and has a case with a claim `waiting_on_supplier` is accepted, and no column of `items` is named `status`. A disposed item with no disposition is refused, and so is a change to `disposed` that does not say how, or a disposition on any other event. **M1:** recording a failure changes `condition` and nothing else. Removing the part with no new stage given changes placement and nothing else. Removing it "to spares" also writes one `stage_changed` event in the same operation, and no operation changes a stage it was not asked to. Updating the claim changes `claims` and nothing else. |
-| **4. History is fact** | **Constraints:** every foreign key is `ON DELETE RESTRICT` except the cascades listed in [Appendix B](#cascades), so a referenced item, product, party or acquisition cannot be deleted. **Structure:** `corrections` is a table of its own, and a correction writes no event. Drafts live in `changesets.manifest`, and no table has an `is_draft` column. `ck_audit_log_no_draft_images` keeps a draft's contents out of the permanent audit log, and `fk_audit_log_changeset_id_changesets` lets an audit row name a confirmed changeset only, so nothing permanent points at a draft. **Service:** no delete operation exists for items, products, parties, acquisitions, people, places or sections. An item's row leaves in one case: a `removed` correction of an item recorded under the wrong form, in favour of the record that replaces it, which keeps the image of every row that goes ([A form never changes](#a-form-never-changes)). Revision 002 drops `fk_corrections_item_id_items` so that the correction outlives the row. | **001:** deleting an item an event refers to, a party an acquisition names, a product an item uses, and an acquisition with lines are each refused. The database's cascading foreign keys are exactly the literal list. No table has an `is_draft` column. Deleting a draft changeset removes its reserved tags and staged files and nothing else. An audit row about a changeset that carries an image or a `changeset_id` is refused. An audit row whose `changeset_id` names a draft is refused at commit. A draft with audit rows about it can be deleted, and a confirmed changeset that audit rows name cannot be deleted or made a draft again. **M1:** a correction leaves a `corrections` row with before and after, an audit row, and no new row in `events`. A discarded draft leaves no row in any live table, and a distinctive string placed in its manifest, its source notes, a staged file's name and a reserved tag is found in no table afterwards, `audit_log` included. The test drives a draft that was created, edited and then discarded, not only one discarded untouched. Recording an item again under another form: the removal is refused with no replacement named, and while something is installed in the mistaken record. With one named, the tag, the external references and the attachment links are the replacement's afterwards, the funding row and coverage links are gone while the acquisition line and the coverage remain, `corrections` holds the image of the item and of each row removed with it, and no event was written. A re-import then finds the replacement by its reference. **002:** a correction that names an item stays when the item's row is deleted. |
+| **4. History is fact** | **Constraints:** every foreign key is `ON DELETE RESTRICT` except the cascades listed in [Appendix B](#cascades), so a referenced item, product, party or acquisition cannot be deleted. **Structure:** `corrections` is a table of its own, and a correction writes no event. Drafts live in `changesets.manifest`, and no table has an `is_draft` column. `ck_audit_log_no_draft_images` keeps a draft's contents out of the permanent audit log, and `fk_audit_log_changeset_id_changesets` lets an audit row name a confirmed changeset only, so nothing permanent points at a draft. **Service:** no delete operation exists for items, products, parties, acquisitions, people, places or sections. A form recorded wrongly is put right by an `amended` correction of the item's own row, and never by an event ([A form never changes](#a-form-never-changes)). | **001:** deleting an item an event refers to, a party an acquisition names, a product an item uses, and an acquisition with lines are each refused. The database's cascading foreign keys are exactly the literal list. No table has an `is_draft` column. Deleting a draft changeset removes its reserved tags and staged files and nothing else. An audit row about a changeset that carries an image or a `changeset_id` is refused. An audit row whose `changeset_id` names a draft is refused at commit. A draft with audit rows about it can be deleted, and a confirmed changeset that audit rows name cannot be deleted or made a draft again. **M1:** a correction leaves a `corrections` row with before and after, an audit row, and no new row in `events`. A discarded draft leaves no row in any live table, and a distinctive string placed in its manifest, its source notes, a staged file's name and a reserved tag is found in no table afterwards, `audit_log` included. The test drives a draft that was created, edited and then discarded, not only one discarded untouched. Correcting a form: a device with a tag, an acquisition, coverage and two events, corrected to an accessory, has the same id, tag, funding row, coverage link and events afterwards, one `corrections` row whose `before` and `after` hold the two forms, audit rows, and no new event. The correction is refused, naming what is in the way, for each kind of row the new form cannot have, open and closed, and goes through once it is cleared. Two corrections of one item's form that race leave one waiting for the other. **002:** an item that a correction names cannot be deleted. |
 | **5. Every event has two dates** | **Constraints:** `events.occurred_at`, `occurred_at_latest` and `occurred_precision`, held to three shapes by `ck_events_occurred_date_shape`. `events.recorded_at` is not null and defaults to the database clock. `case_entries` has the same pair. **Service:** no writer supplies a recorded time, so the default is the only value it gets. Every other dated fact has the same triple ([Appendix B](#dated-fact-columns)). Invariant S14: no interval certainly ends before it starts, in any of the seven interval tables. | **001:** each precision is accepted in its shape. An exact date with no date, an unknown date with a date, and an approximate date whose ends are equal or reversed are each refused. For every dated fact in Appendix B, a known precision with the upper date missing and with the lower date missing is refused, for `exact` and for `approximate`: four cases a fact. `recorded_at` cannot be null. **M1:** a backdated event keeps today's `recorded_at`, and writes no correction. No request model, MCP tool or CSV column accepts a recorded time, for `events`, `case_entries`, `corrections` or `audit_log`: each writer is driven with one and it is refused or ignored, never stored. "Late 2025" is stored and returned as a range, and sorts after a date in February 2025. An interval whose closing event is certainly dated before its opening event is refused in each of the seven interval tables, on an insert and on a correction to either event's date, and one that closes on the day it opened, or whose ranges overlap, is accepted. A drafted event's `recorded_at` is its confirmation. |
 | **6. Unknown is not zero** | **Constraints:** no `…_minor` column has a default, and each is nullable where unknown is possible ([Appendix B](#money-columns)). `items.condition`, `acquisitions.seller_type`, `acquisitions.condition` and every `…_precision` default to `unknown`. `ck_acquisition_lines_amount_known_unless_item_or_coverage`. **Structure:** no coverage row means unknown coverage. No value row means an unrecorded specification. `categories.asset_tags_in_use` is nullable, and null means the category has no say, not "no". **Service:** every total reports its unknowns. "Expired" means `ends_on_latest` is before today. A missing asset tag is not a fault: nothing reads its absence. | **001:** no money column has a default. A new item's condition is `unknown`. A shipping line with no amount is refused. **M1:** a total over a tree with one unknown share reports the share as unknown and does not add 0 for it. An item with no coverage is in the data-debt view and not in "expired". Coverage with an unknown end is never expired. Each is driven with the null and with the default value. An item with no tag is in no attention rule and no data-debt entry, whether or not its kind uses tags. **002:** a new category's `asset_tags_in_use` is null, and true and false are stored as given. |
 | **7. Money is stored once, as entered** | **Constraints:** every amount is `bigint` minor units ([Appendix B](#money-columns)). Currency codes are checked against `^[A-Z]{3}$`. Amount and currency pairs are null together, and so is every snapshot with its own currency (`ck_acquisition_lines_ref_pair`, and the pairs on `case_costs` and `disposals`). Amounts are not negative. An amount of 0 has a snapshot of 0, on each of the three tables that hold one (`ck_acquisition_lines_ref_zero_when_amount_zero`, `ck_case_costs_ref_zero_when_amount_zero`, `ck_disposals_proceeds_ref_zero_when_proceeds_zero`). A snapshot is in another currency than its amount (`ck_case_costs_ref_in_another_currency`, `ck_disposals_proceeds_ref_in_another_currency`, and invariant S16 for a line, whose amount is in its acquisition's currency). The only `numeric` or floating-point columns are the three listed in [Conventions → Money](#money). **Structure:** an acquisition's currency is on the acquisition once. A snapshot is a stored pair with its own currency, and no code path writes one except entry and correction. A share has no snapshot of its own: its part of its line's is derived on read, so a line's snapshot is stored once. Amounts never travel: a share is an amount of its own line and of nothing else, and an inherited cost is read through lineage, never copied. **Service, each a rule about one write:** correcting an amount re-enters its snapshot or clears it. Correcting an acquisition's currency clears the snapshots under it. An audit image or a correction's image of a line or a share includes the acquisition's currency at the write. | **001:** the columns named `…_minor` are exactly the literal list and are all `bigint`. The `numeric` and floating-point columns are exactly the literal list, each with its type. A lower-case or four-letter code is refused. A negative amount is refused. A snapshot without its currency, or a currency without its snapshot, is refused on each of the three tables that hold one. An amount of 0 with a snapshot that is not 0 is refused on each of the three. **M1:** changing the reference currency changes no stored row. A drive bought in one currency with a snapshot in a second, replaced under warranty after the reference currency became a third: the replacement's cost is the original's share in the first currency, a total in the second converts it at the original line's snapshot, a total in the third lists it as not converted, and no amount is stored under the replacement's acquisition. Driven with the snapshot present and absent. Three items on one line whose snapshot does not divide evenly: together they convert to exactly the line's snapshot, and one alone converts rounded down. A line's snapshot corrected, cleared and re-entered in another currency: every total that reads it follows, with no other row written. After an acquisition's currency is corrected, the audit image of an earlier write to one of its lines still shows the old currency beside the amount. A total then lists the old amounts as not converted. An amount is rendered in the currency stored with it. |
@@ -4301,7 +4338,7 @@ and a service part, both are listed, and both are tested.
 | **10. Archived is hidden, never gone** | **Structure:** archived means `stage` is `retired` or `disposed`, and the predicate is written once, in the visibility rule. An archived item keeps every row that points at it, because nothing is deleted (rule 4). **Constraint:** `ck_items_disposition_matches_stage`, so an archived result can say why. | **001:** the disposition check, in each stage. **M1:** a disposed item is absent from the default list and the attention view, and present with the archive toggle, in history and in an export. Its installations, acquisition and owner are intact. The result says "disposed: sold to" and the new owner. |
 | **11. Visibility is decided in one place** | **Service:** one visibility rule, given a principal and its tenant. **What the schema gives it:** `tenant_id` on every tenant-owned row. `membership.role`. Token scopes. `items.stage` and `items.visible_early`. `assignments` and `ownerships`. `attachments.kind`, reached only through `attachment_links`. **Where a cost or an acquisition can be read**, which is every place the rule has to cover: `acquisitions`, `acquisition_lines`, `acquisition_line_items`, `case_costs`, `disposals` (proceeds), `coverages.acquisition_line_id`, the before and after images in `corrections` and `audit_log`, `changesets.manifest` and `result`, and attachments of kind `evidence`. | **M1:** the visibility suite, with a second tenant: nothing of tenant B in tenant A's lists, search, item and system pages, exports, MCP answers, notifications or digests, including through a link from a visible record. A token without the sensitive scope gets no evidence attachment. The user-role cases are M3's, and they are driven over each place in the list of where a cost can be read: an archive reason shows no proceeds, and a correction or a changeset shown to a user shows no amount. |
 | **12. Sections don't mix** | **Constraints:** `items.section_id` is not null and a foreign key. `fk_items_category_id_categories` holds the category to the item's section. `ck_events_section_change_shape`. **Structure:** a role is a row of `role_periods` and touches no section. | **001:** an item with no section is refused. An item with a category from another section is refused. A `section_changed` event that names one section is refused. **M1:** a section's list, attention view and search return only its items by default. Moving an item writes one `section_changed` event. Changing a role writes none. |
-| **13. One thing, one record** | **Structure:** there is no systems table. A device, an assembly, a part, an accessory and an expansion are rows of `items` and of nothing else. **Constraints:** `ck_items_assembly_has_no_identity`. `ck_installations_only_a_part_is_installed`, so a system is always a root and is never also a part of another. **Service:** an assembly is never funded by an acquisition line. | **001:** the database's tables are exactly the literal list, so a second table for systems fails the test. An assembly with a serial, or with a product, is refused. **M1:** a complete device with parts installed appears once in the list, in search, in the API and in MCP. An assembly's case is an item installed in it. After an item is recorded again under another form, the thing appears once, with the archive toggle on as well. |
+| **13. One thing, one record** | **Structure:** there is no systems table. A device, an assembly, a part, an accessory and an expansion are rows of `items` and of nothing else. **Constraints:** `ck_items_assembly_has_no_identity`. `ck_installations_only_a_part_is_installed`, so a system is always a root and is never also a part of another. **Service:** an assembly is never funded by an acquisition line. | **001:** the database's tables are exactly the literal list, so a second table for systems fails the test. An assembly with a serial, or with a product, is refused. **M1:** a complete device with parts installed appears once in the list, in search, in the API and in MCP. An assembly's case is an item installed in it. After an item's form is corrected it is the same record, listed once, under its new form. |
 | **14. Every record knows where it came from** | **Constraints:** `uq_external_references_pair`. `ck_external_references_one_target`. The five composite foreign keys. | **001:** the same pair twice in one tenant is refused. The same pair in two tenants is accepted. A row with two targets, or none, is refused. **Service:** an import finds a record by its pair, or by its id for a Serialbox archive, and creates one only when neither finds it ([External references](#external-references)). **M1:** importing the same archive twice creates nothing the second time, on the instance that wrote it and on another. Confirming the same converted sheet twice creates nothing the second time. A serial match proposed and confirmed is saved as a reference, and the next run finds the record by it. |
 | **15. Every record belongs to a tenant** | **Constraints:** `tenant_id` not null on every tenant-owned table. `uq_<table>_tenant_id_id`. Every foreign key between tenant-owned tables includes the tenant key ([Appendix B](#foreign-keys-between-tenant-owned-tables)). Per-tenant uniqueness: `uq_asset_tags_tag`, `uq_external_references_pair`, `uq_places_path`. `uq_tenant_one_default`. `uq_membership_principal_id`, so a principal resolves to one tenant. **Structure:** a role is a row of `membership`. A session and a token name a principal, and its membership names the tenant. | **001:** the tenant-owned tables are exactly the literal list, and each has a not-null tenant key. The foreign keys between them are exactly the literal list, and each starts with the tenant key. With the second-tenant fixture: the same asset tag, external reference and place path are each accepted in two tenants and refused twice in one. A foreign key that crosses tenants is refused. **M1:** the isolation suite of rule 11. Scheduled work runs once per tenant. A tag resolves in the caller's tenant. |
 | **17. Every write is audit-logged with its source** | **Structure:** `audit_log`, separate from `events`. **Constraints:** `ck_audit_log_source` (the four sources). `ck_audit_log_entity_type` (the audited tables). `ck_audit_log_credential_kind`. `ck_audit_log_who_is_whole` (a principal with its credential, or scheduled work with neither). `ck_audit_log_update_has_both_images`, with the two that hold a create and a delete. `ck_audit_log_changeset_actions`. `ck_audit_log_no_draft_images`. The deferred three-column key to a confirmed changeset. **Service:** one audit row per row written, in the write's transaction. Audit rows are append-only: nothing updates or deletes one. Writes to instance-scoped tables go to `security_event`, and the named exceptions get no row ([The audit log](#the-audit-log-rule-17)). | **001:** a source outside the four is refused. An update with one image, a principal with no credential named, and a confirm of anything but a changeset are each refused. **M1:** one matrix over every service function that writes: each row it writes has an audit row with the right source and principal, through each writer. Rows a confirmed changeset created name the changeset. A correction has audit rows and no event. No service function issues `UPDATE` or `DELETE` against `audit_log` or `corrections`. The matrix's list of functions is a literal, not derived from the code under test, and every function in it is either audited, recorded in the security-event log, or one of the named exceptions. |
@@ -4687,12 +4724,10 @@ above, and none moves existing data.
   two defaults are more rows. What a section's feature set switches on is read from
   the row, so a new section needs no schema.
 - **Asset tags in Infrastructure** are the owner's default of 2026-11-30: on for
-  Network and off for everything else. Its items are devices, and devices use tags, so
-  M2 seeds the section's categories with `asset_tags_in_use` true for Network and false
-  for Power, Communications and Smart home
-  ([Which kinds use tags](#which-kinds-use-tags)). An Infrastructure item with no
-  category would follow the setting for its form. Whether that section requires a
-  category is M2's to decide.
+  Network and off for everything else. M2 seeds the section's row with
+  `asset_tags_in_use` false and its Network category with true, and leaves the other
+  categories null ([Which kinds use tags](#which-kinds-use-tags)). An item with no
+  category, and a category added later, then follow the section.
 - **Field groups.** New table `field_groups` (tenant-owned: name, description). New
   nullable `fields.field_group_id`. New table `field_group_attachments`: a group
   attached to exactly one of a section, a category or a product, in the same
@@ -4774,7 +4809,7 @@ Each is absent on purpose:
 | Splitting a kit, and a share that is a part of another share | The owner's decision: moved to M2 as issue #16 ([What moved to M2](#what-moved-to-m2)). A kit is one item, and a harvested factory part's cost is unknown. |
 | A definition of historical spending | The owner's decision: not specified here ([Lineage and cost](#expansions-shared-equipment-and-builds)). It comes after M1, as issue #11. |
 | A lending feature, or a loans table | The owner's decision (Q5): never. To lend something, record the borrower as a person and assign the item to them, with a note. |
-| A "kind changed" event, and any write that changes a form | The owner's decision (Q17): a form is set when the item is created. A record made under the wrong form is recorded again ([A form never changes](#a-form-never-changes)). |
+| A "kind changed" event | The owner's decision (Q17): nothing that happens changes a form. One recorded wrongly is corrected on the same record, as a correction ([A form never changes](#a-form-never-changes)). |
 | A stored second cost figure, and an "as connected" total | Derived on read (rule 9), and the second figure is never a total of the system ([Expansions, shared equipment and builds](#expansions-shared-equipment-and-builds)). |
 | Age policies, planned build lines | Not in M1's scope list. Each is an added table later. |
 | An external reference on coverage (a link to a subscription tracker) | Rule 14 names five kinds of record. Adding a sixth target column later is additive. |
@@ -4786,8 +4821,8 @@ Each is a place where this document disagrees with the brief, found the brief sa
 two things, or had to choose where the brief is silent and the owner may want
 otherwise. None is designed around: the schema follows the brief's own wording where it
 has one, until the owner says otherwise. Numbers are stable, so an answered question
-keeps its number. Twenty-one of the twenty-two are answered: fourteen on 2026-11-21,
-and seven on 2026-11-30 for #38.
+keeps its number. Twenty-four of the twenty-five are answered: fourteen on 2026-11-21,
+and ten on 2026-11-30 for #38.
 
 ### Open
 
@@ -4919,18 +4954,39 @@ a missing tag as a problem, and a record without one can always be edited. Wheth
 kind uses tags is a setting: on for systems (devices and assemblies, smartphones and
 tablets included, on one sequence), off for parts, accessories and expansions, and in
 Infrastructure on for Network and off for everything else. Switching tags on later
-fills nothing in. *In the schema:* four columns on `tenant_settings` and
-`categories.asset_tags_in_use` ([Which kinds use tags](#which-kinds-use-tags)). *In the
+fills nothing in. *In the schema:* four columns on `tenant_settings`,
+`sections.asset_tags_in_use` and `categories.asset_tags_in_use`
+([Which kinds use tags](#which-kinds-use-tags)). *In the
 brief:* this replaces "Infrastructure items get a tag by default", edited in the same
 PR.
 
-**Q17. Is a form ever changed? Never.** **Decision:** a record never changes kind.
-There is no "kind changed" event, and a form is set when the item is created. A
-mistake is removed and the record created again. *In the schema:*
-[A form never changes](#a-form-never-changes), which says what the owner left to this
-document: the removal is a `removed` correction in favour of a named replacement. The
-acquisition and the coverage stay and the links to them are released, the history goes
-with the record and is kept in `corrections`, and the tag goes to the replacement.
+**Q17. Is a form ever changed? Never as something that happened. A wrong one is
+corrected in place.** **Decision:** a record never changes kind: there is no "kind
+changed" event, and a form is set when the item is created. A form recorded wrongly is
+fixed by a recorded correction on the same record, which keeps its id, its asset tag,
+its acquisition, its coverage and its history. The correction is refused while
+anything depends on the old form, and the administrator clears that first. **Revised
+on 2026-11-30:** the first answer was to remove the mistaken record and create it
+again. The implementer seat's check of PR #40 found that a removal had nowhere to name
+its replacement, would bring the record back on a re-import of an older archive, and
+filed true history as mistaken, and the owner withdrew it. *In the schema:*
+[A form never changes](#a-form-never-changes). The keys that repeat a form follow a
+correction, and `fk_corrections_item_id_items` is as revision 001 made it.
+
+**Q22. Where is the Infrastructure default held? On the section.** **Decision:** the
+tag default is held for each section, between the category's and the form's, so an
+item with no category and a category added later follow their section. *In the
+schema:* `sections.asset_tags_in_use`.
+
+**Q23. Is "a role belongs to a system" a key or a service check? A key.**
+**Decision:** it is held the way the installation and link rules are. *In the schema:*
+`role_periods.item_form`, `fk_role_periods_item_id_items` and
+`ck_role_periods_role_is_for_a_system`.
+
+**Q24. Does an accessory or an expansion need a primary assignee? No.** **Decision:**
+neither needs one. A detached expansion or an accessory linked to nothing is then
+visible to no household user until someone assigns it, and that is accepted. *In the
+schema:* S11, and [Ownership, assignment, support and roles](#ownership-assignment-support-and-roles).
 
 **Q18. Is an assembly ever installed in anything, and can a device be installed in a
 device? No to both.** **Decision:** a device is a root, and so is an assembly. A blade
@@ -5026,8 +5082,8 @@ Two more checks hold a column to a list of table names:
 
 Open vocabularies, with a format check and no value list: `security_event.event_type`.
 
-Four columns hold a form and are not in the table above: `installations.item_form` and
-`parent_form`, and `links.from_form` and `to_form`. Each repeats `items.form` as the
+Five columns hold a form and are not in the table above: `installations.item_form` and
+`parent_form`, `links.from_form` and `to_form`, and `role_periods.item_form`. Each repeats `items.form` as the
 third column of a key, so the key holds it to one of the five values, and it has no
 vocabulary check of its own.
 
@@ -5064,9 +5120,8 @@ and each of those is about the instance or about signing in.
 
 ### Foreign keys between tenant-owned tables
 
-All 99. Every one starts with the tenant key on both sides. Revision 001 had 100:
-revision 002 dropped the one from `corrections.item_id`, and gave four others the
-item's form as a third column.
+All 100. Every one starts with the tenant key on both sides. Revision 002 gave five of
+them the item's form as a third column.
 
 | Table | Columns | References | Columns |
 | --- | --- | --- | --- |
@@ -5089,6 +5144,7 @@ item's form as a third column.
 | `events` | `tenant_id`, `system_item_id` | `items` | `tenant_id`, `id` |
 | `events` | `tenant_id`, `from_section_id` | `sections` | `tenant_id`, `id` |
 | `events` | `tenant_id`, `to_section_id` | `sections` | `tenant_id`, `id` |
+| `corrections` | `tenant_id`, `item_id` | `items` | `tenant_id`, `id` |
 | `installations` | `tenant_id`, `item_id`, `item_form` | `items` | `tenant_id`, `id`, `form` |
 | `installations` | `tenant_id`, `parent_item_id`, `parent_form` | `items` | `tenant_id`, `id`, `form` |
 | `installations` | `tenant_id`, `parent_item_id`, `slot_id` | `item_slots` | `tenant_id`, `item_id`, `id` |
@@ -5118,7 +5174,7 @@ item's form as a third column.
 | `support_periods` | `tenant_id`, `item_id` | `items` | `tenant_id`, `id` |
 | `support_periods` | `tenant_id`, `item_id`, `opened_event_id` | `events` | `tenant_id`, `item_id`, `id` |
 | `support_periods` | `tenant_id`, `item_id`, `closed_event_id` | `events` | `tenant_id`, `item_id`, `id` |
-| `role_periods` | `tenant_id`, `item_id` | `items` | `tenant_id`, `id` |
+| `role_periods` | `tenant_id`, `item_id`, `item_form` | `items` | `tenant_id`, `id`, `form` |
 | `role_periods` | `tenant_id`, `item_id`, `opened_event_id` | `events` | `tenant_id`, `item_id`, `id` |
 | `role_periods` | `tenant_id`, `item_id`, `closed_event_id` | `events` | `tenant_id`, `item_id`, `id` |
 | `disposals` | `tenant_id`, `item_id` | `items` | `tenant_id`, `id` |
@@ -5244,6 +5300,18 @@ Every foreign key is `ON DELETE RESTRICT` except these:
 
 Each cascades from something disposable: a draft's reserved tags and staged files go
 with the draft, and an alert's deliveries go with the alert or the target.
+
+### Keys that follow a corrected form
+
+Every foreign key takes no action on an update except these five, which repeat an
+item's form and follow it when it is corrected
+([A form never changes](#a-form-never-changes)):
+
+- `installations.item_id` → `items`: `ON UPDATE CASCADE`
+- `installations.parent_item_id` → `items`: `ON UPDATE CASCADE`
+- `links.from_item_id` → `items`: `ON UPDATE CASCADE`
+- `links.to_item_id` → `items`: `ON UPDATE CASCADE`
+- `role_periods.item_id` → `items`: `ON UPDATE CASCADE`
 
 ### Money columns
 

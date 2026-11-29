@@ -79,12 +79,14 @@ class Installation(UUIDPrimaryKeyMixin, Base):
             ["items.tenant_id", "items.id", "items.form"],
             name="fk_installations_item_id_items",
             ondelete="RESTRICT",
+            onupdate="CASCADE",
         ),
         ForeignKeyConstraint(
             ["tenant_id", "parent_item_id", "parent_form"],
             ["items.tenant_id", "items.id", "items.form"],
             name="fk_installations_parent_item_id_items",
             ondelete="RESTRICT",
+            onupdate="CASCADE",
         ),
         ForeignKeyConstraint(
             ["tenant_id", "parent_item_id", "slot_id"],
@@ -278,12 +280,14 @@ class Link(UUIDPrimaryKeyMixin, Base):
             ["items.tenant_id", "items.id", "items.form"],
             name="fk_links_from_item_id_items",
             ondelete="RESTRICT",
+            onupdate="CASCADE",
         ),
         ForeignKeyConstraint(
             ["tenant_id", "to_item_id", "to_form"],
             ["items.tenant_id", "items.id", "items.form"],
             name="fk_links_to_item_id_items",
             ondelete="RESTRICT",
+            onupdate="CASCADE",
         ),
         ForeignKeyConstraint(
             ["tenant_id", "from_item_id", "from_slot_id"],
@@ -567,14 +571,17 @@ class SupportPeriod(UUIDPrimaryKeyMixin, Base):
 
 class RolePeriod(UUIDPrimaryKeyMixin, Base):
     """What a system is doing: a dated attribute, never a section. An item with no open row has no
-    role, which is the normal state of a part and of everything in a section without system
-    features."""
+    role, which is the only state of a part, an accessory or an expansion, and the normal state of
+    everything in a section without system features."""
 
     __tablename__ = "role_periods"
 
     tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("tenant.id", ondelete="RESTRICT"))
     #: The system.
     item_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    #: The system's form, repeated here to be the third column of its key. A device or an
+    #: assembly.
+    item_form: Mapped[str] = mapped_column(Text)
     #: The role.
     role: Mapped[str] = mapped_column(Text)
     #: The event that gave it the role.
@@ -593,11 +600,13 @@ class RolePeriod(UUIDPrimaryKeyMixin, Base):
             postgresql_where=text("closed_event_id IS NULL"),
         ),
         CheckConstraint("closed_event_id <> opened_event_id", name="closed_by_another_event"),
+        CheckConstraint("item_form IN ('device', 'assembly')", name="role_is_for_a_system"),
         ForeignKeyConstraint(
-            ["tenant_id", "item_id"],
-            ["items.tenant_id", "items.id"],
+            ["tenant_id", "item_id", "item_form"],
+            ["items.tenant_id", "items.id", "items.form"],
             name="fk_role_periods_item_id_items",
             ondelete="RESTRICT",
+            onupdate="CASCADE",
         ),
         ForeignKeyConstraint(
             ["tenant_id", "item_id", "opened_event_id"],
