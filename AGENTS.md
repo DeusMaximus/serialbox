@@ -26,6 +26,11 @@ and why each decision was made, and the rules below cite it by section heading
   and why. It leaves open decisions to the specs, which settle them.
 - **Milestone specs are the contract for unshipped work.** They live in `docs/`,
   starting with `docs/schema.md` (M0). An issue cites the spec sections it builds.
+- **`docs/design.md` is the UI direction, not a specification.** A screen follows it
+  unless building shows a better way, and then the PR changes it in the same diff and
+  lists the change under Deliberate calls. It never overrides the brief or a spec. Its
+  "Where the design and the model differ" list is open questions, not decisions: the
+  issue that builds a screen settles the ones it touches.
 - **When building proves the brief wrong, the PR that finds out changes it.** The
   same diff edits `docs/brief.md` and lists the change under **Deliberate calls**,
   for the owner to approve at merge. A spec proved wrong is handled the same way.
@@ -550,6 +555,7 @@ frontend/
 deploy/caddy/          # the reference TLS front end the deployment gate runs against
 docs/brief.md          # the frozen project brief (revision 12)
 docs/schema.md         # the M0 schema spec: every table, the rule map, the worked examples
+docs/design.md         # the UI direction: principles, visual language, shell, screens; no mock-ups yet
 .github/workflows/     # ci.yml (Changes, Backend, Frontend, Integration), release-candidate.yml
                        #   and release-promote.yml (workflow_dispatch only)
 .claude/               # the cloud-session start hook (a no-op on local machines)
