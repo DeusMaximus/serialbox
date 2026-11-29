@@ -406,6 +406,17 @@ def _database_cases() -> list[tuple[str, pathlib.Path, str, str, str]]:
 CASES += _database_cases()
 CASES.append(
     (
+        # The five form keys stop following an update: a corrected form is then refused
+        # by the keys wherever a row repeats it, which is how revision 002 was first built.
+        "db-form-keys-follow-a-correction",
+        _REVISIONS[1],
+        '_FOLLOWS = {"ondelete": "RESTRICT", "onupdate": "CASCADE"}',
+        '_FOLLOWS = {"ondelete": "RESTRICT"}',
+        "test_a_corrected_form_is_followed_by_every_row_that_repeats_it",
+    )
+)
+CASES.append(
+    (
         "db-json-none-is-sql-null",
         ROOT / "app/models/base.py",
         "JSON_DOCUMENT = JSONB(none_as_null=True)",
