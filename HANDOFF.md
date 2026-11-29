@@ -42,6 +42,29 @@ Template:
 
 ---
 
+## 2026-11-29 — Claude Code (Fable 5.2) — #36: the UI direction is `docs/design.md`, merged as `cc2c017`; #38 and #39 filed
+
+- **Done:**
+  - `docs/design.md` (new), through #36 and PR #37, squashed as `cc2c017` on the owner's word. It is the UI direction the owner agreed on 28–29/11/2026: principles, visual language, shell and menu, what each menu entry lists, and the layout of the system page, Home and changeset review. The mock-ups are left out until they can be drawn from placeholder data.
+  - `AGENTS.md` says what the document is ("The brief and what binds") and lists it in Layout.
+  - Filed at the owner's word, both M1, `owner` and `briefed-review`: #38 (accessory and expansion as forms, smartphone as a role, a table of what may go in what) and #39 (a spec of the changeset review screen's behaviour).
+- **Decisions (the owner's, 2026-11-29):**
+  - `docs/design.md` is a direction, not a specification. A PR that finds a better way changes it in the same diff. It never overrides the brief or a spec.
+  - An accessory and an expansion are each a form of their own. A smartphone or tablet is a system like any other, and only the menu lists those two roles apart. None of this is in the model yet: #38 carries the migration and the brief and spec changes.
+  - A system's own hardware cost is the one figure used wherever a single cost is wanted. A second, labelled figure adds its attached expansions.
+  - Systems, Parts, Accessories and Network always show in the menu. Other entries hide while empty.
+  - "Anything can be installed in anything" is too loose with five forms. #38 states the table.
+- **State:**
+  - `main` at `cc2c017`. The change was docs-only: CI ran Changes and skipped the suites. Revision 001 is still the only migration.
+  - PR #37 had the Codex connector's first pass and no finding. Greptile did not comment. No briefed round: #36 did not owe one.
+  - The document's claims about the brief and `docs/schema.md` were read by its author only. #38 re-reads them.
+  - Nothing is in flight and no PR is open. The `36-design-direction` branch is deleted.
+- **Waiting on the owner:**
+  - #38's five questions (whether an accessory can be installed, default tags for the new forms, whether a form ever changes, what an assembly or a device may be installed in, a cost figure that includes accessories) and #39's two. Both should land before M1 builds the screens they cover.
+  - From `docs/design.md` → Open: the dark palette, the control edge colour (`#8F897B` is proposed), Radix or React Aria (a stack decision), whether the Records entries ever hide, and the brief's "UI design milestone" line.
+  - Still open from the entry of 2026-11-23, unchanged: #34's two questions (before M1's first service); whether to start the ready M0 issues (#19, #20, #21, #22, #32, #35); #33's question, #27 and #11; the unfiled items that entry lists (four from #9's worker, three older); whether rules 2 and 18 should say splitting a kit is M2's; the stale "Nothing is built yet" paragraph in `AGENTS.md`.
+- **Next:** take the owner's answers on #38 and #39. Then the ready M0 list, as the entry below says. Retuning the tokens, adding the fonts and building the shell are not filed: each waits on the dark palette.
+
 ## 2026-11-23 — Claude Code (Fable 5.2, orchestrator) — #4, #8, #9 and #10 merged; #19 to #35 filed; nothing in flight
 
 - **Done:**
@@ -150,32 +173,3 @@ Template:
   - Whether to keep the 19 shadowed constraints (call 11).
   - Proposed issues, not filed: `REFERENCE_CURRENCY` in `release.env.example`, with a test; compare every column row and full vocabulary set in `docs/schema.md` with the catalog; the rule-19 null-case sweep for every non-vocabulary check.
 - **Next:** merge; recreate dev databases; M1 builds on the tables (invariants S1–S16 and *Left for M1*).
-
-## 2026-11-22 — Claude Code (Opus 5.5, worker, lane 2) — #10: the browser and the service agree on a sign-in name; PR #17 open, green
-
-- **Done:**
-  - PR #17 (`10-sign-in-name-fixture`, head `94a15ac`) closes #10.
-  - Shared fixture `frontend/src/lib/__fixtures__/login-names.json`: 42 rows, each the service's verdict.
-  - Read by `backend/tests/test_login_name_fixture.py` (the service and `POST /auth/setup`) and `frontend/src/lib/loginName.test.ts`.
-  - The setup screen's check is now `frontend/src/lib/loginName.ts`, which restates `canonical_login_name`. It sends the canonical name and the setup field lost `maxLength`.
-  - Six `login-*` cases added to `mutation_test.py`. The CI fixtures rule's description is broadened and the new file pinned.
-  - Counts updated in `.agents/testing-and-review.md`.
-  - **Merged:** `d3bb810`, squashed at `94a15ac` on the owner's sign-off (2026-11-22). The Codex connector's opening pass and Greptile's both reviewed `94a15ac` with no findings; no briefed round was owed. The orchestrator re-measured one mutant on each side of the check (5 of 43 frontend rows red, 10 of 85 backend tests red). #10 is closed. No follow-up is filed yet: the three below are with the owner.
-- **Decisions:**
-  - `canonical_login_name` is unchanged. The fixture records its verdict wherever Python and JavaScript disagree: U+0085, U+001C–U+001F, U+FEFF and the Kelvin sign. All are listed under the PR's Deliberate calls, for the owner.
-- **State:**
-  - CI is green on `94a15ac`. The Codex connector (PR opened) and Greptile both reviewed `94a15ac` with no findings, so the connector has no re-review owed.
-  - Local runs: backend 1847 passed, 1 xfailed; frontend 187; mutation cases `login-*` 6/6 and `ci-fixtures` 2/2.
-  - No migration. `serialbox_test_10` is dropped.
-  - Explicitly untested: `AuthGate.tsx`'s wiring of the check. The frontend has no component harness, and e2e never uses the setup form.
-- **Waiting on the owner:**
-  - Merge PR #17, at `94a15ac`.
-  - The Deliberate calls, the Kelvin sign above all.
-  - Follow-ups proposed, not filed:
-    - Password length is counted in UTF-16 units by the browser and in characters by the service, and the browser has no 1024 maximum.
-    - `maxLength` cuts pasted text before the trim on the sign-in field and the token-name field.
-    - A component or e2e test of the setup form's wiring.
-- **Next:**
-  - After the merge, check that #10 closed.
-  - #4 (lane 1) doesn't touch these files, so there is no conflict expected.
-
