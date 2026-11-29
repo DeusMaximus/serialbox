@@ -58,7 +58,11 @@ depends_on: str | Sequence[str] | None = None
 
 
 def _stop_if(question: str, why: str) -> None:
-    """Stop the migration when `question` finds a row. Nothing is written first."""
+    """Stop the migration when `question` finds a row. Nothing is written first. Offline
+    (`alembic upgrade --sql`) there is no database to ask, so the script that comes out
+    carries no such stop: whoever runs it answers the question first."""
+    if op.get_context().as_sql:
+        return
     if op.get_bind().execute(sa.text(f"SELECT EXISTS ({question})")).scalar():
         raise RuntimeError(f"revision 002 stops: {why}")
 
