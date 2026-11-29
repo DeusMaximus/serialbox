@@ -42,6 +42,28 @@ Template:
 
 ---
 
+## 2026-11-30 — Claude Code (Fable 5.2, orchestrator) — #38's questions answered; #38 started on the design seat, lane 1
+
+- **Done:**
+  - The owner answered #38's five questions and the two that followed. They are recorded on the issue in three comments, and a fourth is the readiness comment (issuecomment-7259316494).
+  - #38 is started: design seat (Fable 5.2), lane 1, branch `38-forms-and-roles`, cut from `origin/main`. It still carries `owner`; the owner said to start it.
+- **Decisions (the owner's, 2026-11-30, all on #38):**
+  - An accessory is never installed in anything, and nothing is installed in it. A device and an assembly are roots. A blade chassis is a device and its blades are parts.
+  - A record never changes kind. A mistake is removed and created again.
+  - Asset tags are always optional and always unique. Whether a kind uses them is a setting: on for systems (phones and tablets included, one sequence) and for Network; off for parts, accessories, expansions and the rest of Infrastructure. Off means read-only: no writer can set a tag on that kind, the importer included, and a recorded tag stays visible, searchable and exported. This replaces the brief's "Infrastructure items get a tag by default".
+  - Cost has two figures: the system's own cost, which is canonical, and under it "plus accessories and expansions". Rule 8 gains a clause for the second, in #38's PR.
+- **State:**
+  - `main` is `cc2c017` plus hand-off entries. Revision 001 is still the only migration.
+  - `docs/design.md` still states the positions of 2026-11-29 on tags and cost. #38's PR brings it into line.
+  - #38 builds no service: none installs, links, creates or imports yet. Its readiness comment sends every service-held rule to the spec's "Left for M1" list (#23).
+  - `.dev/3/schema-check/` in the main checkout no longer rebuilds `docs/schema.md` byte for byte (the entry of 2026-11-22 on #4), and a worktree does not have it.
+  - Lane 2 is free. No PR is open.
+- **Waiting on the owner:**
+  - #39's two questions. #34's two questions, before M1's first service. Whether to start the ready M0 issues (#19, #20, #21, #22, #32, #35). #33's question, #27 and #11.
+  - From `docs/design.md` → Open: the dark palette, the control edge colour (`#8F897B` is proposed), Radix or React Aria, whether the Records entries ever hide, and the brief's "UI design milestone" line.
+  - Unchanged from the entry of 2026-11-23: its unfiled items (four from #9's worker, three older), whether rules 2 and 18 should say splitting a kit is M2's, and the stale "Nothing is built yet" paragraph in `AGENTS.md`.
+- **Next:** when #38's PR opens, the design-seat order in `.agents/orchestration.md`: the implementer seat's line-by-line check, a briefed round against the readiness comment's bar, then the owner's sign-off. Lane 2 can take a ready M0 issue that adds no migration.
+
 ## 2026-11-29 — Claude Code (Fable 5.2) — #36: the UI direction is `docs/design.md`, merged as `cc2c017`; #38 and #39 filed
 
 - **Done:**
@@ -148,28 +170,3 @@ Template:
     - B: a revoked PAT after membership loss is audited with its principal.
     - C: the security-event contract names grant expiry and unknown attribution (keyless purge).
 - **Next:** merge; reconcile with #9's appends; file A, B, C.
-
-## 2026-11-22 — Claude Code (Opus 5.5) — #4 revision 001: PR #18 GO at `63269f9`, merged with main at `4c9fc74`, CI green
-
-- **Done:**
-  - [PR #18](https://github.com/DeusMaximus/serialbox/pull/18) on `4-migration-001` (lane 1), closes #4. Commits: `71f86f9`, `63269f9`; `4c9fc74` merges `origin/main` (#10 `d3bb810`, hand-off `bc9c62a`).
-  - The merge resolved two appends, keeping both sides (`mutation_test.py`, `.agents/testing-and-review.md`; harness now 432 cases), and changes nothing else.
-  - Revision `001`: 55 tables, 155 foreign keys, 199 checks, 104 unique; seeds the default tenant, the instance settings, the default tenant's settings (`REFERENCE_CURRENCY`) and its Devices section. The provisional `0a1b2c3d4e5f` is removed. Models by area in `app/models/`; vocabularies as `text` plus `one_of()`; JSON columns are `JSON_DOCUMENT`; `audit_event` renamed `security_event`.
-  - Tests: 737 new across nine `test_schema_*.py` files, the expected side read from `docs/schema.md` (`tests/schema_doc.py`), rows from `tests/db_rows.py` (`Rows.second()` is the second-tenant fixture).
-  - Mutation: 353 `db-` cases, all killed (352 at `71f86f9`, `db-json` at `63269f9`); `ci-schema-doc` 2/2; on the merged tree `-k login-` 6/6 and one `db-` case.
-  - `docs/schema.md`: the options check in strict mode, the manifest version read by value, and the `sha256` shape check (my decision). `ci_changes.py`: `docs/schema.md` runs Backend.
-  - **Merged:** `bdaf1f8`, squashed at `4c9fc74` on the owner's sign-off (2026-11-22), which approved the three `docs/schema.md` changes with it. The Codex connector: a P2 at `71f86f9`, fixed, and a clean second pass at `63269f9`. Greptile: the same finding, answered. The briefed round (GPT-6.1 Sol): GO at `63269f9` with two P3s, both left as proposed follow-ups. The orchestrator checked the merge-only head against a mechanical merge of its parents and ran one mutant of its own on it (`fk_events_item_id_items` made `CASCADE`: two tests red). #4 is closed. No follow-up is filed yet.
-- **Decisions:** PR #18 Deliberate calls 1–13.
-- **State:**
-  - Head `4c9fc74`: CI green; backend 2,586 passed, 1 xfailed; ruff clean; `alembic heads` is `001`.
-  - Codex connector: P2 at `71f86f9`, fixed in `63269f9`; pass 2 clean at `63269f9`; both passes spent.
-  - Greptile: P1 at `71f86f9` (the same finding), answered and resolved.
-  - Briefed round (Codex, GPT-6.1 Sol): **GO at `63269f9`**, two P3s, answered on the PR. Both proposed as follow-ups; neither changes revision 001.
-  - After merge, drop every database stamped `0a1b2c3d4e5f`, the main checkout's dev database included.
-  - `.dev/3/schema-check/` no longer rebuilds `docs/schema.md` byte for byte: the document has the three changes above. Lane 1's databases are dropped; the worktree is left for the orchestrator.
-- **Waiting on the owner:**
-  - Merge, after the orchestrator's check of the merge-only head `4c9fc74`.
-  - Approval of the `docs/schema.md` changes (Deliberate calls 1–3).
-  - Whether to keep the 19 shadowed constraints (call 11).
-  - Proposed issues, not filed: `REFERENCE_CURRENCY` in `release.env.example`, with a test; compare every column row and full vocabulary set in `docs/schema.md` with the catalog; the rule-19 null-case sweep for every non-vocabulary check.
-- **Next:** merge; recreate dev databases; M1 builds on the tables (invariants S1–S16 and *Left for M1*).
