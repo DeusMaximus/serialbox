@@ -141,7 +141,8 @@ under Devices are views of one table, never separate kinds of record.
   a part. It is like a part that can be in use with several systems at once: the
   monitor shared by ATLAS and ORION. It is recorded against the systems it is used
   with and never against a port. Which output the monitor is plugged into isn't
-  tracked. It is not a special device and not a special part, and it is an accessory
+  tracked, and neither is a hub or a switch in between: a USB switch is one more
+  accessory, used with the same systems. An accessory has no other kind of link. It is not a special device and not a special part, and it is an accessory
   from the moment it is recorded, before it is used with anything.
 - **An accessory can be used with any system:** a USB drive with a laptop, a server, a
   tablet or a smartphone. **Nothing is installed in an accessory, and an accessory is

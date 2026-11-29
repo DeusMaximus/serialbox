@@ -225,7 +225,8 @@ class Link(UUIDPrimaryKeyMixin, Base):
                 "(type <> 'used_with' OR (from_form = 'accessory' AND to_form IN ('device', "
                 "'assembly'))) AND (type <> 'attached_to' OR (from_form = 'expansion' AND to_form "
                 "IN ('device', 'assembly'))) AND (type <> 'reserved_for' OR (from_form = 'part' "
-                "AND to_form = 'assembly'))"
+                "AND to_form = 'assembly')) AND (type = 'used_with' OR (from_form <> 'accessory' "
+                "AND to_form <> 'accessory'))"
             ),
             name="ends_by_type",
         ),

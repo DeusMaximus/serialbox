@@ -54,7 +54,8 @@ INSTANCE = {
 }
 
 #: The forms a link type runs between, `from` then `to`, where its type names them
-#: (`docs/schema.md` → *What may go in what*). A type not listed has no form rule.
+#: (`docs/schema.md` → *What may go in what*). A type not listed names none, and takes
+#: anything but an accessory.
 LINK_ENDS = {
     "used_with": ("accessory", "device"),
     "attached_to": ("expansion", "device"),

@@ -11,8 +11,9 @@ What `docs/schema.md` gained with #38, on top of revision 001:
   `uq_items_tenant_id_id_form` as the target. A repeated form therefore cannot
   disagree with the item, and three checks read it: only a part is installed, nothing
   is installed in an accessory, and a *used with*, *attached to* or *reserved for* link
-  runs between the forms its type names. The same keys refuse a change of form to an
-  item that any installation or link names.
+  runs between the forms its type names, and an accessory is an end of no other
+  link. The same keys refuse a change of form to an item that any installation or
+  link names.
 - **Which kinds use asset tags.** Four settings on `tenant_settings`, on for devices
   and assemblies and off for parts, accessories and expansions, and
   `categories.asset_tags_in_use`, which says so for one category or is null and leaves
@@ -132,7 +133,8 @@ def upgrade() -> None:
         "(type <> 'used_with' OR (from_form = 'accessory' AND to_form IN ('device', "
         "'assembly'))) AND (type <> 'attached_to' OR (from_form = 'expansion' AND to_form "
         "IN ('device', 'assembly'))) AND (type <> 'reserved_for' OR (from_form = 'part' "
-        "AND to_form = 'assembly'))",
+        "AND to_form = 'assembly')) AND (type = 'used_with' OR (from_form <> 'accessory' "
+        "AND to_form <> 'accessory'))",
     )
 
     # --- which kinds use asset tags

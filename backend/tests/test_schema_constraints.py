@@ -1358,7 +1358,7 @@ PROBES: list[Probe | Statement] = [
     ),
     U("uq_links_to_slot_open", "links", _same_far_port, _port_carries_two_types),
     # The forms a link's type runs between. Each wrong pair differs from a right one at
-    # one end, and the three types with no rule take any pair.
+    # one end.
     *[
         C(
             "ck_links_ends_by_type",
@@ -1370,18 +1370,19 @@ PROBES: list[Probe | Statement] = [
         for link_type in LINK_ENDS_ACCEPTED
         for from_form, to_form in _wrong_ends(link_type)
     ],
-    C(
-        "ck_links_ends_by_type",
-        "links",
-        linked("used_with", "accessory", "accessory"),
-        linked("connected_to", "accessory", "accessory"),
-        linked("connected_to", "part", "device"),
-        linked("connected_to", "expansion", "part"),
-        linked("uplinks_to", "device", "device"),
-        linked("powered_by", "accessory", "device"),
-        linked("powered_by", "device", "part"),
-        label="types-with-no-rule",
-    ),
+    # An accessory is an end of a *used with* link and of no other: each of the other
+    # three types refuses one at either end, and takes every pair of the other forms.
+    *[
+        C(
+            "ck_links_ends_by_type",
+            "links",
+            linked(link_type, *pair),
+            *[linked(link_type, f, t) for f in FORMS for t in FORMS if "accessory" not in (f, t)],
+            label=f"{link_type}-{pair[0]}-to-{pair[1]}",
+        )
+        for link_type in ("connected_to", "uplinks_to", "powered_by")
+        for pair in (("accessory", "part"), ("part", "accessory"), ("accessory", "accessory"))
+    ],
     U("uq_links_from_slot_open", "links", _same_near_port),
     # --- lineage, people ------------------------------------------------------------
     C("ck_lineage_not_its_own_predecessor", "lineage", lambda r: _own_predecessor(r)),
