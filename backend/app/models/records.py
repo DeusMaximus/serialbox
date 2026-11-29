@@ -146,7 +146,7 @@ class Section(UUIDPrimaryKeyMixin, Base):
 
 class Category(UUIDPrimaryKeyMixin, Base):
     """A section's categories: descriptions and filters such as "NVMe drive" or "monitor". A
-    category also decides whether its parts get an asset tag by default."""
+    category can also say whether its items use asset tags, whatever their form's setting says."""
 
     __tablename__ = "categories"
 
@@ -155,8 +155,9 @@ class Category(UUIDPrimaryKeyMixin, Base):
     section_id: Mapped[uuid.UUID] = mapped_column(Uuid)
     #: The category name.
     name: Mapped[str] = mapped_column(Text)
-    #: Whether a part in this category gets a tag when created.
-    tags_by_default: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    #: Whether items in this category use asset tags. Null: the setting for the item's form
+    #: decides (`tenant_settings`).
+    asset_tags_in_use: Mapped[bool | None] = mapped_column(Boolean)
     #: Null: current.
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(

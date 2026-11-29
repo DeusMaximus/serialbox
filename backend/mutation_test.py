@@ -256,23 +256,31 @@ CASES += [
     ),
 ]
 
-# --- #4: revision 001, held by the schema tests against the database itself. ---
+# --- #4 and #38: the revisions, held by the schema tests against the database itself. ---
 # One case per rule the database holds: each check, each unique key or index, and each
-# foreign key between tenant-owned tables, removed from revision 001, must turn its
-# test red. The names come from `docs/schema.md` (tests/schema_doc.py), never from the
-# migration, so a constraint missing from the revision is an anchor problem, not a
-# mutant quietly dropped. The anchor is the constraint's own call in the revision,
-# found by parsing it.
-_REVISION = ROOT / "alembic/versions/20261122_001_every_table_in_docs_schema.py"
+# foreign key between tenant-owned tables, removed from the revision that creates it,
+# must turn its test red. The names come from `docs/schema.md` (tests/schema_doc.py),
+# never from a migration, so a constraint missing from the revisions is an anchor
+# problem, not a mutant quietly dropped. The anchor is the constraint's own call, found
+# by parsing the revisions. Where a later revision creates a name again (002 widens two
+# vocabularies and gives four keys a third column), the later call is the anchor: it is
+# the one whose removal leaves the database without the rule.
+_REVISIONS = [
+    ROOT / "alembic/versions/20261122_001_every_table_in_docs_schema.py",
+    ROOT / "alembic/versions/20261130_002_forms_link_ends_and_tag_settings.py",
+]
 _PROBE = "test_the_database_refuses_the_violation_by_name"
 _VOCABULARY = "test_each_value_is_accepted_and_one_outside_is_refused"
 _SHAPE = "test_each_broken_shape_is_refused_by_the_facts_own_check"
 _CROSSING = "test_a_key_that_crosses_tenants_is_refused"
 _CATALOG = "test_every_key_check_and_index_is_named_as_the_document_names_it"
+_THREE_COLUMN = "test_a_three_column_key_holds_the_row_to_its_own_parent"
 #: Removed, these leave every row's outcome as it was, because another constraint
 #: refuses the same rows first; only the catalog test sees them go. A dated fact's
 #: precision is held to its three values by the fact's shape check as well, which sorts
 #: first; an interval row's item key is implied by its opening event's three-column key.
+#: Two interval tables are not here: `installations` and `links` name their items with
+#: the form as a third column (#38), and a form that disagrees is refused by nothing else.
 _SHADOWED = {
     "ck_products_end_of_life_precision",
     "ck_items_original_purchase_precision",
@@ -285,9 +293,7 @@ _SHADOWED = {
     "ck_cases_resolved_precision",
     "ck_case_entries_occurred_precision",
     "ck_case_costs_incurred_precision",
-    "fk_installations_item_id_items",
     "fk_placements_item_id_items",
-    "fk_links_from_item_id_items",
     "fk_ownerships_item_id_items",
     "fk_assignments_item_id_items",
     "fk_support_periods_item_id_items",
@@ -298,6 +304,7 @@ _SHADOWED = {
 #: can break one, and removing it stops revision 001 applying (tests/test_schema_constraints).
 _KEY_TARGET_SUFFIX = "_id_id"
 _KEY_TARGETS = {
+    "uq_items_tenant_id_id_form",
     "uq_categories_tenant_id_section_id_id",
     "uq_fields_tenant_id_id_data_type",
     "uq_item_slots_tenant_id_item_id_id",
@@ -306,34 +313,51 @@ _KEY_TARGETS = {
     "uq_claims_tenant_id_case_id_id",
     "uq_changesets_tenant_id_id_status",
 }
+#: The keys that repeat an item's form as their third column (#38). Across tenants two of
+#: them are shadowed by the event key, so the test that kills each is the one that gives
+#: the row a form its item does not have.
+_FORM_KEYS = {
+    "fk_installations_item_id_items",
+    "fk_installations_parent_item_id_items",
+    "fk_links_from_item_id_items",
+    "fk_links_to_item_id_items",
+}
 
 
-def _revision_calls() -> dict[str, str]:
-    """name -> the exact source of the call in revision 001 that creates it, with the
-    comma that follows a constraint inside `op.create_table`."""
+def _revision_calls() -> dict[str, tuple[pathlib.Path, str]]:
+    """name -> the revision that last creates it and the exact source of that call, with
+    the comma that follows a constraint inside `op.create_table`. A revision's
+    `downgrade` writes raw statements, so it puts no call here."""
     import ast
 
-    source = _REVISION.read_text()
-    tree = ast.parse(source)
-    out: dict[str, str] = {}
-    kinds = {"CheckConstraint", "UniqueConstraint", "create_index", "create_foreign_key"}
-    for node in ast.walk(tree):
-        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
-            continue
-        if node.func.attr not in kinds:
-            continue
-        for inner in ast.walk(node):
-            if (
-                isinstance(inner, ast.Call)
-                and isinstance(inner.func, ast.Attribute)
-                and inner.func.attr == "f"
-                and inner.args
-                and isinstance(inner.args[0], ast.Constant)
-            ):
-                segment = ast.get_source_segment(source, node)
-                in_table = node.func.attr in ("CheckConstraint", "UniqueConstraint")
-                out[inner.args[0].value] = segment + ("," if in_table else "")
-                break
+    out: dict[str, tuple[pathlib.Path, str]] = {}
+    kinds = {
+        "CheckConstraint",
+        "UniqueConstraint",
+        "create_index",
+        "create_foreign_key",
+        "create_check_constraint",
+        "create_unique_constraint",
+    }
+    for revision in _REVISIONS:
+        source = revision.read_text()
+        for node in ast.walk(ast.parse(source)):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+                continue
+            if node.func.attr not in kinds:
+                continue
+            for inner in ast.walk(node):
+                if (
+                    isinstance(inner, ast.Call)
+                    and isinstance(inner.func, ast.Attribute)
+                    and inner.func.attr == "f"
+                    and inner.args
+                    and isinstance(inner.args[0], ast.Constant)
+                ):
+                    segment = ast.get_source_segment(source, node)
+                    in_table = node.func.attr in ("CheckConstraint", "UniqueConstraint")
+                    out[inner.args[0].value] = (revision, segment + ("," if in_table else ""))
+                    break
     return out
 
 
@@ -352,7 +376,7 @@ def _database_cases() -> list[tuple[str, pathlib.Path, str, str, str]]:
         x
         for x in named
         if x.startswith(("ck_", "uq_"))
-        or (x.startswith("ix_") and "unique=True" in calls.get(x, ""))
+        or (x.startswith("ix_") and "unique=True" in calls.get(x, (None, ""))[1])
     } | tenant_keys
     rules -= _KEY_TARGETS
     rules -= {f"uq_{t}_tenant_id_id" for t in doc.tenant_owned_tables()}
@@ -366,13 +390,15 @@ def _database_cases() -> list[tuple[str, pathlib.Path, str, str, str]]:
             expr = f"{_VOCABULARY} and {vocabulary[name]}"
         elif name in shapes:
             expr = f"{_SHAPE} and {shapes[name]}"
+        elif name in _FORM_KEYS:
+            expr = f"{_THREE_COLUMN} and {name}"
         elif name in tenant_keys:
             expr = f"{_CROSSING} and {name}"
         else:
             expr = f"{_PROBE} and {name}"
-        anchor = calls.get(name, f"<{name} is not in revision 001>")
+        revision, anchor = calls.get(name, (_REVISIONS[0], f"<{name} is not in any revision>"))
         replacement = "" if anchor.endswith(",") else "None"
-        cases.append((f"db-{name}", _REVISION, anchor, replacement, expr))
+        cases.append((f"db-{name}", revision, anchor, replacement, expr))
     return cases
 
 

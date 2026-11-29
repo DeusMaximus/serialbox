@@ -53,6 +53,14 @@ INSTANCE = {
     "tenant",
 }
 
+#: The forms a link type runs between, `from` then `to`, where its type names them
+#: (`docs/schema.md` → *What may go in what*). A type not listed has no form rule.
+LINK_ENDS = {
+    "used_with": ("accessory", "device"),
+    "attached_to": ("expansion", "device"),
+    "reserved_for": ("part", "assembly"),
+}
+
 #: SQLSTATEs of the refusals the tests expect (PostgreSQL → *Error codes*).
 CHECK, UNIQUE, FOREIGN_KEY, NOT_NULL, RESTRICT = "23514", "23505", "23503", "23502", "23001"
 
@@ -311,8 +319,18 @@ class Rows:
         }
 
     async def _items(self, o):
+        # A part by default: the one form that can be installed, and can have something
+        # installed in it, so an installation of two default items is valid.
         section_id = o.get("section_id") or (await self.section())["id"]
-        return {"section_id": section_id, "form": "device", "stage": "in_service"}
+        return {"section_id": section_id, "form": "part", "stage": "in_service"}
+
+    async def _form_of(self, item_id: uuid.UUID) -> str:
+        """The form of an item, whichever tenant it is in, for the columns that repeat it.
+        A row that names no such item still needs a value: a part's."""
+        found = await self.conn.execute(
+            text("SELECT form FROM items WHERE id = :id"), {"id": item_id}
+        )
+        return found.scalar_one_or_none() or "part"
 
     async def _item_slots(self, o):
         return {"item_id": await self._need(o, "item_id", "items"), "name": f"Slot {n()}"}
@@ -343,6 +361,9 @@ class Rows:
     async def _installations(self, o):
         out = await self._item_and_event(o)
         out["parent_item_id"] = await self._need(o, "parent_item_id", "items")
+        # The repeated forms say what the items are, unless the test says otherwise.
+        out["item_form"] = await self._form_of(o.get("item_id", out.get("item_id")))
+        out["parent_form"] = await self._form_of(out["parent_item_id"])
         return out
 
     async def _placements(self, o):
@@ -351,8 +372,17 @@ class Rows:
         return out
 
     async def _links(self, o):
-        out = {"type": "used_with", **await self._item_and_event(o, "from_item_id")}
-        out["to_item_id"] = await self._need(o, "to_item_id", "items")
+        # `connected_to` by default: the type with no rule about the forms at its ends.
+        # A type that has one gets items of those forms, where the test names none.
+        kind = o.get("type", "connected_to")
+        from_form, to_form = LINK_ENDS.get(kind, ("part", "part"))
+        from_id = await self._need(o, "from_item_id", "items", form=from_form)
+        out = {"type": kind, "from_item_id": from_id}
+        if "opened_event_id" not in o:
+            out["opened_event_id"] = (await self.event(from_id))["id"]
+        out["to_item_id"] = await self._need(o, "to_item_id", "items", form=to_form)
+        out["from_form"] = await self._form_of(from_id)
+        out["to_form"] = await self._form_of(out["to_item_id"])
         return out
 
     async def _lineage(self, o):

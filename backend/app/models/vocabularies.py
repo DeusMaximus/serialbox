@@ -26,7 +26,7 @@ VOCABULARIES: dict[str, tuple[str, ...]] = {
     "assignee_kind": ("person", "place"),
     "field_target": ("product",),
     "field_data_type": ("text", "number", "yes_no", "date", "select"),
-    "item_form": ("device", "assembly", "part"),
+    "item_form": ("device", "assembly", "part", "accessory", "expansion"),
     "item_stage": (
         "planned",
         "ordered",
@@ -39,7 +39,15 @@ VOCABULARIES: dict[str, tuple[str, ...]] = {
     ),
     "item_condition": ("working", "degraded", "failed", "unknown"),
     "item_disposition": ("sold", "given_away", "recycled", "lost", "returned_in_claim"),
-    "system_role": ("desktop", "laptop", "server", "headless_host", "handheld", "tablet"),
+    "system_role": (
+        "desktop",
+        "laptop",
+        "server",
+        "headless_host",
+        "handheld",
+        "tablet",
+        "smartphone",
+    ),
     "asset_tag_state": ("reserved", "assigned", "retired"),
     "asset_tag_origin": ("auto", "explicit"),
     "event_type": (

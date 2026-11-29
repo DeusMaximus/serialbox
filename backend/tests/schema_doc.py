@@ -15,7 +15,7 @@ the database with what the document says, never with the models or the migration
 - every table section's own list of named keys, checks and indexes.
 
 Each list is checked against the count the document states in words (Appendix B says
-"All 100"), so a parser that silently reads nothing fails rather than passing an empty
+"All 99"), so a parser that silently reads nothing fails rather than passing an empty
 comparison. Nothing here knows a table name the document does not say.
 """
 

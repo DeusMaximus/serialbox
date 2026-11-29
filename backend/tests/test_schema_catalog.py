@@ -94,7 +94,7 @@ async def test_every_tenant_owned_table_has_a_not_null_tenant_key_and_no_other_d
 
 
 async def test_the_foreign_keys_between_tenant_owned_tables_are_exactly_the_list():
-    """Rule 15: Appendix B's 100 keys between tenant-owned tables, column for column,
+    """Rule 15: Appendix B's 99 keys between tenant-owned tables, column for column,
     and every one starts with the tenant key on both sides. Named by the convention
     `fk_<table>_<column>_<target>`."""
     tenant = set(doc.tenant_owned_tables())

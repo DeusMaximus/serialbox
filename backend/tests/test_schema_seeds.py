@@ -51,6 +51,13 @@ async def test_the_default_tenant_has_its_settings_row_and_its_devices_section()
             1,
         )
         assert (row["digest_time"], row["coverage_window_days"]) == (time(8, 0), 90)
+        # Which kinds use asset tags (#38): on for systems, off for the other three.
+        assert (
+            row["asset_tags_systems"],
+            row["asset_tags_parts"],
+            row["asset_tags_accessories"],
+            row["asset_tags_expansions"],
+        ) == (True, False, False, False)
         sections = (await conn.execute(text("SELECT * FROM sections"))).mappings().all()
         assert [
             (
@@ -104,7 +111,7 @@ async def test_a_failed_drive_installed_and_awaiting_a_claim_is_three_ordinary_r
     """Rule 3: condition, placement and claim progress are independent."""
     async with database() as conn:
         rows = await Rows.default(conn)
-        host = await rows.add("items", name="pve02")
+        host = await rows.add("items", name="pve02", form="device")
         drive = await rows.add("items", form="part", condition="failed")
         await rows.add("installations", item_id=drive["id"], parent_item_id=host["id"])
         case = await rows.add("cases", item_id=drive["id"], system_item_id=host["id"])
