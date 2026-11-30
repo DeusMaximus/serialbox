@@ -169,7 +169,7 @@ async def test_the_downgrade_is_refused_by_revision_001s_checks(form, role):
 
 async def test_the_downgrade_goes_through_with_compatible_rows_and_no_category():
     """The control: the default tenant's seeds, a second tenant's, and rows of revision
-    001's forms and roles, open and closed, take the downgrade to the end. So each stop
+    001's forms and roles take the downgrade to the end. So each stop
     above spoke for its own row, and the null case was not stopped by something else."""
     async with database() as conn:
         rows = await Rows.default(conn)
