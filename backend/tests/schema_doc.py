@@ -12,7 +12,11 @@ the database with what the document says, never with the models or the migration
   tenant-owned tables and the others, the cascades, the money columns, and the dated
   facts;
 - Conventions → Money: the columns allowed to be `numeric` or floating point;
-- every table section's own list of named keys, checks and indexes.
+- every table section's column rows (name, type, nullability, default, and the
+  vocabulary a text column is held to), with the standard columns and the three
+  columns of a dated fact as Conventions gives them;
+- every table section's own list of named keys, checks and indexes, and the SQL
+  expression of each check it names.
 
 Each list is checked against the count the document states in words (Appendix B says
 "All 100"), so a parser that silently reads nothing fails rather than passing an empty
@@ -301,3 +305,208 @@ def standard_columns() -> dict[str, frozenset[str]]:
         line = next((x for x in body.splitlines() if x.startswith("Standard columns:")), "")
         out[table] = frozenset(_ticks(line))
     return out
+
+
+@functools.cache
+def checks() -> dict[str, tuple[str, str]]:
+    """check name -> `(table, its SQL expression)`, for every check a table section
+    names with an expression: a bullet under "Keys and constraints" that gives the
+    name, a colon and the expression in backticks. A later bullet that names the same
+    check in prose is not read."""
+    out: dict[str, tuple[str, str]] = {}
+    for table, body in table_sections().items():
+        for match in re.finditer(r"^- `(ck_\w+)`: `(.+?)`\.(?: |$)", body, flags=re.M):
+            name, expression = match.groups()
+            if name in out:
+                raise AssertionError(f"docs/schema.md gives {name} two expressions")
+            out[name] = (table, expression)
+    assert out, "no check expressions read"
+    return out
+
+
+# --- the column rows -------------------------------------------------------------
+@dataclass(frozen=True)
+class Column:
+    """One column as the document gives it. `type` is the document's spelling
+    (`text`, `timestamptz`, `varchar(500)`, …), `default` the literal it gives after
+    "default" (None: no default), and `held_to` the vocabulary or list a text column is
+    held to, as its type cell names it."""
+
+    table: str
+    name: str
+    type: str
+    nullable: bool
+    default: str | None
+    held_to: str | None
+
+
+_TYPE_CELL = re.compile(
+    r"(?P<type>[a-z]+(?: [a-z]+)?(?:\(\d+\))?)"
+    r"(?:, (?:`(?P<vocabulary>\w+)`|(?P<list>audited tables|correctable tables)))?"
+    r"(?:, default `(?P<default>[^`]+)`)?"
+)
+_NULL_CELL = {"yes": True, "no": False}
+
+
+def _parse_type(where: str, cell: str) -> tuple[str, str | None, str | None]:
+    match = _TYPE_CELL.fullmatch(cell)
+    if match is None:
+        raise AssertionError(f"{where}: unreadable type cell {cell!r}")
+    return match["type"], match["vocabulary"] or match["list"], match["default"]
+
+
+def _parse_null(where: str, cell: str) -> bool:
+    if cell not in _NULL_CELL:
+        raise AssertionError(f"{where}: unreadable null cell {cell!r}")
+    return _NULL_CELL[cell]
+
+
+def _column_table(body: str, header: str) -> list[list[str]]:
+    """The rows of the markdown table in `body` whose header row is `header`."""
+    lines = body.splitlines()
+    start = next((i for i, x in enumerate(lines) if x == header), None)
+    if start is None:
+        raise LookupError(f"no table headed {header!r}")
+    rows = []
+    for line in lines[start + 2 :]:
+        if not line.startswith("|"):
+            break
+        rows.append([c.strip() for c in line.strip("|").split("|")])
+    return rows
+
+
+@functools.cache
+def standard_columns_shape() -> dict[str, tuple[str, bool, str | None]]:
+    """Conventions → *Keys and the tenant key*: each standard column's type, whether
+    it is nullable, and its default."""
+    out = {}
+    body = _section("Keys and the tenant key")
+    for cells in _column_table(body, "| Standard column | Type | Null | Meaning |"):
+        (name,) = _ticks(cells[0])
+        kind, held_to, default = _parse_type(f"standard {name}", cells[1])
+        assert held_to is None, name
+        out[name] = (kind, _parse_null(f"standard {name}", cells[2]), default)
+    assert set(out) == {"id", "tenant_id", "created_at", "updated_at"}, set(out)
+    return out
+
+
+@functools.cache
+def dated_fact_shape() -> tuple[tuple[str, bool, str | None, str | None], ...]:
+    """Conventions → *Dated facts*: the date, the latest date and the precision, in
+    that order, each as `(type, nullable, default, vocabulary)`."""
+    rows = _column_table(_section("Dated facts"), "| Column | Type | Null | Holds |")
+    out = []
+    for cells in rows:
+        kind, held_to, default = _parse_type(f"dated fact {cells[0]}", cells[1])
+        out.append((kind, _parse_null(f"dated fact {cells[0]}", cells[2]), default, held_to))
+    assert len(out) == 3, "a dated fact is three columns"
+    return tuple(out)
+
+
+_COLUMN_HEADER = "| Column | Type | Null | Meaning, and what a null means |"
+
+
+@functools.cache
+def columns() -> dict[tuple[str, str], Column]:
+    """`(table, column)` -> the column, for every column of every table section: its
+    rows, the three columns of each dated-fact row, and the standard columns its
+    "Standard columns:" line names. A cell the reader cannot parse, a column given
+    twice, or a table section with no column rows fails here rather than reading less."""
+    out: dict[tuple[str, str], Column] = {}
+
+    def put(column: Column) -> None:
+        key = (column.table, column.name)
+        if key in out:
+            raise AssertionError(f"docs/schema.md gives {key} twice")
+        out[key] = column
+
+    for table, body in table_sections().items():
+        rows = _column_table(body, _COLUMN_HEADER)
+        if not rows:
+            raise AssertionError(f"{table}: no column rows")
+        for cells in rows:
+            where = f"{table} {cells[0]}"
+            if cells[1] == "dated fact":
+                names = _ticks(cells[0])
+                assert len(names) == 3, where
+                nullable = _parse_null(where, cells[2])
+                for name, (kind, shape_null, default, held_to) in zip(
+                    names, dated_fact_shape(), strict=True
+                ):
+                    # The row's own null cell speaks for its two dates; the precision is
+                    # as Conventions gives it.
+                    is_date = held_to is None
+                    put(
+                        Column(
+                            table,
+                            name,
+                            kind,
+                            nullable if is_date else shape_null,
+                            default,
+                            held_to,
+                        )
+                    )
+                continue
+            (name,) = _ticks(cells[0])
+            kind, held_to, default = _parse_type(where, cells[1])
+            put(Column(table, name, kind, _parse_null(where, cells[2]), default, held_to))
+        for name in sorted(standard_columns()[table]):
+            kind, nullable, default = standard_columns_shape()[name]
+            put(Column(table, name, kind, nullable, default, None))
+    return out
+
+
+@functools.cache
+def template_tables() -> frozenset[str]:
+    """The tables the starter template built (*The starter template's tables*, the
+    "Here" column): the only ones whose `text` columns may be declared as the unbounded
+    `varchar` the template uses (Conventions → *Text and timestamps*)."""
+    rows = _column_table(
+        _section("The starter template's tables"),
+        "| Template table | Here | What revision 001 changes |",
+    )
+    out = frozenset(_ticks(cells[1])[0] for cells in rows)
+    assert len(out) == 10, "the starter template creates ten tables"
+    return out
+
+
+# --- the other lists in Appendix A -----------------------------------------------
+_WORDS = {"Four": 4, "Five": 5, "Six": 6}
+
+
+@functools.cache
+def form_columns() -> frozenset[tuple[str, str]]:
+    """Appendix A: the columns that repeat `items.form` as the third column of a key,
+    and have no vocabulary check of their own. A bare name is a column of the table the
+    name before it gave."""
+    body = _section("Appendix A: vocabularies")
+    match = re.search(
+        r"^(\w+) columns hold a form and are not in the table above:(.+?)Each", body, re.M | re.S
+    )
+    if match is None:
+        raise LookupError("Appendix A states no list of form columns")
+    out, table = set(), None
+    for tick in _ticks(match.group(2)):
+        if "." in tick:
+            table, tick = tick.split(".")
+        out.add((table, tick))
+    assert len(out) == _WORDS[match.group(1)], "Appendix A form-column count"
+    return frozenset(out)
+
+
+@functools.cache
+def open_vocabularies() -> tuple[frozenset[tuple[str, str]], frozenset[tuple[str, str]]]:
+    """The open vocabularies, as Appendix A lists them and as Conventions →
+    *Vocabularies* lists them: `(table, column)` each."""
+
+    def read(body: str, lead: str) -> frozenset[tuple[str, str]]:
+        """The `table.column` names in the paragraph or bullet that `lead` opens."""
+        after = body.split(lead, 1)[1]
+        paragraph = re.split(r"\n\n|\n- ", after, maxsplit=1)[0]
+        names = re.findall(r"`(\w+)\.(\w+)`", paragraph)
+        return frozenset(names)
+
+    appendix = read(_section("Appendix A: vocabularies"), "Open vocabularies, with a format check")
+    conventions = read(_section("Vocabularies"), "Open vocabularies owned by the code")
+    assert appendix, "no open vocabularies read"
+    return appendix, conventions

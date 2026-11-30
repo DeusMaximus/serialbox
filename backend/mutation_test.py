@@ -52,6 +52,7 @@ EXTRA_TARGETS: list[pathlib.Path] = [
     ROOT / "Dockerfile",
     ROOT / "ingress_matrix.py",
     ROOT / "ci_changes.py",
+    ROOT.parent / "docs/schema.md",
 ]
 
 #: The cases: `(label, file, exact source to replace, replacement, -k expression)`.
@@ -460,6 +461,302 @@ CASES.append(
         "test_none_through_the_orm_is_sql_null",
     )
 )
+
+# --- #20: the schema tests compare the whole document with the catalog, held by
+# tests/test_schema_catalog.py, tests/test_schema_vocabularies.py and
+# tests/test_schema_nulls.py. Three groups. `doc20-*` changes the document and leaves the
+# database alone: one fault for each comparison to catch on its own, the briefed
+# review's two controls on PR #18 (`people.notes`, `products`) among them. `read20-*`
+# breaks a reader (tests/schema_doc.py, and the vocabulary checks' own) or the null
+# matrix's table, each with the test that would go blind with it.
+# `db20-*` changes revision 001 and leaves the document alone: a value, a default, a
+# nullability, a type or a column the document does not give, and a null case of each
+# kind turned into another.
+_DOC = ROOT.parent / "docs/schema.md"
+_DOC_READER = ROOT / "tests/schema_doc.py"
+_REV1 = _REVISIONS[0]
+_COLUMNS_SET = "test_the_columns_are_exactly_the_documents_column_rows"
+_TYPES = "test_each_column_has_the_documented_type"
+_NULLABILITY = "test_each_column_has_the_documented_nullability"
+_DEFAULTS = "test_each_column_has_the_documented_default_and_no_other_column_has_one"
+_HELD_TO = "test_each_text_column_names_the_vocabulary_appendix_a_gives_it"
+_WHOLE_SET = "test_the_check_accepts_exactly_the_documents_list"
+_NULL_CASE = "test_the_null_case_has_the_outcome_the_documents_expression_gives"
+_NULL_COVERED = "test_every_check_that_compares_a_nullable_column_has_probes"
+CASES += [
+    (
+        "doc20-people-notes-row-deleted",
+        _DOC,
+        "| `notes` | text | yes | Null: none. |\n| `archived_at` | timestamptz | yes | Set "
+        "when the person is retired",
+        "| `archived_at` | timestamptz | yes | Set when the person is retired",
+        _COLUMNS_SET,
+    ),
+    (
+        "doc20-type-changed",
+        _DOC,
+        "| `detail` | varchar(500) |",
+        "| `detail` | varchar(400) |",
+        _TYPES,
+    ),
+    (
+        "doc20-nullability-changed",
+        _DOC,
+        "| `display_name` | text | yes |",
+        "| `display_name` | text | no |",
+        _NULLABILITY,
+    ),
+    (
+        "doc20-default-changed",
+        _DOC,
+        "| `backup_keep` | integer, default `14` |",
+        "| `backup_keep` | integer, default `15` |",
+        _DEFAULTS,
+    ),
+    (
+        "doc20-default-removed",
+        _DOC,
+        "| `backup_keep` | integer, default `14` |",
+        "| `backup_keep` | integer |",
+        _DEFAULTS,
+    ),
+    (
+        "doc20-default-added",
+        _DOC,
+        "| `claiming` | boolean | no |",
+        "| `claiming` | boolean, default `false` | no |",
+        _DEFAULTS,
+    ),
+    (
+        "doc20-vocabulary-named-wrong",
+        _DOC,
+        "| `role` | text, `membership_role` | no |",
+        "| `role` | text, `auth_mode` | no |",
+        _HELD_TO,
+    ),
+    (
+        "doc20-standard-column-default-removed",
+        _DOC,
+        "| `updated_at` | timestamptz, default `now()` | no |",
+        "| `updated_at` | timestamptz | no |",
+        _DEFAULTS,
+    ),
+    (
+        "doc20-dated-fact-row-nullability",
+        _DOC,
+        "`manufactured_precision` | dated fact | yes |",
+        "`manufactured_precision` | dated fact | no |",
+        _NULLABILITY,
+    ),
+    (
+        "doc20-dated-fact-date-type",
+        _DOC,
+        "| `<fact>_on_latest` | date | yes |",
+        "| `<fact>_on_latest` | timestamptz | yes |",
+        _TYPES,
+    ),
+    (
+        "doc20-correctable-products-removed",
+        _DOC,
+        "`places`, `parties`, `products`.",
+        "`places`, `parties`.",
+        f"{_WHOLE_SET} and corrections.entity_type",
+    ),
+    (
+        "doc20-vocabulary-value-removed",
+        _DOC,
+        "`shelf`, `box`, `other` |",
+        "`shelf`, `other` |",
+        f"{_WHOLE_SET} and places.kind",
+    ),
+    (
+        "doc20-vocabulary-value-substituted",
+        _DOC,
+        "`shelf`, `box`, `other` |",
+        "`shelf`, `bin`, `other` |",
+        f"{_WHOLE_SET} and places.kind",
+    ),
+    (
+        "doc20-vocabulary-value-added",
+        _DOC,
+        "| `case_status` | `open`, `resolved` |",
+        "| `case_status` | `open`, `resolved`, `closed` |",
+        f"{_WHOLE_SET} and cases.status",
+    ),
+    (
+        "doc20-form-column-removed",
+        _DOC,
+        "`to_form`, and `role_periods.item_form`. Each repeats",
+        "`to_form`. Each repeats",
+        "test_the_form_columns_are_exactly_the_keys_that_repeat_an_items_form",
+    ),
+    (
+        "doc20-open-vocabulary-substituted",
+        _DOC,
+        "no value list: `security_event.event_type`.",
+        "no value list: `security_event.target`.",
+        "test_the_open_vocabularies_have_a_format_check_and_no_value_list",
+    ),
+    (
+        # The document's expression says a run with no size must have succeeded: its
+        # null case is then refused, and the database's is accepted.
+        "doc20-null-case-of-a-check",
+        _DOC,
+        "`size_bytes IS NULL OR status = 'succeeded'`",
+        "`status = 'succeeded'`",
+        f"{_NULL_CASE} and ck_backup_runs_size_when_succeeded",
+    ),
+    (
+        "read20-columns-reads-nothing",
+        _DOC_READER,
+        "    return out\n\n\n@functools.cache\ndef template_tables",
+        "    return {}\n\n\n@functools.cache\ndef template_tables",
+        _COLUMNS_SET,
+    ),
+    (
+        "read20-standard-columns-skipped",
+        _DOC_READER,
+        "for name in sorted(standard_columns()[table]):",
+        "for name in sorted(standard_columns()[table])[:0]:",
+        _COLUMNS_SET,
+    ),
+    (
+        "read20-type-ignored",
+        _DOC_READER,
+        'return match["type"], match["vocabulary"] or match["list"], match["default"]',
+        'return "text", match["vocabulary"] or match["list"], match["default"]',
+        _TYPES,
+    ),
+    (
+        "read20-vocabulary-ignored",
+        _DOC_READER,
+        'return match["type"], match["vocabulary"] or match["list"], match["default"]',
+        'return match["type"], match["list"], match["default"]',
+        _HELD_TO,
+    ),
+    (
+        "read20-default-ignored",
+        _DOC_READER,
+        'return match["type"], match["vocabulary"] or match["list"], match["default"]',
+        'return match["type"], match["vocabulary"] or match["list"], None',
+        _DEFAULTS,
+    ),
+    (
+        "read20-null-cell-ignored",
+        _DOC_READER,
+        '_NULL_CELL = {"yes": True, "no": False}',
+        '_NULL_CELL = {"yes": True, "no": True}',
+        _NULLABILITY,
+    ),
+    (
+        "read20-checks-reads-nothing",
+        _DOC_READER,
+        "            out[name] = (table, expression)\n",
+        "            pass\n",
+        _NULL_COVERED,
+    ),
+    (
+        "read20-form-columns-reads-nothing",
+        _DOC_READER,
+        "        out.add((table, tick))\n",
+        "        pass\n",
+        "test_the_form_columns_are_exactly_the_keys_that_repeat_an_items_form",
+    ),
+    (
+        "read20-accepted-values-short",
+        ROOT / "tests/test_schema_vocabularies.py",
+        "    return values\n",
+        "    return values[1:]\n",
+        _WHOLE_SET,
+    ),
+    (
+        # A check with no null probe: the matrix has to name every one.
+        "read20-null-probe-missing",
+        ROOT / "tests/test_schema_nulls.py",
+        '    "ck_backup_runs_size_non_negative": [SUCCEEDED],\n',
+        "",
+        _NULL_COVERED,
+    ),
+    (
+        # A base that never gives the check's column a value: its null case is then
+        # never driven, and the run says so rather than passing on the default row.
+        "read20-null-probe-vacuous",
+        ROOT / "tests/test_schema_nulls.py",
+        '"ck_fields_unit_for_number": [{"data_type": "number", "unit": "TB"}],',
+        '"ck_fields_unit_for_number": [{"data_type": "number"}],',
+        f"{_NULL_CASE} and ck_fields_unit_for_number",
+    ),
+    (
+        # The reviewer's gap: a value the database accepts and the document does not list.
+        "db20-vocabulary-extra-value",
+        _REV1,
+        "\"kind IN ('site', 'room', 'rack', 'shelf', 'box', 'other')\"",
+        "\"kind IN ('site', 'room', 'rack', 'shelf', 'box', 'other', 'crate')\"",
+        f"{_WHOLE_SET} and places.kind",
+    ),
+    (
+        "db20-default-changed",
+        _REV1,
+        'sa.Column("backup_keep", sa.Integer(), server_default=sa.text("14"), nullable=False)',
+        'sa.Column("backup_keep", sa.Integer(), server_default=sa.text("15"), nullable=False)',
+        _DEFAULTS,
+    ),
+    (
+        "db20-default-added",
+        _REV1,
+        'sa.Column("display_name", sa.String(), nullable=True)',
+        'sa.Column("display_name", sa.String(), server_default=sa.text("\'\'"), nullable=True)',
+        _DEFAULTS,
+    ),
+    (
+        "db20-nullability-changed",
+        _REV1,
+        'sa.Column("serial", sa.Text(), nullable=True)',
+        'sa.Column("serial", sa.Text(), nullable=False)',
+        _NULLABILITY,
+    ),
+    (
+        # `varchar` is the starter template's spelling of text, and only its tables may use it.
+        "db20-varchar-outside-the-template",
+        _REV1,
+        'sa.Column("serial", sa.Text(), nullable=True)',
+        'sa.Column("serial", sa.String(), nullable=True)',
+        _TYPES,
+    ),
+    (
+        "db20-column-added",
+        _REV1,
+        'sa.Column("display_name", sa.String(), nullable=True)',
+        'sa.Column("display_name", sa.String(), nullable=True),\n'
+        '        sa.Column("nickname", sa.String(), nullable=True)',
+        _COLUMNS_SET,
+    ),
+    (
+        # Unknown on purpose made total: a run with no recorded size is refused.
+        "db20-null-case-made-total",
+        _REV1,
+        'sa.CheckConstraint("size_bytes >= 0", name=op.f("ck_backup_runs_size_non_negative"))',
+        'sa.CheckConstraint("COALESCE(size_bytes >= 0, false)", '
+        'name=op.f("ck_backup_runs_size_non_negative"))',
+        f"{_NULL_CASE} and ck_backup_runs_size_non_negative",
+    ),
+    (
+        # Made total turned unknown on purpose: a calculated end with no term goes through.
+        "db20-null-case-made-unknown",
+        _REV1,
+        '"duration_months))::date, false)"',
+        '"duration_months))::date, NULL)"',
+        f"{_NULL_CASE} and ck_coverages_calculated_matches_inputs",
+    ),
+    (
+        # Cannot be unknown turned unknown: an issuer with no subject goes through.
+        "db20-null-case-cannot-be-unknown",
+        _REV1,
+        '"(oidc_issuer IS NULL) = (oidc_subject IS NULL)"',
+        '"oidc_issuer = oidc_subject OR (oidc_issuer IS NULL AND oidc_subject IS NULL)"',
+        f"{_NULL_CASE} and ck_principal_oidc_identity_whole",
+    ),
+]
 
 # --- #9: the refusal-redaction policy (app/refusals.py) and each place that calls it,
 # held by tests/test_refusal_redaction.py with the shared credential-shape fixture. One
