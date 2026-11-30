@@ -415,6 +415,42 @@ CASES.append(
         "test_a_corrected_form_is_followed_by_every_row_that_repeats_it",
     )
 )
+# --- #41: where revision 002 stops rather than guess, held by
+# tests/test_schema_revision_stops.py. One case per stop. The first is the finding:
+# the downgrade let a category with a null `asset_tags_in_use` through, and revision
+# 001's `tags_by_default` then gave it a value no exception in rule 17 names.
+_STOPS = "test_schema_revision_stops"
+CASES += [
+    (
+        "db-stop-downgrade-on-any-category",
+        _REVISIONS[1],
+        '"SELECT 1 FROM categories",\n        "a category exists',
+        '"SELECT 1 FROM categories WHERE asset_tags_in_use IS NOT NULL",\n'
+        '        "a category exists',
+        _STOPS,
+    ),
+    (
+        "db-stop-downgrade-on-a-section",
+        _REVISIONS[1],
+        '"SELECT 1 FROM sections WHERE asset_tags_in_use IS NOT NULL",',
+        '"SELECT 1 FROM sections WHERE asset_tags_in_use IS NOT NULL LIMIT 0",',
+        _STOPS,
+    ),
+    (
+        "db-stop-downgrade-on-tag-settings",
+        _REVISIONS[1],
+        '"OR asset_tags_accessories OR asset_tags_expansions",',
+        '"OR asset_tags_accessories OR asset_tags_expansions LIMIT 0",',
+        _STOPS,
+    ),
+    (
+        "db-stop-upgrade-on-a-category",
+        _REVISIONS[1],
+        '"SELECT 1 FROM categories",\n        "categories holds rows',
+        '"SELECT 1 FROM categories LIMIT 0",\n        "categories holds rows',
+        _STOPS,
+    ),
+]
 CASES.append(
     (
         "db-json-none-is-sql-null",

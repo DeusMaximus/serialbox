@@ -36,8 +36,10 @@ columns, and `categories` on a check of its own, below.
 `IF EXISTS`, so a database whose upgrade ran with one of them missing still migrates
 down (the mutation harness removes them one at a time). It stops, on purpose, where a
 row says something revision 001 cannot: an item of a new form or a role period of the
-new role (the old checks refuse them), a section or a category that says whether it
-uses tags, or a tenant whose four settings are not the defaults.
+new role (the old checks refuse them), any category at all (#41: revision 001's
+`tags_by_default` is `NOT NULL`, and adding it back would give each category a value
+nobody chose, a write with no audit row), a section that says whether it uses tags, or
+a tenant whose four settings are not the defaults.
 
 Revision ID: 002
 Revises: 001
@@ -210,12 +212,20 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # What revision 001 has no column for is refused, not dropped unseen.
+    # What revision 001 has no column for is refused, not dropped unseen. A category
+    # stops it whatever it says (#41): revision 001's tags_by_default is NOT NULL, so
+    # re-adding it would give every surviving category a value no principal chose, a
+    # write rule 17's exception does not name.
     _stop_if(
-        "SELECT 1 FROM categories WHERE asset_tags_in_use IS NOT NULL "
-        "UNION ALL SELECT 1 FROM sections WHERE asset_tags_in_use IS NOT NULL",
-        "a section or a category says whether it uses asset tags, which revision 001 "
-        "cannot hold. Clear the value first.",
+        "SELECT 1 FROM categories",
+        "a category exists, and revision 001's tags_by_default would give it a value "
+        "nobody chose. No service writes categories before M1, so it was written by "
+        "hand: remove it first.",
+    )
+    _stop_if(
+        "SELECT 1 FROM sections WHERE asset_tags_in_use IS NOT NULL",
+        "a section says whether it uses asset tags, which revision 001 cannot hold. "
+        "Clear the value first.",
     )
     _stop_if(
         "SELECT 1 FROM tenant_settings WHERE NOT asset_tags_systems OR asset_tags_parts "
