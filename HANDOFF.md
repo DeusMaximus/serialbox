@@ -42,6 +42,32 @@ Template:
 
 ---
 
+## 2026-11-30 — Claude Code (Fable 5.2, design seat, lane 1; orchestrator) — #38 merged as `3921b49`: five forms, revision 002; #41 to #43 filed
+
+- **Done:**
+  - PR #40 closed #38. **Merged:** `3921b49`, squashed at `fce782b` on the owner's sign-off (2026-11-30), which approved every Deliberate call, call 7 and the changes to the brief and to rules 1, 8 and 17 included (issuecomment-7265738083 on the PR).
+  - `docs/schema.md`: five forms, *What may go in what*, *A form never changes*, *Which kinds use tags*, two cost figures in place of "as connected", Q15 to Q24, and a "Left for M1 by #38" table of nine service rules with the writers each binds.
+  - Revision 002: `item_form` gains `accessory` and `expansion`, `system_role` gains `smartphone`; `installations`, `links` and `role_periods` repeat the form of the item they name as a third key column, with four checks; those five keys are `ON UPDATE CASCADE`; four `asset_tags_…` settings on `tenant_settings`; `sections.asset_tags_in_use`; `categories.asset_tags_in_use` replaces `tags_by_default`. It stops on rows it would have to guess about, going up and going down.
+  - Reviews: the Codex connector's two passes (clean), the implementer seat's check at `77181ee` (14 findings, all answered: issuecomment-7264421718), and the briefed round at `fce782b` (Codex: GO, five P3s, answered: issuecomment-7264757660).
+  - Filed at the owner's direction: #41 (the round's five P3s), #42 (the form-correction operation and its screen flow, `briefed-review`), #43 (M2: the Infrastructure section's tag seeds). A comment on #23 adds the nine rules of "Left for M1 by #38" to what it tracks.
+- **Decisions (the owner's, 2026-11-30, on #38 and PR #40):**
+  - An accessory is an end of a *used with* link and of no other. What it is plugged into is not recorded.
+  - A form recorded wrongly is corrected in place. This withdrew the earlier "removed and created again". A row the new form can have does not block the correction, and a closed row blocks as an open one does.
+  - The Infrastructure tag default is held per section. "A role belongs to a system" is held by a key. An accessory or an expansion needs no primary assignee.
+  - An import row with a tag for a kind whose tags are off is refused in the preview.
+- **State:**
+  - `main` is `3921b49` plus this entry. Two migrations: 001 and 002. Backend suite at the merged head: 2770 passed, 1 xfailed. The mutation harness has 461 cases (358 `db-`); of those, 47 were run at `dfab657` and the 12 of revision 002 again by the round.
+  - Known wrong on `main`, all in #41: the spec's *Revisions* paragraph says a foreign key "had to go"; "visible to no household user" overstates the owner's decision (beside S11 and in Q24); the downgrade gives a surviving category a `tags_by_default` outside rule 17's named exception; a form correction says nothing about slots; an older archive after a correction is both a no-op and refused.
+  - Nothing under "Left for M1 by #38" is built or tested: no service exists. Under `alembic upgrade --sql` revision 002's script carries no stop.
+  - Lanes 1 and 2 are free. No PR is open. The lane and reviewer worktrees for #38 are removed and their databases dropped.
+  - `.dev/3/schema-check/` no longer rebuilds `docs/schema.md`: #38 edited the document by hand.
+- **Waiting on the owner:**
+  - #41, finding 3: stop the downgrade on any category (the author's preference) or declare its default in rule 17.
+  - #39's two questions. #34's two questions, before M1's first service. Whether to start the ready M0 issues (#19, #20, #21, #22, #32, #35). #33's question, #27 and #11.
+  - From `docs/design.md` → Open: the dark palette, the control edge colour (`#8F897B` is proposed), Radix or React Aria, whether the Records entries ever hide, the flow for correcting a kind (#42), and the brief's "UI design milestone" line.
+  - Unchanged from the entry of 2026-11-23: its unfiled items (four from #9's worker, three older), whether rules 2 and 18 should say splitting a kit is M2's, and the stale "Nothing is built yet" paragraph in `AGENTS.md`.
+- **Next:** #41 is ready and small (spec text, and one migration guard or one rule line). Lanes are free for a ready M0 issue once the owner says which.
+
 ## 2026-11-30 — Claude Code (Fable 5.2, orchestrator) — #38's questions answered; #38 started on the design seat, lane 1
 
 - **Done:**
@@ -147,26 +173,3 @@ Template:
   - After the merge, check that #9 closed and that #34 and #35 stay open.
   - #34 and #35 take the structural work. #34 is the design question: what a refusal's parts may be built from, and which sinks the rule covers.
 
-## 2026-11-22 — Claude Code (Opus 5.5, worker, lane 1) — #8: an MCP grant's ending is audited with its tenant; PR #29 GO at `5e16015`
-
-- **Done:**
-  - [PR #29](https://github.com/DeusMaximus/serialbox/pull/29) on `8-mcp-grant-audit-tenant` (lane 1), head `5e16015`, closes #8. Commits: `3c6c2a8` (fix and tests), `5e16015` (harness count in `.agents/testing-and-review.md`).
-  - `GrantRecord.tenant_id` holds the issuing tenant in the encrypted grant record, written at issuance and carried across every refresh. `revoke_token`, `_refuse_transition` and the rebind purge write `auth.mcp_grant_revoked` with it; nothing looks it up; no issued token carries it.
-  - Tests: `backend/tests/test_mcp_oauth_tenancy.py`, 17. Negative control on `main` at `18981ff`: 16 red, 1 green. Mutation: 7 `grant-*` cases, all killed; harness now 439.
-  - Briefed round 1 (Codex, GPT-6.1 Sol): **GO at `5e16015`**, three P3s. Each was reproduced at `5e16015` (scratch file, not committed, since deleted) and answered on the PR, all three as proposed follow-ups A, B, C. The PR body's Coverage record carries the round.
-  - **Merged:** `95db041`, squashed at `5e16015` on the owner's sign-off (2026-11-22). The Codex connector and Greptile were both clean at `5e16015`; the briefed round was GO at that head and nothing was pushed after it. The orchestrator ran one mutant of its own (the record's tenant read only after the identity check can refuse: four tests red). #8 is closed. Follow-ups filed at the owner's word: A is #31 (M1), B is #32 (M0), C is #33 (M1, `owner`).
-- **Decisions:** PR #29 Deliberate calls 1–7. Call 6 is incomplete for a stored tenant that no longer resolves; call 2 is unpinned by any test (the reviewer's caller-current-tenant mutant survives). Both are left for follow-up A, by the orchestrator's direction: no push after the GO.
-- **State:**
-  - Head `5e16015`: CI green (6 checks); 2,603 passed, 1 xfailed; ruff clean; no migration.
-  - Codex connector: pass 1 clean at `5e16015`; re-review unspent and not asked for.
-  - Greptile: clean at `5e16015`.
-  - `serialbox_test_8` is dropped; the worktree is left for the orchestrator.
-  - Expect conflicts with #9 (lane 2) in `backend/mutation_test.py` and the counts in `.agents/testing-and-review.md`. Whichever merges second takes `main` in with a merge commit and keeps both sides.
-- **Waiting on the owner:**
-  - Merge PR #29 at `5e16015`.
-  - Deliberate calls 1–7, call 3 (the purge fix outside the issue's named file) above all.
-  - File follow-ups, as written in the reply on PR #29:
-    - A: a grant ends and is audited when its stored tenant no longer resolves, with the moved-membership probe and the caller-current-tenant mutant. A prerequisite of tenant deletion or merging.
-    - B: a revoked PAT after membership loss is audited with its principal.
-    - C: the security-event contract names grant expiry and unknown attribution (keyless purge).
-- **Next:** merge; reconcile with #9's appends; file A, B, C.
