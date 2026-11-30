@@ -42,6 +42,19 @@ Template:
 
 ---
 
+## 2026-12-01 — Claude Code (Opus 5.5, worker, lane 1) — #41: PR #44 at `0c72c64`, CI green, Codex clean, ready for the owner
+- **Done:**
+  - PR #44 closes #41. Revision 002's downgrade stops on any category (the owner's choice for finding 3), so the re-added `tags_by_default` default lands on no row; rule 17 is unchanged.
+  - `docs/schema.md`: a form corrected to `accessory` is refused while the item has a present slot, and no writer gives an accessory a slot (a new row in "Left for M1 by #38"); an archive row whose id is present is skipped before its fields are read, so an older archive leaves a corrected form alone; the visibility sentence beside S11 and in Q24 keeps ownership and read-all access; the stale "foreign key that had to go" line is gone.
+  - `backend/tests/test_schema_revision_stops.py`: 17 tests over every stop of revision 002, both directions, in a rolled-back transaction. Mutation harness: 4 `db-stop-*` cases, all killed; it now has 465 cases (362 `db-`).
+  - Reviews: the Codex connector at `0c72c64` found nothing, so no re-review. Greptile posted nothing, as on #40 and #37.
+  - **Merged:** `8ddc540`, squashed at `0c72c64` on the owner's sign-off (2026-12-01, issuecomment on the PR), which approved its Deliberate calls. The Codex connector's clean opening pass at that head was the outside read; no briefed round was owed. The orchestrator ran the negative control itself (the new tests on `0f1d0d6`'s revision 002: 7 red, 10 green, three `DID NOT RAISE` on a null-tag category). #41 is closed. `serialbox_test_41` is dropped and the lane 1 worktree removed. No issue filed.
+- **Decisions:** the downgrade's combined section-or-category stop is split into two stops with their own messages. The other choices are listed under Deliberate calls on PR #44.
+- **State:** CI green at `0c72c64` (5 checks). Backend suite: 2787 passed, 1 xfailed. "Left for M1 by #38" has ten rows: one new, two changed; #23's copy of the nine is out of date. Lane 1's database is dropped; the worktree is clean and still to be removed by the orchestrator.
+  - Added by the orchestrator at the merge: lane 1 is free. Lane 2 holds #32 (PR #45, open at `6391ee3`, `briefed-review`); its worker has been asked to merge `main` at `8ddc540` in before the briefed round. #20 waits for no one now that #41 is merged.
+- **Waiting on the owner:** the merge of PR #44, which approves its Deliberate calls (the migration change and the spec changes). Done, see **Merged**. Still open: whether a note on #23 may say its nine rows are now ten.
+- **Next:** after the merge, tell #23 about the changed table, and check that #41 closed.
+
 ## 2026-11-30 — Claude Code (Fable 5.2, design seat, lane 1; orchestrator) — #38 merged as `3921b49`: five forms, revision 002; #41 to #43 filed
 
 - **Done:**
@@ -135,41 +148,3 @@ Template:
   - Not filed, older: port occupancy for uplinks (M2); `recovery rebind-oidc` and the grant purge (M3); a brief sentence about the stage table.
   - Whether rules 2 and 18 should say that splitting a kit is M2's (#16), and the stale "Nothing is built yet" paragraph at the top of `AGENTS.md`.
 - **Next:** take the owner's answers above, then run two lanes from the ready M0 list. `.agents/orchestration.md` is the loop.
-
-## 2026-11-22 — Claude Code (Opus 5.5, worker, lane 2) — #9: PR #30 at `63e939e`, rule 20 qualified and approved, CI green; #34 and #35 filed
-- **Done:**
-  - [PR #30](https://github.com/DeusMaximus/serialbox/pull/30) on `9-refusal-redaction`, head `63e939e`, closes #9.
-  - `backend/app/refusals.py` replaces `_without_credentials`. It is called by:
-    - the 422 handler;
-    - `ArgumentRefusals` and `_build`;
-    - the MCP log hygiene.
-  - The settings service's sentences no longer carry the value. `tests/test_refusal_redaction.py` has 107 tests, the fixture `tests/fixtures/credential_shapes.json` has 11 shapes, and there are 17 `redact-*` mutants.
-  - Briefed round 1 (Codex, GPT-6.1 Sol): GO at `c6ad661`, five P3s. All were reproduced and answered on the PR (issuecomment-7078110260); none is fixed here.
-  - `44d0445` merges `origin/main` (#8) and nothing else; the harness has 456 cases.
-  - `63e939e` is prose only:
-    - `AGENTS.md` rule 20 is the qualified text the owner approved;
-    - the docstrings that stated the withdrawn absolute now follow it.
-  - PR body updated; comment issuecomment-7079569462.
-  - **Merged:** `e5fd5c5`, squashed at `63e939e` on the owner's sign-off (2026-11-23). The briefed GO was at `c6ad661`; the orchestrator checked `44d0445` against the mechanical merge of its parents and read every hunk of `63e939e` as docstring or markdown text. #9 is closed. `serialbox_test_9` is dropped.
-- **Decisions:**
-  - PR #30 Deliberate calls 1–9, with the round's corrections marked *(round 1)*.
-  - The owner chose to ship as scoped. The structural work went to #34 (the provenance and output contract, findings 1–4) and #35 (the route walk's inventory and valid-request placements, finding 5).
-- **State:**
-  - CI green on `63e939e` (5 checks).
-  - On the merged tree `44d0445`: backend 2,710 passed, 1 xfailed; ruff clean; `-k redact-` 17/17 killed; `-k grant-revoke-no-tenant` killed. Negative control 62 red / 45 green.
-  - `63e939e`: docstring-blanked syntax trees equal `44d0445`'s; anchors clean; the four affected test files pass (230).
-  - One known surviving mutant outside the harness: `validate_name` formatting `name`. It is #35's.
-  - Codex connector: both passes spent, clean. Greptile: one P2, fixed at `c6ad661`.
-  - No migration. `serialbox_test_9` is kept; the PR is unwatched.
-- **Waiting on the owner:**
-  - Merge PR #30 at `63e939e`.
-  - Deliberate call 2: no `input` in any 422.
-  - Proposed issues, not filed:
-    - private key material in `jwks` accepted and returned by registration;
-    - the SDK's registration scope echo;
-    - FastMCP's `logger.exception` for a tool body that raises unexpectedly, before M1's first write tool;
-    - suites whose log assertions may pass on silence (Alembic's `fileConfig` disables existing loggers).
-- **Next:**
-  - After the merge, check that #9 closed and that #34 and #35 stay open.
-  - #34 and #35 take the structural work. #34 is the design question: what a refusal's parts may be built from, and which sinks the rule covers.
-
