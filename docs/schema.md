@@ -673,8 +673,8 @@ Indexes: `idx_mcp_oauth_state_expires_at` (`expires_at`) where `expires_at IS NO
 | `occurred_at` | timestamptz, default `now()` | no | When it happened. |
 | `event_type` | text | no | A dotted name such as `auth.login_failed`. An open vocabulary owned by the code (Conventions → Vocabularies). |
 | `tenant_id` | uuid | yes | The tenant the event concerns. Null: the event has no tenant, such as an ingress rejection. → `tenant`. |
-| `principal_id` | uuid | yes | Null: no principal resolved, such as a failed sign-in. → `principal`. |
-| `principal_kind` | text, `principal_kind` | yes | The label the template's authorisation matrix uses for the caller: the credential kind, and for a token or an MCP grant whether it carries write. Null: none. |
+| `principal_id` | uuid | yes | Null: no principal known, such as a failed sign-in. A refused token names the principal it belongs to, whether or not that principal still resolves to a caller. → `principal`. |
+| `principal_kind` | text, `principal_kind` | yes | The label the template's authorisation matrix uses for the caller: the credential kind, and for a token or an MCP grant whether it carries write. A refused token is labelled by what its grant carries, before any role narrows it. Null: none. |
 | `principal_subject` | text | yes | The credential's id (a session id, a token id). Never the secret. Null: none. |
 | `client_address` | text | yes | The client address, believed from a forwarded header only behind a configured trusted proxy (rule 22). Null: not known. |
 | `target` | text | yes | The route or MCP tool. Null: none. |
