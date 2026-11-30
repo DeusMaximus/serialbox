@@ -22,7 +22,9 @@ check under test compares the partner too. A test holds `BASES` to both the docu
 and the catalog, so a new check cannot arrive without its null case. Each check's run
 asserts that every nullable column the check compares was nulled from a value, and
 that at least one probe with it null speaks for this check: the row is accepted, or
-refused by this check's own name.
+refused by this check's own name. A column with a partner is also nulled alone, so a
+check that is made total is driven where it is the first to refuse: a known
+precision with a missing date, which its shape check would refuse after it.
 """
 
 from __future__ import annotations
@@ -441,10 +443,24 @@ def nullable_compared(check: str) -> set[str]:
     return {c for c in compared_columns(check) if doc.columns()[(table, c)].nullable}
 
 
+def _shape(fact: doc.DatedFact) -> str:
+    """A dated fact's shape check, as Conventions → *Dated facts* states it in words:
+    unknown is both dates null, exact is both dates equal, approximate is a range whose
+    first date is before its second, and every branch names both dates as not null.
+    `test_schema_dated_facts.py` holds the database to the same three shapes."""
+    p, lo, hi = fact.precision, fact.lower, fact.upper
+    return (
+        f"({p} = 'unknown' AND {lo} IS NULL AND {hi} IS NULL)"
+        f" OR ({p} = 'exact' AND {lo} IS NOT NULL AND {hi} IS NOT NULL AND {lo} = {hi})"
+        f" OR ({p} = 'approximate' AND {lo} IS NOT NULL AND {hi} IS NOT NULL AND {lo} < {hi})"
+    )
+
+
 def _table_predicates(table: str) -> dict[str, str]:
-    """Every check the document gives `table` an expression for, and its vocabulary
-    checks, as `IN` lists from Appendix A."""
+    """Every check the document gives `table` an expression for, each of its dated
+    facts' shape checks, and its vocabulary checks, as `IN` lists from Appendix A."""
     out = {name: expression for name, (t, expression) in doc.checks().items() if t == table}
+    out.update({f.check: _shape(f) for f in doc.dated_facts() if f.table == table})
     values = doc.vocabularies()
     for (t, column), vocabulary in doc.vocabulary_columns().items():
         if t == table and vocabulary != "token_scope":
@@ -518,6 +534,10 @@ async def test_the_null_case_has_the_outcome_the_documents_expression_gives(chec
                 if (check, column) in EXTRA:
                     probe.update(await _resolve(rows, EXTRA[(check, column)]))
                 probes.append((f"{column}=null", probe))
+                if partners:
+                    # The same null with its partner left as it was: the row a check
+                    # made total (`COALESCE(…, false)`) exists to refuse first.
+                    probes.append((f"{column}=null-alone", {**base, column: None}))
             if len(filled) > 1:
                 probe = {**base, **dict.fromkeys(filled)}
                 for column in filled:
