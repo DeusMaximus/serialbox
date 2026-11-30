@@ -1,6 +1,6 @@
 """Items and asset tags (`docs/schema.md` → *Items, sections and asset tags*). `items` is
-the only table a device, an assembly, a part, a kit or an expansion is a row in: there
-is no systems table (rule 13).
+the only table a device, an assembly, a part, an accessory, an expansion or a kit is a
+row in: there is no systems table (rule 13).
 """
 
 import uuid
@@ -29,8 +29,8 @@ from app.models.vocabularies import one_of
 
 class Item(UUIDPrimaryKeyMixin, Base):
     """One individually tracked physical object, or one assembly. This is the only table a device,
-    an assembly, a part, a kit or an expansion is ever a row in. There is no systems table (rule
-    13)."""
+    an assembly, a part, an accessory, an expansion or a kit is ever a row in. There is no systems
+    table (rule 13)."""
 
     __tablename__ = "items"
 
@@ -39,7 +39,8 @@ class Item(UUIDPrimaryKeyMixin, Base):
     section_id: Mapped[uuid.UUID] = mapped_column(Uuid)
     #: Null: uncategorised. Held to the item's own section by a three-column key.
     category_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
-    #: A complete device, an assembly, or a part.
+    #: A complete device, an assembly, a part, an accessory or an expansion. Set when the item is
+    #: created. Nothing that happens changes it; one recorded wrongly is corrected (rule 4).
     form: Mapped[str] = mapped_column(Text)
     #: The model. Null: no model recorded, and always null for an assembly.
     product_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
@@ -86,6 +87,7 @@ class Item(UUIDPrimaryKeyMixin, Base):
         one_of("original_purchase_precision", "date_precision"),
         one_of("manufactured_precision", "date_precision"),
         UniqueConstraint("tenant_id", "id", name="uq_items_tenant_id_id"),
+        UniqueConstraint("tenant_id", "id", "form", name="uq_items_tenant_id_id_form"),
         CheckConstraint("unit_count >= 1", name="unit_count_positive"),
         CheckConstraint("unit_count = 1 OR form = 'part'", name="kit_is_a_part"),
         CheckConstraint(

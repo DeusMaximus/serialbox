@@ -24,7 +24,7 @@ import pytest
 from sqlalchemy import text
 
 from tests import schema_doc as doc
-from tests.db_rows import CHECK, UNIQUE, Rows, database, n, refused
+from tests.db_rows import CHECK, LINK_ENDS, UNIQUE, Rows, database, n, refused
 
 pytestmark = pytest.mark.anyio
 
@@ -114,11 +114,73 @@ async def _event(rows: Rows, item_id: uuid.UUID, **kw) -> uuid.UUID:
     return (await rows.event(item_id, **kw))["id"]
 
 
+#: The form a table's item has to have for a row to be valid at all: a role is for a system.
+ITEM_FOR = {"role_periods": {"form": "device"}}
+
+#: `item_form`'s five values (Appendix A), as a literal: the probes below name each.
+FORMS = ("device", "assembly", "part", "accessory", "expansion")
+
+
+async def _end(rows: Rows, link_type: str, end: str) -> uuid.UUID:
+    """An item of the form `link_type` takes at its `end`, or a part where it names none."""
+    forms = LINK_ENDS.get(link_type, ("part", "part"))
+    return await _item(rows, form=forms[0 if end == "from" else 1])
+
+
+async def _role_on(rows: Rows, form: str) -> dict:
+    return {"item_id": await _item(rows, form=form)}
+
+
+def installed(item: str = "part", parent: str = "part"):
+    """An installation of an item of one form in an item of another."""
+
+    async def build(rows: Rows) -> dict:
+        return {
+            "item_id": await _item(rows, form=item),
+            "parent_item_id": await _item(rows, form=parent),
+        }
+
+    return build
+
+
+def linked(link_type: str, from_form: str, to_form: str):
+    """A link of `link_type` from an item of one form to an item of another."""
+
+    async def build(rows: Rows) -> dict:
+        return {
+            "type": link_type,
+            "from_item_id": await _item(rows, form=from_form),
+            "to_item_id": await _item(rows, form=to_form),
+        }
+
+    return build
+
+
+#: Every pair of forms `ck_links_ends_by_type` accepts for the three types it rules on.
+LINK_ENDS_ACCEPTED = {
+    "used_with": [("accessory", "device"), ("accessory", "assembly")],
+    "attached_to": [("expansion", "device"), ("expansion", "assembly")],
+    "reserved_for": [("part", "assembly")],
+}
+
+
+def _wrong_ends(link_type: str) -> list[tuple[str, str]]:
+    """Each pair that differs from an accepted one at exactly one end: every wrong form
+    at `from` with a right `to`, and every wrong form at `to` with a right `from`."""
+    accepted = LINK_ENDS_ACCEPTED[link_type]
+    right_from = {f for f, _ in accepted}
+    right_to = {t for _, t in accepted}
+    a_from, a_to = accepted[0]
+    return [(f, a_to) for f in FORMS if f not in right_from] + [
+        (a_from, t) for t in FORMS if t not in right_to
+    ]
+
+
 def same_event(table: str, column: str = "item_id"):
     """`closed_event_id` equal to `opened_event_id`, on an event of the row's item."""
 
     async def build(rows: Rows) -> dict:
-        item_id = await _item(rows)
+        item_id = await _item(rows, **ITEM_FOR.get(table, {}))
         event_id = await _event(rows, item_id)
         return {column: item_id, "opened_event_id": event_id, "closed_event_id": event_id}
 
@@ -129,7 +191,7 @@ def closed(table: str, column: str = "item_id"):
     """A closed row: opened and closed by two events of its item."""
 
     async def build(rows: Rows) -> dict:
-        item_id = await _item(rows)
+        item_id = await _item(rows, **ITEM_FOR.get(table, {}))
         return {
             column: item_id,
             "opened_event_id": await _event(rows, item_id),
@@ -143,7 +205,7 @@ def second_open(table: str, column: str = "item_id", **extra):
     """A second open row for an item that already has one."""
 
     async def build(rows: Rows) -> dict:
-        item_id = await _item(rows)
+        item_id = await _item(rows, **ITEM_FOR.get(table, {}))
         await rows.add(table, **{column: item_id}, **extra)
         return {column: item_id, **extra}
 
@@ -154,7 +216,7 @@ def second_after_close(table: str, column: str = "item_id", **extra):
     """An open row beside a closed one for the same item: accepted."""
 
     async def build(rows: Rows) -> dict:
-        item_id = await _item(rows)
+        item_id = await _item(rows, **ITEM_FOR.get(table, {}))
         await rows.add(
             table,
             **{column: item_id},
@@ -235,7 +297,7 @@ def link_again(**kw):
 
 def second_attachment(link_type: str):
     async def build(rows: Rows) -> dict:
-        item_id = await _item(rows)
+        item_id = await _end(rows, link_type, "from")
         await rows.add("links", type=link_type, from_item_id=item_id)
         return {"type": link_type, "from_item_id": item_id}
 
@@ -683,11 +745,11 @@ async def _link_to_itself(rows: Rows) -> dict:
 async def _port(rows: Rows, link_type: str, end: str) -> dict:
     """A link of `link_type` naming a port at its `end`."""
     out: dict[str, Any] = {"type": link_type}
-    item_id = await _item(rows)
+    item_id = await _end(rows, link_type, end)
     out[f"{end}_item_id"] = item_id
     out[f"{end}_slot_id"] = await _slot_on(rows, item_id)
     if end == "to":
-        out["from_item_id"] = await _item(rows)
+        out["from_item_id"] = await _end(rows, link_type, "from")
     return out
 
 
@@ -1233,6 +1295,24 @@ PROBES: list[Probe | Statement] = [
     U("uq_installations_slot_open", "installations", _two_installs_one_slot, _slot_freed),
     U("uq_installations_opened_event", "installations", _reopen_with_used_event),
     U("uq_installations_closed_event", "installations", _close_with_used_event),
+    # What may go in what (rule 1): only a part is installed, and never in an accessory.
+    *[
+        C(
+            "ck_installations_only_a_part_is_installed",
+            "installations",
+            installed(item=form),
+            installed(item="part"),
+            label=form,
+        )
+        for form in FORMS
+        if form != "part"
+    ],
+    C(
+        "ck_installations_nothing_in_an_accessory",
+        "installations",
+        installed(parent="accessory"),
+        *[installed(parent=form) for form in FORMS if form != "accessory"],
+    ),
     C(
         "ck_placements_closed_by_another_event",
         "placements",
@@ -1284,6 +1364,32 @@ PROBES: list[Probe | Statement] = [
         lambda r: _same_link(r, open_first=False),
     ),
     U("uq_links_to_slot_open", "links", _same_far_port, _port_carries_two_types),
+    # The forms a link's type runs between. Each wrong pair differs from a right one at
+    # one end.
+    *[
+        C(
+            "ck_links_ends_by_type",
+            "links",
+            linked(link_type, from_form, to_form),
+            *[linked(link_type, f, t) for f, t in LINK_ENDS_ACCEPTED[link_type]],
+            label=f"{link_type}-{from_form}-to-{to_form}",
+        )
+        for link_type in LINK_ENDS_ACCEPTED
+        for from_form, to_form in _wrong_ends(link_type)
+    ],
+    # An accessory is an end of a *used with* link and of no other: each of the other
+    # three types refuses one at either end, and takes every pair of the other forms.
+    *[
+        C(
+            "ck_links_ends_by_type",
+            "links",
+            linked(link_type, *pair),
+            *[linked(link_type, f, t) for f in FORMS for t in FORMS if "accessory" not in (f, t)],
+            label=f"{link_type}-{pair[0]}-to-{pair[1]}",
+        )
+        for link_type in ("connected_to", "uplinks_to", "powered_by")
+        for pair in (("accessory", "part"), ("part", "accessory"), ("accessory", "accessory"))
+    ],
     U("uq_links_from_slot_open", "links", _same_near_port),
     # --- lineage, people ------------------------------------------------------------
     C("ck_lineage_not_its_own_predecessor", "lineage", lambda r: _own_predecessor(r)),
@@ -1353,6 +1459,19 @@ PROBES: list[Probe | Statement] = [
         second_open("role_periods"),
         second_after_close("role_periods"),
     ),
+    # A role is for a system: a device or an assembly, and no other form.
+    *[
+        C(
+            "ck_role_periods_role_is_for_a_system",
+            "role_periods",
+            lambda r, form=form: _role_on(r, form),
+            lambda r: _role_on(r, "device"),
+            lambda r: _role_on(r, "assembly"),
+            label=form,
+        )
+        for form in FORMS
+        if form not in ("device", "assembly")
+    ],
     # --- disposals --------------------------------------------------------------------
     C(
         "ck_disposals_proceeds_pair",
@@ -2192,6 +2311,7 @@ PROBES: list[Probe | Statement] = [
 #: target of a composite foreign key (rule 15). Removing one makes revision 001 fail to
 #: apply, since the keys that point at it need it, and the catalog test names them all.
 KEY_TARGETS = {
+    "uq_items_tenant_id_id_form",
     "uq_categories_tenant_id_section_id_id",
     "uq_fields_tenant_id_id_data_type",
     "uq_item_slots_tenant_id_item_id_id",

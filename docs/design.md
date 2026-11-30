@@ -8,6 +8,11 @@
 > disagree, the brief and the specs win, and the disagreement is listed in
 > [Where the design and the model differ](#where-the-design-and-the-model-differ)
 > until one side is changed.
+>
+> #38 brought it into line with the owner's answers of 30/11/2026: the two new forms
+> and the new role are in the model, and what it says about asset tags, about what may
+> be installed in what, about a record changing kind and about the second cost figure
+> is now what `docs/schema.md` says.
 
 The design session worked from the brief and the code, but not from `docs/schema.md`
 in detail, so some of what it drew assumes things the model doesn't hold. Those are
@@ -95,7 +100,7 @@ the selected-item ground.
 
 **Shape.** Buttons are pills: the primary is an ink fill, the secondary is outlined.
 Cards have a 12 px radius and a 1 px border. An asset tag is a bordered monospace
-label beside the record's name. The hardware cost sits in an ink card, so it stands
+label beside the record's name, drawn only when the record has one. The hardware cost sits in an ink card, so it stands
 out without a colour.
 
 **Theme.** Light, Dark and System, switched at the bottom of the menu. The dark
@@ -122,11 +127,11 @@ under Devices are views of one table, never separate kinds of record.
 
 | Entry | Lists |
 | --- | --- |
-| Systems | Every assembly, and every complete device that has a role, apart from smartphones and tablets, at every stage from planned to in service. Servers are here (brief → *Servers stay in Devices*). |
+| Systems | Every assembly and every complete device, at every stage from planned to in service, except those whose role is smartphone or tablet. A device with no role, such as a printer or a UPS, is here. Servers are here (brief → *Servers stay in Devices*). |
 | Phones & tablets | The same records, where the role is smartphone or tablet. |
 | Parts | Every part, installed or spare, with an Installed or Spare filter that opens on Spare. |
 | Accessories | Every accessory: equipment *used with* systems, such as a monitor, speakers or a keyboard, whether or not it is in use with anything. |
-| Expansions | Every expansion: a part that takes other parts and is attached to a system, such as an eGPU dock or a drive enclosure, whether or not it is attached to anything. |
+| Expansions | Every expansion: hardware that takes parts and is attached to a system, such as an eGPU dock or a drive enclosure, whether or not it is attached to anything. |
 
 - **A smartphone or a tablet is a system like any other.** It has a role, parts,
   coverage and history, and it can be a server. Only the menu treats it differently:
@@ -136,23 +141,32 @@ under Devices are views of one table, never separate kinds of record.
   a part. It is like a part that can be in use with several systems at once: the
   monitor shared by ATLAS and ORION. It is recorded against the systems it is used
   with and never against a port. Which output the monitor is plugged into isn't
-  tracked. It is not a special device and not a special part, and it is an accessory
+  tracked, and neither is a hub or a switch in between: a USB switch is one more
+  accessory, used with the same systems. An accessory has no other kind of link. It is not a special device and not a special part, and it is an accessory
   from the moment it is recorded, before it is used with anything.
 - **An accessory can be used with any system:** a USB drive with a laptop, a server, a
-  tablet or a smartphone. **Nothing is installed in an accessory.** Something that
-  takes parts and connects to a system is an expansion.
+  tablet or a smartphone. **Nothing is installed in an accessory, and an accessory is
+  never installed in anything.** Something that goes inside a machine is a part, and
+  something that takes parts and connects to a system is an expansion.
 - **An expansion is its own kind of item too.** It is like a part, with three
-  differences: attached to a system it shows at the top level of that system's tree,
-  it takes parts of its own whether or not it is attached to anything, and it never
-  counts towards the cost of the system it is attached to.
-- **Accessory and expansion are new forms.** The model's forms are device, assembly
-  and part. A monitor is a device today, and the schema says an expansion is not a
-  form. Adding the two is a migration and a change to the brief and the schema spec
-  (rule 19), with the questions listed under
-  [Where the design and the model differ](#where-the-design-and-the-model-differ).
-- **Smartphone is a new role.** The role vocabulary has tablet and handheld, and no
-  smartphone. Adding one is a migration and a line in the brief and the schema spec
-  (rule 19), in the PR that builds the list.
+  differences: it is attached to a system and never installed, so it shows at the top
+  level of that system's tree; it takes parts of its own whether or not it is attached
+  to anything; and it never counts towards the cost of the system it is attached to.
+- **A system is always at the top.** A complete device and an assembly are never
+  installed in anything, so nothing under Systems or Phones & tablets is ever a row
+  inside another record's tree. A blade chassis is the device, and its blades are parts
+  in its slots.
+- **The five kinds are the model's five forms** (schema → *One table for everything
+  physical*, *What may go in what*): complete device, assembly, part, accessory and
+  expansion. Smartphone is one of the model's roles. #38 added the two forms and the
+  role.
+- **A record never changes kind.** Nothing a record goes through moves it to another
+  kind, and no ordinary edit offers it. A kind that was recorded wrongly is corrected
+  on the same record, which keeps its tag, its purchase, its coverage and its history
+  (schema → *A form never changes*). The correction is refused while something depends
+  on the old kind, and it says what. The flow for that isn't designed. What does change
+  is a role, so a phone that becomes a server moves from Phones & tablets to Systems
+  and is the same record.
 - **Orders** is the menu's name for acquisitions. The model, the API and MCP keep
   "acquisition".
 
@@ -199,8 +213,9 @@ The session didn't draw a list. What is agreed is what one holds; the layout is 
 Brief → *Everyday experience*, System page. Schema → *Lineage and cost*,
 *Expansions, shared equipment and builds*.
 
-- **Header:** the name, the asset tag, the lifecycle stage as a chip, a one-line
-  description, then the actions: Install part, Replace part, and a menu for the rest.
+- **Header:** the name, the asset tag if it has one, the lifecycle stage as a chip, a
+  one-line description, then the actions: Install part, Replace part, and a menu for
+  the rest.
 - **Facts row:** primary assignee, owner, place, built date, support and role.
 - **Tabs:** Overview, Parts, Used with, Coverage, Purchases, History, Files, each with
   its count.
@@ -213,12 +228,30 @@ Brief → *Everyday experience*, System page. Schema → *Lineage and cost*,
   and breaks it down (case 189.00, installed parts 4,310.00). **That figure is the
   system's cost,** and it is the one used wherever a single cost for the system is
   wanted. Expansions and accessories never change it.
-- **Below it, the cost as connected:** the system and its attached expansions
-  together, with each expansion's own subtotal. It is labelled as a second figure and
-  never replaces the first. A laptop on a dock with its own graphics card shows what
-  the whole arrangement cost, and the laptop still has its own cost.
-- The card says that shared equipment isn't counted and links to the working. When a
-  part's cost is unknown it says how many parts each figure leaves out.
+- **Below it, one second figure, "with expansions and accessories":** the system, each
+  attached expansion with its own subtotal, and each accessory used with it. It is
+  labelled as a second figure and never replaces the first. A laptop on a dock with
+  its own graphics card, at a desk with a monitor, shows what the whole arrangement
+  cost, and the laptop still has its own cost.
+- **The second figure shows what it is made of** (rule 9), and marks each accessory
+  that is also used with another system. It is never shown as a column in a list and
+  never added up across systems, because a shared monitor is in the second figure of
+  every system it is used with (rule 8).
+- The card links to the working. When a part's cost is unknown it says how many parts
+  each figure leaves out.
+
+**Asset tags** (schema → *Which kinds use tags*). A tag is optional everywhere, and no
+screen treats a missing one as something to fix. Whether a kind of item uses tags is a
+setting: on for systems, off for parts, accessories and expansions, and a section or a
+category can say otherwise.
+
+- **A record with a tag always shows it,** whatever the setting for its kind says.
+- **A record with no tag shows a tag field only where its kind uses tags.** Elsewhere
+  there is no empty field, on the page or in the edit form.
+- **Where a kind doesn't use tags, a tag that was recorded is read-only,** and the
+  page says that tags are switched off for that kind and where to switch them on.
+- **The setting is in Settings, with the tag prefix and the next number.** Switching it
+  on fills nothing in.
 
 An Infrastructure item's page is a single page with no tabs (brief → *A lighter
 feature set*). Its design is M2's.
@@ -240,8 +273,9 @@ Schema → *The tree*, *Slots*, *What's in ATLAS?*.
   row at the top level, beside the system's own top-level parts, with the graphics
   card under it. It is shown against the system and not against the port it is
   plugged into. The row is marked as attached, and its cost is its own subtotal: the
-  tab totals the system's own hardware, each expansion, and the two together as
-  connected, and never folds an expansion into the first figure (rule 8).
+  tab totals the system's own hardware, then each expansion, and never folds an
+  expansion into the first figure (rule 8). The second figure, with the accessories,
+  is on the cost card.
 - **Free slots are shown,** with a shortcut to install into one. A part whose product
   lists no slots says that its free slots will appear once the product lists them.
 - **Layout view:** the same tree drawn as nested boxes, each slot a cell.
@@ -304,73 +338,44 @@ Each of these is something a screen showed that the brief or `docs/schema.md` do
 hold. None is settled. The issue that builds the screen settles it, in the spec or
 here.
 
+**Answered, and no longer in this list.** Four items that were here are settled by the
+owner's answers of 30/11/2026, and #38 put them in the brief and the schema spec: what
+the accessory form changes, what the expansion form changes, what may go in what
+(schema → *What may go in what*), and a cost that includes accessories, which is now
+the one second figure (schema → *Expansions, shared equipment and builds*). The
+numbers below start again at 1.
+
 **The menu**
 
-1. **What the accessory form changes.** The owner decided on 29/11/2026 that an
-   accessory is a fourth form. The *used with* link already does what is wanted: it
-   points at a system, names no port, and an item can have any number (schema → *The
-   six types*). What the form adds is an answer that doesn't depend on a link. The
-   spec that adds it has to say:
-   - that nothing can be installed in an accessory, which is a refusal the service
-     holds. Today "anything can be installed in anything";
-   - whether an accessory can itself be installed in something;
-   - whether it gets an asset tag by default, as a device does;
-   - what happens to a record that changes kind, such as a tablet that ends its days
-     as a wall display;
-   - how the brief's sentence reads afterwards: "'Component', 'accessory' and
-     'peripheral' remain useful descriptions and filters, but they don't create
-     separate feature sets." The form should stay a structural distinction. An
-     accessory keeps purchases, coverage, attachments and history like everything
-     else.
-2. **What the expansion form changes.** The owner decided on 29/11/2026 that an
-   expansion is a fifth form. The schema already holds what it does: it is attached by
-   a link, to a root, to one system at a time, never installed, and its cost is its
-   own subtotal. What the form adds is that a detached dock is still an expansion, and
-   that "takes other parts" no longer has to tell it from a motherboard. The spec
-   reverses "an expansion is not a form" and says what an expansion with no open
-   attachment is: a spare with its contents.
-3. **What may go in what.** The schema says "anything can be installed in anything
-   that is not itself": rule 1 limits the shape of the tree, not the forms. With five
-   forms that is too loose. Nothing is installed in an accessory, an expansion is
-   attached and never installed, and an assembly is never installed in anything. The
-   spec that adds the forms should state the whole table: for each form, what it can
-   be installed in, what can be installed in it, and which links it can be either end
-   of.
-4. **A cost that includes accessories.** The owner would like to see what a system
-   cost with its accessories as well as its expansions. Rule 8 keeps *used with*
-   equipment outside every system total, because a shared monitor would be counted
-   once for each system it is used with. The cost as connected leaves accessories out
-   for that reason. A third figure that includes them would have to be labelled as one
-   that overlaps other systems, and never summed across them. Not adopted here.
-5. **One menu or a section switcher.** The brief puts a section switcher at the top of
+1. **One menu or a section switcher.** The brief puts a section switcher at the top of
    navigation, and search covers "the current section" (brief → *Everyday
    experience*). The design shows both sections as groups in one menu. With one menu,
    what search's "current section" is needs saying (rule 12).
-6. **Infrastructure's entries.** The design listed Network, Power, Telephony, IoT &
+2. **Infrastructure's entries.** The design listed Network, Power, Telephony, IoT &
    smart home, Cameras, Printers and Media devices. The brief has four default
    categories, puts cameras under Network, and names neither printers nor media
    devices. These are default categories, so the difference is in the seed data, and
-   it is M2's.
-7. **Where "always show this entry" is stored.** Nothing stores it. The Devices
+   it is M2's. Its tag defaults are the owner's: on for Network, off for the rest.
+3. **Where "always show this entry" is stored.** Nothing stores it. The Devices
    entries aren't rows in any table, and the Infrastructure entries are categories. It
    is also undecided whether the choice belongs to the inventory or to each person who
    signs in. The session's third setting, "never show", isn't carried over: an entry
    that has items and is hidden from the menu has no clear use yet.
-8. **"Orders" holds things that aren't orders.** An acquisition can be a gift, a
+4. **"Orders" holds things that aren't orders.** An acquisition can be a gift, a
    trade, a warranty replacement or a harvest from another machine. The design's type
    filter had no entry for a harvest.
 
 **Home**
 
-9. **Ended coverage.** The attention rule is `coverage_ending`, inside the window. The
+5. **Ended coverage.** The attention rule is `coverage_ending`, inside the window. The
    design keeps coverage that has already ended in Now until it is acknowledged.
    Whether the rule covers an end that has passed is M1's to say.
-10. **Recently viewed** has no table. Kept in the browser it needs none, and it is
+6. **Recently viewed** has no table. Kept in the browser it needs none, and it is
    then per browser, not per person.
 
 **Not in the brief**
 
-11. **A command palette** (⌘K) that finds records and menu entries. Proposed.
+7. **A command palette** (⌘K) that finds records and menu entries. Proposed.
 
 ### Changeset review: what to settle
 
@@ -421,6 +426,8 @@ wrote a draft may still be adding to it. The screen needs that state.
   (`AGENTS.md` → Stack).
 - The item page, the acquisition page and the "adding something" flow. The session
   designed none of them.
+- The flow for correcting a kind that was recorded wrongly, and how it shows what is
+  in the way (schema → *A form never changes*).
 - How an approximate or unknown date, and a total in more than one currency, are
   drawn.
 - The household user's view (M3).

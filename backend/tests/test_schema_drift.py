@@ -1,7 +1,8 @@
-"""Revision 001 is the only revision, and the models say what it says (#4).
+"""The revisions are one line, 001 then 002, and the models say what they say (#4, #38).
 
-`alembic history` shows exactly one revision, `001`, with nothing before it: the
-starter template's provisional revision is gone, not kept. And the models
+`alembic history` shows exactly two revisions, `002` on `001`, with nothing before
+`001` and one head: the starter template's provisional revision is gone, not kept, and
+nothing has branched. And the models
 (`app/models/`) and the migrated database agree, by Alembic's own comparison, which is
 what `alembic check` runs: tables, columns, types, nullability, indexes, unique
 constraints, foreign keys and named check constraints. So the next
@@ -22,12 +23,11 @@ from app.models import Base
 pytestmark = pytest.mark.anyio
 
 
-def test_alembic_history_is_exactly_revision_001():
+def test_alembic_history_is_revision_001_then_002_with_one_head():
     script = ScriptDirectory.from_config(Config("alembic.ini"))
     revisions = list(script.walk_revisions())
-    assert [r.revision for r in revisions] == ["001"]
-    assert revisions[0].down_revision is None
-    assert script.get_heads() == ["001"]
+    assert [(r.revision, r.down_revision) for r in revisions] == [("002", "001"), ("001", None)]
+    assert script.get_heads() == ["002"]
 
 
 async def test_the_models_and_the_migrated_database_agree():

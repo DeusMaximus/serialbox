@@ -88,13 +88,16 @@ section). How the schema holds each rule (by constraint, index or service check)
 `docs/schema.md`'s to say, once it exists. That document maps every rule here to its
 mechanism.
 
-1. **Containment is a tree.** An item has at most one open installation, into a
-   complete device, an assembly or another part, to any depth, and installation never
-   forms a loop. Slots are optional at every level. *Used with* is a typed link, not
-   containment, and may point at several systems. (brief → *Rules*, 1; *Relationships
-   and history*.)
+1. **Containment is a tree.** A part has at most one open installation, into a
+   complete device, an assembly, an expansion or another part, to any depth, and
+   installation never forms a loop. Only a part is installed: a device and an assembly
+   are roots, an accessory is only ever *used with* systems and has nothing installed
+   in it, and an expansion is attached, never installed. Slots are optional at every
+   level. *Used with* is a typed link, not containment, and may point at several
+   systems. (brief → *Rules*, 1; *Core concepts*; *Relationships and history*.)
    *Prevents:* an item counted in two systems; a cost roll-up or a "what's in ATLAS?"
-   walk that never ends or returns a part twice.
+   walk that never ends or returns a part twice; a system inside another system; a
+   monitor that is part of a PC.
 2. **Moves are atomic.** Install, remove, move, move contents, replace, harvest,
    split a kit while installed, and attach or re-attach an expansion each close one
    state and open the next in a single transaction, or nothing happens. (brief →
@@ -136,10 +139,15 @@ mechanism.
    back to the paid acquisition, however deep. The two totals never share a
    calculation. Allocations divide a total and never add to it. An attached
    expansion is its own subtotal, *used with* equipment sits outside every system
-   total, and bought coverage counts in historical spending only. (brief → *Rules*,
-   8; *Cost*.)
+   total, and bought coverage counts in historical spending only. A system has one
+   cost, its own hardware. One second figure may be shown under it, the system with
+   its attached expansions and the accessories used with it: it is labelled as that
+   and shows what it is made of (rule 9), is never given as the system's cost, and is
+   never summed across systems, because a shared accessory is in the second figure of
+   every system it is used with. (brief → *Rules*, 8; *Cost*.)
    *Prevents:* pve02's cost falling when a failed drive is replaced under warranty; a
-   dock counted in two systems; a bundle's allocations summing past its receipt.
+   dock counted in two systems; a bundle's allocations summing past its receipt; a
+   shared monitor counted once for each system in a figure that adds systems together.
 9. **Derived values show their basis.** A coverage expiry calculated from a
    duration says so. A specification derived from installed parts names the parts. A
    total says what it couldn't include (an unknown allocation, an amount it couldn't
@@ -226,8 +234,10 @@ mechanism.
     and its Devices section, which a migration inserts. No principal writes them, they
     are written before any request can be made, and they are the same on every
     instance. A data migration that changes or derives existing records is not covered
-    by this exception. An exception for a write that a later PR adds is declared here
-    by that PR, and not before. (brief → *Architecture carried over*.)
+    by this exception. Also declared (#38): revision 002's four `asset_tags_…` columns
+    on `tenant_settings`, which take their column default on rows that already exist,
+    the same on every instance. No other column. An exception for a write that a later
+    PR adds is declared here by that PR, and not before. (brief → *Architecture carried over*.)
     *Prevents:* an agent's write that nobody can review afterwards.
 18. **Read-decide-write operations take the write gate first.** An operation that
     decides from the current state of several rows (install, remove, move, move
@@ -493,7 +503,8 @@ docker compose down                   # add -v ONLY to destroy the database
 Schema changes: edit the models, `uv run alembic revision --autogenerate -m "…"`,
 **hand-check the generated migration** (constraint names, `ondelete`, enum CHECKs:
 rule 19), `upgrade head`, and run the suite, which migrates both directions. Revision
-001 creates every table in `docs/schema.md` at once; a vocabulary is a `text` column
+001 creates every table in `docs/schema.md` at once, and revision 002 (#38) is the
+first to alter one; a vocabulary is a `text` column
 with a check `one_of` builds (`app/models/vocabularies.py`), so `alembic check` has no
 enum to misread and the suite's drift test is the same comparison. A database stamped
 with the template's removed provisional revision (`0a1b2c3d4e5f`) cannot migrate: drop
@@ -530,7 +541,8 @@ backend/
     routers/           # REST endpoints, thin over services
     mcp.py             # MCP tools, thin over services (get_meta only, for now)
     ingress.py         # Host/Origin guard, forwarded-client resolution (rule 22)
-  alembic/             # migrations: revision 001 creates every table and the seed rows
+  alembic/             # migrations: revision 001 creates every table and the seed rows;
+                       #   002 adds two forms, a role, the form keys and the tag settings
   scripts/render_ingress.py  # writes the nginx template's generated regions
   ingress_matrix.py    # T2: the ingress matrix against a running packaged stack
   deployment_gate.py   # the release gate's deployment harness (.agents/deployment-gate/)

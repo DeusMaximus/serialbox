@@ -11,7 +11,9 @@ in the test's own transaction:
   list) refuses a row of tenant B that names tenant A's row, on that key by name;
 - each three-column key also refuses a row that names a row of its own tenant under
   the wrong parent: a slot of another item, an event of another item, a category of
-  another section, a field of another type, a claim of another case, a draft changeset.
+  another section, a field of another type, a claim of another case, a draft changeset,
+  and (#38) an installation, a link or a role period whose repeated form is not its
+  item's.
 """
 
 from __future__ import annotations
@@ -111,7 +113,16 @@ async def _confirmed_changeset(rows: Rows) -> dict:
 #: confirmed changeset, so the parent is one, and only the tenant differs.
 PARENT: dict[str, Callable[[Rows], Awaitable[dict]]] = {
     "fk_audit_log_changeset_id_changesets": _confirmed_changeset,
+    # A role is for a system, so the item a role period names is a device.
+    "fk_role_periods_item_id_items": lambda rows: _fixed({"form": "device"})(rows),
+    # And so the event that bounds a role period is an event of a device.
+    "fk_role_periods_opened_event_id_events": lambda rows: _event_of_a_device(rows),
+    "fk_role_periods_closed_event_id_events": lambda rows: _event_of_a_device(rows),
 }
+
+
+async def _event_of_a_device(rows: Rows) -> dict:
+    return {"item_id": (await rows.add("items", form="device"))["id"]}
 
 
 def _fixed(values: dict) -> Callable[[Rows], Awaitable[dict]]:
@@ -133,7 +144,16 @@ async def _section_change_from(rows: Rows) -> dict:
 #: type that has the port, a replacement that may name a claim, one target and not
 #: two, a reservation for a draft, both sections of a section move.
 CHILD: dict[str, Callable[[Rows], Awaitable[dict]]] = {
-    "fk_links_from_slot_id_item_slots": _fixed({"type": "attached_to"}),
+    # A type that has a near port and no rule about the forms at its ends, so the slot's
+    # own item can be the `from` end whatever its form.
+    "fk_links_from_slot_id_item_slots": _fixed({"type": "uplinks_to"}),
+    # The five keys that carry a form: the row says a form of its own, so the tenant (in
+    # the crossing test) or the form (in the three-column test) is the only thing wrong.
+    "fk_installations_item_id_items": _fixed({"item_form": "part"}),
+    "fk_installations_parent_item_id_items": _fixed({"parent_form": "device"}),
+    "fk_links_from_item_id_items": _fixed({"from_form": "part"}),
+    "fk_links_to_item_id_items": _fixed({"to_form": "part"}),
+    "fk_role_periods_item_id_items": _fixed({"item_form": "assembly"}),
     "fk_links_to_slot_id_item_slots": _fixed({"type": "connected_to"}),
     "fk_acquisitions_claim_id_claims": _fixed({"kind": "warranty_replacement"}),
     "fk_asset_tags_changeset_id_changesets": _fixed(
@@ -182,9 +202,12 @@ async def _own_disposal_event(rows: Rows) -> dict:
 #: Item keys implied by another key on the same row. An interval row's `item_id` is
 #: also the middle column of its opening event's three-column key, which is not null,
 #: and a disposal's is its event's: a row naming another tenant's item cannot name an
-#: event of that item in its own tenant, so the event key refuses it too. These item
-#: keys can never be the only refusal, and the catalog test is what holds each one.
-#: The probe gives the row an event of its own tenant and accepts either key.
+#: event of that item in its own tenant, so the event key refuses it too. Across
+#: tenants these item keys can never be the only refusal, and the probe gives the row
+#: an event of its own tenant and accepts either key. Five of them are held by the
+#: catalog test alone. The three that carry a form (`installations.item_id`,
+#: `links.from_item_id`, `role_periods.item_id`) are the only refusal of a form that
+#: disagrees with its item, which the three-column test drives.
 IMPLIED_BY_THE_EVENT_KEY = {
     f"fk_{table}_{item}_items": (f"fk_{table}_{event}_events", builder)
     for table, item, event, builder in [
@@ -259,6 +282,13 @@ THREE_COLUMN: dict[str, Callable[[Rows], Awaitable[dict]] | None] = {
     k.name: None for k in KEYS if len(k.columns) == 3
 }
 THREE_COLUMN["fk_items_category_id_categories"] = _another_section
+# A form that disagrees with its item: the item is one form and the row (`CHILD`) says
+# another, each a form the row's own checks accept, so the key is the only refusal.
+THREE_COLUMN["fk_installations_item_id_items"] = _fixed({"form": "device"})
+THREE_COLUMN["fk_installations_parent_item_id_items"] = _fixed({"form": "accessory"})
+THREE_COLUMN["fk_links_from_item_id_items"] = _fixed({"form": "device"})
+THREE_COLUMN["fk_links_to_item_id_items"] = _fixed({"form": "device"})
+THREE_COLUMN["fk_role_periods_item_id_items"] = _fixed({"form": "device"})
 THREE_COLUMN["fk_product_field_values_field_id_fields"] = _fixed({"data_type": "number"})
 
 
@@ -266,7 +296,8 @@ THREE_COLUMN["fk_product_field_values_field_id_fields"] = _fixed({"data_type": "
 async def test_a_three_column_key_holds_the_row_to_its_own_parent(name):
     """A slot of another item, an event of another item, a category of another
     section, a field of another type, a claim of another case, an installation of
-    another item, a changeset that is not confirmed: each refused in its own tenant."""
+    another item, a changeset that is not confirmed, an item of another form: each
+    refused in its own tenant."""
     key = next(k for k in KEYS if k.name == name)
     async with database() as conn:
         rows = await Rows.default(conn)

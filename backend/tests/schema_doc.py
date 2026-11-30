@@ -186,6 +186,18 @@ def cascades() -> frozenset[tuple[str, str, str]]:
 
 
 @functools.cache
+def update_cascades() -> frozenset[tuple[str, str, str]]:
+    """`(table, column, target)` for each `ON UPDATE CASCADE` key (Appendix B)."""
+    out = set()
+    for line in _section("Keys that follow a corrected form").splitlines():
+        match = re.fullmatch(r"- `(\w+)\.(\w+)` → `(\w+)`: `ON UPDATE CASCADE`", line)
+        if match:
+            out.add(match.groups())
+    assert out, "no update cascades read"
+    return frozenset(out)
+
+
+@functools.cache
 def money_columns() -> dict[tuple[str, str], tuple[str, str]]:
     """`(table, amount column)` -> `(table, currency column)` (Appendix B → *Money columns*)."""
     out = {}

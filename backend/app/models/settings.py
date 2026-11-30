@@ -85,8 +85,16 @@ class TenantSettings(Base):
     #: ISO 4217 code. The default for new entries and the currency of new conversion snapshots.
     #: Changing it never restates a stored amount (rule 7).
     reference_currency: Mapped[str] = mapped_column(Text)
-    #: Whether a new tagged record gets the next number.
+    #: Whether a new record of a kind that uses tags gets the next number.
     asset_tag_auto: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    #: Whether devices and assemblies use asset tags.
+    asset_tags_systems: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    #: Whether parts use asset tags.
+    asset_tags_parts: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    #: Whether accessories use asset tags.
+    asset_tags_accessories: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    #: Whether expansions use asset tags.
+    asset_tags_expansions: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     #: For example `LAB`. Empty: no prefix.
     asset_tag_prefix: Mapped[str] = mapped_column(Text, server_default=text("''"))
     #: Zero-filled number length.

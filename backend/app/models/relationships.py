@@ -32,10 +32,14 @@ class Installation(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "installations"
 
     tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("tenant.id", ondelete="RESTRICT"))
-    #: The installed item.
+    #: The installed item. Always a part.
     item_id: Mapped[uuid.UUID] = mapped_column(Uuid)
-    #: What it is installed in: a complete device, an assembly or another part.
+    #: The installed item's form, repeated here to be the third column of its key. Always `part`.
+    item_form: Mapped[str] = mapped_column(Text)
+    #: What it is installed in: a complete device, an assembly, an expansion or another part.
     parent_item_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    #: The parent's form, repeated here to be the third column of its key. Never `accessory`.
+    parent_form: Mapped[str] = mapped_column(Text)
     #: The parent's slot. Null: no particular slot. Slots are optional at every level.
     slot_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
     #: What the part does there, such as `VM storage`. Null: not said.
@@ -67,18 +71,22 @@ class Installation(UUIDPrimaryKeyMixin, Base):
         UniqueConstraint("tenant_id", "opened_event_id", name="uq_installations_opened_event"),
         UniqueConstraint("tenant_id", "closed_event_id", name="uq_installations_closed_event"),
         CheckConstraint("item_id <> parent_item_id", name="not_in_itself"),
+        CheckConstraint("item_form = 'part'", name="only_a_part_is_installed"),
+        CheckConstraint("parent_form <> 'accessory'", name="nothing_in_an_accessory"),
         CheckConstraint("closed_event_id <> opened_event_id", name="closed_by_another_event"),
         ForeignKeyConstraint(
-            ["tenant_id", "item_id"],
-            ["items.tenant_id", "items.id"],
+            ["tenant_id", "item_id", "item_form"],
+            ["items.tenant_id", "items.id", "items.form"],
             name="fk_installations_item_id_items",
             ondelete="RESTRICT",
+            onupdate="CASCADE",
         ),
         ForeignKeyConstraint(
-            ["tenant_id", "parent_item_id"],
-            ["items.tenant_id", "items.id"],
+            ["tenant_id", "parent_item_id", "parent_form"],
+            ["items.tenant_id", "items.id", "items.form"],
             name="fk_installations_parent_item_id_items",
             ondelete="RESTRICT",
+            onupdate="CASCADE",
         ),
         ForeignKeyConstraint(
             ["tenant_id", "parent_item_id", "slot_id"],
@@ -181,12 +189,16 @@ class Link(UUIDPrimaryKeyMixin, Base):
     tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("tenant.id", ondelete="RESTRICT"))
     #: Which of the six links.
     type: Mapped[str] = mapped_column(Text)
-    #: The item the link is a fact about: the monitor, the expansion, the cable, the downstream
-    #: device, the powered device, the reserved part.
+    #: The item the link is a fact about: the accessory, the expansion, the cable, the
+    #: downstream device, the powered device, the reserved part.
     from_item_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    #: The `from` item's form, repeated here to be the third column of its key.
+    from_form: Mapped[str] = mapped_column(Text)
     #: What it is linked to: the system, the host, the far-end device, the upstream device, the
     #: power source, the build.
     to_item_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    #: The `to` item's form, repeated here to be the third column of its key.
+    to_form: Mapped[str] = mapped_column(Text)
     #: The port on the `from` item that the link uses. Null: none named.
     from_slot_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
     #: The port on the `to` item that the link occupies. Null: none named.
@@ -209,6 +221,16 @@ class Link(UUIDPrimaryKeyMixin, Base):
                 "NULL)"
             ),
             name="ports_by_type",
+        ),
+        CheckConstraint(
+            (
+                "(type <> 'used_with' OR (from_form = 'accessory' AND to_form IN ('device', "
+                "'assembly'))) AND (type <> 'attached_to' OR (from_form = 'expansion' AND to_form "
+                "IN ('device', 'assembly'))) AND (type <> 'reserved_for' OR (from_form = 'part' "
+                "AND to_form = 'assembly')) AND (type = 'used_with' OR (from_form <> 'accessory' "
+                "AND to_form <> 'accessory'))"
+            ),
+            name="ends_by_type",
         ),
         Index(
             "uq_links_one_open_attachment",
@@ -254,16 +276,18 @@ class Link(UUIDPrimaryKeyMixin, Base):
         ),
         CheckConstraint("closed_event_id <> opened_event_id", name="closed_by_another_event"),
         ForeignKeyConstraint(
-            ["tenant_id", "from_item_id"],
-            ["items.tenant_id", "items.id"],
+            ["tenant_id", "from_item_id", "from_form"],
+            ["items.tenant_id", "items.id", "items.form"],
             name="fk_links_from_item_id_items",
             ondelete="RESTRICT",
+            onupdate="CASCADE",
         ),
         ForeignKeyConstraint(
-            ["tenant_id", "to_item_id"],
-            ["items.tenant_id", "items.id"],
+            ["tenant_id", "to_item_id", "to_form"],
+            ["items.tenant_id", "items.id", "items.form"],
             name="fk_links_to_item_id_items",
             ondelete="RESTRICT",
+            onupdate="CASCADE",
         ),
         ForeignKeyConstraint(
             ["tenant_id", "from_item_id", "from_slot_id"],
@@ -547,14 +571,17 @@ class SupportPeriod(UUIDPrimaryKeyMixin, Base):
 
 class RolePeriod(UUIDPrimaryKeyMixin, Base):
     """What a system is doing: a dated attribute, never a section. An item with no open row has no
-    role, which is the normal state of a part and of everything in a section without system
-    features."""
+    role, which is the only state of a part, an accessory or an expansion, and the normal state of
+    everything in a section without system features."""
 
     __tablename__ = "role_periods"
 
     tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("tenant.id", ondelete="RESTRICT"))
     #: The system.
     item_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    #: The system's form, repeated here to be the third column of its key. A device or an
+    #: assembly.
+    item_form: Mapped[str] = mapped_column(Text)
     #: The role.
     role: Mapped[str] = mapped_column(Text)
     #: The event that gave it the role.
@@ -573,11 +600,13 @@ class RolePeriod(UUIDPrimaryKeyMixin, Base):
             postgresql_where=text("closed_event_id IS NULL"),
         ),
         CheckConstraint("closed_event_id <> opened_event_id", name="closed_by_another_event"),
+        CheckConstraint("item_form IN ('device', 'assembly')", name="role_is_for_a_system"),
         ForeignKeyConstraint(
-            ["tenant_id", "item_id"],
-            ["items.tenant_id", "items.id"],
+            ["tenant_id", "item_id", "item_form"],
+            ["items.tenant_id", "items.id", "items.form"],
             name="fk_role_periods_item_id_items",
             ondelete="RESTRICT",
+            onupdate="CASCADE",
         ),
         ForeignKeyConstraint(
             ["tenant_id", "item_id", "opened_event_id"],

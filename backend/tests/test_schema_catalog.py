@@ -145,6 +145,24 @@ async def test_every_key_restricts_except_the_listed_cascades_and_one_is_deferre
     assert {r[0] for r in rows if r[7]} == {"fk_audit_log_changeset_id_changesets"}
 
 
+async def test_the_keys_that_follow_a_corrected_form_are_exactly_the_list():
+    """Appendix B → *Keys that follow a corrected form*: the five keys that repeat an
+    item's form are `ON UPDATE CASCADE`, and no other key in the schema acts on an
+    update at all."""
+    found = await _rows(
+        "SELECT conname FROM pg_constraint co JOIN pg_namespace n ON n.oid = co.connamespace "
+        "WHERE co.contype = 'f' AND n.nspname = current_schema() AND co.confupdtype <> 'a'"
+    )
+    cascading = await _rows(
+        "SELECT conname FROM pg_constraint co JOIN pg_namespace n ON n.oid = co.connamespace "
+        "WHERE co.contype = 'f' AND n.nspname = current_schema() AND co.confupdtype = 'c'"
+    )
+    expected = {f"fk_{table}_{column}_{target}" for table, column, target in doc.update_cascades()}
+    assert len(expected) == 5
+    assert {r[0] for r in cascading} == expected
+    assert {r[0] for r in found} == expected
+
+
 def _expected_names() -> dict[str, set[str]]:
     """Every name the document gives a table's keys, checks and indexes: the ones its
     section lists, and the ones its conventions imply (`pk_<table>`, the tenant-key
