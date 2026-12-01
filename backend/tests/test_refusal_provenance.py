@@ -1222,10 +1222,10 @@ async def test_a_type_built_from_the_input_reaches_no_kept_record(bound_tools):
 
 def _policy_lines(size: int, transformed: bool) -> int:
     """How many lines of `app/refusals.py` one refusal runs, for a request of `size`
-    fields with a finding on each, every finding carrying a parameter of its own that the
-    declared schema does not state (so each meets the backstop, searched afresh). Each finding's input is the
-    field's value, or one the request never carried (a value a validator transformed).
-    A count, not a time."""
+    fields with a finding on each, every finding carrying a parameter of its own that
+    the declared schema does not state (so each meets the backstop, searched afresh).
+    Each finding's input is the field's value, or one the request never carried (a
+    value a validator transformed). A count, not a time."""
     from app import refusals
 
     request = {f"field{index}": f"value{index}" for index in range(size)}
