@@ -1180,6 +1180,81 @@ CASES += [
     ),
 ]
 
+# --- #35: the route walk's inventory and its valid-request placements, held by the same
+# file. A service sentence that only a field placed in an otherwise valid request reaches,
+# and the route table moving away from the hand-written inventory in each way the walk
+# has to see: a body read with no model, a body with no fields to name, an input nobody
+# listed, and a listed route gone.
+CASES += [
+    # The token service formats the refused name into its too-long sentence: a name sent
+    # alone is refused for its missing scopes first, so only the valid request meets it.
+    (
+        "redact-service-token-name",
+        ROOT / "app/services/tokens.py",
+        'f"The token name can\'t be longer than {MAX_NAME_LENGTH} characters."',
+        'f"The token name {stripped!r} can\'t be longer than {MAX_NAME_LENGTH} characters."',
+        _REDACT,
+    ),
+    # A route listed as taking no body reads one itself.
+    (
+        "redact-walk-raw-body",
+        ROOT / "app/routers/auth.py",
+        "    secure = cookie_is_secure(get_settings())\n"
+        "    raw_token = getattr(request.state, RAW_SESSION_TOKEN_ATTR, None)\n",
+        "    await request.body()\n"
+        "    secure = cookie_is_secure(get_settings())\n"
+        "    raw_token = getattr(request.state, RAW_SESSION_TOKEN_ATTR, None)\n",
+        _REDACT,
+    ),
+    # ...as a form, which `form()` reads only on a form's content type (the orchestrator's
+    # finding on PR #52).
+    (
+        "redact-walk-form-body",
+        ROOT / "app/routers/auth.py",
+        "    secure = cookie_is_secure(get_settings())\n"
+        "    raw_token = getattr(request.state, RAW_SESSION_TOKEN_ATTR, None)\n",
+        "    await request.form()\n"
+        "    secure = cookie_is_secure(get_settings())\n"
+        "    raw_token = getattr(request.state, RAW_SESSION_TOKEN_ATTR, None)\n",
+        _REDACT,
+    ),
+    # ...through the ASGI receive, never touching `Request.stream`.
+    (
+        "redact-walk-receive",
+        ROOT / "app/routers/auth.py",
+        "    secure = cookie_is_secure(get_settings())\n"
+        "    raw_token = getattr(request.state, RAW_SESSION_TOKEN_ATTR, None)\n",
+        "    await request.receive()\n"
+        "    secure = cookie_is_secure(get_settings())\n"
+        "    raw_token = getattr(request.state, RAW_SESSION_TOKEN_ATTR, None)\n",
+        _REDACT,
+    ),
+    # A route takes a body that is a mapping, not a model: FastAPI reads `dict` as a body.
+    (
+        "redact-walk-untyped-body",
+        ROOT / "app/routers/tokens.py",
+        "token_id: uuid.UUID) -> Response:",
+        "token_id: uuid.UUID, note: dict | None = None) -> Response:",
+        _REDACT,
+    ),
+    # A route reads an input the inventory doesn't list.
+    (
+        "redact-walk-unlisted-input",
+        ROOT / "app/routers/settings.py",
+        "async def read_settings(session: SessionDep):",
+        "async def read_settings(session: SessionDep, verbose: bool = False):",
+        _REDACT,
+    ),
+    # A route the inventory lists is no longer registered.
+    (
+        "redact-walk-route-gone",
+        ROOT / "app/main.py",
+        '    app.add_api_route("/healthz", healthz, methods=["GET"], include_in_schema=False)\n',
+        "",
+        _REDACT,
+    ),
+]
+
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.
 TEST_FILES = ["tests"]

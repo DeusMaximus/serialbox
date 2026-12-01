@@ -7,12 +7,15 @@ file holds it on every surface the issue names, within the limits rule 20 states
 driven with the shared fixture of credential-bearing shapes
 (`tests/fixtures/credential_shapes.json`). What it does not hold is #34's (the MCP
 transport's envelope and identifier refusals, the libraries' scalar diagnostics,
-caller-chosen paths, parameter provenance) and #35's (an inventory independent of the
-route table, and each shape in an otherwise valid request):
+caller-chosen paths, parameter provenance):
 
-- REST: every field of every request body, an undeclared field, the whole body, the
-  raw body in other encodings, a path parameter, and the parser-stage refusals that
-  never reach the 422 handler (a body over its budget).
+- REST: every route and what it reads, from an inventory written by hand and held to
+  the route table in both directions, with any body the walk can't name fields in, or
+  read by a route listed as taking none, refused (#35). Then every field of every
+  request body, alone and in an otherwise valid request, so the field's service rule
+  answers too (#35); an undeclared field, the whole body, the raw body in other
+  encodings, a path parameter, and the parser-stage refusals that never reach the 422
+  handler (a body over its budget).
 - MCP: a tool's arguments as FastMCP validates them, over the in-memory client and the
   HTTP transport; a request schema built inside a tool body (`_build`); a service's
   refusal converted to a tool error (`_tool_session`); and the SDK's own refusal of
@@ -22,21 +25,28 @@ route table, and each shape in an otherwise valid request):
   formats the value into its message, a `PydanticCustomError`, a discriminated union.
 - The MCP OAuth protocol routes, which the policy does not render (see their section).
 
-Every REST case goes through `http_client`, whose 500 comes back as a response: a
-refusal that crashed would otherwise read as one that echoed nothing.
+Every REST case goes through a client whose 500 comes back as a response (`http_client`,
+or one built the same way): a refusal that crashed would otherwise read as one that
+echoed nothing.
 """
 
 import inspect
 import json
 import logging
-from collections.abc import Iterator
-from contextlib import contextmanager
+import uuid
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
+import fastapi.routing
 import pytest
-from fastapi.dependencies.utils import get_dependant
+from annotated_types import MaxLen
+from fastapi import Body, FastAPI, Form, Request
+from fastapi.dependencies.models import Dependant
+from fastapi.routing import APIRoute
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from httpx import ASGITransport, AsyncClient
@@ -44,8 +54,12 @@ from pydantic import AfterValidator, BaseModel, Field
 from pydantic_core import PydanticCustomError
 from sqlalchemy import text
 
+from app import error_codes
+from app.auth import administrator
 from app.auth.principal import Scope
 from app.auth.registry import MCP_TOOL_SCOPES, iter_effective_routes
+from app.auth.resolver import INJECTED_PRINCIPAL_ATTR
+from app.auth.setup_token import setup_token_state
 from app.db import get_sessionmaker
 from app.main import app, create_app
 from app.mcp import _build, _tool_session, mcp
@@ -53,7 +67,9 @@ from app.models.enums import DateStyle
 from app.schemas.auth import TokenCreate
 from app.schemas.settings import InstanceSettingsUpdate
 from app.services.instance_settings import update_instance_settings
-from tests.oidc_fake import FakeIdp
+from tests.conftest import claim_principal
+from tests.oidc_fake import ORIGIN as OIDC_ORIGIN
+from tests.oidc_fake import FakeIdp, oidc_app, oidc_settings
 from tests.test_auth_tokens import (
     INITIALIZE,
     MCP_HEADERS,
@@ -210,50 +226,382 @@ async def test_the_review_s_four_bodies_echo_nothing(http_client, body, field, r
     assert {"field": field, "type": rule} in resp.json()["params"]["errors"]
 
 
-# --- REST: every shape in every field of every request body -----------------------------
+# --- REST: the inventory of routes and what each reads (#35) ----------------------------
+
+#: Stands for the setup token in a valid body: the walk issues one and puts it there.
+ISSUED = "<the issued setup token>"
+PASSWORD = "correct-horse-battery-staple"
 
 
-def _body_routes() -> list[tuple[str, str, type[BaseModel]]]:
-    """(method, path, model) for each REST route that takes a request body, read off the
-    app's route table: a route added later is driven without anyone listing it."""
-    found = []
-    for route in iter_effective_routes(app):
-        dependant = get_dependant(path=route.path, call=route.endpoint)
-        for param in dependant.body_params:
-            model = param.field_info.annotation
-            if inspect.isclass(model) and issubclass(model, BaseModel):
-                for method in sorted(route.methods - {"HEAD"}):
-                    found.append((method, route.path, model))
-    return found
+@dataclass(frozen=True)
+class Reads:
+    """What one route reads from the caller. `body` is a request the route accepts in
+    `state`, with every field the model declares, so a shape put in one field leaves the
+    rest valid and the field's own rule, the service's included, is what answers.
+    `protocol` marks a route FastAPI doesn't serve and the policy doesn't render (the
+    discovery documents; see the MCP OAuth section)."""
+
+    body: dict[str, Any] | None = None
+    state: str | None = None
+    path: tuple[str, ...] = ()
+    query: tuple[str, ...] = ()
+    header: tuple[str, ...] = ()
+    cookie: tuple[str, ...] = ()
+    protocol: bool = False
 
 
-BODY_ROUTES = _body_routes()
-#: Where a shape goes in a body: in each declared field, under an undeclared name, or as
-#: the whole body.
-PLACEMENTS = [
-    pytest.param(method, path, placement, id=f"{method} {path} {placement}")
-    for method, path, model in BODY_ROUTES
-    for placement in (*model.model_fields, "<undeclared>", "<whole body>")
+NOTHING = Reads()
+PROTOCOL = Reads(protocol=True)
+#: The states a valid body is valid in (`_in_state`).
+STATES = ("signed in", "unclaimed", "claimed", "OIDC, unbound")
+
+#: Every route the app itself registers (the `/mcp` mount's are the MCP sections'), and
+#: what each reads from the caller, written by hand from the routers rather than read off
+#: the route table: a walk that takes its routes from the code under test can't see what
+#: the code under test leaves out (#35). `test_the_inventory_is_the_route_table` holds it
+#: to the route table in both directions, so a route or an input added, removed or renamed
+#: fails there until it is listed here, and once listed the walks below drive it.
+INVENTORY: dict[tuple[str, str], Reads] = {
+    ("GET", "/meta"): NOTHING,
+    ("GET", "/settings"): NOTHING,
+    ("PATCH", "/settings"): Reads(
+        body={"interface_language": "en-AU", "date_style": "medium", "hour_cycle": "h23"},
+        state="signed in",
+    ),
+    ("GET", "/auth/session"): NOTHING,
+    ("POST", "/auth/setup"): Reads(
+        body={"token": ISSUED, "login_name": "walker", "password": PASSWORD}, state="unclaimed"
+    ),
+    ("POST", "/auth/login"): Reads(
+        body={"login_name": "admin", "password": PASSWORD}, state="claimed"
+    ),
+    ("POST", "/auth/oidc/start"): Reads(body={"setup_token": ISSUED}, state="OIDC, unbound"),
+    ("GET", "/auth/oidc/callback"): Reads(query=("state", "code", "error")),
+    ("POST", "/auth/logout"): NOTHING,
+    ("GET", "/auth/tokens"): NOTHING,
+    ("POST", "/auth/tokens"): Reads(
+        body={"name": "walk", "scopes": ["read"], "expires_at": None}, state="signed in"
+    ),
+    ("DELETE", "/auth/tokens/{token_id}"): Reads(path=("token_id",)),
+    ("GET", "/openapi.json"): NOTHING,
+    ("GET", "/docs"): NOTHING,
+    ("GET", "/redoc"): NOTHING,
+    ("GET", "/healthz"): NOTHING,
+    ("GET", "/readyz"): NOTHING,
+    ("GET", "/.well-known/oauth-authorization-server/mcp"): PROTOCOL,
+    ("HEAD", "/.well-known/oauth-authorization-server/mcp"): PROTOCOL,
+    ("OPTIONS", "/.well-known/oauth-authorization-server/mcp"): PROTOCOL,
+    ("GET", "/.well-known/openid-configuration/mcp"): PROTOCOL,
+    ("HEAD", "/.well-known/openid-configuration/mcp"): PROTOCOL,
+    ("OPTIONS", "/.well-known/openid-configuration/mcp"): PROTOCOL,
+    ("GET", "/.well-known/oauth-protected-resource/mcp/"): PROTOCOL,
+    ("HEAD", "/.well-known/oauth-protected-resource/mcp/"): PROTOCOL,
+    ("OPTIONS", "/.well-known/oauth-protected-resource/mcp/"): PROTOCOL,
+}
+BODY_ROUTES = [
+    (method, path, reads) for (method, path), reads in INVENTORY.items() if reads.body is not None
 ]
 
 
-def test_the_walk_finds_every_body_route_this_suite_knows():
-    """A literal floor, so a walk that broke finds less and fails rather than skips."""
-    assert {(method, path) for method, path, _ in BODY_ROUTES} >= {
-        ("PATCH", "/settings"),
-        ("POST", "/auth/tokens"),
-        ("POST", "/auth/setup"),
-        ("POST", "/auth/login"),
-        ("POST", "/auth/oidc/start"),
+def _bodiless(inventory: dict[tuple[str, str], Reads]) -> list[tuple[str, str]]:
+    return [key for key, reads in inventory.items() if reads.body is None and not reads.protocol]
+
+
+BODILESS = _bodiless(INVENTORY)
+
+
+class UnclassifiedBody(AssertionError):
+    """A route reads its body in a way the walk can't name field by field."""
+
+
+class InventoryDrift(AssertionError):
+    """The route table and the inventory disagree."""
+
+
+class UndeclaredBodyRead(AssertionError):
+    """A route the inventory says takes no body read one."""
+
+
+def _fastapi_routes(app_: FastAPI) -> dict[object, APIRoute]:
+    """The routes FastAPI serves, by endpoint, included routers expanded. A plain
+    Starlette route (a discovery document) is the protocol's: it has no dependant."""
+
+    def leaves(routes):
+        for route in routes:
+            if type(route).__name__ == "_IncludedRouter":
+                yield from leaves(route.original_router.routes)
+            elif isinstance(route, APIRoute):
+                yield route
+
+    return {route.endpoint: route for route in leaves(app_.routes)}
+
+
+def _params(dependant: Dependant, kind: str) -> list:
+    """One kind of parameter, the route's dependencies' included, at every depth."""
+    return [
+        *getattr(dependant, kind),
+        *(param for sub in dependant.dependencies for param in _params(sub, kind)),
+    ]
+
+
+def _body_model(method: str, path: str, route: APIRoute) -> type[BaseModel] | None:
+    """The one model a route's body is, or None for no body. Anything else (a mapping, a
+    scalar, a form, a file, two bodies, an embedded one) is refused, never skipped: the
+    walk can't put a shape in a field it can't name."""
+    params = _params(route.dependant, "body_params")
+    if not params:
+        return None
+    if len(params) > 1 or getattr(params[0].field_info, "embed", False):
+        raise UnclassifiedBody(f"{method} {path}: more than one body parameter, or embedded")
+    model = params[0].field_info.annotation
+    if not (inspect.isclass(model) and issubclass(model, BaseModel)):
+        raise UnclassifiedBody(f"{method} {path}: its body parameter is {model!r}, not a model")
+    return model
+
+
+def _route_table(app_: FastAPI) -> dict[tuple[str, str], tuple | str]:
+    """What `app_` registers, in the inventory's terms: per method and path, the body
+    model's fields (None for no body), then the path, query, header and cookie
+    parameters; or `protocol`."""
+    served = _fastapi_routes(app_)
+    found: dict[tuple[str, str], tuple | str] = {}
+    for route in iter_effective_routes(app_):
+        for method in route.methods:
+            if route.endpoint not in served:
+                found[(method, route.path)] = "protocol"
+                continue
+            api_route = served[route.endpoint]
+            model = _body_model(method, route.path, api_route)
+            found[(method, route.path)] = (
+                None if model is None else tuple(sorted(model.model_fields)),
+                *(
+                    tuple(sorted(param.name for param in _params(api_route.dependant, kind)))
+                    for kind in ("path_params", "query_params", "header_params", "cookie_params")
+                ),
+            )
+    return found
+
+
+def _listed(inventory: dict[tuple[str, str], Reads]) -> dict[tuple[str, str], tuple | str]:
+    return {
+        key: "protocol"
+        if reads.protocol
+        else (
+            None if reads.body is None else tuple(sorted(reads.body)),
+            tuple(sorted(reads.path)),
+            tuple(sorted(reads.query)),
+            tuple(sorted(reads.header)),
+            tuple(sorted(reads.cookie)),
+        )
+        for key, reads in inventory.items()
     }
-    assert {model.__name__ for _, _, model in BODY_ROUTES} >= {
-        "InstanceSettingsUpdate",
-        "TokenCreate",
-        "SetupRequest",
-        "LoginRequest",
-        "OidcStartRequest",
+
+
+def _check_inventory(app_: FastAPI, inventory: dict[tuple[str, str], Reads]) -> None:
+    table, listed = _route_table(app_), _listed(inventory)
+    if table != listed:
+        unlisted = {key: table[key] for key in table.keys() - listed.keys()}
+        gone = sorted(listed.keys() - table.keys())
+        changed = {
+            key: {"listed": listed[key], "registered": table[key]}
+            for key in table.keys() & listed.keys()
+            if table[key] != listed[key]
+        }
+        raise InventoryDrift(f"unlisted {unlisted}; not registered {gone}; changed {changed}")
+
+
+def test_the_inventory_is_the_route_table():
+    """Both directions, method by method and input by input."""
+    _check_inventory(app, INVENTORY)
+
+
+def test_the_inventory_is_the_route_table_in_oidc_mode():
+    """The same routes in the other mode, where the discovery documents are FastMCP's."""
+    _check_inventory(create_app(oidc_settings(), authorization=True), INVENTORY)
+
+
+def test_the_inventory_drives_every_state():
+    """Counted off the literal, so no mutant can empty a parametrize below."""
+    assert len(INVENTORY) == 26
+    assert len(BODY_ROUTES) == 5
+    assert {reads.state for _, _, reads in BODY_ROUTES} == set(STATES)
+    assert len(PLACEMENTS) == 22
+    assert len(VALID_PLACEMENTS) == 12 * len(SHAPE_VALUES) + 7
+
+
+def _probe_app(kind: str) -> tuple[FastAPI, dict[tuple[str, str], Reads]]:
+    """The shipped routes and one more, listed in the inventory as taking no body: the
+    inventory can be brought into line with any route, so what the route reads has to
+    be held apart from what someone wrote down."""
+    probe = create_app()
+    if kind == "a raw Request body":
+
+        @probe.post("/probe")
+        async def raw(request: Request) -> dict:
+            await request.json()
+            return {}
+
+    elif kind == "a form read from the request":
+
+        @probe.post("/probe")
+        async def raw_form(request: Request) -> dict:
+            await request.form()
+            return {}
+
+    elif kind == "the ASGI receive":
+
+        @probe.post("/probe")
+        async def raw_receive(request: Request) -> dict:
+            await request.receive()
+            return {}
+
+    elif kind == "an untyped Body()":
+
+        @probe.post("/probe")
+        async def untyped(payload: Annotated[dict, Body()]) -> dict:
+            return {}
+
+    elif kind == "a text Body()":
+
+        @probe.post("/probe")
+        async def text_body(payload: Annotated[str, Body()]) -> dict:
+            return {}
+
+    elif kind == "a model and a second body":
+
+        @probe.post("/probe")
+        async def two(payload: TokenCreate, extra: Annotated[str, Body()]) -> dict:
+            return {}
+
+    elif kind == "a form field":
+
+        @probe.post("/probe")
+        async def form(password: Annotated[str, Form()]) -> dict:
+            return {}
+
+    return probe, {**INVENTORY, ("POST", "/probe"): NOTHING}
+
+
+@pytest.mark.parametrize(
+    "kind", ["an untyped Body()", "a text Body()", "a model and a second body", "a form field"]
+)
+def test_a_body_the_walk_can_t_name_fields_in_turns_it_red(kind):
+    probe, inventory = _probe_app(kind)
+    with pytest.raises(UnclassifiedBody, match="POST /probe"):
+        _check_inventory(probe, inventory)
+
+
+@contextmanager
+def _watching(monkeypatch) -> Iterator[tuple[set, set]]:
+    """The endpoints FastAPI ran and those whose request body was read meanwhile. Every
+    way to read a body through `Request` (`body()`, `json()`, `form()` on a form's
+    content type, FastAPI's own parse) streams it, and a handler can also call the ASGI
+    `receive` itself. Only `Request`'s private attributes get past both."""
+    ran: set = set()
+    read: set = set()
+    stream = Request.stream
+    receive = Request.receive
+    run_endpoint = fastapi.routing.run_endpoint_function
+
+    def watched_stream(self):
+        read.add(self.scope.get("endpoint"))
+        return stream(self)
+
+    def watched_receive(self):
+        inner = receive.fget(self)
+
+        async def received():
+            read.add(self.scope.get("endpoint"))
+            return await inner()
+
+        return received
+
+    async def watched_run(*, dependant, values, is_coroutine):
+        ran.add(dependant.call)
+        return await run_endpoint(dependant=dependant, values=values, is_coroutine=is_coroutine)
+
+    monkeypatch.setattr(Request, "stream", watched_stream)
+    monkeypatch.setattr(Request, "receive", property(watched_receive))
+    monkeypatch.setattr(fastapi.routing, "run_endpoint_function", watched_run)
+    yield ran, read
+
+
+#: The bodies `_check_reads` sends, as httpx's arguments: JSON, a form, and multipart.
+BODY_ENCODINGS = (
+    {"json": {"surprise": SECRET}},
+    {"data": {"surprise": SECRET}},
+    {"files": {"surprise": (None, SECRET)}},
+)
+
+
+async def _check_reads(
+    app_: FastAPI,
+    client: AsyncClient,
+    inventory: dict[tuple[str, str], Reads],
+    monkeypatch,
+    origin: dict = ORIGIN,
+) -> set:
+    """Send every route the inventory says takes no body a body in each encoding a
+    reader might want, and refuse any that reads it: `form()` reads nothing of a JSON
+    body, so a form and a multipart body go too (the orchestrator's finding on PR #52).
+    Returns the endpoints that ran: a read behind a refusal the request meets first goes
+    unseen, so the caller says which must have run."""
+    endpoints = {
+        (method, route.path): route.endpoint
+        for route in iter_effective_routes(app_)
+        for method in route.methods
     }
-    assert len(PLACEMENTS) >= 22
+    bodiless = _bodiless(inventory)
+    with _watching(monkeypatch) as (ran, read):
+        for method, path in bodiless:
+            url = path.replace("{token_id}", str(uuid.uuid4()))
+            for body in BODY_ENCODINGS:
+                await client.request(method, url, **body, headers=origin)
+    readers = sorted(key for key in bodiless if endpoints[key] in read)
+    if readers:
+        raise UndeclaredBodyRead(f"listed as taking no body, but read one: {readers}")
+    return {key for key in bodiless if endpoints[key] in ran}
+
+
+async def test_no_route_reads_a_body_it_does_not_declare(http_client, admin, monkeypatch):
+    """Signed in, every route the inventory says takes no body runs its handler with a
+    body sent, and none reads it. The OIDC callback's handler stops at its mode check
+    here; the next test runs it past that."""
+    ran = await _check_reads(app, http_client, INVENTORY, monkeypatch)
+    assert ran == set(BODILESS)
+
+
+async def test_no_route_reads_a_body_it_does_not_declare_in_oidc_mode(monkeypatch):
+    async with oidc_app(FakeIdp()) as (live, browser):
+        ran = await _check_reads(live, browser, INVENTORY, monkeypatch, OIDC_ORIGIN)
+    assert ("GET", "/auth/oidc/callback") in ran
+
+
+@pytest.mark.parametrize(
+    "kind", ["a raw Request body", "a form read from the request", "the ASGI receive"]
+)
+async def test_a_route_that_reads_a_body_it_does_not_declare_turns_the_walk_red(monkeypatch, kind):
+    """The issue's probe: a handler reading the request itself, listed as taking nothing,
+    passes the inventory and is refused by the reads it makes. `form()` reads only a
+    form's content type, so the walk sends one (the orchestrator's finding on PR #52)."""
+    probe, inventory = _probe_app(kind)
+    _check_inventory(probe, inventory)
+    async with AsyncClient(
+        transport=ASGITransport(app=probe, raise_app_exceptions=False), base_url="http://test"
+    ) as client:
+        with pytest.raises(UndeclaredBodyRead, match=r"'POST', '/probe'"):
+            await _check_reads(probe, client, {("POST", "/probe"): NOTHING}, monkeypatch)
+
+
+# --- REST: each shape alone in every field of every request body ------------------------
+
+#: Where a shape goes in a body with nothing else in it: in each declared field, under an
+#: undeclared name, or as the whole body.
+PLACEMENTS = [
+    pytest.param(method, path, placement, id=f"{method} {path} {placement}")
+    for method, path, reads in BODY_ROUTES
+    for placement in (*reads.body, "<undeclared>", "<whole body>")
+]
 
 
 @pytest.mark.parametrize(("method", "path", "placement"), PLACEMENTS)
@@ -296,6 +644,113 @@ async def test_a_body_that_isn_t_the_model_echoes_nothing(
     )
     assert 400 <= resp.status_code < 500, f"{resp.status_code} {resp.text[:300]}"
     assert SECRET not in resp.text
+
+
+# --- REST: every shape in one field of an otherwise valid request (#35) -----------------
+
+
+def _model_of(method: str, path: str) -> type[BaseModel]:
+    [endpoint] = {
+        route.endpoint
+        for route in iter_effective_routes(app)
+        if route.path == path and method in route.methods
+    }
+    model = _body_model(method, path, _fastapi_routes(app)[endpoint])
+    assert model is not None
+    return model
+
+
+def _valid_values(method: str, path: str, field: str) -> list[tuple[str, Any]]:
+    """The fixture's shapes, and for a text field with a length bound the secret
+    repeated to that bound: the longest value the schema lets through to the service, so
+    a tighter rule of the service's is met (the token name's 100 under the schema's 200).
+    The fixture's over-long shape is past every schema bound and never gets that far."""
+    info = _model_of(method, path).model_fields[field]
+    bounds = [item.max_length for item in info.metadata if isinstance(item, MaxLen)]
+    if not bounds or info.annotation not in (str, str | None):
+        return SHAPE_VALUES
+    return [*SHAPE_VALUES, ("at the schema's bound", (SECRET * min(bounds))[: min(bounds)])]
+
+
+#: Each shape in one field, every other field valid: the missing-sibling walk above can't
+#: reach a service, because a token name sent without its scopes is refused for the
+#: scopes first.
+VALID_PLACEMENTS = [
+    pytest.param(method, path, field, value, id=f"{method} {path} {field} {name}")
+    for method, path, reads in BODY_ROUTES
+    for field in reads.body
+    for name, value in _valid_values(method, path, field)
+]
+
+
+@asynccontextmanager
+async def _in_state(state: str) -> AsyncIterator[tuple[AsyncClient, str, dict]]:
+    """A client on an app in `state`, the setup token a body there carries, and the
+    app's own origin for an unsafe method."""
+    if state == "OIDC, unbound":
+        async with oidc_app(FakeIdp()) as (live, browser):
+            yield browser, setup_token_state(live).issue(), OIDC_ORIGIN
+        return
+    if state == "signed in":
+        principal_id, tenant_id = await claim_principal()
+        principal = administrator(principal_id=principal_id, tenant_id=tenant_id)
+        setattr(app.state, INJECTED_PRINCIPAL_ATTR, principal)
+    else:
+        delattr(app.state, INJECTED_PRINCIPAL_ATTR)  # a real anonymous browser
+    token = setup_token_state(app).issue()
+    async with AsyncClient(
+        transport=ASGITransport(app=app, raise_app_exceptions=False), base_url="http://test"
+    ) as client:
+        if state == "claimed":
+            body = {"token": token, "login_name": "admin", "password": PASSWORD}
+            claimed = await client.post("/auth/setup", json=body, headers=ORIGIN)
+            assert claimed.status_code == 200, claimed.text
+            client.cookies.clear()
+        yield client, token, ORIGIN
+
+
+def _valid_body(reads: Reads, token: str) -> dict[str, Any]:
+    assert reads.body is not None
+    return {field: token if value == ISSUED else value for field, value in reads.body.items()}
+
+
+@pytest.mark.parametrize(("method", "path"), [(m, p) for m, p, _ in BODY_ROUTES])
+async def test_the_inventory_s_valid_body_is_accepted(method, path):
+    """The control: the rest of each placement's request is valid, so a refusal there is
+    the placed field's."""
+    reads = INVENTORY[(method, path)]
+    async with _in_state(reads.state) as (client, token, origin):
+        resp = await client.request(method, path, json=_valid_body(reads, token), headers=origin)
+    assert 200 <= resp.status_code < 300, resp.text[:300]
+
+
+@pytest.mark.parametrize(("method", "path", "field", "value"), VALID_PLACEMENTS)
+async def test_no_shape_in_an_otherwise_valid_request_is_echoed(method, path, field, value):
+    """A shape the field accepts is stored, and a stored record shown back is not a
+    refusal (a token's name is in its 201): only a refusal is held here."""
+    reads = INVENTORY[(method, path)]
+    with _every_log_line() as lines:
+        async with _in_state(reads.state) as (client, token, origin):
+            body = {**_valid_body(reads, token), field: value}
+            resp = await client.request(method, path, json=body, headers=origin)
+    assert resp.status_code < 500, resp.text[:300]
+    if resp.status_code >= 400:
+        assert not _echoes(resp.text), resp.text[:400]
+        assert not [line for line in lines if _echoes(line)]
+        assert await _events_echo() == []
+
+
+async def test_the_token_name_at_the_schema_s_bound_is_the_service_s_refusal():
+    """The layer that spoke, for the placement the issue reproduced: the schema lets 200
+    characters through and the service's rule refuses past 100."""
+    reads = INVENTORY[("POST", "/auth/tokens")]
+    async with _in_state("signed in") as (client, token, origin):
+        body = {**_valid_body(reads, token), "name": (SECRET * 200)[:200]}
+        resp = await client.post("/auth/tokens", json=body, headers=origin)
+    assert resp.status_code == 422
+    assert resp.json()["code"] == error_codes.VALUE_OUT_OF_RANGE
+    assert resp.json()["params"] == {"value": 200}
+    assert not _echoes(resp.text)
 
 
 async def test_a_body_over_its_budget_is_refused_before_it_is_read(anon_client):
