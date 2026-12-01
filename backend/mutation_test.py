@@ -539,6 +539,113 @@ CASES += [
     ),
 ]
 
+# --- #57: what each template says a setting costs. The Postgres settings say they are
+# read once, in both templates; the release template carries `.env.example`'s warnings for
+# WEB_BIND, ALLOWED_HOSTS, PUBLIC_BASE_URL and MCP_OAUTH_SIGNING_KEY, in the comment
+# directly above each; every setting both carry is warned or exempt for a reason. Held by
+# tests/test_release_artifacts.py.
+_WARNED = "warning_directly_above_it"
+_SWEEP57 = "warned_in_both_or_exempt"
+_PG_NOTE = (
+    "# Read once, when the db service first initialises its empty volume: the\n"
+    "# postgres image creates this user, password and database then, and never reads\n"
+    "# them again. Changing one here afterwards does not change the database: the\n"
+    "# migrate service and the API connect with the new value and are refused. A new\n"
+    "# password has to be set in the database as well; the configuration reference,\n"
+    "# which arrives with the docs site, will say how.\n"
+)
+CASES += [
+    (
+        "env57-release-postgres-note-dropped",
+        _RELEASE_ENV,
+        _PG_NOTE,
+        "",
+        f"{_WARNED} and POSTGRES_PASSWORD and bundle",
+    ),
+    (
+        "env57-source-postgres-note-dropped",
+        _SOURCE_ENV,
+        _PG_NOTE,
+        "",
+        f"{_WARNED} and POSTGRES_DB and source",
+    ),
+    (
+        "env57-source-postgres-note-parted-from-the-settings",
+        _SOURCE_ENV,
+        "will say how.\nPOSTGRES_USER=",
+        "will say how.\n\nPOSTGRES_USER=",
+        f"{_WARNED} and POSTGRES_USER and source",
+    ),
+    (
+        "env57-release-postgres-note-parted-from-the-settings",
+        _RELEASE_ENV,
+        "will say how.\nPOSTGRES_USER=",
+        "will say how.\n\nPOSTGRES_USER=",
+        f"{_WARNED} and POSTGRES_USER and bundle",
+    ),
+    (
+        "env57-release-postgres-consequence-dropped",
+        _RELEASE_ENV,
+        " Changing one here afterwards does not change the database: the\n"
+        "# migrate service and the API connect with the new value and are refused.",
+        "",
+        f"{_WARNED} and POSTGRES_USER and bundle",
+    ),
+    (
+        "env57-release-firewall-dropped",
+        _RELEASE_ENV,
+        " On Linux, a host firewall does NOT block\n# a published Docker port: "
+        "choose this value as if nothing else stood in front\n# of it.",
+        "",
+        f"{_WARNED} and WEB_BIND and bundle",
+    ),
+    (
+        "env57-source-firewall-softened",
+        _SOURCE_ENV,
+        "a host firewall does NOT block",
+        "a host firewall may not block",
+        f"{_WARNED} and WEB_BIND and source",
+    ),
+    (
+        "env57-release-lockout-dropped",
+        _RELEASE_ENV,
+        ",\n# so a wrong value can lock you out of your own install.",
+        ".",
+        f"{_WARNED} and ALLOWED_HOSTS and bundle",
+    ),
+    (
+        "env57-release-lockout-recovery-dropped",
+        _RELEASE_ENV,
+        " Nothing is written or\n# lost while it is wrong: fix the line, then "
+        "`docker compose up -d`.",
+        "",
+        f"{_WARNED} and ALLOWED_HOSTS and bundle",
+    ),
+    (
+        "env57-release-public-url-identity-dropped",
+        _RELEASE_ENV,
+        ": change it later\n# and every linked MCP client re-authorises.",
+        ".",
+        f"{_WARNED} and PUBLIC_BASE_URL and bundle",
+    ),
+    (
+        "env57-release-signing-key-warning-joins-the-oidc-lines",
+        _RELEASE_ENV,
+        "#\n# Signs the tokens MCP clients get in oidc mode: generate it with\n"
+        "# `openssl rand -hex 32`. Installation identity like PUBLIC_BASE_URL: change it\n"
+        "# and every linked MCP client re-authorises (nothing else is lost).\n",
+        "",
+        f"{_WARNED} and MCP_OAUTH_SIGNING_KEY and bundle",
+    ),
+    (
+        "env57-release-drops-a-shared-setting",
+        _RELEASE_ENV,
+        "# TRUSTED_PROXIES=127.0.0.1\n",
+        "",
+        _SWEEP57,
+    ),
+]
+
 # --- #4 and #38: the revisions, held by the schema tests against the database itself. ---
 # One case per rule the database holds: each check, each unique key or index, and each
 # foreign key between tenant-owned tables, removed from the revision that creates it,
