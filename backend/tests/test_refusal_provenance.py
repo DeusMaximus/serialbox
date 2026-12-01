@@ -1222,8 +1222,8 @@ async def test_a_type_built_from_the_input_reaches_no_kept_record(bound_tools):
 
 def _policy_lines(size: int, transformed: bool) -> int:
     """How many lines of `app/refusals.py` one refusal runs, for a request of `size`
-    fields with a finding on each, every finding carrying a parameter the declared
-    schema does not state (so each meets the backstop). Each finding's input is the
+    fields with a finding on each, every finding carrying a parameter of its own that the
+    declared schema does not state (so each meets the backstop, searched afresh). Each finding's input is the
     field's value, or one the request never carried (a value a validator transformed).
     A count, not a time."""
     from app import refusals
@@ -1234,9 +1234,9 @@ def _policy_lines(size: int, transformed: bool) -> int:
             "type": "string_too_short",
             "loc": (key,),
             "input": value.upper() if transformed else value,
-            "ctx": {"min_length": 900},
+            "ctx": {"min_length": 1000 + index},
         }
-        for key, value in request.items()
+        for index, (key, value) in enumerate(request.items())
     ]
     # Absent on a tree before #64, which takes no `stated`.
     stated = {"stated": frozenset()} if hasattr(refusals, "declared") else {}
@@ -1256,7 +1256,9 @@ def _policy_lines(size: int, transformed: bool) -> int:
         rendered = refusals.findings(raw, sent=request, **stated)
     finally:
         sys.settrace(previous)
-    assert [finding["ctx"] for finding in rendered] == [{"min_length": 900}] * size
+    assert [finding["ctx"] for finding in rendered] == [
+        {"min_length": 1000 + index} for index in range(size)
+    ]
     return count
 
 
