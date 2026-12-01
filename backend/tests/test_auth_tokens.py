@@ -341,7 +341,9 @@ async def test_mint_and_revoke_are_audited_without_the_secret(client, admin):
         ("session", "/auth/tokens", f"token={minted['id']} scopes=read")
     ]
     assert [(e.principal_kind, e.target, e.detail) for e in revoked_rows] == [
-        ("session", f"/auth/tokens/{minted['id']}", f"token={minted['id']}")
+        # The route template, never the path as sent (rule 20, #34); the detail names
+        # the token.
+        ("session", "/auth/tokens/{token_id}", f"token={minted['id']}")
     ]
     async with get_sessionmaker()() as session:
         for event in (await session.execute(select(SecurityEvent))).scalars():

@@ -75,6 +75,10 @@ _UNAUTHENTICATED = (
     "an access token from this server's OAuth flow — as a bearer."
 )
 
+#: A `tools/call` naming a tool the server has not declared: the name is the caller's
+#: text, so the refusal says none (rule 20; #34).
+UNKNOWN_TOOL = "Unknown tool: this server declares no tool by that name."
+
 
 class PersonalAccessTokenVerifier(TokenVerifier):
     """FastMCP's verifier hook, over `services/tokens.resolve_bearer`. No
@@ -203,8 +207,9 @@ class ToolScopeMiddleware(Middleware):
         required = MCP_TOOL_SCOPES.get(name)
         if required is None:
             # Undeclared: the enumeration test refuses this at build; fail closed
-            # here as well rather than guess a scope for it.
-            raise ToolError(f"tool {name!r} has no declared scope and cannot be called")
+            # here as well rather than guess a scope for it. A name the server has not
+            # declared is the caller's own text, so the refusal names none (rule 20).
+            raise ToolError(UNKNOWN_TOOL)
         if not principal.has_scope(required):
             raise ToolError(
                 f"{required.value} is required to call {name}; this credential holds "

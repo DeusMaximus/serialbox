@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import __version__
 from app.db import session_scope
 from app.exceptions import DomainError
-from app.refusals import sentence
+from app.refusals import schema_names, sentence
 from app.schemas.base import RequestModel
 from app.services.meta import instance_meta
 
@@ -34,6 +34,10 @@ mcp = FastMCP(
     # Left unset this reports FastMCP's own version, so a client would show the
     # framework's number wearing the app's name.
     version=__version__,
+    # A tool body's unexpected exception reaches the caller as "Error calling tool
+    # '<name>'", never as its text (rule 20; #34): only a `ToolError` the server built
+    # carries words, and those are the refusal policy's or a service's own.
+    mask_error_details=True,
     instructions=(
         "Serialbox is a self-hosted inventory for personal and household technology. "
         "This build has no inventory tools yet; get_meta reports the version."
@@ -60,7 +64,8 @@ class ArgumentRefusals(Middleware):
             cause = exc.__cause__
             if not isinstance(cause, ValidationError):
                 raise ArgumentsRefused("invalid arguments", log_level=logging.WARNING) from None
-            raise ArgumentsRefused(sentence(cause), log_level=logging.WARNING) from None
+            sent = context.message.arguments
+            raise ArgumentsRefused(sentence(cause, sent=sent), log_level=logging.WARNING) from None
 
 
 mcp.add_middleware(ArgumentRefusals())
@@ -80,6 +85,18 @@ mcp.add_middleware(ToolScopeMiddleware(mcp))
 from app.mcp_hold_probe import hold_probe_seconds, install_hold_probe  # noqa: E402
 
 install_hold_probe(mcp, hold_probe_seconds(os.environ))
+
+
+def declared_parameter_names() -> set[str]:
+    """Every name the declared tools' inputs recognise, at any depth: what a kept
+    record may spell a finding's location with (rule 20; `app.log_hygiene`). Read from
+    the tools FastMCP holds, so a tool registered later is included."""
+    names: set[str] = set()
+    for component in mcp.local_provider._components.values():
+        parameters = getattr(component, "parameters", None)
+        if isinstance(parameters, dict):
+            names |= schema_names(parameters)
+    return names
 
 
 @asynccontextmanager
@@ -111,7 +128,7 @@ def _build[M: RequestModel](schema: type[M], argument: str | None, /, **fields: 
     try:
         return schema(**fields)
     except ValidationError as exc:
-        raise ToolError(sentence(exc, argument)) from None
+        raise ToolError(sentence(exc, argument, sent=fields)) from None
 
 
 @mcp.tool

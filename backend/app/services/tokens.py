@@ -171,7 +171,7 @@ async def resolve_bearer(
             principal=_refused_token(row),
             tenant_id=membership.tenant_id if membership is not None else None,
             request=request,
-            target=request.url.path if request is not None else "/mcp/",
+            target=audit.route_target(request.scope) if request is not None else "/mcp/",
             detail=f"token={row.id}",
             client_address=client_address,
         )
@@ -310,7 +310,7 @@ async def revoke_token(
         audit.TOKEN_REVOKED,
         principal=principal,
         request=request,
-        target=f"/auth/tokens/{row.id}",
+        target="/auth/tokens/{token_id}",
         detail=f"token={row.id}",
     )
     await session.commit()

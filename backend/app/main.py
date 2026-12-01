@@ -63,6 +63,7 @@ from app.ingress import (
 )
 from app.log_hygiene import install_log_hygiene
 from app.mcp import mcp
+from app.mcp_transport import JsonRpcRefusals
 from app.refusals import findings as refusal_findings
 from app.routers import auth, meta, settings, tokens
 from app.schemas.errors import ERROR_RESPONSES
@@ -182,9 +183,12 @@ async def request_validation_handler(request: Request, exc: RequestValidationErr
 
     Each finding is what `app.refusals` lets a refusal say (rule 20): where and
     which rule, never a value the caller sent. That holds on every route and for
-    every source (body, query, path, header, cookie), whatever the field is named;
-    `loc` still spells the caller's own keys (rule 20 states that limit)."""
-    findings = jsonable_encoder(refusal_findings(exc.errors()))
+    every source (body, query, path, header, cookie), whatever the field is named.
+    `loc` spells the caller's own keys, which go back only to this caller: nothing
+    the server keeps records a 422's findings (rule 20). `sent` is what the request
+    carried in its body, query and path, for the policy's backstop."""
+    sent = [exc.body, list(request.query_params.values()), list(request.path_params.values())]
+    findings = jsonable_encoder(refusal_findings(exc.errors(), sent))
     return _EchoResponse(
         status_code=422,
         content={
@@ -283,6 +287,11 @@ def build_mcp_app(
         allowed_origins=list(policy.allowed_origins),
     )
     mcp_app.router.redirect_slashes = False
+    # Every JSON-RPC error the transport sends, rebuilt by the refusal policy (rule 20;
+    # #34): the code and the envelope kept, the message the server's, `data` gone.
+    for route in mcp_app.router.routes:
+        if getattr(route, "path", None) == "/":
+            route.app = JsonRpcRefusals(route.app)  # type: ignore[attr-defined]
     if oauth is not None:
         prune_child_well_known(mcp_app)
         guard_registration_body(mcp_app, oauth.proxy)

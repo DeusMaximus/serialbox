@@ -82,7 +82,8 @@
       "string_too_long": "{{field}} is too long.",
       "string_pattern_mismatch": "{{field}} has an invalid format.",
       "list_type": "{{field}} must be a list.",
-      "dict_type": "{{field}} must be an object."
+      "dict_type": "{{field}} must be an object.",
+      "text_unstorable": "{{field}} contains a character Serialbox can't store. Remove it and try again."
     }
   },
   "fieldName": {

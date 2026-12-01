@@ -691,7 +691,7 @@ Indexes: `idx_mcp_oauth_state_expires_at` (`expires_at`) where `expires_at IS NO
 | `principal_kind` | text, `principal_kind` | yes | The label the template's authorisation matrix uses for the caller: the credential kind, and for a token or an MCP grant whether it carries write. A refused token is labelled by what its grant carries, before any role narrows it. Null: none. |
 | `principal_subject` | text | yes | The credential's id (a session id, a token id). Never the secret. Null: none. |
 | `client_address` | text | yes | The client address, believed from a forwarded header only behind a configured trusted proxy (rule 22). Null: not known. |
-| `target` | text | yes | The route or MCP tool. Null: none. |
+| `target` | text | yes | The template of the route the request matched (`/auth/tokens/{token_id}`), or `unrouted` when none did; for work no request started, the operation's own name (`startup`, `maintenance prune-audit`, a recovery command). Never a path as a caller sent it (rule 20). Null: none. |
 | `detail` | varchar(500) | yes | A short structured note. Null: none. |
 
 Standard columns: `id`.

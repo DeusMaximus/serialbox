@@ -5,9 +5,10 @@
 words, and never carries a value the caller sent in a body or a tool's arguments. This
 file holds it on every surface the issue names, within the limits rule 20 states, each
 driven with the shared fixture of credential-bearing shapes
-(`tests/fixtures/credential_shapes.json`). What it does not hold is #34's (the MCP
-transport's envelope and identifier refusals, the libraries' scalar diagnostics,
-caller-chosen paths, parameter provenance):
+(`tests/fixtures/credential_shapes.json`). #34's parts (the MCP transport's envelope
+and identifier refusals, the libraries' scalar and preformatted diagnostics,
+caller-chosen paths, parameter provenance, registered rules) are held in
+`tests/test_refusal_provenance.py`, with the same fixture:
 
 - REST: every route and what it reads, from an inventory written by hand and held to
   the route table in both directions, with any body the walk can't name fields in, or
@@ -176,10 +177,14 @@ def _every_log_line() -> Iterator[list[str]]:
 
 
 def test_the_log_capture_hears_fastmcp():
-    """Without the re-enabling above, every log assertion here would pass on silence."""
+    """Without the re-enabling above, every log assertion here would pass on silence.
+    The line it hears is an unregistered library record's: its words are withheld, its
+    location kept (`app.log_hygiene`, #34)."""
     with _every_log_line() as lines:
         logging.getLogger("fastmcp.server.server").warning("heard %s", "this")
-    assert lines == ["heard this"]
+    [line] = lines
+    assert line.startswith("MCP library diagnostic at fastmcp.server.server.")
+    assert "heard" not in line and "this" not in line.split(":")[0]
 
 
 async def _events_echo() -> list[str]:
@@ -920,12 +925,14 @@ async def test_a_number_is_part_of_the_value(probe_client):
     assert finding["msg"] == "Value error"
 
 
-async def test_a_validator_s_own_words_stand(probe_client):
+async def test_an_unregistered_validator_s_own_words_are_withheld(probe_client):
+    """Nothing about a validator's words says where their text came from, so only a
+    registered rule's are shown (rule 20, #34; `test_refusal_provenance.py` holds the
+    registered ones)."""
     assert await _probe(probe_client, {"even": 3}) == {
         "type": "value_error",
         "loc": ["body", "even"],
-        "msg": "Value error, must be even",
-        "ctx": {"error": "must be even"},
+        "msg": "Value error",
     }
 
 
@@ -952,10 +959,13 @@ async def test_a_custom_error_type_keeps_no_parameter_even_under_a_schema_name(p
 async def test_a_discriminator_s_tag_is_the_caller_s_value(probe_client):
     finding = await _probe(probe_client, {"pet": {"kind": SECRET}})
     assert finding["type"] == "union_tag_invalid"
+    # The discriminator's name is the schema's, and the caller sent it too (the key
+    # `kind`): the backstop withholds any parameter holding something the caller sent
+    # (#34), which costs the name here and nothing else.
     assert finding["msg"] == (
-        "Input tag … found using 'kind' does not match any of the expected tags: 'cat', 'dog'"
+        "Input tag … found using … does not match any of the expected tags: 'cat', 'dog'"
     )
-    assert finding["ctx"] == {"discriminator": "'kind'", "expected_tags": "'cat', 'dog'"}
+    assert finding["ctx"] == {"expected_tags": "'cat', 'dog'"}
 
 
 async def test_a_parser_s_reading_of_the_input_is_withheld(probe_client):
@@ -1065,7 +1075,7 @@ def test_a_schema_built_in_a_tool_body_withholds_a_discriminator_s_tag():
     with pytest.raises(ToolError) as caught:
         _build(_Probe, "data", pet={"kind": SECRET})
     assert str(caught.value) == (
-        "invalid data.pet: Input tag … found using 'kind' does not match any of the "
+        "invalid data.pet: Input tag … found using … does not match any of the "
         "expected tags: 'cat', 'dog'"
     )
 

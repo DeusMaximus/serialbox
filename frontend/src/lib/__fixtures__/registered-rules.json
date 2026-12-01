@@ -1,0 +1,10 @@
+{
+  "_doc": [
+    "The validation rules the server registers (rule 20, #34): each a type a request",
+    "validation finding can carry, with the server's own wording. The backend suite holds",
+    "app.refusals.RULES to this list; the catalogue suite holds en-AU to a",
+    "validation.request.<type> entry for each, so a registered rule is never shown in",
+    "the browser as its bare English fallback."
+  ],
+  "rules": ["text_unstorable"]
+}

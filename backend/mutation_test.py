@@ -1153,6 +1153,8 @@ CASES += [
 # not another shows as a survivor.
 _REFUSALS = ROOT / "app/refusals.py"
 _REDACT = "refusal_redaction"
+#: #34's file, which holds the provenance rule, the transport and the kept records.
+_PROVENANCE = "refusal_provenance"
 CASES += [
     # The finding keeps the caller's value.
     (
@@ -1166,67 +1168,78 @@ CASES += [
     (
         "redact-context-input-keys",
         _REFUSALS,
-        "kept = {key: item for key, item in ctx.items() if key in SCHEMA_CONTEXT}",
-        "kept = dict(ctx)",
+        "        names = SCHEMA_CONTEXT",
+        "        names = ctx.keys()",
         _REDACT,
     ),
     # A custom error type's parameters pass by name, as if pydantic had chosen them.
     (
         "redact-context-custom-type",
         _REFUSALS,
-        "    if not ctx or error_type not in _TEMPLATES:",
-        "    if not ctx:",
-        _REDACT,
+        "    else:\n        return {}\n    return {",
+        "    else:\n        names = ctx.keys()\n    return {",
+        _PROVENANCE,
     ),
-    # A custom validator's message is kept as its `error` parameter whatever it holds.
+    # The words an error arrived with stand, for a type that is neither pydantic's nor
+    # registered (#34: a custom type's words are never shown).
+    (
+        "redact-message-custom-words",
+        _REFUSALS,
+        '    out["msg"] = message(error_type, params)',
+        '    out["msg"] = (\n'
+        "        message(error_type, params)\n"
+        "        if error_type in _TEMPLATES or error_type in RULES\n"
+        '        else str(raw.get("msg", ""))\n'
+        "    )",
+        _PROVENANCE,
+    ),
+    # A validator's own words travel in pydantic's `value_error` as its `error` parameter.
     (
         "redact-context-custom-words",
         _REFUSALS,
-        '        if not carries_value(own, value):\n            kept["error"] = own',
-        '        if True:\n            kept["error"] = own',
+        '        "class",\n',
+        '        "class",\n        "error",\n',
         _REDACT,
     ),
     # Pydantic's own sentence is passed on instead of rendered from the kept parameters.
     (
         "redact-message-own-sentence",
         _REFUSALS,
-        "        return _render(error_type, kept)\n    if not carries_value(msg, value):",
-        "        return msg\n    if not carries_value(msg, value):",
-        _REDACT,
-    ),
-    # Anyone else's words (a custom error type's) stand whatever they hold.
-    (
-        "redact-message-custom-words",
-        _REFUSALS,
-        "    if not carries_value(msg, value):\n        return msg",
-        "    if True:\n        return msg",
+        '    out["msg"] = message(error_type, params)',
+        '    out["msg"] = str(raw.get("msg", ""))',
         _REDACT,
     ),
     # The value is searched one level deep, not at every depth.
     (
         "redact-leaves-depth",
         _REFUSALS,
-        "        for key, item in value.items():\n"
-        "            yield from _leaves(key)\n"
-        "            yield from _leaves(item)",
-        "        return",
+        "            for key, inner in item.items():\n"
+        "                stack.append(key)\n"
+        "                stack.append(inner)",
+        "            continue",
         _REDACT,
     ),
     # A mapping key in the value is not looked for.
     (
         "redact-leaves-keys",
         _REFUSALS,
-        "            yield from _leaves(key)\n",
+        "                stack.append(key)\n",
         "",
         _REDACT,
     ),
     # A number in the value is not looked for.
-    ("redact-leaves-numbers", _REFUSALS, "        yield str(value)", "        return", _REDACT),
+    (
+        "redact-leaves-numbers",
+        _REFUSALS,
+        "            yield str(item)",
+        "            continue",
+        f"{_REDACT} or {_PROVENANCE}",
+    ),
     # REST's 422 handler bypasses the policy.
     (
         "redact-rest-handler",
         ROOT / "app/main.py",
-        "findings = jsonable_encoder(refusal_findings(exc.errors()))",
+        "findings = jsonable_encoder(refusal_findings(exc.errors(), sent))",
         "findings = jsonable_encoder(exc.errors())",
         _REDACT,
     ),
@@ -1234,7 +1247,8 @@ CASES += [
     (
         "redact-mcp-arguments",
         ROOT / "app/mcp.py",
-        "            raise ArgumentsRefused(sentence(cause), log_level=logging.WARNING) from None",
+        "            raise ArgumentsRefused(sentence(cause, sent=sent), log_level=logging.WARNING)"
+        " from None",
         "            raise",
         _REDACT,
     ),
@@ -1242,7 +1256,7 @@ CASES += [
     (
         "redact-mcp-build",
         ROOT / "app/mcp.py",
-        "raise ToolError(sentence(exc, argument)) from None",
+        "raise ToolError(sentence(exc, argument, sent=fields)) from None",
         "raise ToolError(str(exc)) from None",
         _REDACT,
     ),
@@ -1250,16 +1264,16 @@ CASES += [
     (
         "redact-log-args",
         ROOT / "app/log_hygiene.py",
-        "record.args = tuple(_private_arg(arg) for arg in record.args)",
-        "record.args = record.args",
+        "record.args = tuple(policy(arg) for policy, arg in zip(policies, args, strict=True))",
+        "record.args = args",
         _REDACT,
     ),
     # ...or keeps the findings as pydantic made them.
     (
         "redact-log-findings",
         ROOT / "app/log_hygiene.py",
-        "        return findings(value)",
-        "        return value",
+        "        for entry in findings(value)",
+        "        for entry in value",
         _REDACT,
     ),
     # The settings service formats the refused value into its sentence again: the
@@ -1359,6 +1373,253 @@ CASES += [
         '    app.add_api_route("/healthz", healthz, methods=["GET"], include_in_schema=False)\n',
         "",
         _REDACT,
+    ),
+]
+
+# --- #34: the provenance and output contract, held by tests/test_refusal_provenance.py
+# (and the unstorable-text rule's own file for the registered rule). One case per place
+# the contract is enforced: the backstop and what feeds it from each writer, the registry,
+# the transport's wrapper and each of its parts, the scope check, the libraries' records,
+# and each writer of `security_event.target`.
+_TRANSPORT = ROOT / "app/mcp_transport.py"
+_HYGIENE = ROOT / "app/log_hygiene.py"
+_AUDIT = ROOT / "app/services/audit.py"
+CASES += [
+    # A kept parameter is no longer checked against what the caller sent.
+    (
+        "prov34-backstop",
+        _REFUSALS,
+        "        if key in names and not any(leaf in str(item) for leaf in sent)",
+        "        if key in names",
+        _PROVENANCE,
+    ),
+    # The backstop sees each finding's own input only, not the whole request.
+    (
+        "prov34-backstop-request",
+        _REFUSALS,
+        "    leaves = set(_leaves(sent))\n",
+        "    leaves = set()\n",
+        _PROVENANCE,
+    ),
+    # REST's handler hands the policy nothing of the request.
+    (
+        "prov34-rest-sent",
+        ROOT / "app/main.py",
+        "    sent = [exc.body, list(request.query_params.values()), "
+        "list(request.path_params.values())]",
+        "    sent = None",
+        _PROVENANCE,
+    ),
+    # MCP's argument refusal hands the policy nothing of the call.
+    (
+        "prov34-mcp-sent",
+        ROOT / "app/mcp.py",
+        "            sent = context.message.arguments",
+        "            sent = None",
+        _PROVENANCE,
+    ),
+    # A schema built in a tool body hands the policy nothing of its fields.
+    (
+        "prov34-build-sent",
+        ROOT / "app/mcp.py",
+        "sentence(exc, argument, sent=fields)",
+        "sentence(exc, argument)",
+        _PROVENANCE,
+    ),
+    # A registered rule's words are not shown.
+    (
+        "prov34-registered-words",
+        _REFUSALS,
+        "        return _format(rule.message, params)",
+        "        return UNREGISTERED",
+        f"{_PROVENANCE} or unstorable",
+    ),
+    # A registered rule's parameters are not shown.
+    (
+        "prov34-registered-params",
+        _REFUSALS,
+        "        names: Collection[str] = rule.params",
+        "        names: Collection[str] = ()",
+        _PROVENANCE,
+    ),
+    # The base class's validator is no longer registered.
+    (
+        "prov34-validators",
+        _REFUSALS,
+        '    "app.schemas.base.RequestModel._text_is_storable": (TEXT_UNSTORABLE,),\n',
+        "",
+        _PROVENANCE,
+    ),
+    # The base class's validator raises an unregistered error again.
+    (
+        "prov34-rule-raised",
+        ROOT / "app/schemas/base.py",
+        "            raise TEXT_UNSTORABLE.error()",
+        '            raise ValueError("unstorable")',
+        f"{_PROVENANCE} or unstorable",
+    ),
+    # The transport is not wrapped.
+    (
+        "prov34-transport-wrap",
+        ROOT / "app/main.py",
+        "            route.app = JsonRpcRefusals(route.app)  # type: ignore[attr-defined]",
+        "            pass",
+        _PROVENANCE,
+    ),
+    # An error's `data` leaves as the library wrote it.
+    (
+        "prov34-transport-data",
+        _TRANSPORT,
+        '    data = jsonrpc_data(code, error.get("data"))',
+        '    data = error.get("data")',
+        _PROVENANCE,
+    ),
+    # A JSON response's body leaves unread.
+    (
+        "prov34-transport-json",
+        _TRANSPORT,
+        "                body = rewrite(bytes(buffered), request) or bytes(buffered)",
+        "                body = bytes(buffered)",
+        _PROVENANCE,
+    ),
+    # An event stream's chunks leave unread.
+    (
+        "prov34-transport-sse",
+        _TRANSPORT,
+        '            await send({**message, "body": _rewrite_lines(complete, request)})',
+        '            await send({**message, "body": complete})',
+        _PROVENANCE,
+    ),
+    # An event stream is held back until it ends: a held call's keepalives never arrive.
+    (
+        "prov34-transport-buffered",
+        _TRANSPORT,
+        "                complete, carry = pending[:end], pending[end:]",
+        '                complete, carry = b"", pending',
+        "modern_hold and pings_and_cancels",
+    ),
+    # Any library message stands, not only a fixed one.
+    (
+        "prov34-transport-message",
+        _REFUSALS,
+        "        if library in JSONRPC_FIXED:",
+        "        if True:",
+        _PROVENANCE,
+    ),
+    # The envelope refusal is the SDK's text again.
+    (
+        "prov34-transport-envelope",
+        _REFUSALS,
+        "            return ENVELOPE_REFUSAL + sentence(envelope, sent=sent)",
+        "            return library",
+        _PROVENANCE,
+    ),
+    # The envelope refusal is replaced, not rendered: it names no field.
+    (
+        "prov34-transport-envelope-blank",
+        _TRANSPORT,
+        "        envelope, sent = request.envelope()",
+        "        envelope, sent = (None, None)",
+        _PROVENANCE,
+    ),
+    # The requested protocol version is named back whatever it is.
+    (
+        "prov34-transport-version",
+        _REFUSALS,
+        "            if requested in KNOWN_PROTOCOL_VERSIONS\n"
+        "            else UNRECOGNISED_VERSION,",
+        "            if True\n            else UNRECOGNISED_VERSION,",
+        _PROVENANCE,
+    ),
+    # The scope check names an undeclared tool.
+    (
+        "prov34-unknown-tool",
+        ROOT / "app/auth/mcp_auth.py",
+        "            raise ToolError(UNKNOWN_TOOL)",
+        '            raise ToolError(f"tool {name!r} has no declared scope")',
+        _PROVENANCE,
+    ),
+    # A tool body's exception text reaches the caller.
+    (
+        "prov34-mask",
+        ROOT / "app/mcp.py",
+        "    mask_error_details=True,",
+        "    mask_error_details=False,",
+        _PROVENANCE,
+    ),
+    # An unregistered library record keeps its words.
+    (
+        "prov34-log-withheld",
+        _HYGIENE,
+        "                record.msg = WITHHELD\n",
+        "                pass\n",
+        _PROVENANCE,
+    ),
+    # A library record's exception keeps its message.
+    (
+        "prov34-log-exception",
+        _HYGIENE,
+        "                record.exc_text = _frames(record.exc_info)\n"
+        "                record.exc_info = None",
+        "                pass",
+        _PROVENANCE,
+    ),
+    # A kept finding spells the caller's key.
+    (
+        "prov34-log-location",
+        _HYGIENE,
+        '        {**entry, "loc": recorded_location(entry.get("loc", ()), recognised)}',
+        "        entry",
+        _PROVENANCE,
+    ),
+    # A kept record names a tool the server does not declare.
+    (
+        "prov34-log-tool-name",
+        _HYGIENE,
+        "    return value if isinstance(value, str) and value in MCP_TOOL_SCOPES "
+        "else UNRECOGNISED_KEY",
+        "    return value",
+        _PROVENANCE,
+    ),
+    # The event-stream library's chunk log is not one of the transport's.
+    (
+        "prov34-log-sse",
+        _HYGIENE,
+        '"mcp_types", "sse_starlette")',
+        '"mcp_types")',
+        _PROVENANCE,
+    ),
+    # `record_event`'s default is the path as sent again.
+    (
+        "prov34-target-default",
+        _AUDIT,
+        "else (route_target(request.scope) if request else None),",
+        "else (request.url.path if request else None),",
+        _PROVENANCE,
+    ),
+    # An ingress refusal's row keeps the path as sent.
+    (
+        "prov34-target-ingress",
+        _AUDIT,
+        "            target=route_target(scope),",
+        '            target=scope.get("path"),',
+        _PROVENANCE,
+    ),
+    # A refused token's row keeps the path as sent.
+    (
+        "prov34-target-bearer",
+        ROOT / "app/services/tokens.py",
+        'target=audit.route_target(request.scope) if request is not None else "/mcp/",',
+        'target=request.url.path if request is not None else "/mcp/",',
+        _PROVENANCE,
+    ),
+    # A matched route is named by the path that matched it, not by its template.
+    (
+        "prov34-target-template",
+        _AUDIT,
+        "            target = path\n",
+        "            target = route_path\n",
+        _PROVENANCE,
     ),
 ]
 
