@@ -590,6 +590,18 @@ async def test_every_validator_a_request_runs_is_registered():
     assert found <= set(VALIDATORS), found - set(VALIDATORS)
 
 
+def test_every_registered_rule_is_one_the_browser_has_words_for():
+    """The shared fixture is the subject: the catalogue suite holds `en-AU` to a
+    `validation.request.<type>` entry for each rule it lists, so a rule the server
+    registers is never shown in the browser as its English fallback."""
+    from app.refusals import RULES
+
+    fixture = REPO / "frontend/src/lib/__fixtures__/registered-rules.json"
+    listed = json.loads(fixture.read_text(encoding="utf-8"))["rules"]
+    assert "text_unstorable" in listed
+    assert sorted(RULES) == sorted(listed)
+
+
 def test_the_walk_sees_an_unregistered_validator():
     """The walk's own control: a validator nobody registered is found."""
     from app.refusals import VALIDATORS
