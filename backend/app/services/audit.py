@@ -15,12 +15,15 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import re
 import uuid
+import weakref
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request
+from starlette.routing import compile_path, get_route_path
 from starlette.types import Scope
 
 from app.auth.budget import REFUSAL_WINDOW, RefusalBudget
@@ -108,6 +111,56 @@ def external_reference(value: str | None) -> str:
     return "sha256:" + hashlib.sha256(value.encode("utf-8", errors="surrogatepass")).hexdigest()
 
 
+#: What `target` holds for a request whose path no route matched (rule 20; #34).
+UNROUTED = "unrouted"
+#: Where a request's route template is kept on its scope's state once resolved, so
+#: a mounted child (where `scope["app"]` is the child) reads the parent's answer.
+ROUTE_TARGET_KEY = "audit_target"
+
+
+#: Each app's route templates in dispatch order, compiled once per app.
+_TABLES: weakref.WeakKeyDictionary[object, list[tuple[re.Pattern[str], frozenset[str], str]]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _table(app: object) -> list[tuple[re.Pattern[str], frozenset[str], str]]:
+    table = _TABLES.get(app)
+    if table is None:
+        from app.auth.registry import iter_route_templates
+
+        table = [
+            (compile_path(path)[0], methods, path) for path, methods in iter_route_templates(app)
+        ]
+        _TABLES[app] = table
+    return table
+
+
+def route_target(scope: Scope) -> str:
+    """What `security_event.target` holds for a request: the template of the route
+    its path matched (`/auth/tokens/{token_id}`), or `UNROUTED`. Never the path as the
+    caller spelled it, which a database the server keeps must not hold (rule 20, the
+    owner's answer on #34)."""
+    state = scope.setdefault("state", {})
+    cached = state.get(ROUTE_TARGET_KEY)
+    if isinstance(cached, str):
+        return cached
+    app = scope.get("app")
+    route_path = get_route_path(scope)
+    method = scope.get("method", "")
+    target = None
+    for regex, methods, path in _table(app) if app is not None else ():
+        if regex.match(route_path) is None:
+            continue
+        if not methods or method in methods:
+            target = path
+            break
+        target = target or path
+    target = target or UNROUTED
+    state[ROUTE_TARGET_KEY] = target
+    return target
+
+
 def client_address_of(request: Request | None) -> str | None:
     if request is None:
         return None
@@ -131,6 +184,8 @@ async def record_event(
 ) -> SecurityEvent:
     """Append one event to the caller's transaction. `detail` is capped at the
     column's 500 characters; nothing here ever formats a body or a secret into it.
+    `target` is a literal the caller passes (a route template, an operation's name),
+    or else the route template the request matched (`route_target`).
 
     The tenant and the principal record come from `principal` when it carries
     them — every signed-in caller does, from the resolver. `tenant_id` names the
@@ -145,7 +200,7 @@ async def record_event(
         principal_kind=principal.label if principal is not None else None,
         principal_subject=principal.subject if principal is not None else None,
         client_address=client_address or client_address_of(request),
-        target=target if target is not None else (request.url.path if request else None),
+        target=target if target is not None else (route_target(request.scope) if request else None),
         detail=detail[:500] if detail else None,
     )
     session.add(event)
@@ -164,7 +219,8 @@ async def record_ingress_rejection(
 
     The guard deliberately runs before credential resolution, so the caller is
     recorded as anonymous and no credential-bearing header is inspected. The
-    target is the decoded path only — never the query string or request body.
+    target is the route template the path matches, or `UNROUTED`: never the path, the
+    query string or the request body (rule 20).
     This owns its transaction because a rejected request never reaches FastAPI's
     request-scoped database session.
 
@@ -194,7 +250,7 @@ async def record_ingress_rejection(
             session,
             event_type,
             principal=anonymous(),
-            target=scope.get("path"),
+            target=route_target(scope),
             detail=f"method={scope.get('method', '')} setting={setting}",
             client_address=address,
         )

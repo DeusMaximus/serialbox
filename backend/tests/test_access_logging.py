@@ -10,6 +10,9 @@ from pathlib import Path
 
 import pytest
 
+#: A path no route has, chosen by the caller.
+CHOSEN_PATH = "/integration-caller-chosen-path"
+
 
 @pytest.mark.parametrize("protocol", ["h11", "httptools"])
 def test_access_logs_keep_requests_without_oauth_query_credentials(tmp_path, protocol):
@@ -62,6 +65,9 @@ def test_access_logs_keep_requests_without_oauth_query_credentials(tmp_path, pro
         for path in paths:
             assert request(path + "?code=" + marker + "&state=" + marker) in {200, 404}
         assert request("/healthz?access_token=" + marker) == 200
+        # A path the caller chose is kept: the access log's declared exception (rule 20,
+        # the owner's answer on #34). Its query is not.
+        assert request(CHOSEN_PATH + "?code=" + marker) == 401
     finally:
         process.terminate()
         try:
@@ -70,7 +76,7 @@ def test_access_logs_keep_requests_without_oauth_query_credentials(tmp_path, pro
             process.kill()
             process.wait()
     logged = logfile.read_text()
-    for path in paths:
+    for path in (*paths, CHOSEN_PATH):
         assert f'"GET {path} HTTP/1.1"' in logged, logged
     assert marker not in logged
 

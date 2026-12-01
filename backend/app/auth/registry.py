@@ -370,6 +370,14 @@ def iter_dispatch_order(app: FastAPI) -> Iterator[EffectiveRoute | Mount]:
                     yield leaf
 
 
+def iter_route_templates(app: FastAPI) -> Iterator[tuple[str, frozenset[str]]]:
+    """Every leaf route's path template and methods, the app's own and those under
+    its mounts, in the order Starlette tries them: what `security_event.target`
+    names a request by (`app.services.audit.route_target`; rule 20)."""
+    for leaf in _walk(app.routes, "", mounted=False):
+        yield leaf.path, leaf.methods
+
+
 def iter_mounted_routes(app: FastAPI) -> Iterator[MountedRoute]:
     """Every leaf route under every `Mount`, nested mounts descended, so the
     enumeration covers the child HTTP surface as well as the REST leaves. The

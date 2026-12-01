@@ -35,7 +35,7 @@ a large jump either way is worth a look.
 | Frontend build | `npm run build` | `tsc -b` then Vite; also the compile-time check on every static `t("…")` key. |
 | Frontend lint | `npm run lint` | oxlint, then `scripts/check-palette.mjs`: colours come from the tokens in `src/index.css`, never a stock Tailwind palette utility. |
 | E2E (~17) | `npm run test:e2e` | Playwright; reuses an API on `DEV_API_PORT` (8000) and Vite on `DEV_WEB_PORT` (5173), else starts both. The `setup` project claims an **unclaimed** instance through `recovery reset-password --login-name` (`E2E_LOGIN_NAME`, `E2E_PASSWORD`; see `e2e/api.ts`) and only signs into a claimed one. `e2e/setup.spec.ts` drives the setup form with every row of the sign-in name and password fixtures; the page is told the instance is unclaimed and its setup request is answered in the page, so it never claims. `npx playwright install chromium` once. |
-| Mutation harness | `uv run python mutation_test.py` | 553 cases: the CI classifier's 73 (#5; `-k ci-`, about 12 minutes), the sign-in name rule's 6 (#10; `-k login-`), the password and token-name rules' 12 (#21; `-k pw-`, `-k tokname-`), the MCP grant tenant's 7 (#8; `-k grant-`, about 3 minutes), the revisions' 362 (#4, #38 for revision 002's, and #41 for its four stops, `-k db-stop`; `-k db-`, about an hour), the refusal-redaction policy's and its route walk's 24 (#9, #35; `-k redact-`), the refused token's description 7 (#32; `-k token-refused`), the reference currency's 13 (#19; `-k env19-`), the templates' warnings' 12 (#57; `-k env57-`) and the schema document's comparisons' 37 (#20; `-k 20-`); see "Mutation testing". |
+| Mutation harness | `uv run python mutation_test.py` | 582 cases: the CI classifier's 73 (#5; `-k ci-`, about 12 minutes), the sign-in name rule's 6 (#10; `-k login-`), the password and token-name rules' 12 (#21; `-k pw-`, `-k tokname-`), the MCP grant tenant's 7 (#8; `-k grant-`, about 3 minutes), the revisions' 362 (#4, #38 for revision 002's, and #41 for its four stops, `-k db-stop`; `-k db-`, about an hour), the refusal-redaction policy's and its route walk's 24 (#9, #35; `-k redact-`), the refusal provenance and output contract's 29 (#34; `-k prov34-`), the refused token's description 7 (#32; `-k token-refused`), the reference currency's 13 (#19; `-k env19-`), the templates' warnings' 12 (#57; `-k env57-`) and the schema document's comparisons' 37 (#20; `-k 20-`); see "Mutation testing". |
 
 **One pytest session per database.** Two runs against one database interfere: the
 conftest truncates between tests and migrates at session start, and the failure mode
@@ -255,7 +255,13 @@ the settings service's sentences) bypassing it, all held by
 `redact-walk-*`): a service sentence only a field in an otherwise valid request reaches,
 and the route table moving away from the walk's hand-written inventory (a body read with
 no model, as JSON, as a form or through the ASGI receive; a body that is a mapping; an
-unlisted input; a listed route gone). #32 added the refused token's (`token-refused-*`): each field
+unlisted input; a listed route gone). #34 added the provenance and output contract's
+(`prov34-*`, held by `tests/test_refusal_provenance.py`): the backstop and what each writer
+feeds it, a registered rule's words and parameters, the validator registry, the MCP
+transport's wrapper and each of its parts (an event stream held back included, held by
+`tests/test_mcp_modern_hold.py`), the scope check's unknown tool, FastMCP's
+masking, each part of the libraries' log policy, and each writer of
+`security_event.target`; it re-anchored #9's cases on the policy as rewritten. #32 added the refused token's (`token-refused-*`): each field
 of a use-after-revoke row broken on its own in `resolve_bearer`, and the row described
 through the authorisation resolver again. #19 added the reference currency's
 (`env19-*`): the release template's setting, its default and its read-once warning

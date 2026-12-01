@@ -102,6 +102,23 @@ describe("resolveApiError", () => {
     expect(resolved.code).toBe("request.validation");
   });
 
+  it("renders a registered rule's finding through the catalogue", () => {
+    const resolved = resolveApiError("Unprocessable Entity", {
+      detail: [
+        {
+          loc: ["body", "name"],
+          msg: "contains a character serialbox can't store",
+          type: "text_unstorable",
+        },
+      ],
+      code: "request.validation",
+      params: { errors: [{ field: "name", type: "text_unstorable" }] },
+    });
+    expect(resolved.message).toBe(
+      "Name contains a character Serialbox can't store. Remove it and try again.",
+    );
+  });
+
   it("keeps each original English finding when its future validation type is unknown", () => {
     const resolved = resolveApiError("Unprocessable Entity", {
       detail: [

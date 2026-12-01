@@ -1,24 +1,46 @@
-"""Credential-free access and authentication diagnostics (T10).
+"""Credential-free access and authentication diagnostics (T10), and the MCP
+libraries' diagnostics as rule 20 lets the server keep them (#9, #34).
 
 The record factory runs before any handler can format or copy credentials. The
 app installs it before constructing the authentication libraries. Logging handler
 configuration does not replace the record factory. Requests and OAuth
 protocol decisions are untouched; nginx owns its separate request log format.
 
-The MCP libraries' other diagnostics keep their words and lose any structured value
-they were handed: a refused tool call's findings go through `app.refusals`, as the
-refusal itself does (rule 20; #9), and anything else structured is withheld whole.
+A log record is something the server keeps, so it holds only text the server owns
+(rule 20). The MCP libraries' records are written by code this repository doesn't
+own, and their words carry what the caller sent in three ways: a structured argument
+(a tool's arguments), a scalar argument (a tool name, a resource URI), and a message
+formatted before it reached the logger (an unknown session ID). Nothing about a
+record says which of its parts came from the caller, so the policy is by
+registration, and it fails closed:
+
+- **A registered record** (`LIBRARY_RECORDS`: its message template, read from the
+  library's source) keeps its words, and each of its arguments goes through the
+  policy registered for its position: a declared tool's name, or validation findings
+  rendered by `app.refusals` with their location as a kept record may spell it.
+- **Any other record** keeps its logger, level and code location, and its words and
+  arguments are replaced by `WITHHELD`.
+- **An exception** on either keeps its traceback's frames and its type, and loses its
+  message (`_frames`), which is as likely to quote the input as any other text.
+
+The authentication libraries' records keep only their severity and source, as T10
+decided.
 """
 
 import logging
+import traceback
+from collections.abc import Callable
 from typing import Any
 
 from pydantic import ValidationError
 
-from app.refusals import findings, sentence
+from app.refusals import UNRECOGNISED_KEY, findings, recorded_location
 
 #: What a library diagnostic says in place of a structured value it was handed.
 OMITTED = "<omitted>"
+
+#: What an unregistered MCP library record says, with its code location.
+WITHHELD = "MCP library diagnostic at %s; its words are withheld (rule 20)"
 
 
 def _is_findings(value: Any) -> bool:
@@ -29,18 +51,69 @@ def _is_findings(value: Any) -> bool:
     )
 
 
-def _private_arg(value: Any) -> Any:
-    """One argument of a library diagnostic, as a refusal may show it (rule 20; #9):
-    validation findings and errors through `app.refusals`, any other structured value
-    (a tool's arguments, a request's params) withheld whole. A scalar stays: the
-    libraries pass names, counts and states that way."""
+def _tool_name(value: Any) -> Any:
+    """A tool name, kept when the server declares that tool (the registry's own
+    text), else the marker."""
+    from app.auth.registry import MCP_TOOL_SCOPES
+
+    return value if isinstance(value, str) and value in MCP_TOOL_SCOPES else UNRECOGNISED_KEY
+
+
+def _findings(value: Any) -> Any:
+    """Validation findings as `app.refusals` renders them, each location spelled with
+    the names the declared tools recognise (rule 20: a kept record never holds a key in
+    the caller's spelling). Anything else, a string included, is withheld."""
     if isinstance(value, ValidationError):
-        return sentence(value)
-    if _is_findings(value):
-        return findings(value)
-    if isinstance(value, dict | list | tuple | set | frozenset):
+        value = value.errors(include_url=False)
+    if not _is_findings(value):
         return OMITTED
-    return value
+    from app.mcp import declared_parameter_names
+
+    recognised = declared_parameter_names()
+    return [
+        {**entry, "loc": recorded_location(entry.get("loc", ()), recognised)}
+        for entry in findings(value)
+    ]
+
+
+#: The MCP libraries' records that keep their words: each message template exactly as
+#: the library's source writes it, with the policy for each of its arguments. FastMCP
+#: writes the first beside every refused tool call (`server.call_tool`).
+LIBRARY_RECORDS: dict[str, tuple[Callable[[Any], Any], ...]] = {
+    "Invalid arguments for tool %r: %s": (_tool_name, _findings),
+}
+
+
+#: The loggers of the MCP transport's libraries: the SDK, FastMCP, and the event-stream
+#: response the SDK sends through, which logs every chunk before it leaves.
+LIBRARY_LOGGERS = ("fastmcp", "mcp", "mcp_types", "sse_starlette")
+
+
+def _library(name: str) -> bool:
+    return name.split(".", 1)[0] in LIBRARY_LOGGERS
+
+
+def _frames(exc_info: Any) -> str:
+    """An exception as a kept record may hold it: each frame of the traceback (the
+    code's own file, line and source) and the exception's type, for the exception and
+    everything it was raised from; never its message."""
+    exc = exc_info[1] if isinstance(exc_info, tuple) else exc_info
+    parts: list[str] = []
+    seen: set[int] = set()
+    while isinstance(exc, BaseException) and id(exc) not in seen:
+        seen.add(id(exc))
+        block = ["Traceback (most recent call last):\n"] if exc.__traceback__ else []
+        block += traceback.format_tb(exc.__traceback__)
+        kind = type(exc)
+        block.append(f"{kind.__module__}.{kind.__qualname__}: {OMITTED}\n")
+        parts.insert(0, "".join(block))
+        if exc.__cause__ is not None:
+            exc = exc.__cause__
+        elif exc.__context__ is not None and not exc.__suppress_context__:
+            exc = exc.__context__
+        else:
+            break
+    return "\nThe above exception was the cause of the following one:\n\n".join(parts).rstrip("\n")
 
 
 class PrivateLogRecords:
@@ -66,14 +139,17 @@ class PrivateLogRecords:
             record.exc_info = None
             record.exc_text = None
             record.stack_info = None
-        elif record.name.startswith(("fastmcp.", "mcp.")):
-            # FastMCP logs a refused tool call's findings beside the refusal
-            # (`Invalid arguments for tool …`), and its debug line logs every call's
-            # arguments. Both are the caller's values: the record keeps its words.
-            if isinstance(record.args, tuple):
-                record.args = tuple(_private_arg(arg) for arg in record.args)
-            elif isinstance(record.args, dict):
-                record.args = {key: _private_arg(arg) for key, arg in record.args.items()}
+        elif _library(record.name):
+            policies = LIBRARY_RECORDS.get(record.msg) if isinstance(record.msg, str) else None
+            args = record.args if isinstance(record.args, tuple) else ()
+            if policies is not None and len(policies) == len(args):
+                record.args = tuple(policy(arg) for policy, arg in zip(policies, args, strict=True))
+            else:
+                record.msg = WITHHELD
+                record.args = (f"{record.name}.{record.funcName}:{record.lineno}",)
+            if record.exc_info:
+                record.exc_text = _frames(record.exc_info)
+                record.exc_info = None
         return record
 
 

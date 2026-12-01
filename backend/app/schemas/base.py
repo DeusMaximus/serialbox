@@ -12,12 +12,15 @@ from typing import Any
 
 from pydantic import BaseModel, field_validator
 
-from app.services.text import require_storable_text
+from app.refusals import TEXT_UNSTORABLE
+from app.services.text import is_storable_text
 
 
 def _check(value: Any) -> Any:
     if isinstance(value, str):
-        require_storable_text(value)
+        if not is_storable_text(value):
+            # A registered rule (rule 20): its refusal shows the rule's own words.
+            raise TEXT_UNSTORABLE.error()
     elif isinstance(value, list):
         for item in value:
             _check(item)
@@ -25,7 +28,13 @@ def _check(value: Any) -> Any:
 
 
 class RequestModel(BaseModel):
-    """A request body whose text may reach a column."""
+    """A request body whose text may reach a column.
+
+    Every validator a request schema runs is a registered rule (`app.refusals.RULES`,
+    `VALIDATORS`): a refusal shows a validator's words and parameters only because
+    they were registered, never because of the error type they are raised under. A
+    schema or an error context built from a request (a `Literal` of another field's
+    values) cannot be registered (rule 20)."""
 
     @field_validator("*", mode="after")
     @classmethod

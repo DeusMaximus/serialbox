@@ -255,28 +255,50 @@ mechanism.
     *Prevents:* a vocabulary that can't change inside a transaction; a value the
     database accepts and the code doesn't know.
 20. **Services raise domain errors, never HTTP exceptions.** The REST handler and
-    MCP's tool-error conversion translate them. A refusal names the field and the rule.
-    It never echoes a value the caller sent in a request body or a tool's arguments: a
-    REST 422 finding carries no `input`, and its message and parameters are the
-    schema's or the server's own (`app/refusals.py`); an MCP tool's argument refusal
-    says the same as one line; a service never formats a submitted value into a
-    `DomainError`. Never a credential or a secret value from anywhere else. Where a
-    caller's own text can still come back, by design or not yet covered:
-    - **the field path** names the caller's keys, a key inside a mapping-typed field
-      included (a limit);
-    - **a URL path** is kept by the access log and in `security_event.target`; the
-      query never is (a declared exception: the path is the request's address);
-    - **the MCP OAuth routes** answer in the protocol's error bodies, which name public
-      parameters back (a client_id, a redirect URI, a requested scope) and never a
-      credential parameter (a declared exception);
-    - **the MCP transport's** refusal of a malformed JSON-RPC envelope, its refusal of
-      a tool, resource, prompt or session it doesn't hold, and the MCP libraries'
-      scalar and preformatted diagnostics repeat what was sent (defects: #34).
+    MCP's tool-error conversion translate them. A refusal names the field and the rule,
+    never a value the caller sent, and never a credential or a secret value from
+    anywhere else. **Where the text ends up decides what it may hold:** what goes back
+    only to the caller who sent it may name the caller's own keys; what the server keeps
+    (a log record, a table) holds only text the server owns. **Each part of a refusal is
+    the server's because of how it was made, never because of the name it travels
+    under** (`app/refusals.py`):
+    - **its words and parameters** are pydantic's template for its own error type,
+      rendered from the parameters the schema declares, or a registered rule's
+      (`RULES`), or a fixed sentence. Every validator a request schema runs is a
+      registered rule (`VALIDATORS`); a schema or an error context built from a request
+      is never trusted, and a kept parameter holding anything the request carried is
+      withheld as a backstop. A service never formats a submitted value into a
+      `DomainError`;
+    - **its field path** (`detail[].loc`, `params.errors[].field`, an MCP refusal's
+      path) names the caller's keys in the response only. Anything the server keeps
+      spells a path with the schema's names, indices and a fixed marker;
+    - **the MCP transport's JSON-RPC errors** keep their code and envelope, carry a
+      message the server registered and no `data` but what it rebuilds from its own
+      constants (`app/mcp_transport.py`). A tool body's unexpected exception is masked;
+    - **the MCP libraries' log records** keep their words only when registered, with a
+      policy for each argument; any other keeps its code location, and an exception
+      its frames and type, never its message (`app/log_hygiene.py`);
+    - **`security_event.target`** is the route template the request matched, `unrouted`,
+      or a host-side operation's name, never a path as it was sent.
+
+    The CSV importer and changeset preview and confirm (M1) render their refusals
+    through the same policy, and their logs and audit rows are kept records under this
+    rule. Declared exceptions, each no wider than the protocol or the operator needs:
+    - **the access log** keeps the request's path and never its query: it is the
+      operator's log, and every proxy in front of the instance keeps the same path;
+    - **the MCP OAuth routes** answer in the protocol's error bodies, which name back
+      what the protocol defines as public: a `client_id`, a `redirect_uri`, a requested
+      `scope`, a client's registered `grant_types`, the `state` an authorization
+      request carried, and the provider's `error` and `error_description` relayed from
+      the callback. "Public" is the protocol's classification, not a claim that the
+      text is safe. Never a credential parameter;
+    - **a JSON-RPC response's `id`** is the request's, as the protocol has it.
 
     (brief → *Architecture carried over*.)
     *Prevents:* a service that only works behind HTTP; an MCP client getting a 500
     for bad input; a 422 that hands back a password sent in the wrong field, under a
-    name no list holds, or inside an object or a list.
+    name no list holds, or inside an object or a list; a parameter trusted for its
+    name; a log or a table that keeps a path or a key as a caller spelled it.
 21. **The import/export shape is declared once.** That declaration *is* the
     Serialbox CSV format: documented, versioned, and the only import path. Export,
     import and the templates all read it. Never hand-write a header or a parser
@@ -540,6 +562,9 @@ backend/
                        #   audit, instance settings, write gate, read snapshot, text
     routers/           # REST endpoints, thin over services
     mcp.py             # MCP tools, thin over services (get_meta only, for now)
+    mcp_transport.py   # the MCP transport's JSON-RPC errors, rebuilt by the refusal policy
+    refusals.py        # what a refusal may say and what the server keeps of it (rule 20)
+    log_hygiene.py     # what a log record may keep: access lines, library diagnostics
     ingress.py         # Host/Origin guard, forwarded-client resolution (rule 22)
   alembic/             # migrations: revision 001 creates every table and the seed rows;
                        #   002 adds two forms, a role, the form keys and the tag settings

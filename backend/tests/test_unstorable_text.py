@@ -30,7 +30,12 @@ from app.routers.auth import OIDC_PROVIDER_ATTR
 from app.schemas.base import RequestModel
 from app.services import oidc as oidc_service
 from app.services.oidc import CallbackError, OidcLoginRefused, validate_id_token_claims
-from app.services.text import has_utf8_form, is_storable_text, require_storable_text
+from app.services.text import (
+    UNSTORABLE_MESSAGE,
+    has_utf8_form,
+    is_storable_text,
+    require_storable_text,
+)
 from tests.oidc_fake import OWNER_SUB, FakeIdp
 from tests.test_auth_oidc import (
     ORIGIN,
@@ -102,13 +107,17 @@ def _the_refusal(resp, field: str) -> None:
     assert resp.status_code == 422, f"{resp.status_code} {resp.text[:200]}"
     body = resp.json()
     assert body["code"] == "request.validation", body
-    # `value_error` is our validator. A constrained `str` (a `min_length`, a pattern)
-    # hands the value to pydantic's core first, which has its own word for a value with
-    # no UTF-8 form, so that one never reaches ours. Either is a named refusal.
+    # `text_unstorable` is our validator, a registered rule (rule 20, #34), whose words
+    # the refusal shows. A constrained `str` (a `min_length`, a pattern) hands the value
+    # to pydantic's core first, which has its own word for a value with no UTF-8 form,
+    # so that one never reaches ours. Either is a named refusal.
     types_for_field = {
         finding["type"] for finding in body["params"]["errors"] if finding["field"] == field
     }
-    assert types_for_field & {"value_error", "string_unicode"}, body
+    assert types_for_field & {"text_unstorable", "string_unicode"}, body
+    for finding in body["detail"]:
+        if finding["type"] == "text_unstorable":
+            assert finding["msg"] == UNSTORABLE_MESSAGE
 
 
 @pytest.mark.parametrize("value", UNSTORABLE)

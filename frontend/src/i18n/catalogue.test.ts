@@ -24,6 +24,7 @@ import { formatNumber } from "../lib/format";
 import { counted, fieldLabel } from "../lib/labels";
 import { resetFormatPreferences, setFormatPreferences } from "../lib/presentation";
 import apiErrorCodes from "../lib/__fixtures__/api-error-codes.json";
+import registeredRules from "../lib/__fixtures__/registered-rules.json";
 import { camelizeKey } from "../lib/apiError";
 import enAU from "./catalogues/en-AU.json";
 import i18n, { manifest } from "./index";
@@ -309,6 +310,24 @@ describe("runtime behaviour the app relies on", () => {
   it("carries direction metadata for the resolved language", () => {
     const entry = manifest.languages.find((language) => language.tag === i18n.language);
     expect(entry?.direction).toBe("ltr");
+  });
+});
+
+describe("registered validation rules: each has the browser's own words", () => {
+  // The shared fixture is the subject; the backend suite pins `app.refusals.RULES` to
+  // the same file, so a rule the server registers cannot reach the browser as its
+  // English fallback (rule 20, #34).
+  it("lists at least the rule the base request model enforces", () => {
+    expect(registeredRules.rules).toContain("text_unstorable");
+  });
+
+  it.each(registeredRules.rules)("validation.request.%s resolves with its field", (rule) => {
+    const key = `validation.request.${rule}`;
+    expect(i18n.exists(key), key).toBe(true);
+    const text = (i18n.t as (key: string, options?: Record<string, unknown>) => string)(key, {
+      field: "‹field›",
+    });
+    expect(text).toContain("‹field›");
   });
 });
 

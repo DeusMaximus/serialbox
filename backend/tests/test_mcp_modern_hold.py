@@ -39,6 +39,7 @@ from sqlalchemy import text
 
 from app.db import session_scope
 from app.mcp_hold_probe import HOLD_MARKER, hold_probe_seconds, install_hold_probe
+from app.mcp_transport import JsonRpcRefusals
 
 pytestmark = pytest.mark.anyio
 
@@ -108,13 +109,19 @@ def _isolated_app(hold_seconds: int):
         return {"ok": True}
 
     install_hold_probe(server, hold_seconds)
-    return create_streamable_http_app(
+    child = create_streamable_http_app(
         server=server,
         streamable_http_path="/",
         auth=None,
         json_response=False,
         stateless_http=False,
     )
+    # The transport wrapped as the shipped mount wraps it (`app.main.build_mcp_app`;
+    # #34), so a keepalive the refusal policy held back would show here.
+    for route in child.router.routes:
+        if getattr(route, "path", None) == "/":
+            route.app = JsonRpcRefusals(route.app)
+    return child
 
 
 class _RunningServer:

@@ -192,7 +192,9 @@ async def test_host_and_origin_rejections_are_audited_without_request_data():
             "anon",
             None,
             OUTSIDE_PEER[0],
-            "/audit-host",
+            # No route matches the path, so the row says so and keeps none of it
+            # (rule 20, #34).
+            audit.UNROUTED,
             "method=GET setting=ALLOWED_HOSTS",
         ),
         (
