@@ -202,6 +202,89 @@ def test_source_override_ignores_published_images(tmp_path):
         assert services[service]["build"]["args"]["SOURCE_REVISION"] == REVISION
 
 
+# --- The release template beside the source template (#19) ----------------------------
+# An operator of a downloaded bundle has only `env.example` (`release.env.example`). A
+# setting it leaves out takes its default without anyone choosing it, and for one that
+# revision 001 reads once, the default becomes the installation's fact (rule 6).
+
+SOURCE_TEMPLATE = ROOT / ".env.example"
+RELEASE_TEMPLATE = ROOT / "release.env.example"
+#: A setting line, set or commented out: `NAME=` or `# NAME=`. Prose never starts so.
+SETTING_LINE = re.compile(r"#?\s*([A-Z][A-Z0-9_]*)=")
+
+#: Every setting `.env.example` documents and the release template leaves out, and why.
+#: Literal, so that a new setting in `.env.example` fails here until someone decides
+#: whether a bundle's operator needs it. In: what that operator must decide before the
+#: first start, or cannot change afterwards. Out: what only a source checkout reads, and
+#: what is optional and can be set at any time with nothing lost, which the template's
+#: last line leaves to the docs site's configuration reference.
+LEFT_OUT_OF_THE_RELEASE_TEMPLATE = {
+    "COMPOSE_PATH_SEPARATOR": "a source checkout's; goes with COMPOSE_FILE",
+    "COMPOSE_FILE": "a source checkout's; names docker-compose.build.yml, which no bundle has",
+    "POSTGRES_HOST": "a source-run API's; the bundle's containers are pinned to db:5432",
+    "POSTGRES_PORT": "a source-run API's; the bundle publishes no database port",
+    "DATABASE_URL": "points away from the db service the bundle starts; never a bundle's",
+    "ALLOWED_ORIGINS": "optional, rarely needed, can be set at any time",
+    "MCP_OAUTH_ALLOWED_REDIRECT_URIS": "optional narrowing, can be set at any time",
+    "AUDIT_RETENTION_DAYS": "optional; unset keeps every row, can be set at any time",
+}
+
+
+def template_settings(path: Path) -> list[str]:
+    return [m[1] for line in path.read_text().splitlines() if (m := SETTING_LINE.match(line))]
+
+
+def explanation_of(path: Path, name: str) -> list[str]:
+    """The comment lines directly above the setting's one line, top to bottom."""
+    lines = path.read_text().splitlines()
+    at = [i for i, line in enumerate(lines) if (m := SETTING_LINE.match(line)) and m[1] == name]
+    assert len(at) == 1, f"{path.name} names {name} on {len(at)} lines"
+    above = []
+    for line in reversed(lines[: at[0]]):
+        if not line.startswith("#"):
+            break
+        above.insert(0, line)
+    return above + [lines[at[0]]]
+
+
+def test_the_release_template_carries_the_reference_currency_and_its_read_once_warning():
+    """Revision 001 seeds the default tenant's reference currency from this setting at the
+    first migration, and never reads it again (`docs/schema.md` → `tenant_settings`).
+    The bundle's operator gets the choice, and the warning, as `.env.example` gives them."""
+    release = explanation_of(RELEASE_TEMPLATE, "REFERENCE_CURRENCY")
+    assert release[-1] == "# REFERENCE_CURRENCY=AUD"
+    text = " ".join(line.removeprefix("#").strip() for line in release)
+    for warning in (
+        "Read once, by the first migration",
+        "from then on the database is the setting",
+        "editing this does nothing to an existing installation",
+    ):
+        assert warning in text
+    assert release == explanation_of(SOURCE_TEMPLATE, "REFERENCE_CURRENCY")
+
+
+def test_every_setting_the_source_template_documents_is_released_or_left_out_for_a_reason():
+    # Compared with a literal that is not empty, so a parse that saw nothing cannot pass.
+    source, release = template_settings(SOURCE_TEMPLATE), template_settings(RELEASE_TEMPLATE)
+    assert sorted(set(source) - set(release)) == sorted(LEFT_OUT_OF_THE_RELEASE_TEMPLATE)
+    assert sorted(set(release) - set(source)) == []
+
+
+@pytest.mark.parametrize("currency", [None, "EUR"])
+def test_a_bundles_reference_currency_reaches_the_first_migration(packaged, currency):
+    """The setting is only a choice if it reaches `migrate`, the service that runs revision
+    001. Left commented out as shipped, nothing is passed and the application's default
+    applies; set, it is passed as written."""
+    env = (packaged / "env.example").read_text()
+    assert env.count("# REFERENCE_CURRENCY=AUD\n") == 1
+    if currency is not None:
+        env = env.replace("# REFERENCE_CURRENCY=AUD\n", f"REFERENCE_CURRENCY={currency}\n")
+    (packaged / ".env").write_text(env)
+    services = compose_config(packaged, packaged / "docker-compose.yml")["services"]
+    for service in ("migrate", "api"):
+        assert services[service].get("environment", {}).get("REFERENCE_CURRENCY") == currency
+
+
 def candidate():
     return {
         "path": ".github/workflows/release-candidate.yml",
