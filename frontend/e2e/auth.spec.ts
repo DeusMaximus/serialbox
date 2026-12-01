@@ -61,6 +61,28 @@ test("a signed-out browser must sign in, and sign out really ends the session", 
   await expect(page.getByRole("button", { name: "Sign out" })).toHaveCount(0);
 });
 
+/**
+ * A sign-in name pasted with whitespace around it is judged as the service
+ * judges it: trimmed first, then held to its 64 characters (#21). Padded to 65
+ * characters here, so a field that cut at 64 before the trim (the old
+ * `maxLength`) would send a different name and be refused.
+ */
+test("a sign-in name pasted with whitespace past 64 characters signs in", async ({ page }) => {
+  const pasted = `${" ".repeat(65 - ADMIN_LOGIN_NAME.length)}${ADMIN_LOGIN_NAME}`;
+  expect(pasted.length).toBe(65);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await page.getByLabel("Sign-in name").fill(pasted);
+  await expect(page.getByLabel("Sign-in name")).toHaveValue(pasted);
+  await page.getByLabel("Password").fill(ADMIN_PASSWORD);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByTestId("identity")).toHaveText(ADMIN_LOGIN_NAME.toLowerCase());
+
+  // Leave no session behind.
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+});
+
 test.afterAll("revoke the token this run minted", async () => {
   const api = await apiContext();
   const tokens = (await (await api.get("/auth/tokens")).json()) as { id: string; name: string }[];

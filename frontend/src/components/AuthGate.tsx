@@ -5,7 +5,8 @@ import { useTranslation } from "react-i18next";
 
 import { ApiError, api, authSessionQuery, setCsrfToken } from "../api/client";
 import { providerName } from "../lib/labels";
-import { canonicalLoginName } from "../lib/loginName";
+import { canonicalLoginName, submittedLoginName } from "../lib/loginName";
+import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, passwordRefusal } from "../lib/password";
 import { Button, Card, ErrorBanner, Field, Input } from "./ui";
 
 /** The authentication boundary. Every render of the app passes through here:
@@ -234,9 +235,9 @@ function SetupScreen({ onDone }: { onDone: () => void }) {
     }
     try {
       // The name the check judged, in the form the service stores: what the
-      // service then judges is exactly what the browser did.
-      const loginName = canonicalLoginName(values.loginName) ?? values.loginName;
-      await api.setup(values.token.trim(), loginName, values.password);
+      // service then judges is exactly what the browser did. The password goes
+      // as typed: the service never trims one.
+      await api.setup(values.token.trim(), submittedLoginName(values.loginName), values.password);
       await onDone();
     } catch (err) {
       setError(messageFor(err, t("common.requestFailed")));
@@ -284,7 +285,21 @@ function SetupScreen({ onDone }: { onDone: () => void }) {
             <Input
               type="password"
               autoComplete="new-password"
-              {...register("password", { required: true, minLength: 12 })}
+              // Not `minLength` or `maxLength`: they count UTF-16 units, and the
+              // service counts characters, so six emoji would pass a 12 floor.
+              {...register("password", {
+                required: t("api.auth.password_too_short", { min: MIN_PASSWORD_LENGTH }),
+                validate: (value) => {
+                  const refusal = passwordRefusal(value);
+                  if (refusal === "auth.password_too_short") {
+                    return t("api.auth.password_too_short", { min: MIN_PASSWORD_LENGTH });
+                  }
+                  if (refusal === "auth.password_too_long") {
+                    return t("api.auth.password_too_long", { max: MAX_PASSWORD_LENGTH });
+                  }
+                  return true;
+                },
+              })}
             />
           </Field>
           <Field label={t("auth.confirmPasswordLabel")} required error={errors.confirm?.message}>
@@ -317,7 +332,10 @@ function LoginScreen({ onDone }: { onDone: () => void }) {
   const onSubmit = handleSubmit(async (values) => {
     setError(null);
     try {
-      await api.login(values.loginName.trim(), values.password);
+      // Not `trim()`: JavaScript's set is not the service's (it removes a
+      // byte-order mark the service keeps), so the name goes as the service
+      // would read it.
+      await api.login(submittedLoginName(values.loginName), values.password);
       await onDone();
     } catch (err) {
       setError(messageFor(err, t("common.requestFailed")));
@@ -335,7 +353,8 @@ function LoginScreen({ onDone }: { onDone: () => void }) {
               autoComplete="username"
               autoCapitalize="none"
               spellCheck={false}
-              maxLength={64}
+              // No `maxLength`: it would cut a pasted name at 64 before the
+              // trim, and the 64-character limit is on the trimmed name.
               {...register("loginName", { required: true })}
             />
           </Field>

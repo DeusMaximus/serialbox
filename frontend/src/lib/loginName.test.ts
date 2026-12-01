@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 
 import fixture from "./__fixtures__/login-names.json";
-import { canonicalLoginName } from "./loginName";
+import { canonicalLoginName, submittedLoginName } from "./loginName";
 
 const ROWS = fixture.names;
 
@@ -33,6 +33,15 @@ describe("the sign-in name fixture", () => {
     "%s is judged as the service judges it",
     (_label, row) => {
       expect(canonicalLoginName(row.name), row.why).toBe(row.canonical);
+    },
+  );
+
+  // What the setup and sign-in screens submit (#21): the stored form, and a
+  // refused name exactly as typed, never cut or trimmed by JavaScript's rules.
+  it.each(ROWS.map((row) => [label(row.name), row] as const))(
+    "%s is submitted as the service would store it",
+    (_label, row) => {
+      expect(submittedLoginName(row.name), row.why).toBe(row.canonical ?? row.name);
     },
   );
 });

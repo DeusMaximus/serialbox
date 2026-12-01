@@ -47,6 +47,8 @@ ROOT = pathlib.Path(__file__).resolve().parent
 EXTRA_TARGETS: list[pathlib.Path] = [
     ROOT.parent / "frontend/src/lib/__fixtures__/api-error-codes.json",
     ROOT.parent / "frontend/src/lib/__fixtures__/login-names.json",
+    ROOT.parent / "frontend/src/lib/__fixtures__/passwords.json",
+    ROOT.parent / "frontend/src/lib/__fixtures__/token-names.json",
     ROOT.parent / "frontend/nginx/default.conf.template",
     ROOT.parent / "frontend/nginx/15-serialbox-server-names.envsh",
     ROOT / "Dockerfile",
@@ -188,6 +190,107 @@ CASES += [
         '"name": "_admin",\n      "canonical": null,',
         '"name": "_admin",\n      "canonical": "_admin",',
         "login_name_fixture",
+    ),
+]
+
+# --- #21: the password and token-name rules, held by tests/test_password_fixture.py and
+# tests/test_token_name_fixture.py against the fixtures the frontend's
+# src/lib/password.test.ts and src/lib/tokenName.test.ts read too. The service side
+# only, as for #10: the browser's mutants are vitest's, run by hand.
+_CREDENTIALS = ROOT / "app/auth/credentials.py"
+_AUTH = ROOT / "app/services/auth.py"
+_TOKENS = ROOT / "app/services/tokens.py"
+_PASSWORDS = ROOT.parent / "frontend/src/lib/__fixtures__/passwords.json"
+_TOKEN_NAMES = ROOT.parent / "frontend/src/lib/__fixtures__/token-names.json"
+_UTF16 = 'len(password.encode("utf-16-le")) // 2'
+CASES += [
+    (
+        "pw-floor",
+        _CREDENTIALS,
+        "MIN_PASSWORD_LENGTH = 12",
+        "MIN_PASSWORD_LENGTH = 11",
+        "password_fixture",
+    ),
+    (
+        "pw-ceiling",
+        _CREDENTIALS,
+        "MAX_PASSWORD_LENGTH = 1024",
+        "MAX_PASSWORD_LENGTH = 1025",
+        "password_fixture",
+    ),
+    # The browser's old count, UTF-16 units, at each limit on its own.
+    (
+        "pw-floor-utf16",
+        _AUTH,
+        "if len(password) < credentials.MIN_PASSWORD_LENGTH:",
+        f"if {_UTF16} < credentials.MIN_PASSWORD_LENGTH:",
+        "password_fixture",
+    ),
+    (
+        "pw-ceiling-utf16",
+        _AUTH,
+        "if len(password) > credentials.MAX_PASSWORD_LENGTH:",
+        f"if {_UTF16} > credentials.MAX_PASSWORD_LENGTH:",
+        "password_fixture",
+    ),
+    # A password trimmed before it is counted.
+    (
+        "pw-strip",
+        _AUTH,
+        "if len(password) < credentials.MIN_PASSWORD_LENGTH:",
+        "if len(password.strip()) < credentials.MIN_PASSWORD_LENGTH:",
+        "password_fixture",
+    ),
+    (
+        "pw-fixture-row",
+        _PASSWORDS,
+        '"code": "auth.password_too_short",\n      "why": "6 emoji',
+        '"code": null,\n      "why": "6 emoji',
+        "password_fixture",
+    ),
+    (
+        "tokname-limit",
+        _TOKENS,
+        "MAX_NAME_LENGTH = 100",
+        "MAX_NAME_LENGTH = 101",
+        "token_name_fixture",
+    ),
+    (
+        "tokname-no-strip",
+        _TOKENS,
+        "stripped = name.strip()",
+        "stripped = name",
+        "token_name_fixture",
+    ),
+    # JavaScript's trim() set in place of Python's: the rows the languages disagree on.
+    (
+        "tokname-js-whitespace",
+        _TOKENS,
+        "stripped = name.strip()",
+        'stripped = name.strip(" \\t\\n\\r\\x0b\\x0c\\xa0\\u3000\\ufeff")',
+        "token_name_fixture",
+    ),
+    # The limit on the name as sent, the old `maxLength`'s reading.
+    (
+        "tokname-unstripped-length",
+        _TOKENS,
+        "if len(stripped) > MAX_NAME_LENGTH:",
+        "if len(name) > MAX_NAME_LENGTH:",
+        "token_name_fixture",
+    ),
+    (
+        "tokname-utf16",
+        _TOKENS,
+        "if len(stripped) > MAX_NAME_LENGTH:",
+        'if len(stripped.encode("utf-16-le")) // 2 > MAX_NAME_LENGTH:',
+        "token_name_fixture",
+    ),
+    (
+        "tokname-fixture-row",
+        _TOKEN_NAMES,
+        '"stored": null,\n      "code": "value.out_of_range",\n      "why": "101 characters:',
+        '"stored": "n",\n      "code": null,\n      "why": "101 characters:',
+        "token_name_fixture",
     ),
 ]
 
