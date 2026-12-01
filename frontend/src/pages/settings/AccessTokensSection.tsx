@@ -9,6 +9,7 @@ import { Button, Card, EmptyState, ErrorBanner, Field, Input, Select } from "../
 import { formatDateTime } from "../../lib/format";
 import { counted } from "../../lib/labels";
 import { usePresentationVersion } from "../../lib/presentation";
+import { judgeTokenName, MAX_TOKEN_NAME_LENGTH } from "../../lib/tokenName";
 import { SectionHeader } from "./SectionHeader";
 
 /** Settings → Access tokens: mint, list and revoke the signed-in principal's
@@ -69,8 +70,10 @@ function CreateCard({ onMinted }: { onMinted: (minted: AccessTokenMinted) => voi
     setError(null);
     try {
       const days = values.expiry ? Number(values.expiry) : null;
+      // The name the check judged, as the service will store it. The check
+      // passed, so `stored` is set; the raw value is only a type-level fallback.
       const minted = await api.createToken({
-        name: values.name.trim(),
+        name: judgeTokenName(values.name).stored ?? values.name,
         scopes: scopesFor(values.access, values.sensitive),
         ...(days ? { expires_at: new Date(Date.now() + days * 86_400_000).toISOString() } : {}),
       });
@@ -87,12 +90,20 @@ function CreateCard({ onMinted }: { onMinted: (minted: AccessTokenMinted) => voi
       <form onSubmit={onSubmit} className="space-y-3">
         <Field label={t("settings.tokens.nameLabel")} required error={errors.name?.message}>
           <Input
-            maxLength={100}
+            // No `maxLength`: it would cut a pasted name at 100 UTF-16 units
+            // before the trim, and the limit is 100 characters of the trimmed name.
             placeholder={t("settings.tokens.namePlaceholder")}
             autoComplete="off"
             {...register("name", {
               required: t("validation.nameRequired"),
-              validate: (value) => value.trim().length > 0 || t("validation.nameRequired"),
+              validate: (value) => {
+                const { code } = judgeTokenName(value);
+                if (code === "name.blank") return t("validation.nameRequired");
+                if (code === "value.out_of_range") {
+                  return t("validation.nameTooLong", { max: MAX_TOKEN_NAME_LENGTH });
+                }
+                return true;
+              },
             })}
           />
         </Field>

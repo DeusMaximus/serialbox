@@ -1,0 +1,125 @@
+{
+  "note": "Access-token names and the verdict both sides must give, shared by both suites: backend/tests/test_token_name_fixture.py drives every row through tokens.validate_name and POST /auth/tokens, and src/lib/tokenName.test.ts drives every row through the access-token form's check. `stored` is the name the service stores, which the browser submits; `code` is the service's refusal, or null. The service trims with Python's str.strip() and then counts characters (code points), never UTF-16 units. The service is the authority: a row records what it does, and the browser follows. Changing a verdict here changes the rule on both sides at once.",
+  "names": [
+    {
+      "name": "",
+      "stored": null,
+      "code": "name.blank",
+      "why": "empty (the request schema refuses it before the service does)"
+    },
+    {
+      "name": "   ",
+      "stored": null,
+      "code": "name.blank",
+      "why": "spaces only"
+    },
+    {
+      "name": "\t\n",
+      "stored": null,
+      "code": "name.blank",
+      "why": "ASCII whitespace only"
+    },
+    {
+      "name": "\u00a0\u3000",
+      "stored": null,
+      "code": "name.blank",
+      "why": "no-break and ideographic spaces only: blank to both sides"
+    },
+    {
+      "name": "\u001c\u001f",
+      "stored": null,
+      "code": "name.blank",
+      "why": "C0 separators only: Python's strip() removes them, JavaScript's trim() does not"
+    },
+    {
+      "name": "\u0085",
+      "stored": null,
+      "code": "name.blank",
+      "why": "NEL alone: Python's strip() removes it, JavaScript's trim() does not"
+    },
+    {
+      "name": "nightly sync",
+      "stored": "nightly sync",
+      "code": null,
+      "why": "a name as it is stored"
+    },
+    {
+      "name": "  nightly sync  ",
+      "stored": "nightly sync",
+      "code": null,
+      "why": "surrounding spaces are trimmed"
+    },
+    {
+      "name": "nightly  sync",
+      "stored": "nightly  sync",
+      "code": null,
+      "why": "whitespace inside is kept"
+    },
+    {
+      "name": "\u0085nightly sync\u001c",
+      "stored": "nightly sync",
+      "code": null,
+      "why": "NEL and a C0 separator around it: trimmed by Python's strip(), not by JavaScript's trim()"
+    },
+    {
+      "name": "\ufeffnightly sync",
+      "stored": "\ufeffnightly sync",
+      "code": null,
+      "why": "a byte-order mark: JavaScript's trim() removes it, Python's strip() keeps it"
+    },
+    {
+      "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+      "stored": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+      "code": null,
+      "why": "100 characters: at the limit"
+    },
+    {
+      "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+      "stored": null,
+      "code": "value.out_of_range",
+      "why": "101 characters: one over the limit"
+    },
+    {
+      "name": "  nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn  ",
+      "stored": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+      "code": null,
+      "why": "100 characters inside spaces: the limit is on the trimmed name"
+    },
+    {
+      "name": "                                                                                                    nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+      "stored": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+      "code": null,
+      "why": "100 leading spaces before 100 characters: 200 as pasted, 100 as stored"
+    },
+    {
+      "name": "\u3000nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+      "stored": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+      "code": null,
+      "why": "an ideographic space before 100 characters: trimmed by both sides"
+    },
+    {
+      "name": " nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+      "stored": null,
+      "code": "value.out_of_range",
+      "why": "101 characters after a leading space: over the limit once trimmed"
+    },
+    {
+      "name": "\ufeffnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+      "stored": null,
+      "code": "value.out_of_range",
+      "why": "a byte-order mark before 100 characters: 101 to the service, which keeps it"
+    },
+    {
+      "name": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+      "stored": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+      "code": null,
+      "why": "100 emoji: at the limit, though 200 UTF-16 units"
+    },
+    {
+      "name": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+      "stored": null,
+      "code": "value.out_of_range",
+      "why": "101 emoji: one over the limit"
+    }
+  ]
+}

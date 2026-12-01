@@ -56,6 +56,7 @@
   },
   "validation": {
     "nameRequired": "Name is required",
+    "nameTooLong": "A name can't be longer than {{max}} characters",
     "loginNameInvalid": "Use 1 to 64 letters, digits, dots, underscores or hyphens, starting with a letter or digit",
     "request": {
       "missing": "{{field}} is required.",

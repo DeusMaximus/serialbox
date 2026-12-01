@@ -88,6 +88,37 @@ test("the form mints read + write + sensitive as the scopes it names", async ({ 
 });
 
 /**
+ * A token name pasted with whitespace around it, at the 100-character limit
+ * once trimmed, is submitted and stored whole (#21). A field that cut at 100
+ * before the trim (the old `maxLength`) would store a shorter name.
+ */
+test("a token name pasted with whitespace at the limit is stored whole", async ({ page }) => {
+  const api = await apiContext();
+  const stem = `E2E limit ${Date.now()} `;
+  const name = stem.padEnd(100, "x");
+  expect(name.length).toBe(100);
+  try {
+    await page.goto("/settings/tokens");
+    await page.getByLabel("Name").fill(`  ${name}  `);
+    await expect(page.getByLabel("Name")).toHaveValue(`  ${name}  `);
+    await page.getByRole("button", { name: "Create token" }).click();
+    await expect(page.getByTestId("minted-token")).toBeVisible();
+    // On the one-time panel and in the list, whole.
+    await expect(page.getByText(name, { exact: true })).toHaveCount(2);
+
+    const tokens = (await (await api.get("/auth/tokens")).json()) as { name: string }[];
+    const stored = tokens.filter((token) => token.name.startsWith(stem));
+    expect(stored.map((token) => token.name)).toEqual([name]);
+  } finally {
+    const tokens = (await (await api.get("/auth/tokens")).json()) as { id: string; name: string }[];
+    for (const token of tokens.filter((row) => row.name.startsWith(stem))) {
+      await api.delete(`/auth/tokens/${token.id}`);
+    }
+    await api.dispose();
+  }
+});
+
+/**
  * A token row at its widest (every date set, and a revoked neighbour whose
  * name is one unbroken word) stays inside the page from the narrowest phone
  * up: Revoke is on screen and nothing scrolls sideways.
