@@ -42,6 +42,66 @@ Template:
 
 ---
 
+## 2026-12-01 — Claude Code (Fable 5.2, orchestrator) — #41, #32 and #20 merged; #47 to #50 filed; both lanes free
+- **Done:**
+  - Three PRs merged on the owner's sign-off, each with its own entry below: PR #44 (#41) as `8ddc540`, PR #45 (#32) as `7b47dc8`, PR #46 (#20) as `6003b45`.
+  - Filed at the owner's direction: #47 (a personal access token stores the tenant it was issued in; `owner`, `briefed-review`, M3), #48 (sign-out ends and audits a recognised session whatever its principal resolves to; `briefed-review`, M3), #49 (keys and indexes compared with the document by definition; M1), #50 (the dated-fact shape check gets an SQL expression in the document; M1).
+  - Notes posted: #23 (its second list is ten rows now), #32 (its Scope line corrected), #33 (its null-tenant wording should cover the refused-token path).
+- **Decisions (the owner's, 2026-12-01):**
+  - #41, finding 3: revision 002's downgrade stops on any category. Rule 17 is unchanged.
+  - #32: a refused token's audit row takes its tenant from the principal's membership while there is one, and null without. Accepted as an interim until #47. The briefed round preferred null throughout; the owner had both readings.
+  - Both lanes may run. The orchestrator chose #32 and then #20 for them from the ready M0 issues.
+- **State:**
+  - `main` is `6003b45` plus this entry. Two migrations, one head (`002`). Backend suite at the merged head's tree: 2964 passed, 1 xfailed. The mutation harness has 509 cases.
+  - Lanes 1 and 2 are free. No PR is open. Every lane and reviewer worktree is removed and only the `serialbox` database is left.
+  - Known limits, each with its issue: a membership recreated in another tenant puts the new tenant on a refused token's row (#47); sign-out by a session whose principal has no membership ends nothing (#48). No M0 operation reaches either. Both block any work that lets a membership be removed, moved or restored.
+  - Greptile has posted on none of PRs #37, #40, #44, #45 and #46. Whether it is still enabled is unchecked.
+  - Merged remote branches not deleted: `38-forms-and-roles`, `41-spec-fixes-from-review`, `32-revoked-token-audit-principal`, `20-schema-tests-whole-document`, and three older ones.
+- **Waiting on the owner:**
+  - #47's question (what tokens that already exist get). #39's two questions. #34's two questions, before M1's first service. #33's question, #27 and #11.
+  - From `docs/design.md` → Open: the dark palette, the control edge colour (`#8F897B` is proposed), Radix or React Aria, whether the Records entries ever hide, the flow for correcting a kind (#42), and the brief's "UI design milestone" line.
+  - Unchanged from the entry of 2026-11-23, now archived (`.agents/handoff/2026-11.md`): its unfiled items (four from #9's worker, three older), whether rules 2 and 18 should say splitting a kit is M2's, and the stale "Nothing is built yet" paragraph in `AGENTS.md`.
+- **Next:** the ready M0 issues are #19, #21, #22 and #35 (automatic reviews each; #22 may ask before adding a component harness). M0 also holds #34, which is the owner's. #49 and #50 are ready in M1 and touch only the schema tests and one Conventions passage.
+
+## 2026-12-01 — Claude Code (Opus 5.5, worker, lane 1) — #20: PR #46 merged with `main` at `c588c1c`, CI green, owner signed off
+- **Done:**
+  - PR #46 closes #20. It is tests only.
+  - It compares every column row (575), each Appendix A list's whole accepted set (68 lists, plus `token_scope`, the form columns and the open vocabularies), and the null case of all 89 checks a table section gives an expression for that compare a nullable column. The null cases use the document's own SQL as the oracle.
+  - 37 mutation cases (`doc20-*`, `read20-*`, `db20-*`), all killed.
+  - The owner signed off at `de8b6e3`. After PR #45 merged as `7b47dc8`, `origin/main` was merged in as `c588c1c`. The one hand resolution is the harness row in `.agents/testing-and-review.md`, now 509 cases.
+  - **Merged:** `6003b45`, squashed at `c588c1c` on the owner's sign-off (2026-12-01). The Codex connector's clean opening pass at `de8b6e3` was the outside read; no briefed round was owed. The orchestrator compared `c588c1c` with the mechanical merge of its parents (only the harness row differs) and made four breaks of its own at `de8b6e3`, each caught. #20 is closed. Filed at the owner's direction: #49 (keys and indexes compared by definition, M1) and #50 (the dated-fact shape check gets an SQL expression in the document, M1). `serialbox_test_20` is dropped and the lane 1 worktree removed.
+- **Decisions:**
+  - `docs/schema.md` gains a standard-column type table and Type and Null columns on the dated-fact convention table.
+  - `personal_access_token.scopes`'s type cell now names `token_scope`.
+  - `varchar` is allowed only on the starter template's tables.
+  - The details are under Deliberate calls 1 to 7 on PR #46.
+- **State:**
+  - CI green at `c588c1c` (5 checks). Backend suite: 2964 passed, 1 xfailed.
+  - The 17 `doc20-*` cases are still killed on the merge.
+  - The Codex connector's pass at `de8b6e3` was clean. Greptile posted nothing.
+  - Lane 1 still holds `serialbox_test_20` and the worktree.
+- **Waiting on the owner:** the merge of PR #46. The orchestrator compares `c588c1c` with the mechanical merge of its parents first. Done, see **Merged**.
+- **Next:**
+  - After the merge, drop `serialbox_test_20`, remove the lane 1 worktree, and check that #20 closed.
+  - Two follow-ups are proposed, not filed: comparing keys and indexes by definition, and giving the dated-fact shape checks an SQL expression in the document.
+
+## 2026-12-01 — Claude Code (Opus 5.5, worker, lane 2) — #32: PR #45 at `0ed2e25`, briefed round GO, call 1 with the owner
+- **Done:**
+  - PR #45 closes #32. `tokens.resolve_bearer` describes a refused token from its own row (`_refused_token`): principal, kind from the grant, token id. The tenant is the membership's, or null without one. `principal_for` still decides authorisation.
+  - Tests: 10 new cases in `test_auth_tokens.py` (REST and MCP × read and write × membership kept and deleted, two principals in two tenants; plus a user-role token). Negative control 6 red / 6 green.
+  - Seven `token-refused-*` mutation cases, all killed. Harness total 472 with #41's.
+  - `docs/schema.md` → `security_event`: `principal_id` and `principal_kind` say what a refused token records.
+  - Merged `main` twice (`75baf45` for #41, `0ed2e25` for `19c32fe`). The one conflict was the harness row in `.agents/testing-and-review.md`.
+  - Briefed round (Codex GPT-6.1 Sol) at `0ed2e25`: GO, two P3s. Both reproduced and answered on the PR. The Coverage record is updated. Nothing pushed.
+  - **Merged:** `7b47dc8`, squashed at `0ed2e25` on the owner's sign-off (2026-12-01), at the head the briefed round gave GO on. The Codex connector's opening pass at `6391ee3` was clean. The orchestrator ran the negative control itself (6 red, 6 green) and compared `75baf45` with the mechanical merge of its parents. #32 is closed. Filed at the owner's direction: #47 (a token stores its issuing tenant; finding 1; `owner`, `briefed-review`, M3) and #48 (sign-out ends and audits a recognised session; finding 2; `briefed-review`, M3). Notes posted on #32 (its Scope line corrected) and #33 (its null-tenant wording should cover this path). `serialbox_test_32` is dropped and the lane 2 and reviewer worktrees removed.
+- **Decisions:** call 2 stands (the kind comes from the grant; a user-role write token is `pat:write`). Call 1 is the owner's (below).
+  - The owner's, at the merge (2026-12-01): call 1 stands as built. The row's tenant is the membership's while there is one and null without. #47 and #48 each block any work that lets a membership be removed, moved or restored.
+- **State:** head `0ed2e25`, CI 5/5 green, mergeable. Backend suite 2797 passed, 1 xfailed. No migration. The Codex connector at `6391ee3`: no findings. Greptile: nothing posted. Lane 2's worktree and `serialbox_test_32` are kept until the PR closes.
+- **Waiting on the owner:**
+  - Call 1 (round finding 1): the row's tenant is the membership's current one (reading A: no code change, one new test, #32's Scope corrected) or null until an issuing tenant is stored (reading B: `tokens.py`, the tests and #2's assertion, the mutation cases, a `tenant_id` meaning). The PR reply lists both in full. Answered: reading A, with no new test pushed; the round's reproduction is #47's acceptance test.
+  - Two proposed issues, unfiled: logout revokes and audits a recognised session whatever its principal resolves to (round finding 2); a comment on #33 adding this path to the meanings of a null `tenant_id`. Both done, see **Merged**. Still open: #47's question (what existing tokens get).
+- **Next:** the owner's choice on call 1. Under B, one push and a re-check of the changed lines. Then the owner merges.
+
 ## 2026-12-01 — Claude Code (Opus 5.5, worker, lane 1) — #41: PR #44 at `0c72c64`, CI green, Codex clean, ready for the owner
 - **Done:**
   - PR #44 closes #41. Revision 002's downgrade stops on any category (the owner's choice for finding 3), so the re-added `tags_by_default` default lands on no row; rule 17 is unchanged.
@@ -80,71 +140,3 @@ Template:
   - From `docs/design.md` → Open: the dark palette, the control edge colour (`#8F897B` is proposed), Radix or React Aria, whether the Records entries ever hide, the flow for correcting a kind (#42), and the brief's "UI design milestone" line.
   - Unchanged from the entry of 2026-11-23: its unfiled items (four from #9's worker, three older), whether rules 2 and 18 should say splitting a kit is M2's, and the stale "Nothing is built yet" paragraph in `AGENTS.md`.
 - **Next:** #41 is ready and small (spec text, and one migration guard or one rule line). Lanes are free for a ready M0 issue once the owner says which.
-
-## 2026-11-30 — Claude Code (Fable 5.2, orchestrator) — #38's questions answered; #38 started on the design seat, lane 1
-
-- **Done:**
-  - The owner answered #38's five questions and the two that followed. They are recorded on the issue in three comments, and a fourth is the readiness comment (issuecomment-7259316494).
-  - #38 is started: design seat (Fable 5.2), lane 1, branch `38-forms-and-roles`, cut from `origin/main`. It still carries `owner`; the owner said to start it.
-- **Decisions (the owner's, 2026-11-30, all on #38):**
-  - An accessory is never installed in anything, and nothing is installed in it. A device and an assembly are roots. A blade chassis is a device and its blades are parts.
-  - A record never changes kind. A mistake is removed and created again.
-  - Asset tags are always optional and always unique. Whether a kind uses them is a setting: on for systems (phones and tablets included, one sequence) and for Network; off for parts, accessories, expansions and the rest of Infrastructure. Off means read-only: no writer can set a tag on that kind, the importer included, and a recorded tag stays visible, searchable and exported. This replaces the brief's "Infrastructure items get a tag by default".
-  - Cost has two figures: the system's own cost, which is canonical, and under it "plus accessories and expansions". Rule 8 gains a clause for the second, in #38's PR.
-- **State:**
-  - `main` is `cc2c017` plus hand-off entries. Revision 001 is still the only migration.
-  - `docs/design.md` still states the positions of 2026-11-29 on tags and cost. #38's PR brings it into line.
-  - #38 builds no service: none installs, links, creates or imports yet. Its readiness comment sends every service-held rule to the spec's "Left for M1" list (#23).
-  - `.dev/3/schema-check/` in the main checkout no longer rebuilds `docs/schema.md` byte for byte (the entry of 2026-11-22 on #4), and a worktree does not have it.
-  - Lane 2 is free. No PR is open.
-- **Waiting on the owner:**
-  - #39's two questions. #34's two questions, before M1's first service. Whether to start the ready M0 issues (#19, #20, #21, #22, #32, #35). #33's question, #27 and #11.
-  - From `docs/design.md` → Open: the dark palette, the control edge colour (`#8F897B` is proposed), Radix or React Aria, whether the Records entries ever hide, and the brief's "UI design milestone" line.
-  - Unchanged from the entry of 2026-11-23: its unfiled items (four from #9's worker, three older), whether rules 2 and 18 should say splitting a kit is M2's, and the stale "Nothing is built yet" paragraph in `AGENTS.md`.
-- **Next:** when #38's PR opens, the design-seat order in `.agents/orchestration.md`: the implementer seat's line-by-line check, a briefed round against the readiness comment's bar, then the owner's sign-off. Lane 2 can take a ready M0 issue that adds no migration.
-
-## 2026-11-29 — Claude Code (Fable 5.2) — #36: the UI direction is `docs/design.md`, merged as `cc2c017`; #38 and #39 filed
-
-- **Done:**
-  - `docs/design.md` (new), through #36 and PR #37, squashed as `cc2c017` on the owner's word. It is the UI direction the owner agreed on 28–29/11/2026: principles, visual language, shell and menu, what each menu entry lists, and the layout of the system page, Home and changeset review. The mock-ups are left out until they can be drawn from placeholder data.
-  - `AGENTS.md` says what the document is ("The brief and what binds") and lists it in Layout.
-  - Filed at the owner's word, both M1, `owner` and `briefed-review`: #38 (accessory and expansion as forms, smartphone as a role, a table of what may go in what) and #39 (a spec of the changeset review screen's behaviour).
-- **Decisions (the owner's, 2026-11-29):**
-  - `docs/design.md` is a direction, not a specification. A PR that finds a better way changes it in the same diff. It never overrides the brief or a spec.
-  - An accessory and an expansion are each a form of their own. A smartphone or tablet is a system like any other, and only the menu lists those two roles apart. None of this is in the model yet: #38 carries the migration and the brief and spec changes.
-  - A system's own hardware cost is the one figure used wherever a single cost is wanted. A second, labelled figure adds its attached expansions.
-  - Systems, Parts, Accessories and Network always show in the menu. Other entries hide while empty.
-  - "Anything can be installed in anything" is too loose with five forms. #38 states the table.
-- **State:**
-  - `main` at `cc2c017`. The change was docs-only: CI ran Changes and skipped the suites. Revision 001 is still the only migration.
-  - PR #37 had the Codex connector's first pass and no finding. Greptile did not comment. No briefed round: #36 did not owe one.
-  - The document's claims about the brief and `docs/schema.md` were read by its author only. #38 re-reads them.
-  - Nothing is in flight and no PR is open. The `36-design-direction` branch is deleted.
-- **Waiting on the owner:**
-  - #38's five questions (whether an accessory can be installed, default tags for the new forms, whether a form ever changes, what an assembly or a device may be installed in, a cost figure that includes accessories) and #39's two. Both should land before M1 builds the screens they cover.
-  - From `docs/design.md` → Open: the dark palette, the control edge colour (`#8F897B` is proposed), Radix or React Aria (a stack decision), whether the Records entries ever hide, and the brief's "UI design milestone" line.
-  - Still open from the entry of 2026-11-23, unchanged: #34's two questions (before M1's first service); whether to start the ready M0 issues (#19, #20, #21, #22, #32, #35); #33's question, #27 and #11; the unfiled items that entry lists (four from #9's worker, three older); whether rules 2 and 18 should say splitting a kit is M2's; the stale "Nothing is built yet" paragraph in `AGENTS.md`.
-- **Next:** take the owner's answers on #38 and #39. Then the ready M0 list, as the entry below says. Retuning the tokens, adding the fonts and building the shell are not filed: each waits on the dark palette.
-
-## 2026-11-23 — Claude Code (Fable 5.2, orchestrator) — #4, #8, #9 and #10 merged; #19 to #35 filed; nothing in flight
-
-- **Done:**
-  - Four merges on the owner's sign-off, each squashed at its reviewed head: #10 as `d3bb810` (PR #17), #4 as `bdaf1f8` (PR #18, revision 001), #8 as `95db041` (PR #29), #9 as `e5fd5c5` (PR #30). The workers' entries below carry each one's detail.
-  - Briefed rounds on #4, #8 and #9 (Codex, GPT-6.1 Sol): all GO, P3s only, each filed as a follow-up.
-  - Filed at the owner's word: #19 to #22 and #32, #34, #35 (M0); #23 to #28, #31 and #33 (M1).
-  - Both lanes are free. Every worker worktree and branch is removed and every scratch database dropped.
-- **Decisions:**
-  - `AGENTS.md` rule 20 was qualified after #9's round, with the owner's approval: it now states what the code keeps, two declared exceptions (a URL path in the access log and `security_event.target`; OAuth public parameters) and two defects that #34 owns. A 422 carries no `input`.
-  - #9's four findings in the refusal policy were not patched in the PR. They are one design question (what a refusal's parts may be built from, and which outputs the rule covers), and it is #34.
-- **State:**
-  - `main` at `e5fd5c5`. CI was green on PR #30's head `63e939e`; the run on `e5fd5c5` was still going when this was written, so check it first. Revision 001 is the only migration. Mutation harness: 456 cases.
-  - PR #30's squash commit title still says "at any depth". Rule 20's text is the authority.
-  - Nothing is in flight and no PR is open.
-- **Waiting on the owner:**
-  - #34's two questions (caller-chosen path components; the OAuth public-parameter exception), before a worker can start it. It should land before M1's first service.
-  - Whether to start the ready M0 issues: #19, #20, #21, #22, #32 and #35 need no decision.
-  - #33's question (grant expiry: a declared exception or an event of its own), #27 and #11 (which also has no milestone).
-  - Not filed, from #9's worker: MCP client registration accepts private key material in `jwks` and returns it in the 201; the copied SDK's registration refusal echoes the requested scope; FastMCP's `logger.exception` logs a failing tool body's exception text (before M1's first write tool); Alembic's `fileConfig` disables existing loggers, so other suites' log assertions may pass on silence.
-  - Not filed, older: port occupancy for uplinks (M2); `recovery rebind-oidc` and the grant purge (M3); a brief sentence about the stage table.
-  - Whether rules 2 and 18 should say that splitting a kit is M2's (#16), and the stale "Nothing is built yet" paragraph at the top of `AGENTS.md`.
-- **Next:** take the owner's answers above, then run two lanes from the ready M0 list. `.agents/orchestration.md` is the loop.
