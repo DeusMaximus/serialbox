@@ -28,14 +28,14 @@ a large jump either way is worth a look.
 
 | What | Command | Notes |
 | --- | --- | --- |
-| Backend (~2,700) | `uv run pytest` | Creates `<POSTGRES_DB>_test` (or the database `TEST_DATABASE_URL` names), runs `alembic downgrade base` + `upgrade head` at session start, truncates the auth tables and drops every tenant but the default between tests. Needs the dev `db` container up. The MCP OAuth suites are most of the run time. |
+| Backend (~3,200) | `uv run pytest` | Creates `<POSTGRES_DB>_test` (or the database `TEST_DATABASE_URL` names), runs `alembic downgrade base` + `upgrade head` at session start, truncates the auth tables and drops every tenant but the default between tests. Needs the dev `db` container up. The MCP OAuth suites are most of the run time. |
 | Lint + format | `uv run ruff check --fix . && uv run ruff format .` | Before every commit. CI checks both. |
 | Ingress template | `uv run python scripts/render_ingress.py --check` | The suite holds it too (`test_ingress_generation.py`); run the script without `--check` after a registry change. |
 | Frontend unit (~266) | `npm test` (in `frontend/`) | vitest, including the i18n catalogue checks against the shared error-code fixture, and the browser's sign-in name, password and token-name checks against their shared fixtures. |
 | Frontend build | `npm run build` | `tsc -b` then Vite; also the compile-time check on every static `t("…")` key. |
 | Frontend lint | `npm run lint` | oxlint, then `scripts/check-palette.mjs`: colours come from the tokens in `src/index.css`, never a stock Tailwind palette utility. |
 | E2E (~15) | `npm run test:e2e` | Playwright; reuses an API on `DEV_API_PORT` (8000) and Vite on `DEV_WEB_PORT` (5173), else starts both. The `setup` project claims an **unclaimed** instance through `recovery reset-password --login-name` (`E2E_LOGIN_NAME`, `E2E_PASSWORD`; see `e2e/api.ts`) and only signs into a claimed one. `npx playwright install chromium` once. |
-| Mutation harness | `uv run python mutation_test.py` | 521 cases: the CI classifier's 73 (#5; `-k ci-`, about 12 minutes), the sign-in name rule's 6 (#10; `-k login-`), the password and token-name rules' 12 (#21; `-k pw-`, `-k tokname-`), the MCP grant tenant's 7 (#8; `-k grant-`, about 3 minutes), the revisions' 362 (#4, #38 for revision 002's, and #41 for its four stops, `-k db-stop`; `-k db-`, about an hour), the refusal-redaction policy's 17 (#9; `-k redact-`), the refused token's description 7 (#32; `-k token-refused`) and the schema document's comparisons' 37 (#20; `-k 20-`); see "Mutation testing". |
+| Mutation harness | `uv run python mutation_test.py` | 528 cases: the CI classifier's 73 (#5; `-k ci-`, about 12 minutes), the sign-in name rule's 6 (#10; `-k login-`), the password and token-name rules' 12 (#21; `-k pw-`, `-k tokname-`), the MCP grant tenant's 7 (#8; `-k grant-`, about 3 minutes), the revisions' 362 (#4, #38 for revision 002's, and #41 for its four stops, `-k db-stop`; `-k db-`, about an hour), the refusal-redaction policy's and its route walk's 24 (#9, #35; `-k redact-`), the refused token's description 7 (#32; `-k token-refused`) and the schema document's comparisons' 37 (#20; `-k 20-`); see "Mutation testing". |
 
 **One pytest session per database.** Two runs against one database interfere: the
 conftest truncates between tests and migrates at session start, and the failure mode
@@ -245,7 +245,11 @@ record's tenant is written or carried, and the tenant put in an issued token. #9
 refusal-redaction policy's (`redact-*`): each part of `app/refusals.py` broken on its
 own, and each caller (the REST handler, the MCP conversion, `_build`, the log hygiene,
 the settings service's sentences) bypassing it, all held by
-`tests/test_refusal_redaction.py`. #32 added the refused token's (`token-refused-*`): each field
+`tests/test_refusal_redaction.py`. #35 added the route walk's (`redact-service-token-name`,
+`redact-walk-*`): a service sentence only a field in an otherwise valid request reaches,
+and the route table moving away from the walk's hand-written inventory (a body read with
+no model, as JSON, as a form or through the ASGI receive; a body that is a mapping; an
+unlisted input; a listed route gone). #32 added the refused token's (`token-refused-*`): each field
 of a use-after-revoke row broken on its own in `resolve_bearer`, and the row described
 through the authorisation resolver again. Each case is a label, a file, an exact source string, its replacement, and the
 `-k` expression over `tests/` that must go red. A PR adds the cases for the rules it
