@@ -42,31 +42,50 @@ Template:
 
 ---
 
-## 2026-12-01 — Claude Code (Fable 5.2, orchestrator) — #21, #35, #19 and #22 merged; #53 and #56 to #58 filed; both lanes free
+## 2026-12-01 — Claude Code (Fable 5.2, orchestrator) — #21, #35, #19, #22 and #57 merged; #34 and #58 answered and started; #53 and #56 to #62 filed
 - **Done:**
-  - Four PRs merged on the owner's sign-off, each with its own entry below or in `.agents/handoff/2026-12.md`: PR #51 (#21) as `afcbd39`, PR #52 (#35) as `5c0b8e0`, PR #54 (#19) as `68b11ba`, PR #55 (#22) as `a4d9d1a`. Every ready M0 issue the last entry named is closed.
-  - Filed at the owner's direction: #53 (a token name over the limit gets a code of its own; M1), #56 (the access-token form's wiring is tested; M1), #57 (the release template says which settings are read once, and carries the source template's warnings; M0), #58 (the first start requires a reference currency somebody chose; M0, `owner`, `briefed-review`).
-  - `.agents/testing-and-review.md`: the from-empty recipe's `psqlc` names the main checkout's Compose project, and "More than one session at a time" says why. From a worktree the old line answered `service "db" is not running` (found by #22's worker, reproduced here).
+  - Five PRs merged on the owner's sign-off, each with its own entry below or in `.agents/handoff/2026-12.md`: PR #51 (#21) as `afcbd39`, PR #52 (#35) as `5c0b8e0`, PR #54 (#19) as `68b11ba`, PR #55 (#22) as `a4d9d1a`, PR #59 (#57) as `cfb32ff`.
+  - Filed at the owner's direction: #53 (a token name over the limit gets a code of its own; M1), #56 (the access-token form's wiring is tested; M1), #57 (merged above), #58 (the first start requires a reference currency somebody chose; M0, `briefed-review`), #60 (what changing the OIDC issuer or the sign-in mode does to the bound administrator; M0), #61 (a startup refusal names a configuration file the operator has; M0), #62 (the configuration reference says how to change the database password; `documentation`, `owner`).
+  - The owner's answers are recorded on #34 (issuecomment-7307394930) and #58 (issuecomment-7306460592, issuecomment-7307395488), and `owner` is removed from both.
+  - `.agents/testing-and-review.md`: the from-empty recipe's `psqlc` names the main checkout's Compose project, and "More than one session at a time" says why. From a worktree the old line answered `service "db" is not running`.
   - One lesson: `.agents/lessons.md` → "A runtime check that sent one kind of request" (#35).
 - **Decisions (the owner's, 2026-12-01):**
-  - The password wiring is part of #22.
-  - The first start requires an explicit reference currency, never a default (#58). How the choice is made is not decided.
-  - #19's two siblings are one issue (#57).
+  - #34: the contract goes by where the text ends up. `security_event.target` holds a route template or a fixed marker. The access log keeps the path. A field path names the caller's keys in the response only. The OAuth public-parameter exception stands, reworded.
+  - #58: the reference currency is chosen on the setup screen, at claim. A database that already holds `AUD` is left alone. Changing the currency later is a later issue.
+  - The password wiring is part of #22. #19's two siblings were one issue (#57).
   - PRs #54 and #55 were merged at a merge commit of `main` once it was green and the orchestrator had compared it with a mechanical merge.
 - **State:**
-  - `main` is `a4d9d1a` plus this entry. Two migrations, one head (`002`). At PR #55's `25d00f3`, whose tree is `main`'s: backend 3202 passed, 1 xfailed; vitest 266; e2e 17 from empty. The mutation harness has 541 cases.
-  - Lanes 1 and 2 are free. No PR is open. Every lane and verification worktree is removed. The databases left are `serialbox` and `serialbox_test`; the second was there when this session started, and no lane made it.
-  - Each PR was re-measured by the orchestrator in its own checkout: a negative control and mutants of its own, listed in its reports to the owner. On PR #52 that found a defect the suite, the 22 mutants and the Codex pass had not (the lesson above), fixed in `f5ef367`.
-  - A worker's session may not be able to wait on its PR's checks. #19's and #22's handed back as soon as the PR opened, and the orchestrator watched the PR and sent the sign-off and the merge of `main` to the worker's thread. `t3_thread_wait` returned at once on a running worker here, so the wait was a background `gh pr list` loop until the PR existed, then the PR watch.
-  - Greptile posted on none of PRs #51, #52, #54 and #55. Whether it is still enabled is unchecked.
-  - Merged remote branches not deleted: eleven, from `4-migration-001` to `35-refusal-walk-inventory`.
+  - `main` is `cfb32ff` plus this entry. Two migrations, one head (`002`). CI at `53476dc`, whose tree is `main`'s: backend 3217 passed, 1 xfailed. Vitest 266; e2e 17 from empty. The mutation harness has 553 cases.
+  - **In flight, started at the end of this session:** #34 on lane 2 (implementer; it owns `backend/app/refusals.py`, `backend/tests/test_refusal_redaction.py`, the event target in `backend/app/services/audit.py` and rule 20), and #58 on lane 1 (design seat; questions first, no PR until the owner answers them). #34 owes a briefed round, which the orchestrator starts. #58's build adds a field to `POST /auth/setup`, which #34's file inventories: the second of the two to merge takes `main` in.
+  - No PR is open. The databases left are `serialbox` and `serialbox_test`; the second was there when this session started, and no lane made it.
+  - Each PR was re-measured by the orchestrator in its own checkout: a negative control and breaks of its own. On PR #52 that found a defect the suite, the mutants and the Codex pass had not (the lesson above).
+  - A worker's session may not be able to wait on its PR's checks: three of five handed back as soon as the PR opened. The orchestrator watched each PR and sent the sign-off and any merge of `main` to the worker's thread. `t3_thread_wait` returned at once on a running worker here, so the wait was a background `gh pr list` loop until the PR existed, then the PR watch.
+  - Greptile posted on none of PRs #51, #52, #54, #55 and #59. Whether it is still enabled is unchecked.
+  - Merged remote branches not deleted: twelve, from `4-migration-001` to `57-release-template-warnings`.
   - Known limits, each with its issue: a membership recreated in another tenant puts the new tenant on a refused token's row (#47); sign-out by a session whose principal has no membership ends nothing (#48). No M0 operation reaches either. Both block any work that lets a membership be removed, moved or restored.
 - **Waiting on the owner:**
-  - #58's questions: where the currency is chosen (configuration, or the setup screen at claim), what a database already holding `AUD` gets, and whether it can be changed later. The setup-screen answer changes the schema, the seed row and rule 17.
-  - #34's two questions, before M1's first service. #47's question. #39's two questions. #33's question, #27 and #11.
+  - #58's design-seat questions, when its thread hands them back.
+  - #62 (the docs site). #47's question. #39's two questions. #33's question, #27 and #11.
   - From `docs/design.md` → Open: the dark palette, the control edge colour (`#8F897B` is proposed), Radix or React Aria, whether the Records entries ever hide, the flow for correcting a kind (#42), and the brief's "UI design milestone" line.
   - Unchanged from the entry of 2026-11-23, archived (`.agents/handoff/2026-11.md`): its unfiled items (four from #9's worker, three older), whether rules 2 and 18 should say splitting a kit is M2's, and the stale "Nothing is built yet" paragraph in `AGENTS.md`.
-- **Next:** M0 has three issues left. #57 is ready (automatic reviews; it builds on #19's tests). #34 and #58 are the owner's. In M1, #49, #50, #53 and #56 are ready without the owner; #53 and #56 touch the same form, so #53 goes first and #56 follows it.
+- **Next:** M0's open issues are #34 and #58 (in flight), and #60 and #61 (ready, automatic reviews, waiting for a lane; both touch the templates' tests or `config.py`, and neither overlaps #34). In M1, #49, #50, #53 and #56 are ready without the owner; #53 goes before #56.
+
+## 2026-12-01 — Claude Code (Opus 5.5, worker, lane 1) — #57: PR #59 open at `53476dc`, CI and the automatic reviews pending
+- **Done:**
+  - PR #59 closes #57. Both templates now say the `POSTGRES_*` settings are read once, when the db service first initialises its empty volume, and that a later change in `.env` leaves `migrate` and the API refused. `release.env.example` carries `.env.example`'s warnings for `WEB_BIND` (firewall, plain HTTP), `ALLOWED_HOSTS` (421, lockout, recovery), `PUBLIC_BASE_URL` (403 behind HTTPS, MCP identity) and `MCP_OAUTH_SIGNING_KEY` (identity), each in the comment directly above its setting. `.env.example`'s signing-key line gains "linked".
+  - **Merged:** `cfb32ff`, squashed at `53476dc` on the owner's sign-off (2026-12-01). CI was green at `53476dc` (Backend 3217 passed, 1 xfailed). The Codex connector's opening pass covered `53476dc` with no findings, and its second pass was not spent. No briefed round was owed. The orchestrator re-measured the negative control (11 red), seven breaks of its own (all killed) and the read-once claim on `postgres:16`. Filed at the owner's direction: #60 (what changing the OIDC issuer or the sign-in mode does to the bound administrator; M0), #61 (a startup refusal names a configuration file the operator has; M0), #62 (the configuration reference says how to change the database password; `documentation`, `owner`). The fourth proposal, a tighter one-comment-per-setting check, was not filed.
+  - `backend/tests/test_release_artifacts.py`: literals `WARNED_IN_BOTH_TEMPLATES` (7 settings → phrases) and `NOT_WARNED_IN_BOTH_TEMPLATES` (7 → reasons), the helper `comment_above()`, a sweep test, and 14 phrase checks (ids `<SETTING>-source` and `<SETTING>-bundle`).
+  - `mutation_test.py`: 12 `env57-*` cases, all killed. The harness has 553 cases.
+  - Measured the read-once claim on `postgres:16`, through `psql` and through `alembic upgrade head`; the image's own documentation says the same.
+- **Decisions:** Deliberate calls 1 to 5 on PR #59. The release template keeps the consequence phrases, not the blocks word for word. The Postgres-password recovery is left to the docs. `AUTH_MODE` and `OIDC_ISSUER` are exempt and proposed as an issue.
+- **State:**
+  - Head `53476dc`. Locally: backend 3217 passed, 1 xfailed; ruff clean; no migration; frontend untouched. Negative control on `main` at `3f76530`: 11 red / 72 green.
+  - At hand-back CI had just started (Changes pending), and no review had posted.
+  - Database `serialbox_test_57` is kept for review reruns; drop it when the PR closes. The negative-control worktree and all Docker leftovers are removed.
+- **Waiting on the owner:**
+  - The PR's merge.
+  - Four proposed issues: what a later `OIDC_ISSUER` or `AUTH_MODE` change does to the bound administrator; the docs site's Postgres-password section; `config.py`'s "(see .env.example)" in a bundle; optionally, a tighter one-comment-per-setting check.
+- **Next:** Answer any Codex or Greptile finding on PR #59. Re-review with `@codex review` only after a fix commit, and only once. Then hand back for merge.
 
 ## 2026-12-01 — Claude Code (Opus 5.5, worker, lane 2) — #22: PR #55 merged with `main`, head `25d00f3`, waiting for the owner's merge
 - **Done:**
@@ -138,33 +157,3 @@ Template:
 - **Next:**
   - After the merge, remove the lane 2 worktree and the merged branch.
   - #53 will change the code `test_the_token_name_at_the_schema_s_bound_is_the_service_s_refusal` asserts.
-
-## 2026-12-01 — Claude Code (Opus 5.5, worker, lane 1) — #21: PR #51 at `22734c2`, CI green, Codex clean, waiting for the owner's merge
-- **Done:**
-  - PR #51 closes #21.
-  - **Merged:** `afcbd39`, squashed at `22734c2` on the owner's sign-off (2026-12-01). The Codex connector's opening pass covered `22734c2` with no findings, and its second pass was not spent. No briefed round was owed. Filed at the owner's direction: #53 (a token name over the limit is refused with a code of its own; M1).
-  - `frontend/src/lib/serviceText.ts` makes the browser trim with Python's whitespace set and count characters (code points), as the service does.
-  - New `lib/password.ts` and `lib/tokenName.ts`; `loginName.ts` gains `submittedLoginName`.
-  - `AuthGate.tsx` and `AccessTokensSection.tsx`:
-    - drop `minLength: 12` and both `maxLength` attributes;
-    - check through the new functions;
-    - submit the value as the service stores it.
-  - New fixtures `passwords.json` (15 rows) and `token-names.json` (20 rows), each read by a backend test and a frontend test.
-  - Two e2e tests for a pasted value being cut, both red on `main`.
-  - 12 tracked mutation cases (`pw-*`, `tokname-*`) and 15 browser-side mutants run by hand under vitest, all killed. The orchestrator re-measured the negative control and ten mutants of its own at `22734c2`, all killed.
-- **Decisions:**
-  - Deliberate calls 1 to 5 on PR #51:
-    1. The checks are tested as functions, not through the forms; #22 owns a component harness.
-    2. The setup token's `trim()` stays.
-    3. A too-long token name gets a new message, `validation.nameTooLong`.
-    4. The sign-in screen submits the name the way the setup screen does.
-    5. The fixtures are literal, long rows included.
-  - The Codex re-review was not spent: the opening pass is the outside read at the current head (the orchestrator agreed).
-- **State:**
-  - CI green at `22734c2` (5 checks). Backend 3038 passed, 1 xfailed. Vitest 266. E2E 15 from an empty database. The mutation harness has 521 cases.
-  - PR #51 and #35's PR both change `backend/mutation_test.py` and the harness row in `.agents/testing-and-review.md`. Whichever merges second takes `main` in with a merge commit and fixes up the count.
-  - `serialbox_test_21` and the lane 1 worktree remain; the orchestrator drops them at close-out.
-- **Waiting on the owner:**
-  - The merge of PR #51.
-  - Whether to file the token-name `value.out_of_range` code issue (proposed on PR #51).
-- **Next:** after the merge, check that #21 closed, then drop `serialbox_test_21` and remove the lane 1 worktree.
