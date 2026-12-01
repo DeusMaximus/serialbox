@@ -8,6 +8,7 @@ together is still caught. Rules 4, 6, 7, 13, 15 and 19 (`docs/schema.md` → *Th
 map*, the "001" column).
 """
 
+import re
 from collections import Counter
 
 import pytest
@@ -267,3 +268,100 @@ async def test_every_vocabulary_column_is_text():
         assert columns[table_column] in ("text", "character varying"), table_column
     assert columns[("audit_log", "entity_type")] == "text"
     assert columns[("corrections", "entity_type")] == "text"
+
+
+# --- every column row ------------------------------------------------------------
+#: How Postgres spells a type the document spells another way (`format_type`).
+_PG_TYPE = {"timestamptz": "timestamp with time zone", "time": "time without time zone"}
+
+
+def _pg_type(column: doc.Column) -> set[str]:
+    """What the catalog may say for the document's type. `text` and an unbounded
+    `varchar` are one thing to Postgres, and only the starter template's tables declare
+    the latter (Conventions → *Text and timestamps*)."""
+    if column.type == "text":
+        return {"text", "character varying"} if column.table in doc.template_tables() else {"text"}
+    bounded = re.fullmatch(r"varchar\((\d+)\)", column.type)
+    if bounded:
+        return {f"character varying({bounded.group(1)})"}
+    return {_PG_TYPE.get(column.type, column.type)}
+
+
+async def _catalog_columns() -> dict[tuple[str, str], tuple[str, bool, str | None]]:
+    """`(table, column)` -> `(type, nullable, default expression)`, from the catalog."""
+    return {(r[0], r[1]): (r[2], not r[3], r[4]) for r in await _rows(_COLUMNS)}
+
+
+async def test_the_columns_are_exactly_the_documents_column_rows():
+    """Every table section's column rows, its dated facts' three columns and its
+    standard columns are the database's columns, in both directions: a column row
+    deleted from the document fails as well as a column the revision drops or adds."""
+    expected = set(doc.columns())
+    actual = set(await _catalog_columns())
+    assert actual - expected == set(), "columns the document does not give"
+    assert expected - actual == set(), "columns the document gives and the database lacks"
+
+
+async def test_each_column_has_the_documented_type():
+    actual = await _catalog_columns()
+    wrong = {
+        key: (column.type, actual[key][0])
+        for key, column in doc.columns().items()
+        if key in actual and actual[key][0] not in _pg_type(column)
+    }
+    assert wrong == {}, "(document, database)"
+
+
+async def test_each_column_has_the_documented_nullability():
+    actual = await _catalog_columns()
+    wrong = {
+        key: column.nullable
+        for key, column in doc.columns().items()
+        if key in actual and actual[key][1] != column.nullable
+    }
+    assert wrong == {}, "the document's nullability, where the database differs"
+
+
+async def test_each_column_has_the_documented_default_and_no_other_column_has_one():
+    """A column the document gives no default has none in the database (rule 6: a
+    default nobody chose is a fact nobody recorded), and a documented default is the
+    database's. The two are compared by value, cast to the column's type, so `'03:00'`
+    and `'03:00:00'::time without time zone` agree and `'daily'` and `'weekly'` do not.
+    `now()` is the transaction's clock on both sides."""
+    actual = await _catalog_columns()
+    present = {key: column for key, column in doc.columns().items() if key in actual}
+    missing_or_extra = {
+        key: (column.default, actual[key][2])
+        for key, column in present.items()
+        if (column.default is None) != (actual[key][2] is None)
+    }
+    assert missing_or_extra == {}, "(document, database)"
+    compared = [(key, column) for key, column in present.items() if column.default is not None]
+    assert compared, "no documented default read"
+    terms = [
+        f"(CAST(({column.default}) AS {actual[key][0]}) IS NOT DISTINCT FROM ({actual[key][2]}))"
+        for key, column in compared
+    ]
+    (row,) = await _rows(f"SELECT {', '.join(terms)}")
+    wrong = {
+        key: (column.default, actual[key][2])
+        for (key, column), same in zip(compared, row, strict=True)
+        if not same
+    }
+    assert wrong == {}, "(document, database)"
+
+
+async def test_each_text_column_names_the_vocabulary_appendix_a_gives_it():
+    """A type cell that names a vocabulary or a list of table names agrees with
+    Appendix A's "Used by", in both directions, so a column row that names another
+    vocabulary, or none, fails even though its type is still `text`."""
+    lists = {
+        "audited tables": "ck_audit_log_entity_type",
+        "correctable tables": "ck_corrections_entity_type",
+    }
+    named = {key: c.held_to for key, c in doc.columns().items() if c.held_to is not None}
+    vocabularies = {key: v for key, v in named.items() if v not in lists}
+    assert vocabularies == doc.vocabulary_columns()
+    assert {f"ck_{t}_{c}": held for (t, c), held in named.items() if held in lists} == {
+        check: name for name, check in lists.items()
+    }

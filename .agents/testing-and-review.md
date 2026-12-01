@@ -35,7 +35,7 @@ a large jump either way is worth a look.
 | Frontend build | `npm run build` | `tsc -b` then Vite; also the compile-time check on every static `t("…")` key. |
 | Frontend lint | `npm run lint` | oxlint, then `scripts/check-palette.mjs`: colours come from the tokens in `src/index.css`, never a stock Tailwind palette utility. |
 | E2E (~13) | `npm run test:e2e` | Playwright; reuses an API on `DEV_API_PORT` (8000) and Vite on `DEV_WEB_PORT` (5173), else starts both. The `setup` project claims an **unclaimed** instance through `recovery reset-password --login-name` (`E2E_LOGIN_NAME`, `E2E_PASSWORD`; see `e2e/api.ts`) and only signs into a claimed one. `npx playwright install chromium` once. |
-| Mutation harness | `uv run python mutation_test.py` | 472 cases: the CI classifier's 73 (#5; `-k ci-`, about 12 minutes), the sign-in name rule's 6 (#10; `-k login-`), the MCP grant tenant's 7 (#8; `-k grant-`, about 3 minutes), the revisions' 362 (#4, #38 for revision 002's, and #41 for its four stops, `-k db-stop`; `-k db-`, about an hour), the refusal-redaction policy's 17 (#9; `-k redact-`) and the refused token's description 7 (#32; `-k token-refused`); see "Mutation testing". |
+| Mutation harness | `uv run python mutation_test.py` | 509 cases: the CI classifier's 73 (#5; `-k ci-`, about 12 minutes), the sign-in name rule's 6 (#10; `-k login-`), the MCP grant tenant's 7 (#8; `-k grant-`, about 3 minutes), the revisions' 362 (#4, #38 for revision 002's, and #41 for its four stops, `-k db-stop`; `-k db-`, about an hour), the refusal-redaction policy's 17 (#9; `-k redact-`), the refused token's description 7 (#32; `-k token-refused`) and the schema document's comparisons' 37 (#20; `-k 20-`); see "Mutation testing". |
 
 **One pytest session per database.** Two runs against one database interfere: the
 conftest truncates between tests and migrates at session start, and the failure mode
@@ -233,7 +233,11 @@ removed from the revision, with the schema test that must go red. Those anchors 
 found by parsing the revisions, from names read out of `docs/schema.md`: #38 added
 revision 002, and where a later revision creates a name again its call is the anchor. #41 added
 one case per stop in revision 002 (`db-stop-*`), each held by
-`tests/test_schema_revision_stops.py`. #8 added the
+`tests/test_schema_revision_stops.py`. #20 added the document's comparisons with the
+catalog (`doc20-*`, `read20-*`, `db20-*`): a fault in `docs/schema.md` (a column row, a
+type, a nullability, a default, an Appendix A value or list, a check's expression), in
+the reader that parses it, or in revision 001, each held by the one comparison that
+must see it, so `docs/schema.md` is one of `EXTRA_TARGETS`. #8 added the
 MCP grant tenant's (`grant-*`): each path that ends a grant, each place the grant
 record's tenant is written or carried, and the tenant put in an issued token. #9 added the
 refusal-redaction policy's (`redact-*`): each part of `app/refusals.py` broken on its

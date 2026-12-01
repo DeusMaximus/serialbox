@@ -550,8 +550,9 @@ backend/
   release_artifacts.py, promote_release.py  # the release workflows' helpers
   ci_changes.py        # CI's first job: which jobs a change runs
   tests/               # pytest against real Postgres; oidc_fake.py is the fake provider
-                       #   schema_doc.py reads docs/schema.md's literal lists; db_rows.py
-                       #   writes valid rows straight into the database (test_schema_*)
+                       #   schema_doc.py reads docs/schema.md's literal lists, column
+                       #   rows and check expressions; db_rows.py writes valid rows
+                       #   straight into the database (test_schema_*)
 frontend/
   Dockerfile           # node build, then nginx
   nginx/               # THE ingress: default.conf.template (its generated regions come

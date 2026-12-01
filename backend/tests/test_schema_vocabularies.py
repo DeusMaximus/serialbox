@@ -13,6 +13,7 @@ says how it went): `_companions` supplies those, and nothing else.
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import UTC, date, datetime
 from typing import Any
@@ -282,3 +283,98 @@ async def test_token_scopes_hold_the_stored_list_to_the_vocabulary():
         values = await rows.values("personal_access_token", scopes=None)
         error = await refused(conn, *rows.sql("personal_access_token", values))
         assert (error.sqlstate, error.column_name) == (NOT_NULL, "scopes")
+
+
+# --- the whole accepted set --------------------------------------------------------
+_DEFINITIONS = """
+SELECT co.conname, pg_get_constraintdef(co.oid) FROM pg_constraint co
+JOIN pg_namespace n ON n.oid = co.connamespace
+WHERE co.contype = 'c' AND n.nspname = current_schema()
+"""
+_LITERAL = re.compile(r"'((?:[^']|'')*)'::(?:text|character varying)")
+
+
+async def _definitions() -> dict[str, str]:
+    async with database() as conn:
+        return {r[0]: r[1] for r in (await conn.execute(text(_DEFINITIONS))).all()}
+
+
+def _accepted(column: str, definition: str) -> list[str]:
+    """The values a vocabulary check accepts, read from its definition. The check must
+    be exactly "the column is one of these literals" (as `one_of` writes it, on a text
+    column or on the template's varchar), so the literals are the whole accepted set:
+    anything else in the expression fails here rather than being read past."""
+    values = [v.replace("''", "'") for v in _LITERAL.findall(definition)]
+    skeleton = re.sub(r"L(?:, L)*", "L", _LITERAL.sub("L", definition))
+    assert skeleton in {
+        f"CHECK (({column} = ANY (ARRAY[L])))",
+        f"CHECK ((({column})::text = ANY ((ARRAY[L])::text[])))",
+        f"CHECK (({column} = L))",
+        f"CHECK ((({column})::text = L))",
+    }, definition
+    return values
+
+
+@pytest.mark.parametrize(
+    ("table", "column", "vocabulary", "values"), CASES, ids=[f"{c[0]}.{c[1]}" for c in CASES]
+)
+async def test_the_check_accepts_exactly_the_documents_list(table, column, vocabulary, values):
+    """The check's whole accepted set is Appendix A's list: a value the document drops
+    fails, and so does one the database has and the document does not. A count would
+    not do it: a substituted value keeps the count."""
+    accepted = _accepted(column, (await _definitions())[f"ck_{table}_{column}"])
+    assert len(accepted) == len(set(accepted)), "a value twice"
+    assert set(accepted) == set(values), vocabulary
+
+
+async def test_token_scopes_check_accepts_exactly_the_documents_list():
+    """`ck_personal_access_token_scopes` names the vocabulary twice, once for the first
+    identifier and once for each after a comma, and both are Appendix A's list."""
+    definition = (await _definitions())["ck_personal_access_token_scopes"]
+    match = re.fullmatch(
+        r"CHECK \(\(\(scopes\)::text ~ '\^\(([a-z|]+)\)\(,\(([a-z|]+)\)\)\*\$'::text\)\)",
+        definition,
+    )
+    assert match is not None, definition
+    first, rest = (group.split("|") for group in match.groups())
+    assert first == rest
+    assert set(first) == set(doc.vocabularies()["token_scope"])
+    assert len(first) == len(set(first))
+
+
+_FORM_KEYS = """
+SELECT src.relname, sa.attname
+FROM pg_constraint co
+JOIN pg_class src ON src.oid = co.conrelid
+JOIN pg_class dst ON dst.oid = co.confrelid
+JOIN pg_namespace n ON n.oid = src.relnamespace
+CROSS JOIN LATERAL unnest(co.conkey, co.confkey) AS k(src_n, dst_n)
+JOIN pg_attribute sa ON sa.attrelid = co.conrelid AND sa.attnum = k.src_n
+JOIN pg_attribute da ON da.attrelid = co.confrelid AND da.attnum = k.dst_n
+WHERE co.contype = 'f' AND n.nspname = current_schema()
+  AND dst.relname = 'items' AND da.attname = 'form'
+"""
+
+
+async def test_the_form_columns_are_exactly_the_keys_that_repeat_an_items_form():
+    """Appendix A's five form columns are exactly the columns a foreign key holds to
+    `items.form`, and none has a vocabulary check of its own: the key is what holds
+    it to the five values."""
+    async with database() as conn:
+        keyed = {tuple(r) for r in (await conn.execute(text(_FORM_KEYS))).all()}
+    assert keyed == set(doc.form_columns())
+    definitions = await _definitions()
+    assert {f"ck_{t}_{c}" for t, c in doc.form_columns()} & set(definitions) == set()
+    assert set(doc.form_columns()) & set(doc.vocabulary_columns()) == set()
+
+
+async def test_the_open_vocabularies_have_a_format_check_and_no_value_list():
+    """Appendix A's open vocabularies are Conventions → *Vocabularies*' list, and each
+    has a `ck_<table>_<column>_shape` check and no `ck_<table>_<column>`."""
+    appendix, conventions = doc.open_vocabularies()
+    assert appendix == conventions
+    definitions = await _definitions()
+    for table, column in appendix:
+        assert f"ck_{table}_{column}_shape" in definitions, (table, column)
+        assert f"ck_{table}_{column}" not in definitions, (table, column)
+        assert (table, column) not in doc.vocabulary_columns()
