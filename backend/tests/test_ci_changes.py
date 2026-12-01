@@ -48,7 +48,7 @@ PINNED = {
     "docker-compose.yml": BACK | INTEG,  # the packaged stack; read by test_release_artifacts
     "docker-compose.build.yml": BACK | INTEG,  # COMPOSE_FILE in the Integration leg
     "docker-compose.dev.yml": INTEG,  # the leg's "Start Postgres" step
-    ".env.example": INTEG,  # the leg's "Prepare CI configuration" step
+    ".env.example": BACK | INTEG,  # test_release_artifacts; "Prepare CI configuration"
     "frontend/nginx/default.conf.template": BACK | INTEG,  # test_ingress_generation; the web image
     "frontend/src/lib/__fixtures__/api-error-codes.json": BACK | FRONT,  # both catalogue suites
     "frontend/src/lib/__fixtures__/login-names.json": BACK | FRONT,  # both sign-in name suites

@@ -42,6 +42,34 @@ Template:
 
 ---
 
+## 2026-12-01 — Claude Code (Opus 5.5, worker, lane 2) — #35: PR #52 at `e82bc48`, CI green, waiting on the owner
+- **Done:**
+  - PR #52 closes #35. It changes tests and docs only: `backend/tests/test_refusal_redaction.py`, `backend/mutation_test.py`, `.agents/testing-and-review.md`.
+  - **Merged:** `5c0b8e0`, squashed at `e82bc48` on the owner's sign-off (2026-12-01). The Codex connector's two passes covered `5bbce39` and `f5ef367`, both clean. `e82bc48` is the merge of `main`: the orchestrator compared it with a mechanical merge of the same parents, and it differs only in the resolved harness row. No briefed round was owed. No follow-up issue filed.
+  - `INVENTORY` is a hand-written literal of all 26 (method, path) entries the app registers and what each reads. It is compared with the route table in both directions, in local and OIDC mode.
+  - Bodies the walk can't name fields in are refused: an untyped, text, form, double or embedded body.
+  - Routes listed as taking no body are sent JSON, form and multipart bodies and refused if they read one (`Request.stream`, `Request.receive`).
+  - Each body field also gets each shape in an otherwise valid request, in four states: signed in, unclaimed, claimed, OIDC unbound. Text fields also get the secret at the schema's length limit, which is what reaches the token name's service check.
+  - Seven `redact-` mutation cases: `redact-service-token-name` and six `redact-walk-*`. All killed.
+  - The orchestrator's finding at `5bbce39` (a `request.form()` handler went unseen) is fixed in `f5ef367`.
+  - `main` at `afcbd39` (#21) is merged in as `e82bc48`; the one conflict, the harness row, was resolved by hand.
+- **Decisions:** seven deliberate calls, listed on PR #52. The main ones:
+  - The reads check runs requests rather than scanning source.
+  - The schema-limit value is read off the model.
+  - A shape a field accepts and stores is not held, since a stored record is not a refusal.
+  - The discovery documents are listed as `protocol`, and the `/mcp` mount's routes are left to the MCP sections.
+- **State:**
+  - CI green at `e82bc48` (5 checks). Backend suite on the merged tree: 3194 passed, 1 xfailed. Harness: 528 cases, `-k redact-` 24/24 killed.
+  - The Codex connector's two passes are spent (`5bbce39`, `f5ef367`, both clean). Greptile posted nothing.
+  - `serialbox_test_35` is dropped. The lane 2 worktree is still there.
+  - Known limits, in the PR's Coverage record:
+    - A body read behind an earlier refusal, or through `Request`'s private `_receive`, goes unseen.
+    - The OIDC callback's query values aren't walked (#34's ground).
+- **Waiting on the owner:** the review and merge of PR #52.
+- **Next:**
+  - After the merge, remove the lane 2 worktree and the merged branch.
+  - #53 will change the code `test_the_token_name_at_the_schema_s_bound_is_the_service_s_refusal` asserts.
+
 ## 2026-12-01 — Claude Code (Opus 5.5, worker, lane 1) — #21: PR #51 at `22734c2`, CI green, Codex clean, waiting for the owner's merge
 - **Done:**
   - PR #51 closes #21.
@@ -131,16 +159,3 @@ Template:
   - Call 1 (round finding 1): the row's tenant is the membership's current one (reading A: no code change, one new test, #32's Scope corrected) or null until an issuing tenant is stored (reading B: `tokens.py`, the tests and #2's assertion, the mutation cases, a `tenant_id` meaning). The PR reply lists both in full. Answered: reading A, with no new test pushed; the round's reproduction is #47's acceptance test.
   - Two proposed issues, unfiled: logout revokes and audits a recognised session whatever its principal resolves to (round finding 2); a comment on #33 adding this path to the meanings of a null `tenant_id`. Both done, see **Merged**. Still open: #47's question (what existing tokens get).
 - **Next:** the owner's choice on call 1. Under B, one push and a re-check of the changed lines. Then the owner merges.
-
-## 2026-12-01 — Claude Code (Opus 5.5, worker, lane 1) — #41: PR #44 at `0c72c64`, CI green, Codex clean, ready for the owner
-- **Done:**
-  - PR #44 closes #41. Revision 002's downgrade stops on any category (the owner's choice for finding 3), so the re-added `tags_by_default` default lands on no row; rule 17 is unchanged.
-  - `docs/schema.md`: a form corrected to `accessory` is refused while the item has a present slot, and no writer gives an accessory a slot (a new row in "Left for M1 by #38"); an archive row whose id is present is skipped before its fields are read, so an older archive leaves a corrected form alone; the visibility sentence beside S11 and in Q24 keeps ownership and read-all access; the stale "foreign key that had to go" line is gone.
-  - `backend/tests/test_schema_revision_stops.py`: 17 tests over every stop of revision 002, both directions, in a rolled-back transaction. Mutation harness: 4 `db-stop-*` cases, all killed; it now has 465 cases (362 `db-`).
-  - Reviews: the Codex connector at `0c72c64` found nothing, so no re-review. Greptile posted nothing, as on #40 and #37.
-  - **Merged:** `8ddc540`, squashed at `0c72c64` on the owner's sign-off (2026-12-01, issuecomment on the PR), which approved its Deliberate calls. The Codex connector's clean opening pass at that head was the outside read; no briefed round was owed. The orchestrator ran the negative control itself (the new tests on `0f1d0d6`'s revision 002: 7 red, 10 green, three `DID NOT RAISE` on a null-tag category). #41 is closed. `serialbox_test_41` is dropped and the lane 1 worktree removed. No issue filed.
-- **Decisions:** the downgrade's combined section-or-category stop is split into two stops with their own messages. The other choices are listed under Deliberate calls on PR #44.
-- **State:** CI green at `0c72c64` (5 checks). Backend suite: 2787 passed, 1 xfailed. "Left for M1 by #38" has ten rows: one new, two changed; #23's copy of the nine is out of date. Lane 1's database is dropped; the worktree is clean and still to be removed by the orchestrator.
-  - Added by the orchestrator at the merge: lane 1 is free. Lane 2 holds #32 (PR #45, open at `6391ee3`, `briefed-review`); its worker has been asked to merge `main` at `8ddc540` in before the briefed round. #20 waits for no one now that #41 is merged.
-- **Waiting on the owner:** the merge of PR #44, which approves its Deliberate calls (the migration change and the spec changes). Done, see **Merged**. Still open: whether a note on #23 may say its nine rows are now ten.
-- **Next:** after the merge, tell #23 about the changed table, and check that #41 closed.

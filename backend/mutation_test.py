@@ -55,6 +55,9 @@ EXTRA_TARGETS: list[pathlib.Path] = [
     ROOT / "ingress_matrix.py",
     ROOT / "ci_changes.py",
     ROOT.parent / "docs/schema.md",
+    ROOT.parent / ".env.example",
+    ROOT.parent / "release.env.example",
+    ROOT.parent / "docker-compose.yml",
 ]
 
 #: The cases: `(label, file, exact source to replace, replacement, -k expression)`.
@@ -79,7 +82,7 @@ _CI_RULES = [
     ("ci-compose", "docker-compose.yml", "BACKEND | INTEGRATION", "BACKEND"),
     ("ci-compose-build", "docker-compose.build.yml", "BACKEND | INTEGRATION", "BACKEND"),
     ("ci-compose-dev", "docker-compose.dev.yml", "INTEGRATION", "NONE"),
-    ("ci-env-example", ".env.example", "INTEGRATION", "NONE"),
+    ("ci-env-example", ".env.example", "BACKEND | INTEGRATION", "INTEGRATION"),
     ("ci-nginx", "frontend/nginx/*", "BACKEND | INTEGRATION", "INTEGRATION"),
     ("ci-fixtures", "frontend/src/lib/__fixtures__/*", "BACKEND | FRONTEND", "FRONTEND"),
     ("ci-i18n-manifest", "frontend/src/i18n/manifest.json", "ALL", "FRONTEND | INTEGRATION"),
@@ -416,6 +419,123 @@ CASES += [
         "principal=_refused_token(row),",
         "principal=await principal_for(session, row),",
         _USE_AFTER_REVOKE,
+    ),
+]
+
+# --- #19: the reference currency, read once by revision 001. The release template carries
+# the setting and its warning as `.env.example` gives them, every other setting of
+# `.env.example` is in the release template or named as left out, and a bundle's setting
+# reaches the migrate service: held by tests/test_release_artifacts.py. No later revision
+# rewrites a stored currency, whichever rows it would pick: held by
+# tests/test_schema_seeds.py, which runs every later revision down and up.
+_SOURCE_ENV = ROOT.parent / ".env.example"
+_RELEASE_ENV = ROOT.parent / "release.env.example"
+_CARRIES = "carries_the_reference_currency"
+_SWEEP = "released_or_left_out"
+_REACHES = "reaches_the_first_migration"
+_KEPT = "no_later_revision_rewrites"
+_REV2 = ROOT / "alembic/versions/20261130_002_forms_link_ends_and_tag_settings.py"
+_FROM_ENV = (
+    '    op.execute("UPDATE tenant_settings SET reference_currency = \'" + '
+    "__import__('app.config', fromlist=['x']).get_settings().reference_currency + \"'"
+)
+CASES += [
+    (
+        "env19-release-setting-dropped",
+        _RELEASE_ENV,
+        "# REFERENCE_CURRENCY=AUD\n",
+        "",
+        f"{_CARRIES} or {_SWEEP} or {_REACHES}",
+    ),
+    (
+        "env19-release-setting-shows-another-default",
+        _RELEASE_ENV,
+        "# REFERENCE_CURRENCY=AUD\n",
+        "# REFERENCE_CURRENCY=USD\n",
+        _CARRIES,
+    ),
+    (
+        "env19-release-warning-dropped",
+        _RELEASE_ENV,
+        "Read once, by the first\n# migration, which seeds it into the database; from then on "
+        "the database is the\n# setting, and editing this does nothing to an existing "
+        "installation. ",
+        "",
+        _CARRIES,
+    ),
+    (
+        "env19-source-warning-reworded",
+        _SOURCE_ENV,
+        "editing this does nothing to an existing installation",
+        "editing this changes the currency",
+        _CARRIES,
+    ),
+    (
+        "env19-source-gains-a-setting",
+        _SOURCE_ENV,
+        "# DATABASE_URL=postgresql",
+        "# BACKUP_TARGET=\n# DATABASE_URL=postgresql",
+        _SWEEP,
+    ),
+    (
+        "env19-release-gains-a-left-out-setting",
+        _RELEASE_ENV,
+        "# REFERENCE_CURRENCY=AUD\n",
+        "# REFERENCE_CURRENCY=AUD\n# AUDIT_RETENTION_DAYS=180\n",
+        _SWEEP,
+    ),
+    (
+        "env19-release-gains-its-own-setting",
+        _RELEASE_ENV,
+        "# REFERENCE_CURRENCY=AUD\n",
+        "# REFERENCE_CURRENCY=AUD\n# RELEASE_ONLY=1\n",
+        _SWEEP,
+    ),
+    (
+        "env19-migrate-reads-no-env-file",
+        ROOT.parent / "docker-compose.yml",
+        '    restart: "no"\n    env_file: .env\n',
+        '    restart: "no"\n',
+        _REACHES,
+    ),
+    (
+        "env19-upgrade-rewrites-every-row",
+        _REV2,
+        "def upgrade() -> None:\n",
+        "def upgrade() -> None:\n" + _FROM_ENV + '")\n',
+        _KEPT,
+    ),
+    (
+        "env19-upgrade-rewrites-rows-holding-the-default",
+        _REV2,
+        "def upgrade() -> None:\n",
+        "def upgrade() -> None:\n" + _FROM_ENV + " WHERE reference_currency = 'AUD'\")\n",
+        _KEPT,
+    ),
+    (
+        "env19-upgrade-rewrites-the-default-tenant",
+        _REV2,
+        "def upgrade() -> None:\n",
+        "def upgrade() -> None:\n"
+        + _FROM_ENV
+        + ' WHERE tenant_id IN (SELECT id FROM tenant WHERE is_default)")\n',
+        _KEPT,
+    ),
+    (
+        "env19-upgrade-rewrites-other-tenants",
+        _REV2,
+        "def upgrade() -> None:\n",
+        "def upgrade() -> None:\n"
+        + _FROM_ENV
+        + ' WHERE tenant_id NOT IN (SELECT id FROM tenant WHERE is_default)")\n',
+        _KEPT,
+    ),
+    (
+        "env19-downgrade-rewrites-every-row",
+        _REV2,
+        "def downgrade() -> None:\n",
+        "def downgrade() -> None:\n" + _FROM_ENV + '")\n',
+        _KEPT,
     ),
 ]
 
@@ -1056,6 +1176,81 @@ CASES += [
         ROOT / "app/services/instance_settings.py",
         'f"not an interface language this build ships',
         "f\"'{raw}' is not an interface language this build ships",
+        _REDACT,
+    ),
+]
+
+# --- #35: the route walk's inventory and its valid-request placements, held by the same
+# file. A service sentence that only a field placed in an otherwise valid request reaches,
+# and the route table moving away from the hand-written inventory in each way the walk
+# has to see: a body read with no model, a body with no fields to name, an input nobody
+# listed, and a listed route gone.
+CASES += [
+    # The token service formats the refused name into its too-long sentence: a name sent
+    # alone is refused for its missing scopes first, so only the valid request meets it.
+    (
+        "redact-service-token-name",
+        ROOT / "app/services/tokens.py",
+        'f"The token name can\'t be longer than {MAX_NAME_LENGTH} characters."',
+        'f"The token name {stripped!r} can\'t be longer than {MAX_NAME_LENGTH} characters."',
+        _REDACT,
+    ),
+    # A route listed as taking no body reads one itself.
+    (
+        "redact-walk-raw-body",
+        ROOT / "app/routers/auth.py",
+        "    secure = cookie_is_secure(get_settings())\n"
+        "    raw_token = getattr(request.state, RAW_SESSION_TOKEN_ATTR, None)\n",
+        "    await request.body()\n"
+        "    secure = cookie_is_secure(get_settings())\n"
+        "    raw_token = getattr(request.state, RAW_SESSION_TOKEN_ATTR, None)\n",
+        _REDACT,
+    ),
+    # ...as a form, which `form()` reads only on a form's content type (the orchestrator's
+    # finding on PR #52).
+    (
+        "redact-walk-form-body",
+        ROOT / "app/routers/auth.py",
+        "    secure = cookie_is_secure(get_settings())\n"
+        "    raw_token = getattr(request.state, RAW_SESSION_TOKEN_ATTR, None)\n",
+        "    await request.form()\n"
+        "    secure = cookie_is_secure(get_settings())\n"
+        "    raw_token = getattr(request.state, RAW_SESSION_TOKEN_ATTR, None)\n",
+        _REDACT,
+    ),
+    # ...through the ASGI receive, never touching `Request.stream`.
+    (
+        "redact-walk-receive",
+        ROOT / "app/routers/auth.py",
+        "    secure = cookie_is_secure(get_settings())\n"
+        "    raw_token = getattr(request.state, RAW_SESSION_TOKEN_ATTR, None)\n",
+        "    await request.receive()\n"
+        "    secure = cookie_is_secure(get_settings())\n"
+        "    raw_token = getattr(request.state, RAW_SESSION_TOKEN_ATTR, None)\n",
+        _REDACT,
+    ),
+    # A route takes a body that is a mapping, not a model: FastAPI reads `dict` as a body.
+    (
+        "redact-walk-untyped-body",
+        ROOT / "app/routers/tokens.py",
+        "token_id: uuid.UUID) -> Response:",
+        "token_id: uuid.UUID, note: dict | None = None) -> Response:",
+        _REDACT,
+    ),
+    # A route reads an input the inventory doesn't list.
+    (
+        "redact-walk-unlisted-input",
+        ROOT / "app/routers/settings.py",
+        "async def read_settings(session: SessionDep):",
+        "async def read_settings(session: SessionDep, verbose: bool = False):",
+        _REDACT,
+    ),
+    # A route the inventory lists is no longer registered.
+    (
+        "redact-walk-route-gone",
+        ROOT / "app/main.py",
+        '    app.add_api_route("/healthz", healthz, methods=["GET"], include_in_schema=False)\n',
+        "",
         _REDACT,
     ),
 ]
