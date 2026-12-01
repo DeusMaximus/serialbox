@@ -324,6 +324,19 @@ class _DerivedNumbers(BaseModel):
         return self
 
 
+class _DerivedKeys(BaseModel):
+    """The same, its members the keys of a mapping the caller sent: only a search of the
+    request's keys, at depth, finds them."""
+
+    allowed: dict[str, int]
+    choice: str
+
+    @model_validator(mode="after")
+    def _choice_is_allowed(self):
+        TypeAdapter(Literal[tuple(self.allowed)]).validate_python(self.choice)  # type: ignore[misc]
+        return self
+
+
 async def _takes_a_derived(data: _Derived) -> dict:
     return {}
 
@@ -424,6 +437,7 @@ class _Provenance(BaseModel):
     even: Annotated[int, AfterValidator(_even)] | None = None
     derived: _Derived | None = None
     numbers: _DerivedNumbers | None = None
+    keyed: _DerivedKeys | None = None
     typed: Annotated[str, AfterValidator(_custom_type)] | None = None
     values: dict[str, int] | None = None
     style: Literal["short", "long"] | None = None
@@ -483,6 +497,19 @@ async def test_a_literal_built_from_another_field_s_numbers_echoes_nothing(probe
     assert finding == {
         "type": "literal_error",
         "loc": ["body", "numbers"],
+        "msg": "Input should be …",
+    }
+
+
+@pytest.mark.parametrize("value", [pytest.param("q", id="short"), pytest.param(SECRET, id="long")])
+async def test_a_literal_built_from_a_mapping_s_keys_echoes_nothing(probe, value):
+    """The backstop searches the request's keys at every depth: here a key nested two
+    levels down is the only place the parameter's text came from (#64: the discriminator,
+    which used to hold this, is now the declared schema's)."""
+    finding = await _refused(probe, {"keyed": {"allowed": {value: 1}, "choice": "other"}})
+    assert finding == {
+        "type": "literal_error",
+        "loc": ["body", "keyed"],
         "msg": "Input should be …",
     }
 

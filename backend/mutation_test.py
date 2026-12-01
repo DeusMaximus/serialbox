@@ -1217,7 +1217,7 @@ CASES += [
         "                    stack.append(key)\n"
         "                    stack.append(inner)",
         "                continue",
-        _REDACT,
+        f"{_REDACT} or mapping_s_keys",
     ),
     # A mapping key in the value is not looked for.
     (
@@ -1225,7 +1225,7 @@ CASES += [
         _REFUSALS,
         "                stack.append(key)\n",
         "",
-        _REDACT,
+        f"{_REDACT} or mapping_s_keys",
     ),
     # A number in the value is not looked for.
     (
