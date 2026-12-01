@@ -42,6 +42,57 @@ Template:
 
 ---
 
+## 2026-12-02 — Claude Code (Fable 5.2, orchestrator) — #34 merged as `fe80e75`; #64 and #65 filed; #58's five questions answered; #58 and #64 in flight
+- **Done:**
+  - PR #63 (#34) merged as `fe80e75` on the owner's word, at the head its briefed round passed (`3065701`: GO with four P3s). The worker's entry is below.
+  - Filed at the owner's direction, both M0: #64 (`briefed-review`; the round's findings 1, 2 and 4, the backstop's cost, the transport wrapper's unhandled shapes, and the loggers rule 20 doesn't name) and #65 (finding 3: a request's method in `security_event.detail` and both access logs).
+  - The owner's answers to #58's five questions are on the issue (issuecomment-7322509273), with the seat and the bar. A note on #26 (issuecomment-7322509922) says #58 builds the first `audit_log` writer and adds the `host` source.
+  - Lane 2 closed out after #34: worktree and `serialbox_test_34` removed.
+- **Decisions (the owner's, 2026-12-02):**
+  - #63 merged with its P3s filed, not fixed on the branch.
+  - #58, each as the design seat recommended: the column is nullable; revision 001 is edited and a revision 003 drops the not-null on older databases; the claim's currency write goes in `audit_log`; `recovery reset-password` takes `--reference-currency` when it claims and writes with a fifth source, `host` (the PR changes `docs/brief.md` and rule 17, for approval at merge); the form picks from the browser's currency list and the service holds the shape.
+  - The design seat builds #58 alone, the document and the code in one PR.
+- **State:**
+  - `main` is `fe80e75` plus this entry. Two migrations, one head (`002`). At `3065701`, whose tree is `main`'s: backend 3278 passed, 1 xfailed; the mutation harness has 582 cases.
+  - **In flight, started at the end of this session:** #58 on lane 1 (design seat; branch `58-reference-currency-at-claim`, no PR yet) and #64 on lane 2 (implementer; branch `64-refusal-declared-bounds`, no PR yet). #58 owns rule 17, `docs/schema.md`, the migrations, the claim's schemas and services, and its two fields in `backend/tests/test_refusal_redaction.py`. #64 owns `backend/app/refusals.py`, `app/log_hygiene.py`, `app/mcp_transport.py`, `backend/tests/test_refusal_provenance.py` and rule 20. The second to merge takes `main` in.
+  - #58's PR owes, in order: the automatic reviews, the implementer seat's line-by-line check posted on the PR, a briefed round against the bar on the issue, and the owner's sign-off. #64's owes the automatic reviews and a briefed round. The orchestrator starts and briefs each round.
+  - On `main` until #64 lands: a short valid value hides a declared bound (`POST /auth/tokens` with the name `1` and no scopes loses `min_length`), a regression from #34. Unreleased.
+  - The orchestrator reproduced two of the round's four findings itself (3 and 4) before the merge; 1 and 2 were reproduced by the reviewer and the author only.
+  - A combined background wait written as `until A || B=$(…) && [ -n "$B" ]` never exits once A holds: the shell reads it as `(A || B) && C`. It cost two hours on 2026-12-01. Brace the second condition.
+  - Greptile posted on none of PRs #51 to #63. Whether it is still enabled is unchecked.
+  - Merged remote branches not deleted: thirteen, from `4-migration-001` to `57-release-template-warnings`, with `34-refusal-provenance-contract`.
+  - Known limits, each with its issue: #47 and #48, unchanged from the entry below.
+- **Waiting on the owner:**
+  - Two observations from #58's design seat, unfiled: the membership a claim creates is tenant-owned but recorded only in the security-event log; `docs/schema.md` doesn't say where a currency's minor-unit exponent comes from.
+  - #62 (the docs site). #47's question. #39's two questions. #33's question, #27 and #11.
+  - `docs/design.md` → Open, and the items carried from the entry of 2026-11-23, as the orchestrator's entry of 2026-12-01 lists them.
+- **Next:** verify #58's and #64's PRs as they open and run their rounds. M0's other open issues are #60, #61 and #65: ready, automatic reviews, waiting for a lane. #60 and #61 touch the env templates and `config.py`, which #58 also edits, so they go after #58. #65 shares `app/log_hygiene.py` and rule 20 with #64, so it goes after #64. In M1, #49, #50, #53 and #56 are ready without the owner; #53 goes before #56.
+
+## 2026-12-01 — Claude Code (Opus 5.5, worker, lane 2) — #34: PR #63 at `3065701`, round 1 GO with four P3s, answered; waiting on the owner
+- **Done:**
+  - PR #63 closes #34.
+    - Rule 20 is rewritten to the owner's contract: what goes back only to the caller may name its keys, what the server keeps holds only server-owned text, and each part of a refusal is the server's by how it was made.
+    - `app/refusals.py` is rewritten: registered rules, words only from pydantic's template, a registered rule or a fixed sentence, and a check of kept parameters against the whole request. The JSON-RPC wording tables live there too.
+    - New `app/mcp_transport.py`: every JSON-RPC error keeps its code and envelope, with a registered message and no `data`.
+    - FastMCP masks tool exceptions, and the MCP libraries' log records fail closed.
+    - `security_event.target` is a route template or `unrouted`; `docs/schema.md`'s row changed with it.
+    - `text_unstorable` is a registered rule with a browser catalogue entry and a shared fixture.
+  - Tests and harness: `tests/test_refusal_provenance.py` (61). The harness has 582 cases, and all 53 `redact-*` and `prov34-*` mutants are killed.
+  - Briefed round 1 (Codex, GPT-6.1 Sol): GO at `3065701` with four P3s. I reproduced all four at `3065701` and answered on the PR (issuecomment-7311585340). The PR body's counts and coverage record are updated; the head did not move.
+- **Decisions:**
+  - Deliberate calls 1 to 13 stand. Call 3 is qualified by findings 2 and 4.
+  - Per finding: fix 1, 2 and 4 (here or filed, the owner's choice); file 3 separately, swept to the access log's method.
+- **State:**
+  - Head `3065701`, CI green (Backend 3278 passed, 1 xfailed).
+  - Codex connector's opening pass covered `3065701` with no findings, and its second pass is unspent. Greptile has not posted.
+  - Finding 4 is a regression from `main`: `{"name":"1","scopes":[]}` loses `min_length`.
+  - `serialbox_test_34` is kept for reruns; drop it when the PR closes. The negative-control and probe worktrees are removed.
+  - The PR is not linked to the T3 thread: the link tool needs a thread id this client does not have.
+  - Whichever of #58 and #34 merges second merges `main` in.
+- **Waiting on the owner:** fix the four findings on this branch or file them; approval of rule 20's wording and the `docs/schema.md` row; follow-ups 1 to 7.
+- **Next:** if the owner wants fixes here, push them, ask `@codex review` once, and the orchestrator starts briefed round 2 at the new head. Otherwise file the issues and merge at `3065701`.
+- **Merged:** 2026-12-02 as `fe80e75`, at `3065701`, on the owner's word, with rule 20's rewrite, the `security_event.target` row and the fail-closed MCP library logging approved. The findings are filed, not fixed here: 1, 2 and 4 with follow-ups 5 to 7 as #64, and 3 as #65. The worktree and `serialbox_test_34` are removed.
+
 ## 2026-12-01 — Claude Code (Fable 5.2, orchestrator) — #21, #35, #19, #22 and #57 merged; #34 and #58 answered and started; #53 and #56 to #62 filed
 - **Done:**
   - Five PRs merged on the owner's sign-off, each with its own entry below or in `.agents/handoff/2026-12.md`: PR #51 (#21) as `afcbd39`, PR #52 (#35) as `5c0b8e0`, PR #54 (#19) as `68b11ba`, PR #55 (#22) as `a4d9d1a`, PR #59 (#57) as `cfb32ff`.
@@ -101,59 +152,3 @@ Template:
   - `serialbox_test_22` and `serialbox_e2e_22` are dropped. The lane 2 worktree remains.
 - **Waiting on the owner:** the merge of PR #55, after the orchestrator compares `25d00f3` with a mechanical merge of `4fed4bd` and `68b11ba`.
 - **Next:** after the merge, check that #22 closed and remove the lane 2 worktree. #56 (the access-token form's wiring) can use the same approach as `setup.spec.ts`.
-
-## 2026-12-01 — Claude Code (Opus 5.5, worker, lane 1) — #19: PR #54 signed off at `f1b523e`, `main` merged in at `3458151`, waiting for the merge
-- **Done:**
-  - PR #54 closes #19. The owner signed off at `f1b523e`. CI was green there (Backend 3046 passed, 1 xfailed). The Codex connector's opening pass covered `f1b523e` with no findings, and it was not asked again. Greptile did not post.
-  - **Merged:** `68b11ba`, squashed at `3458151` (2026-12-01). CI was green at `3458151` (Backend 3202 passed, 1 xfailed). The orchestrator compared `3458151` with a mechanical merge of its parents: it differs only in the resolved harness row. No briefed round was owed. Filed at the owner's direction: #57 (the release template says which settings are read once, and carries the source template's warnings; M0) and #58 (the first start requires a reference currency somebody chose; M0, `owner`, `briefed-review`).
-  - `release.env.example` now carries `# REFERENCE_CURRENCY=AUD` with `.env.example`'s read-once block, word for word.
-  - New tests in `test_release_artifacts.py`:
-    - the setting and its warning, equal to `.env.example`'s;
-    - every setting in `.env.example` is either in the release template or in the literal `LEFT_OUT_OF_THE_RELEASE_TEMPLATE` list (8 settings, each with its reason);
-    - a bundle's `.env` reaches `migrate` and `api`.
-  - New test in `test_schema_seeds.py`: no revision after 001, run down or up, rewrites a stored currency. It covers two tenants and a row holding the default.
-  - `ci_changes.py` sends `.env.example` to Backend as well as Integration.
-  - 13 tracked `env19-*` mutation cases, all killed.
-  - `main` at `5c0b8e0` (#35) merged in with `3458151`. The only conflict was the harness row, resolved to 541 cases.
-- **Decisions:**
-  - Deliberate calls 1 to 7 on PR #54.
-  - The owner's decisions today (2026-12-01):
-    - The two proposed issues become one M0 issue: what the release template does not tell an operator (the Postgres credentials the db image reads once; the warnings it drops for `ALLOWED_HOSTS`, `PUBLIC_BASE_URL`, `MCP_OAUTH_SIGNING_KEY` and `WEB_BIND`).
-    - The first start will require an explicit reference currency rather than defaulting to `AUD`. That is filed as its own issue, and it supersedes Deliberate call 2's commented-out default.
-- **State:**
-  - Merged tree at `3458151`, run locally: Backend 3202 passed, 1 xfailed. Harness 541 cases, no anchor problems. Lint and format clean.
-  - CI at `3458151` was starting when handed back.
-  - `main` is one hand-off commit ahead (`295a723`, `HANDOFF.md` and `.agents/handoff/` only), and it does not conflict.
-  - `serialbox_test_19` and the lane 1 worktree remain.
-- **Waiting on the owner:** the merge of PR #54, after the orchestrator compares `3458151` with a mechanical merge.
-- **Next:**
-  - After the merge, check that #19 closed, then drop `serialbox_test_19` and remove the lane 1 worktree.
-  - File the two issues the owner decided on.
-
-## 2026-12-01 — Claude Code (Opus 5.5, worker, lane 2) — #35: PR #52 at `e82bc48`, CI green, waiting on the owner
-- **Done:**
-  - PR #52 closes #35. It changes tests and docs only: `backend/tests/test_refusal_redaction.py`, `backend/mutation_test.py`, `.agents/testing-and-review.md`.
-  - **Merged:** `5c0b8e0`, squashed at `e82bc48` on the owner's sign-off (2026-12-01). The Codex connector's two passes covered `5bbce39` and `f5ef367`, both clean. `e82bc48` is the merge of `main`: the orchestrator compared it with a mechanical merge of the same parents, and it differs only in the resolved harness row. No briefed round was owed. No follow-up issue filed.
-  - `INVENTORY` is a hand-written literal of all 26 (method, path) entries the app registers and what each reads. It is compared with the route table in both directions, in local and OIDC mode.
-  - Bodies the walk can't name fields in are refused: an untyped, text, form, double or embedded body.
-  - Routes listed as taking no body are sent JSON, form and multipart bodies and refused if they read one (`Request.stream`, `Request.receive`).
-  - Each body field also gets each shape in an otherwise valid request, in four states: signed in, unclaimed, claimed, OIDC unbound. Text fields also get the secret at the schema's length limit, which is what reaches the token name's service check.
-  - Seven `redact-` mutation cases: `redact-service-token-name` and six `redact-walk-*`. All killed.
-  - The orchestrator's finding at `5bbce39` (a `request.form()` handler went unseen) is fixed in `f5ef367`.
-  - `main` at `afcbd39` (#21) is merged in as `e82bc48`; the one conflict, the harness row, was resolved by hand.
-- **Decisions:** seven deliberate calls, listed on PR #52. The main ones:
-  - The reads check runs requests rather than scanning source.
-  - The schema-limit value is read off the model.
-  - A shape a field accepts and stores is not held, since a stored record is not a refusal.
-  - The discovery documents are listed as `protocol`, and the `/mcp` mount's routes are left to the MCP sections.
-- **State:**
-  - CI green at `e82bc48` (5 checks). Backend suite on the merged tree: 3194 passed, 1 xfailed. Harness: 528 cases, `-k redact-` 24/24 killed.
-  - The Codex connector's two passes are spent (`5bbce39`, `f5ef367`, both clean). Greptile posted nothing.
-  - `serialbox_test_35` is dropped. The lane 2 worktree is still there.
-  - Known limits, in the PR's Coverage record:
-    - A body read behind an earlier refusal, or through `Request`'s private `_receive`, goes unseen.
-    - The OIDC callback's query values aren't walked (#34's ground).
-- **Waiting on the owner:** the review and merge of PR #52.
-- **Next:**
-  - After the merge, remove the lane 2 worktree and the merged branch.
-  - #53 will change the code `test_the_token_name_at_the_schema_s_bound_is_the_service_s_refusal` asserts.
