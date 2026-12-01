@@ -43,7 +43,7 @@ RULES: tuple[tuple[str, frozenset[str], str], ...] = (
     ("docker-compose.yml", BACKEND | INTEGRATION, "the packaged stack; release tests"),
     ("docker-compose.build.yml", BACKEND | INTEGRATION, "the packaged stack; release tests"),
     ("docker-compose.dev.yml", INTEGRATION, "the e2e database"),
-    (".env.example", INTEGRATION, "the packaged stack's configuration"),
+    (".env.example", BACKEND | INTEGRATION, "the packaged stack's configuration; release tests"),
     ("frontend/nginx/*", BACKEND | INTEGRATION, "the ingress; generated from the registry"),
     ("frontend/src/lib/__fixtures__/*", BACKEND | FRONTEND, "the fixtures both suites read"),
     ("frontend/src/i18n/manifest.json", ALL, "the language manifest; read by test_settings"),

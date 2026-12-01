@@ -35,7 +35,7 @@ a large jump either way is worth a look.
 | Frontend build | `npm run build` | `tsc -b` then Vite; also the compile-time check on every static `t("…")` key. |
 | Frontend lint | `npm run lint` | oxlint, then `scripts/check-palette.mjs`: colours come from the tokens in `src/index.css`, never a stock Tailwind palette utility. |
 | E2E (~15) | `npm run test:e2e` | Playwright; reuses an API on `DEV_API_PORT` (8000) and Vite on `DEV_WEB_PORT` (5173), else starts both. The `setup` project claims an **unclaimed** instance through `recovery reset-password --login-name` (`E2E_LOGIN_NAME`, `E2E_PASSWORD`; see `e2e/api.ts`) and only signs into a claimed one. `npx playwright install chromium` once. |
-| Mutation harness | `uv run python mutation_test.py` | 528 cases: the CI classifier's 73 (#5; `-k ci-`, about 12 minutes), the sign-in name rule's 6 (#10; `-k login-`), the password and token-name rules' 12 (#21; `-k pw-`, `-k tokname-`), the MCP grant tenant's 7 (#8; `-k grant-`, about 3 minutes), the revisions' 362 (#4, #38 for revision 002's, and #41 for its four stops, `-k db-stop`; `-k db-`, about an hour), the refusal-redaction policy's and its route walk's 24 (#9, #35; `-k redact-`), the refused token's description 7 (#32; `-k token-refused`) and the schema document's comparisons' 37 (#20; `-k 20-`); see "Mutation testing". |
+| Mutation harness | `uv run python mutation_test.py` | 541 cases: the CI classifier's 73 (#5; `-k ci-`, about 12 minutes), the sign-in name rule's 6 (#10; `-k login-`), the password and token-name rules' 12 (#21; `-k pw-`, `-k tokname-`), the MCP grant tenant's 7 (#8; `-k grant-`, about 3 minutes), the revisions' 362 (#4, #38 for revision 002's, and #41 for its four stops, `-k db-stop`; `-k db-`, about an hour), the refusal-redaction policy's and its route walk's 24 (#9, #35; `-k redact-`), the refused token's description 7 (#32; `-k token-refused`), the reference currency's 13 (#19; `-k env19-`) and the schema document's comparisons' 37 (#20; `-k 20-`); see "Mutation testing". |
 
 **One pytest session per database.** Two runs against one database interfere: the
 conftest truncates between tests and migrates at session start, and the failure mode
@@ -251,7 +251,12 @@ and the route table moving away from the walk's hand-written inventory (a body r
 no model, as JSON, as a form or through the ASGI receive; a body that is a mapping; an
 unlisted input; a listed route gone). #32 added the refused token's (`token-refused-*`): each field
 of a use-after-revoke row broken on its own in `resolve_bearer`, and the row described
-through the authorisation resolver again. Each case is a label, a file, an exact source string, its replacement, and the
+through the authorisation resolver again. #19 added the reference currency's
+(`env19-*`): the release template's setting, its default and its read-once warning
+broken on their own, `.env.example`'s warning reworded, a setting added to either
+template, `migrate` left without `.env`, and revision 002 rewriting stored currencies
+four ways and on its way down, so `.env.example`, `release.env.example` and
+`docker-compose.yml` are `EXTRA_TARGETS` too. Each case is a label, a file, an exact source string, its replacement, and the
 `-k` expression over `tests/` that must go red. A PR adds the cases for the rules it
 implements. `uv run python mutation_test.py` runs every case, `-k <label part>` some;
 it refuses to start on a dirty tree (`app/`, `tests/`, `alembic/` and the paths in
@@ -312,12 +317,12 @@ What a path asks for (`RULES` in `backend/ci_changes.py`; first match wins):
 | `ci.yml`, `backend/ci_changes.py`, `.gitattributes`, and any path no rule matches | all three |
 | `backend/tests/`, `backend/deployment_gate.py`, `promote_release.py`, `mutation_test.py`; the files outside `backend/` the backend suite reads (`release.env.example`, `deploy/`, `.agents/deployment-gate/`, the release workflows, `docs/schema.md`) | Backend |
 | the rest of `backend/` | Backend, Integration |
-| `frontend/nginx/`, `docker-compose.yml`, `docker-compose.build.yml` | Backend, Integration |
+| `frontend/nginx/`, `docker-compose.yml`, `docker-compose.build.yml`, `.env.example` | Backend, Integration |
 | `frontend/src/lib/__fixtures__/` (the fixtures both suites read: error codes, sign-in names, passwords, token names) | Backend, Frontend |
 | `frontend/src/i18n/manifest.json` | all three |
 | `frontend/src/**/*.test.ts(x)`, `frontend/scripts/` | Frontend |
 | the rest of `frontend/` (the app, `e2e/`, the Dockerfile, the lockfile) | Frontend, Integration |
-| `docker-compose.dev.yml`, `.env.example` | Integration |
+| `docker-compose.dev.yml` | Integration |
 | `*.md` (but the deployment-gate README and `docs/schema.md`), `docs/`, `.agents/`, `LICENSE`, `.claude/`, `.gitignore` | none |
 
 A skipped job reports as skipped, which a required check accepts as passing, so a

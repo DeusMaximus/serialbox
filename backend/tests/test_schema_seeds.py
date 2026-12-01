@@ -4,6 +4,7 @@ column asks for that are not a single refusal (#4).
 - The seed rows (`AGENTS.md` rule 17 declares them): the default tenant, the
   instance-settings singleton, the default tenant's settings row with the reference
   currency the environment gives, and its Devices section. No principal.
+- That reference currency is read once (#19): no later revision rewrites a stored one.
 - Rule 3: a drive that is failed, installed, and waiting on a claim is three ordinary
   rows, and is accepted.
 - Rule 5: a recorded time is never null and defaults to the database clock.
@@ -18,6 +19,10 @@ from __future__ import annotations
 from datetime import date, time
 
 import pytest
+from alembic.config import Config
+from alembic.operations import Operations
+from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from sqlalchemy import text
 
 from app.config import get_settings
@@ -69,6 +74,88 @@ async def test_the_default_tenant_has_its_settings_row_and_its_devices_section()
             )
             for s in sections
         ] == [(tenant_id, "devices", "Devices", True, "person")]
+
+
+def _later_revisions() -> list:
+    """Every revision after 001, newest first: the ones an existing installation runs."""
+    scripts = ScriptDirectory.from_config(Config("alembic.ini"))
+    later = [r for r in scripts.walk_revisions("base", "heads") if r.revision != "001"]
+    assert "002" in {r.revision for r in later}
+    return later
+
+
+async def _run(conn, step) -> None:
+    def go(sync_conn) -> None:
+        with Operations.context(MigrationContext.configure(sync_conn)):
+            step()
+
+    await conn.run_sync(go)
+
+
+async def _currencies(conn) -> dict:
+    found = await conn.execute(text("SELECT tenant_id, reference_currency FROM tenant_settings"))
+    return dict(found.all())
+
+
+@pytest.mark.parametrize(
+    ("stored", "environment"),
+    [
+        ("EUR", None),  # REFERENCE_CURRENCY unset: the application's default
+        ("EUR", "AUD"),  # set to that default
+        ("EUR", "usd"),  # set to another currency, as an operator might type it
+        ("AUD", "USD"),  # the row holds the default, and the setting differs
+    ],
+)
+async def test_no_later_revision_rewrites_a_stored_reference_currency(
+    monkeypatch, stored, environment
+):
+    """Revision 001 reads `REFERENCE_CURRENCY` once (#19): from then on the stored row is
+    the setting. Every later revision, run down to 001's shape and up again with the
+    setting changed, leaves each tenant's row as it was: the default tenant's, and a
+    second tenant's that differs from it and from the setting. A row that holds the
+    application's default is a choice like any other. The revisions run on one connection,
+    in a transaction that is rolled back (`tests.db_rows.database`)."""
+    later = _later_revisions()
+    try:
+        if environment is None:
+            monkeypatch.delenv("REFERENCE_CURRENCY", raising=False)
+        else:
+            monkeypatch.setenv("REFERENCE_CURRENCY", environment)
+        get_settings.cache_clear()
+        assert get_settings().reference_currency != stored
+        async with database() as conn:
+            rows = await Rows.default(conn)
+            second = await Rows.second(conn)
+            for tenant, currency in ((rows.tenant_id, stored), (second.tenant_id, "JPY")):
+                await conn.execute(
+                    text("UPDATE tenant_settings SET reference_currency = :c WHERE tenant_id = :t"),
+                    {"c": currency, "t": tenant},
+                )
+            expected = {rows.tenant_id: stored, second.tenant_id: "JPY"}
+
+            for revision in later:
+                await _run(conn, revision.module.downgrade)
+            # The walk reached revision 001's shape: 002's tag settings are gone.
+            assert "asset_tags_systems" not in await _columns(conn, "tenant_settings")
+            assert await _currencies(conn) == expected
+            for revision in reversed(later):
+                await _run(conn, revision.module.upgrade)
+            assert "asset_tags_systems" in await _columns(conn, "tenant_settings")
+            assert await _currencies(conn) == expected
+    finally:
+        monkeypatch.undo()
+        get_settings.cache_clear()
+
+
+async def _columns(conn, table: str) -> set[str]:
+    found = await conn.execute(
+        text(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = 'public' AND table_name = :t"
+        ),
+        {"t": table},
+    )
+    return set(found.scalars())
 
 
 async def test_the_instance_settings_singleton_carries_the_backup_defaults():
