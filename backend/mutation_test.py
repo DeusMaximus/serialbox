@@ -1160,8 +1160,8 @@ CASES += [
     (
         "redact-input",
         _REFUSALS,
-        'FINDING_KEYS = ("type", "loc")',
-        'FINDING_KEYS = ("type", "loc", "input")',
+        'FINDING_KEYS = ("loc",)',
+        'FINDING_KEYS = ("loc", "input")',
         _REDACT,
     ),
     # The parameters pydantic read from the input survive (a UUID's wrong character, a tag).
@@ -1213,10 +1213,10 @@ CASES += [
     (
         "redact-leaves-depth",
         _REFUSALS,
-        "            for key, inner in item.items():\n"
-        "                stack.append(key)\n"
-        "                stack.append(inner)",
-        "            continue",
+        "                for key, inner in item.items():\n"
+        "                    stack.append(key)\n"
+        "                    stack.append(inner)",
+        "                continue",
         _REDACT,
     ),
     # A mapping key in the value is not looked for.
@@ -1239,7 +1239,7 @@ CASES += [
     (
         "redact-rest-handler",
         ROOT / "app/main.py",
-        "findings = jsonable_encoder(refusal_findings(exc.errors(), sent))",
+        "findings = jsonable_encoder(refusal_findings(exc.errors(), sent=sent, stated=stated))",
         "findings = jsonable_encoder(exc.errors())",
         _REDACT,
     ),
@@ -1247,8 +1247,7 @@ CASES += [
     (
         "redact-mcp-arguments",
         ROOT / "app/mcp.py",
-        "            raise ArgumentsRefused(sentence(cause, sent=sent), log_level=logging.WARNING)"
-        " from None",
+        "            raise ArgumentsRefused(refusal, log_level=logging.WARNING) from None",
         "            raise",
         _REDACT,
     ),
@@ -1256,7 +1255,7 @@ CASES += [
     (
         "redact-mcp-build",
         ROOT / "app/mcp.py",
-        "raise ToolError(sentence(exc, argument, sent=fields)) from None",
+        "raise ToolError(sentence(exc, argument, sent=fields, stated=stated)) from None",
         "raise ToolError(str(exc)) from None",
         _REDACT,
     ),
@@ -1272,7 +1271,7 @@ CASES += [
     (
         "redact-log-findings",
         ROOT / "app/log_hygiene.py",
-        "        for entry in findings(value)",
+        "        for entry in findings(value, sent=UNSEEN, stated=declared_tool_parameters())",
         "        for entry in value",
         _REDACT,
     ),
@@ -1389,16 +1388,16 @@ CASES += [
     (
         "prov34-backstop",
         _REFUSALS,
-        "        if key in names and not any(leaf in str(item) for leaf in sent)",
-        "        if key in names",
+        "    return sent is not UNSEEN and not sent.found_in(str(item))",
+        "    return sent is not UNSEEN",
         _PROVENANCE,
     ),
     # The backstop sees each finding's own input only, not the whole request.
     (
         "prov34-backstop-request",
         _REFUSALS,
-        "    leaves = set(_leaves(sent))\n",
-        "    leaves = set()\n",
+        "    collected = Sent(sent)\n",
+        "    collected = Sent()\n",
         _PROVENANCE,
     ),
     # REST's handler hands the policy nothing of the request.
@@ -1422,8 +1421,8 @@ CASES += [
     (
         "prov34-build-sent",
         ROOT / "app/mcp.py",
-        "sentence(exc, argument, sent=fields)",
-        "sentence(exc, argument)",
+        "sentence(exc, argument, sent=fields, stated=stated)",
+        "sentence(exc, argument, sent=None, stated=stated)",
         _PROVENANCE,
     ),
     # A registered rule's words are not shown.
@@ -1478,15 +1477,15 @@ CASES += [
     (
         "prov34-transport-json",
         _TRANSPORT,
-        "                body = rewrite(bytes(buffered), request) or bytes(buffered)",
-        "                body = bytes(buffered)",
+        "                body = rewrite(bytes(buffered), request)\n",
+        "                body = None\n",
         _PROVENANCE,
     ),
     # An event stream's chunks leave unread.
     (
         "prov34-transport-sse",
         _TRANSPORT,
-        '            await send({**message, "body": _rewrite_lines(complete, request)})',
+        '            await send({**message, "body": _rewrite_events(complete, request)})',
         '            await send({**message, "body": complete})',
         _PROVENANCE,
     ),
@@ -1510,7 +1509,7 @@ CASES += [
     (
         "prov34-transport-envelope",
         _REFUSALS,
-        "            return ENVELOPE_REFUSAL + sentence(envelope, sent=sent)",
+        "            return ENVELOPE_REFUSAL + sentence(envelope, sent=sent, stated=stated)",
         "            return library",
         _PROVENANCE,
     ),
@@ -1620,6 +1619,209 @@ CASES += [
         "            target = path\n",
         "            target = route_path\n",
         _PROVENANCE,
+    ),
+]
+
+# --- #64: a bound the declared schema states, what a kept record keeps, the type, the
+# walk's reach, the backstop's cost, and the transport's shapes, held by
+# tests/test_refusal_provenance.py (the discriminator by test_refusal_redaction.py). One case
+# per place: the trust, each writer that hands the policy its declared schema, each part of
+# reading a schema, the kept record's declared-only rule, the type's label, each reading of
+# the validator walk (the test file's own: the walk is the check), the two costs, and each
+# shape the transport rebuilds.
+_PROVENANCE_TESTS = ROOT / "tests/test_refusal_provenance.py"
+CASES += [
+    # A parameter the declared schema states is no longer trusted: the backstop decides.
+    (
+        "prov64-declared-trust",
+        _REFUSALS,
+        "    if (key, _spelled(item)) in stated:\n        return True\n",
+        "",
+        "short_valid_value or beside_a_declared_bound or declared_bound_is_shown",
+    ),
+    # REST's handler hands the policy no declared schema.
+    (
+        "prov64-rest-stated",
+        ROOT / "app/main.py",
+        '    stated = declared(*route_schemas(request.scope.get("route")))',
+        "    stated = frozenset()",
+        "short_valid_value or beside_a_declared_bound",
+    ),
+    # A route's body is not read for what it declares.
+    (
+        "prov64-route-body",
+        ROOT / "app/main.py",
+        "            *current.cookie_params,\n            *current.body_params,\n",
+        "            *current.cookie_params,\n",
+        "short_valid_value or beside_a_declared_bound",
+    ),
+    # A route's dependencies are not read for what they declare.
+    (
+        "prov64-route-dependencies",
+        ROOT / "app/main.py",
+        "        pending.extend(current.dependencies)\n",
+        "",
+        "dependency_s_query",
+    ),
+    # MCP's argument refusal hands the policy no declared schema.
+    (
+        "prov64-mcp-stated",
+        ROOT / "app/mcp.py",
+        "            stated = declared(*tool_argument_schemas(context.message.name))",
+        "            stated = frozenset()",
+        "tool_argument_s_declared_bound",
+    ),
+    # A schema built in a tool body hands the policy no declared schema.
+    (
+        "prov64-build-stated",
+        ROOT / "app/mcp.py",
+        "        stated = declared(schema.__pydantic_core_schema__)",
+        "        stated = frozenset()",
+        "tool_body_shows_its_declared_bound",
+    ),
+    # The envelope refusal is rendered with nothing the envelope declares.
+    (
+        "prov64-envelope-stated",
+        _TRANSPORT,
+        '"message": jsonrpc_message(code, library, envelope, sent, ENVELOPE_STATED),',
+        '"message": jsonrpc_message(code, library, envelope, sent),',
+        "envelope_refusal_shows_what",
+    ),
+    # A kept record keeps no parameter a declared tool states.
+    (
+        "prov64-log-stated",
+        _HYGIENE,
+        "        for entry in findings(value, sent=UNSEEN, stated=declared_tool_parameters())",
+        "        for entry in findings(value, sent=UNSEEN, stated=frozenset())",
+        "tool_argument_s_declared_bound",
+    ),
+    # A kept record checks its findings against their own inputs again (finding 1).
+    (
+        "prov64-log-unseen",
+        _HYGIENE,
+        "        for entry in findings(value, sent=UNSEEN, stated=declared_tool_parameters())",
+        "        for entry in findings(value, sent=None, stated=declared_tool_parameters())",
+        "bound_the_request_supplied or tool_body_built_from_the_request",
+    ),
+    # A request nobody handed the policy is treated as one that carried nothing.
+    (
+        "prov64-unseen-kept",
+        _REFUSALS,
+        "    return sent is not UNSEEN and not sent.found_in(str(item))",
+        "    return not sent.found_in(str(item))",
+        "bound_the_request_supplied or tool_body_built_from_the_request",
+    ),
+    # A schema's own bounds are not read.
+    (
+        "prov64-declared-bounds",
+        _REFUSALS,
+        "                    stated.add((key, _spelled(node[key])))",
+        "                    pass",
+        "short_valid_value or beside_a_declared_bound",
+    ),
+    # The kind of container a length bound is on is not read.
+    (
+        "prov64-declared-field-type",
+        _REFUSALS,
+        '                stated.add(("field_type", _FIELD_TYPES[kind]))',
+        "                pass",
+        "short_valid_value",
+    ),
+    # A literal's or an enum's members are not read.
+    (
+        "prov64-declared-expected",
+        _REFUSALS,
+        '                    stated.add(("expected", expected))',
+        "                    pass",
+        "envelope_refusal_shows_what",
+    ),
+    # A tagged union's discriminator is not read.
+    (
+        "prov64-declared-tags",
+        _REFUSALS,
+        "                stated |= _tags(node)",
+        "                pass",
+        "discriminator_s_tag",
+    ),
+    # A type nobody registered is kept as it came (finding 2, second half).
+    (
+        "prov64-type-label",
+        _REFUSALS,
+        '    out = {"type": error_type if known else UNREGISTERED_TYPE}',
+        '    out = {"type": error_type}',
+        "type_built_from_the_input or custom_type or custom_error_type",
+    ),
+    # The walk reads a tool's arguments through the models in its type hints again: a
+    # primitive's and an item's validators go unseen (finding 2).
+    (
+        "prov64-walk-tool-arguments",
+        _PROVENANCE_TESTS,
+        "        get_cached_typeadapter(without_injected_parameters(tool.fn)).core_schema"
+        " for tool in tools\n",
+        "        model.__pydantic_core_schema__\n"
+        "        for tool in tools\n"
+        '        for hint in __import__("typing").get_type_hints(tool.fn).values()\n'
+        '        for model in __import__("tests.test_unstorable_text", fromlist=["x"])'
+        "._models_in(hint)\n",
+        "check_fails_for_a_tool_s_unregistered_validator and (primitive or item)",
+    ),
+    # The walk reads a REST parameter's bare annotation again, dropping its metadata.
+    (
+        "prov64-walk-rest-annotation",
+        _PROVENANCE_TESTS,
+        "        param._type_adapter.core_schema\n        for dependant in _route_dependants",
+        "        TypeAdapter(param.field_info.annotation).core_schema\n"
+        "        for dependant in _route_dependants",
+        "check_fails_for_a_route_s_unregistered_validator and (query or path or body)",
+    ),
+    # The walk skips a route's body parameters.
+    (
+        "prov64-walk-rest-body",
+        _PROVENANCE_TESTS,
+        "            *dependant.cookie_params,\n            *dependant.body_params,\n",
+        "            *dependant.cookie_params,\n",
+        "check_fails_for_a_route_s_unregistered_validator and body",
+    ),
+    # Each finding collects the request's strings again.
+    (
+        "prov64-collect-per-finding",
+        _REFUSALS,
+        "    return [finding(entry, collected, stated) for entry in entries]",
+        '    return [finding(entry, Sent(sent, entry.get("input")), stated) for entry in entries]',
+        "cost_follows",
+    ),
+    # Each parameter is searched for every string the request carried.
+    (
+        "prov64-scan-every-string",
+        _REFUSALS,
+        "        if size * len(lengths) > len(self.leaves):",
+        "        if True:",
+        "cost_follows",
+    ),
+    # Only a body labelled JSON is read whole: an error under another type passes.
+    (
+        "prov64-transport-content-type",
+        _TRANSPORT,
+        '                if _header(message, b"content-type").startswith("text/event-stream"):',
+        '                if not _header(message, b"content-type").startswith("application/json"):',
+        "under_any_content_type",
+    ),
+    # An event's data lines are read one at a time, not joined.
+    (
+        "prov64-transport-multiline",
+        _TRANSPORT,
+        '    rewritten = rewrite(b"\\n".join(_field(lines[index])[1] for index in data), request)',
+        "    rewritten = rewrite(_field(lines[data[0]])[1], request)",
+        "spread_over_an_event",
+    ),
+    # A chunk is cut at a line, not at an event: an event split across chunks goes out
+    # in pieces.
+    (
+        "prov64-transport-event-boundary",
+        _TRANSPORT,
+        "                end = _events_end(pending)",
+        '                end = max(pending.rfind(b"\\n"), pending.rfind(b"\\r")) + 1',
+        "spread_over_an_event",
     ),
 ]
 
