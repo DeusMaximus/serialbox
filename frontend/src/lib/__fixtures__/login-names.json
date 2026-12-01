@@ -1,5 +1,5 @@
 {
-  "note": "Sign-in names and the verdict both sides must give, shared by both suites: backend/tests/test_login_name_fixture.py drives every row through tenancy.canonical_login_name and POST /auth/setup, and src/lib/loginName.test.ts drives every row through the setup screen's check. `canonical` is the stored form, or null for a name the service refuses. The service is the authority: a row records what it does, and the browser follows. Changing a verdict here changes the rule on both sides at once.",
+  "note": "Sign-in names and the verdict both sides must give, shared by three suites: backend/tests/test_login_name_fixture.py drives every row through tenancy.canonical_login_name and POST /auth/setup; src/lib/loginName.test.ts drives every row through the setup screen's check; and e2e/setup.spec.ts drives every row through the setup form in a browser. `canonical` is the stored form, or null for a name the service refuses. The service is the authority: a row records what it does, and the browser follows. Changing a verdict here changes the rule on both sides at once.",
   "names": [
     {
       "name": "",

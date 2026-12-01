@@ -565,7 +565,8 @@ frontend/
                        #   and token-name checks;
                        #   __fixtures__/ holds the fixtures the backend suite reads too
     pages/             # Home (a placeholder) and settings/ (language, tokens, about)
-  e2e/                 # Playwright: setup claims and signs in; auth, tokens, settings, theme
+  e2e/                 # Playwright: setup claims and signs in; auth, the setup form, tokens,
+                       #   settings, theme
 deploy/caddy/          # the reference TLS front end the deployment gate runs against
 docs/brief.md          # the frozen project brief (revision 12)
 docs/schema.md         # the M0 schema spec: every table, the rule map, the worked examples
