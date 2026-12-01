@@ -42,6 +42,34 @@ Template:
 
 ---
 
+## 2026-12-01 — Claude Code (Opus 5.5, worker, lane 1) — #19: PR #54 signed off at `f1b523e`, `main` merged in at `3458151`, waiting for the merge
+- **Done:**
+  - PR #54 closes #19. The owner signed off at `f1b523e`. CI was green there (Backend 3046 passed, 1 xfailed). The Codex connector's opening pass covered `f1b523e` with no findings, and it was not asked again. Greptile did not post.
+  - **Merged:** `68b11ba`, squashed at `3458151` (2026-12-01). CI was green at `3458151` (Backend 3202 passed, 1 xfailed). The orchestrator compared `3458151` with a mechanical merge of its parents: it differs only in the resolved harness row. No briefed round was owed. Filed at the owner's direction: #57 (the release template says which settings are read once, and carries the source template's warnings; M0) and #58 (the first start requires a reference currency somebody chose; M0, `owner`, `briefed-review`).
+  - `release.env.example` now carries `# REFERENCE_CURRENCY=AUD` with `.env.example`'s read-once block, word for word.
+  - New tests in `test_release_artifacts.py`:
+    - the setting and its warning, equal to `.env.example`'s;
+    - every setting in `.env.example` is either in the release template or in the literal `LEFT_OUT_OF_THE_RELEASE_TEMPLATE` list (8 settings, each with its reason);
+    - a bundle's `.env` reaches `migrate` and `api`.
+  - New test in `test_schema_seeds.py`: no revision after 001, run down or up, rewrites a stored currency. It covers two tenants and a row holding the default.
+  - `ci_changes.py` sends `.env.example` to Backend as well as Integration.
+  - 13 tracked `env19-*` mutation cases, all killed.
+  - `main` at `5c0b8e0` (#35) merged in with `3458151`. The only conflict was the harness row, resolved to 541 cases.
+- **Decisions:**
+  - Deliberate calls 1 to 7 on PR #54.
+  - The owner's decisions today (2026-12-01):
+    - The two proposed issues become one M0 issue: what the release template does not tell an operator (the Postgres credentials the db image reads once; the warnings it drops for `ALLOWED_HOSTS`, `PUBLIC_BASE_URL`, `MCP_OAUTH_SIGNING_KEY` and `WEB_BIND`).
+    - The first start will require an explicit reference currency rather than defaulting to `AUD`. That is filed as its own issue, and it supersedes Deliberate call 2's commented-out default.
+- **State:**
+  - Merged tree at `3458151`, run locally: Backend 3202 passed, 1 xfailed. Harness 541 cases, no anchor problems. Lint and format clean.
+  - CI at `3458151` was starting when handed back.
+  - `main` is one hand-off commit ahead (`295a723`, `HANDOFF.md` and `.agents/handoff/` only), and it does not conflict.
+  - `serialbox_test_19` and the lane 1 worktree remain.
+- **Waiting on the owner:** the merge of PR #54, after the orchestrator compares `3458151` with a mechanical merge.
+- **Next:**
+  - After the merge, check that #19 closed, then drop `serialbox_test_19` and remove the lane 1 worktree.
+  - File the two issues the owner decided on.
+
 ## 2026-12-01 — Claude Code (Opus 5.5, worker, lane 2) — #35: PR #52 at `e82bc48`, CI green, waiting on the owner
 - **Done:**
   - PR #52 closes #35. It changes tests and docs only: `backend/tests/test_refusal_redaction.py`, `backend/mutation_test.py`, `.agents/testing-and-review.md`.
@@ -142,20 +170,3 @@ Template:
 - **Next:**
   - After the merge, drop `serialbox_test_20`, remove the lane 1 worktree, and check that #20 closed.
   - Two follow-ups are proposed, not filed: comparing keys and indexes by definition, and giving the dated-fact shape checks an SQL expression in the document.
-
-## 2026-12-01 — Claude Code (Opus 5.5, worker, lane 2) — #32: PR #45 at `0ed2e25`, briefed round GO, call 1 with the owner
-- **Done:**
-  - PR #45 closes #32. `tokens.resolve_bearer` describes a refused token from its own row (`_refused_token`): principal, kind from the grant, token id. The tenant is the membership's, or null without one. `principal_for` still decides authorisation.
-  - Tests: 10 new cases in `test_auth_tokens.py` (REST and MCP × read and write × membership kept and deleted, two principals in two tenants; plus a user-role token). Negative control 6 red / 6 green.
-  - Seven `token-refused-*` mutation cases, all killed. Harness total 472 with #41's.
-  - `docs/schema.md` → `security_event`: `principal_id` and `principal_kind` say what a refused token records.
-  - Merged `main` twice (`75baf45` for #41, `0ed2e25` for `19c32fe`). The one conflict was the harness row in `.agents/testing-and-review.md`.
-  - Briefed round (Codex GPT-6.1 Sol) at `0ed2e25`: GO, two P3s. Both reproduced and answered on the PR. The Coverage record is updated. Nothing pushed.
-  - **Merged:** `7b47dc8`, squashed at `0ed2e25` on the owner's sign-off (2026-12-01), at the head the briefed round gave GO on. The Codex connector's opening pass at `6391ee3` was clean. The orchestrator ran the negative control itself (6 red, 6 green) and compared `75baf45` with the mechanical merge of its parents. #32 is closed. Filed at the owner's direction: #47 (a token stores its issuing tenant; finding 1; `owner`, `briefed-review`, M3) and #48 (sign-out ends and audits a recognised session; finding 2; `briefed-review`, M3). Notes posted on #32 (its Scope line corrected) and #33 (its null-tenant wording should cover this path). `serialbox_test_32` is dropped and the lane 2 and reviewer worktrees removed.
-- **Decisions:** call 2 stands (the kind comes from the grant; a user-role write token is `pat:write`). Call 1 is the owner's (below).
-  - The owner's, at the merge (2026-12-01): call 1 stands as built. The row's tenant is the membership's while there is one and null without. #47 and #48 each block any work that lets a membership be removed, moved or restored.
-- **State:** head `0ed2e25`, CI 5/5 green, mergeable. Backend suite 2797 passed, 1 xfailed. No migration. The Codex connector at `6391ee3`: no findings. Greptile: nothing posted. Lane 2's worktree and `serialbox_test_32` are kept until the PR closes.
-- **Waiting on the owner:**
-  - Call 1 (round finding 1): the row's tenant is the membership's current one (reading A: no code change, one new test, #32's Scope corrected) or null until an issuing tenant is stored (reading B: `tokens.py`, the tests and #2's assertion, the mutation cases, a `tenant_id` meaning). The PR reply lists both in full. Answered: reading A, with no new test pushed; the round's reproduction is #47's acceptance test.
-  - Two proposed issues, unfiled: logout revokes and audits a recognised session whatever its principal resolves to (round finding 2); a comment on #33 adding this path to the meanings of a null `tenant_id`. Both done, see **Merged**. Still open: #47's question (what existing tokens get).
-- **Next:** the owner's choice on call 1. Under B, one push and a re-check of the changed lines. Then the owner merges.
