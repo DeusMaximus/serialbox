@@ -88,3 +88,28 @@ check written before the decision failed 275 of 400 random sequences on that des
 The full account is in the hand-off entries of 2026-11-21 for #3 and for the
 orchestrator's session, and on PR #6's thread: the design review is
 https://github.com/DeusMaximus/serialbox/pull/6#issuecomment-7062078655 .
+
+## Tests and what they are driven with
+
+### A runtime check that sent one kind of request (#35, PR #52, 2026-12-01)
+
+**What was missed.** The route walk's check for a body read that no inventory entry
+declares sent each bodiless route a JSON body and watched `Request.stream`. A handler
+that reads `request.form()` passed it: Starlette reads the stream for a form only on a
+form's content type, and the same handler does read a credential sent form-encoded. The
+check's docstring listed `form()` as covered. The author's probe (a handler calling
+`request.json()`), 22 mutants, CI and the Codex connector's opening pass were all green.
+
+**Why.** The probe was written from the check's mechanism (every read goes through the
+stream) and not from the list of ways a handler can read a body. One reader was driven,
+and the others were asserted in a sentence.
+
+**What found it.** The orchestrator's verification wrote one probe for each reader on its
+own: a dependency calling `body()`, a handler iterating `stream()`, `form()`, the ASGI
+`receive`, and a read behind an early return. Two were not refused, and the last is a
+limit the PR already stated.
+
+**What it changed.** No rule. `AGENTS.md` → "Writing the test" already says to list what
+the field can hold before writing assertions: here the field is the reader, and the list
+is the framework's. The fix (`f5ef367`) sends a JSON, a form and a multipart body and also
+watches `Request.receive`. The account is in the hand-off entry of 2026-12-01 for #35.

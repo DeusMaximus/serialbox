@@ -52,7 +52,9 @@ variables exported as below; the main checkout uses `N` unset and the plain name
 eval "$(grep -E '^POSTGRES_(USER|PASSWORD|PORT)=' .env | sed 's/^/export /')"
 DB="serialbox_e2e${N:+_$N}"
 DSN="postgresql+asyncpg://$POSTGRES_USER:$POSTGRES_PASSWORD@127.0.0.1:${POSTGRES_PORT:-5432}/$DB"
-psqlc() { docker compose -f docker-compose.yml -f docker-compose.dev.yml exec -T db psql -U "$POSTGRES_USER" -d "$1" -tAqc "$2"; }
+# COMPOSE_PROJECT_NAME: the main checkout's Compose project (its directory's name). A
+# worktree's own name finds no `db` service and answers `service "db" is not running`.
+psqlc() { COMPOSE_PROJECT_NAME="${MAIN_PROJECT:-serialbox}" docker compose -f docker-compose.yml -f docker-compose.dev.yml exec -T db psql -U "$POSTGRES_USER" -d "$1" -tAqc "$2"; }
 psqlc postgres "DROP DATABASE IF EXISTS $DB;"                  # separate calls: DROP DATABASE
 psqlc postgres "CREATE DATABASE $DB OWNER $POSTGRES_USER;"     # can't share a transaction
 ( cd backend  && DATABASE_URL="$DSN" uv run alembic upgrade head )
@@ -101,7 +103,11 @@ servers' ports. Every session gets its own of each.
 From the worktree's root, with its `.env` copied from the main checkout's. The main
 checkout owns the one shared Postgres container (`docker compose -f docker-compose.yml
 -f docker-compose.dev.yml up -d db --wait`, run there), and its `.env` holds that
-container's password. A lane never starts, stops or recreates that container:
+container's password. A lane never starts, stops or recreates that container. A
+`docker compose … exec db` run from a worktree names the main checkout's project for
+that one command (`COMPOSE_PROJECT_NAME`, as `psqlc` does above): Compose names a project
+after its directory, so a worktree looks for a `db` of its own. Never export it in a lane,
+where a packaged stack started later would land in the main checkout's project:
 
 ```bash
 N=2        # anything unique to the session: usually the issue number

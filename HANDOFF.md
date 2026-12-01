@@ -42,6 +42,47 @@ Template:
 
 ---
 
+## 2026-12-01 — Claude Code (Fable 5.2, orchestrator) — #21, #35, #19 and #22 merged; #53 and #56 to #58 filed; both lanes free
+- **Done:**
+  - Four PRs merged on the owner's sign-off, each with its own entry below or in `.agents/handoff/2026-12.md`: PR #51 (#21) as `afcbd39`, PR #52 (#35) as `5c0b8e0`, PR #54 (#19) as `68b11ba`, PR #55 (#22) as `a4d9d1a`. Every ready M0 issue the last entry named is closed.
+  - Filed at the owner's direction: #53 (a token name over the limit gets a code of its own; M1), #56 (the access-token form's wiring is tested; M1), #57 (the release template says which settings are read once, and carries the source template's warnings; M0), #58 (the first start requires a reference currency somebody chose; M0, `owner`, `briefed-review`).
+  - `.agents/testing-and-review.md`: the from-empty recipe's `psqlc` names the main checkout's Compose project, and "More than one session at a time" says why. From a worktree the old line answered `service "db" is not running` (found by #22's worker, reproduced here).
+  - One lesson: `.agents/lessons.md` → "A runtime check that sent one kind of request" (#35).
+- **Decisions (the owner's, 2026-12-01):**
+  - The password wiring is part of #22.
+  - The first start requires an explicit reference currency, never a default (#58). How the choice is made is not decided.
+  - #19's two siblings are one issue (#57).
+  - PRs #54 and #55 were merged at a merge commit of `main` once it was green and the orchestrator had compared it with a mechanical merge.
+- **State:**
+  - `main` is `a4d9d1a` plus this entry. Two migrations, one head (`002`). At PR #55's `25d00f3`, whose tree is `main`'s: backend 3202 passed, 1 xfailed; vitest 266; e2e 17 from empty. The mutation harness has 541 cases.
+  - Lanes 1 and 2 are free. No PR is open. Every lane and verification worktree is removed. The databases left are `serialbox` and `serialbox_test`; the second was there when this session started, and no lane made it.
+  - Each PR was re-measured by the orchestrator in its own checkout: a negative control and mutants of its own, listed in its reports to the owner. On PR #52 that found a defect the suite, the 22 mutants and the Codex pass had not (the lesson above), fixed in `f5ef367`.
+  - A worker's session may not be able to wait on its PR's checks. #19's and #22's handed back as soon as the PR opened, and the orchestrator watched the PR and sent the sign-off and the merge of `main` to the worker's thread. `t3_thread_wait` returned at once on a running worker here, so the wait was a background `gh pr list` loop until the PR existed, then the PR watch.
+  - Greptile posted on none of PRs #51, #52, #54 and #55. Whether it is still enabled is unchecked.
+  - Merged remote branches not deleted: eleven, from `4-migration-001` to `35-refusal-walk-inventory`.
+  - Known limits, each with its issue: a membership recreated in another tenant puts the new tenant on a refused token's row (#47); sign-out by a session whose principal has no membership ends nothing (#48). No M0 operation reaches either. Both block any work that lets a membership be removed, moved or restored.
+- **Waiting on the owner:**
+  - #58's questions: where the currency is chosen (configuration, or the setup screen at claim), what a database already holding `AUD` gets, and whether it can be changed later. The setup-screen answer changes the schema, the seed row and rule 17.
+  - #34's two questions, before M1's first service. #47's question. #39's two questions. #33's question, #27 and #11.
+  - From `docs/design.md` → Open: the dark palette, the control edge colour (`#8F897B` is proposed), Radix or React Aria, whether the Records entries ever hide, the flow for correcting a kind (#42), and the brief's "UI design milestone" line.
+  - Unchanged from the entry of 2026-11-23, archived (`.agents/handoff/2026-11.md`): its unfiled items (four from #9's worker, three older), whether rules 2 and 18 should say splitting a kit is M2's, and the stale "Nothing is built yet" paragraph in `AGENTS.md`.
+- **Next:** M0 has three issues left. #57 is ready (automatic reviews; it builds on #19's tests). #34 and #58 are the owner's. In M1, #49, #50, #53 and #56 are ready without the owner; #53 and #56 touch the same form, so #53 goes first and #56 follows it.
+
+## 2026-12-01 — Claude Code (Opus 5.5, worker, lane 2) — #22: PR #55 merged with `main`, head `25d00f3`, waiting for the owner's merge
+- **Done:**
+  - PR #55 closes #22: `frontend/e2e/setup.spec.ts` drives the setup form in a browser with every row of `login-names.json` and `passwords.json`. A refused value shows its message on its field and sends nothing. An accepted value sends the canonical name and the password exactly as typed. Session and setup requests are answered in the page, so the test never claims the instance.
+  - **Merged:** `a4d9d1a`, squashed at `25d00f3` (2026-12-01). CI was green at `25d00f3` (Backend 3202 passed, 1 xfailed; e2e 17 from empty). The Codex connector's opening pass covered `4fed4bd` with no findings and its second pass was not spent. The orchestrator compared `25d00f3` with a mechanical merge of its parents: it differs only in the resolved "Running the suites" rows. No briefed round was owed.
+  - The owner signed off at `4fed4bd`, where CI was green and the Codex connector's opening pass had no findings. The owner ruled that the password wiring is part of #22 (Deliberate call 2 stands). The proposed issue is filed as #56.
+  - Merged `main` at `68b11ba` into the branch (merge commit `25d00f3`, not a rebase). The one conflict was "Running the suites" in `.agents/testing-and-review.md`: kept the branch's E2E row (~17) and `main`'s harness row (541 cases).
+  - On `25d00f3`: backend 3202 passed, 1 xfailed; vitest 266; the from-empty e2e recipe 17 passed, then 1 principal and 0 live tokens. The PR body now names the merge head and its counts.
+- **Decisions:** none new. Deliberate calls 1 to 3 on PR #55 stand; the owner settled call 2.
+- **State:**
+  - Head `25d00f3`, mergeable. CI on `25d00f3` was running at hand-back. No Codex re-review was asked for, on the orchestrator's instruction.
+  - `origin/main` is at `eaa7c29`, one hand-off commit past `68b11ba`. It touches only `HANDOFF.md` and `.agents/handoff/` and does not conflict.
+  - `serialbox_test_22` and `serialbox_e2e_22` are dropped. The lane 2 worktree remains.
+- **Waiting on the owner:** the merge of PR #55, after the orchestrator compares `25d00f3` with a mechanical merge of `4fed4bd` and `68b11ba`.
+- **Next:** after the merge, check that #22 closed and remove the lane 2 worktree. #56 (the access-token form's wiring) can use the same approach as `setup.spec.ts`.
+
 ## 2026-12-01 — Claude Code (Opus 5.5, worker, lane 1) — #19: PR #54 signed off at `f1b523e`, `main` merged in at `3458151`, waiting for the merge
 - **Done:**
   - PR #54 closes #19. The owner signed off at `f1b523e`. CI was green there (Backend 3046 passed, 1 xfailed). The Codex connector's opening pass covered `f1b523e` with no findings, and it was not asked again. Greptile did not post.
@@ -127,46 +168,3 @@ Template:
   - The merge of PR #51.
   - Whether to file the token-name `value.out_of_range` code issue (proposed on PR #51).
 - **Next:** after the merge, check that #21 closed, then drop `serialbox_test_21` and remove the lane 1 worktree.
-
-## 2026-12-01 — Claude Code (Fable 5.2, orchestrator) — #41, #32 and #20 merged; #47 to #50 filed; both lanes free
-- **Done:**
-  - Three PRs merged on the owner's sign-off, each with its own entry below: PR #44 (#41) as `8ddc540`, PR #45 (#32) as `7b47dc8`, PR #46 (#20) as `6003b45`.
-  - Filed at the owner's direction: #47 (a personal access token stores the tenant it was issued in; `owner`, `briefed-review`, M3), #48 (sign-out ends and audits a recognised session whatever its principal resolves to; `briefed-review`, M3), #49 (keys and indexes compared with the document by definition; M1), #50 (the dated-fact shape check gets an SQL expression in the document; M1).
-  - Notes posted: #23 (its second list is ten rows now), #32 (its Scope line corrected), #33 (its null-tenant wording should cover the refused-token path).
-- **Decisions (the owner's, 2026-12-01):**
-  - #41, finding 3: revision 002's downgrade stops on any category. Rule 17 is unchanged.
-  - #32: a refused token's audit row takes its tenant from the principal's membership while there is one, and null without. Accepted as an interim until #47. The briefed round preferred null throughout; the owner had both readings.
-  - Both lanes may run. The orchestrator chose #32 and then #20 for them from the ready M0 issues.
-- **State:**
-  - `main` is `6003b45` plus this entry. Two migrations, one head (`002`). Backend suite at the merged head's tree: 2964 passed, 1 xfailed. The mutation harness has 509 cases.
-  - Lanes 1 and 2 are free. No PR is open. Every lane and reviewer worktree is removed and only the `serialbox` database is left.
-  - Known limits, each with its issue: a membership recreated in another tenant puts the new tenant on a refused token's row (#47); sign-out by a session whose principal has no membership ends nothing (#48). No M0 operation reaches either. Both block any work that lets a membership be removed, moved or restored.
-  - Greptile has posted on none of PRs #37, #40, #44, #45 and #46. Whether it is still enabled is unchecked.
-  - Merged remote branches not deleted: `38-forms-and-roles`, `41-spec-fixes-from-review`, `32-revoked-token-audit-principal`, `20-schema-tests-whole-document`, and three older ones.
-- **Waiting on the owner:**
-  - #47's question (what tokens that already exist get). #39's two questions. #34's two questions, before M1's first service. #33's question, #27 and #11.
-  - From `docs/design.md` → Open: the dark palette, the control edge colour (`#8F897B` is proposed), Radix or React Aria, whether the Records entries ever hide, the flow for correcting a kind (#42), and the brief's "UI design milestone" line.
-  - Unchanged from the entry of 2026-11-23, now archived (`.agents/handoff/2026-11.md`): its unfiled items (four from #9's worker, three older), whether rules 2 and 18 should say splitting a kit is M2's, and the stale "Nothing is built yet" paragraph in `AGENTS.md`.
-- **Next:** the ready M0 issues are #19, #21, #22 and #35 (automatic reviews each; #22 may ask before adding a component harness). M0 also holds #34, which is the owner's. #49 and #50 are ready in M1 and touch only the schema tests and one Conventions passage.
-
-## 2026-12-01 — Claude Code (Opus 5.5, worker, lane 1) — #20: PR #46 merged with `main` at `c588c1c`, CI green, owner signed off
-- **Done:**
-  - PR #46 closes #20. It is tests only.
-  - It compares every column row (575), each Appendix A list's whole accepted set (68 lists, plus `token_scope`, the form columns and the open vocabularies), and the null case of all 89 checks a table section gives an expression for that compare a nullable column. The null cases use the document's own SQL as the oracle.
-  - 37 mutation cases (`doc20-*`, `read20-*`, `db20-*`), all killed.
-  - The owner signed off at `de8b6e3`. After PR #45 merged as `7b47dc8`, `origin/main` was merged in as `c588c1c`. The one hand resolution is the harness row in `.agents/testing-and-review.md`, now 509 cases.
-  - **Merged:** `6003b45`, squashed at `c588c1c` on the owner's sign-off (2026-12-01). The Codex connector's clean opening pass at `de8b6e3` was the outside read; no briefed round was owed. The orchestrator compared `c588c1c` with the mechanical merge of its parents (only the harness row differs) and made four breaks of its own at `de8b6e3`, each caught. #20 is closed. Filed at the owner's direction: #49 (keys and indexes compared by definition, M1) and #50 (the dated-fact shape check gets an SQL expression in the document, M1). `serialbox_test_20` is dropped and the lane 1 worktree removed.
-- **Decisions:**
-  - `docs/schema.md` gains a standard-column type table and Type and Null columns on the dated-fact convention table.
-  - `personal_access_token.scopes`'s type cell now names `token_scope`.
-  - `varchar` is allowed only on the starter template's tables.
-  - The details are under Deliberate calls 1 to 7 on PR #46.
-- **State:**
-  - CI green at `c588c1c` (5 checks). Backend suite: 2964 passed, 1 xfailed.
-  - The 17 `doc20-*` cases are still killed on the merge.
-  - The Codex connector's pass at `de8b6e3` was clean. Greptile posted nothing.
-  - Lane 1 still holds `serialbox_test_20` and the worktree.
-- **Waiting on the owner:** the merge of PR #46. The orchestrator compares `c588c1c` with the mechanical merge of its parents first. Done, see **Merged**.
-- **Next:**
-  - After the merge, drop `serialbox_test_20`, remove the lane 1 worktree, and check that #20 closed.
-  - Two follow-ups are proposed, not filed: comparing keys and indexes by definition, and giving the dated-fact shape checks an SQL expression in the document.
