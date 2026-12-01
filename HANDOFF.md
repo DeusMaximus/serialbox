@@ -42,6 +42,36 @@ Template:
 
 ---
 
+## 2026-12-01 — Claude Code (Opus 5.5, worker, lane 1) — #21: PR #51 at `22734c2`, CI green, Codex clean, waiting for the owner's merge
+- **Done:**
+  - PR #51 closes #21.
+  - **Merged:** `afcbd39`, squashed at `22734c2` on the owner's sign-off (2026-12-01). The Codex connector's opening pass covered `22734c2` with no findings, and its second pass was not spent. No briefed round was owed. Filed at the owner's direction: #53 (a token name over the limit is refused with a code of its own; M1).
+  - `frontend/src/lib/serviceText.ts` makes the browser trim with Python's whitespace set and count characters (code points), as the service does.
+  - New `lib/password.ts` and `lib/tokenName.ts`; `loginName.ts` gains `submittedLoginName`.
+  - `AuthGate.tsx` and `AccessTokensSection.tsx`:
+    - drop `minLength: 12` and both `maxLength` attributes;
+    - check through the new functions;
+    - submit the value as the service stores it.
+  - New fixtures `passwords.json` (15 rows) and `token-names.json` (20 rows), each read by a backend test and a frontend test.
+  - Two e2e tests for a pasted value being cut, both red on `main`.
+  - 12 tracked mutation cases (`pw-*`, `tokname-*`) and 15 browser-side mutants run by hand under vitest, all killed. The orchestrator re-measured the negative control and ten mutants of its own at `22734c2`, all killed.
+- **Decisions:**
+  - Deliberate calls 1 to 5 on PR #51:
+    1. The checks are tested as functions, not through the forms; #22 owns a component harness.
+    2. The setup token's `trim()` stays.
+    3. A too-long token name gets a new message, `validation.nameTooLong`.
+    4. The sign-in screen submits the name the way the setup screen does.
+    5. The fixtures are literal, long rows included.
+  - The Codex re-review was not spent: the opening pass is the outside read at the current head (the orchestrator agreed).
+- **State:**
+  - CI green at `22734c2` (5 checks). Backend 3038 passed, 1 xfailed. Vitest 266. E2E 15 from an empty database. The mutation harness has 521 cases.
+  - PR #51 and #35's PR both change `backend/mutation_test.py` and the harness row in `.agents/testing-and-review.md`. Whichever merges second takes `main` in with a merge commit and fixes up the count.
+  - `serialbox_test_21` and the lane 1 worktree remain; the orchestrator drops them at close-out.
+- **Waiting on the owner:**
+  - The merge of PR #51.
+  - Whether to file the token-name `value.out_of_range` code issue (proposed on PR #51).
+- **Next:** after the merge, check that #21 closed, then drop `serialbox_test_21` and remove the lane 1 worktree.
+
 ## 2026-12-01 — Claude Code (Fable 5.2, orchestrator) — #41, #32 and #20 merged; #47 to #50 filed; both lanes free
 - **Done:**
   - Three PRs merged on the owner's sign-off, each with its own entry below: PR #44 (#41) as `8ddc540`, PR #45 (#32) as `7b47dc8`, PR #46 (#20) as `6003b45`.
@@ -114,29 +144,3 @@ Template:
   - Added by the orchestrator at the merge: lane 1 is free. Lane 2 holds #32 (PR #45, open at `6391ee3`, `briefed-review`); its worker has been asked to merge `main` at `8ddc540` in before the briefed round. #20 waits for no one now that #41 is merged.
 - **Waiting on the owner:** the merge of PR #44, which approves its Deliberate calls (the migration change and the spec changes). Done, see **Merged**. Still open: whether a note on #23 may say its nine rows are now ten.
 - **Next:** after the merge, tell #23 about the changed table, and check that #41 closed.
-
-## 2026-11-30 — Claude Code (Fable 5.2, design seat, lane 1; orchestrator) — #38 merged as `3921b49`: five forms, revision 002; #41 to #43 filed
-
-- **Done:**
-  - PR #40 closed #38. **Merged:** `3921b49`, squashed at `fce782b` on the owner's sign-off (2026-11-30), which approved every Deliberate call, call 7 and the changes to the brief and to rules 1, 8 and 17 included (issuecomment-7265738083 on the PR).
-  - `docs/schema.md`: five forms, *What may go in what*, *A form never changes*, *Which kinds use tags*, two cost figures in place of "as connected", Q15 to Q24, and a "Left for M1 by #38" table of nine service rules with the writers each binds.
-  - Revision 002: `item_form` gains `accessory` and `expansion`, `system_role` gains `smartphone`; `installations`, `links` and `role_periods` repeat the form of the item they name as a third key column, with four checks; those five keys are `ON UPDATE CASCADE`; four `asset_tags_…` settings on `tenant_settings`; `sections.asset_tags_in_use`; `categories.asset_tags_in_use` replaces `tags_by_default`. It stops on rows it would have to guess about, going up and going down.
-  - Reviews: the Codex connector's two passes (clean), the implementer seat's check at `77181ee` (14 findings, all answered: issuecomment-7264421718), and the briefed round at `fce782b` (Codex: GO, five P3s, answered: issuecomment-7264757660).
-  - Filed at the owner's direction: #41 (the round's five P3s), #42 (the form-correction operation and its screen flow, `briefed-review`), #43 (M2: the Infrastructure section's tag seeds). A comment on #23 adds the nine rules of "Left for M1 by #38" to what it tracks.
-- **Decisions (the owner's, 2026-11-30, on #38 and PR #40):**
-  - An accessory is an end of a *used with* link and of no other. What it is plugged into is not recorded.
-  - A form recorded wrongly is corrected in place. This withdrew the earlier "removed and created again". A row the new form can have does not block the correction, and a closed row blocks as an open one does.
-  - The Infrastructure tag default is held per section. "A role belongs to a system" is held by a key. An accessory or an expansion needs no primary assignee.
-  - An import row with a tag for a kind whose tags are off is refused in the preview.
-- **State:**
-  - `main` is `3921b49` plus this entry. Two migrations: 001 and 002. Backend suite at the merged head: 2770 passed, 1 xfailed. The mutation harness has 461 cases (358 `db-`); of those, 47 were run at `dfab657` and the 12 of revision 002 again by the round.
-  - Known wrong on `main`, all in #41: the spec's *Revisions* paragraph says a foreign key "had to go"; "visible to no household user" overstates the owner's decision (beside S11 and in Q24); the downgrade gives a surviving category a `tags_by_default` outside rule 17's named exception; a form correction says nothing about slots; an older archive after a correction is both a no-op and refused.
-  - Nothing under "Left for M1 by #38" is built or tested: no service exists. Under `alembic upgrade --sql` revision 002's script carries no stop.
-  - Lanes 1 and 2 are free. No PR is open. The lane and reviewer worktrees for #38 are removed and their databases dropped.
-  - `.dev/3/schema-check/` no longer rebuilds `docs/schema.md`: #38 edited the document by hand.
-- **Waiting on the owner:**
-  - #41, finding 3: stop the downgrade on any category (the author's preference) or declare its default in rule 17.
-  - #39's two questions. #34's two questions, before M1's first service. Whether to start the ready M0 issues (#19, #20, #21, #22, #32, #35). #33's question, #27 and #11.
-  - From `docs/design.md` → Open: the dark palette, the control edge colour (`#8F897B` is proposed), Radix or React Aria, whether the Records entries ever hide, the flow for correcting a kind (#42), and the brief's "UI design milestone" line.
-  - Unchanged from the entry of 2026-11-23: its unfiled items (four from #9's worker, three older), whether rules 2 and 18 should say splitting a kit is M2's, and the stale "Nothing is built yet" paragraph in `AGENTS.md`.
-- **Next:** #41 is ready and small (spec text, and one migration guard or one rule line). Lanes are free for a ready M0 issue once the owner says which.
