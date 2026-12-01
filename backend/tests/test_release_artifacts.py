@@ -270,6 +270,100 @@ def test_every_setting_the_source_template_documents_is_released_or_left_out_for
     assert sorted(set(release) - set(source)) == []
 
 
+# --- What each template says a setting costs (#57) --------------------------------------
+# A setting both templates carry is explained the same way in both where it has a cost an
+# operator must know before choosing: read once, a lockout, an installation identity, a
+# port the host firewall does not cover. Phrases, not whole blocks: the release template
+# stays short, so it may say less than `.env.example`, but never leaves a consequence out.
+
+#: The postgres image reads these only when it initialises an empty data directory: the
+#: image's documentation says so ("will only have an effect if you start the container
+#: with a data directory that is empty"), and #57 measured it against `postgres:16`.
+READ_ONCE_BY_THE_DB_IMAGE = (
+    "Read once, when the db service first initialises its empty volume",
+    "Changing one here afterwards does not change the database",
+    "the migrate service and the API connect with the new value and are refused",
+)
+RE_AUTHORISES = "every linked MCP client re-authorises"
+
+#: Every setting both templates carry, and what each must say in both, in the comment
+#: directly above it. Literal, so that a setting new to both fails the sweep below until
+#: someone decides whether it has a consequence to state.
+WARNED_IN_BOTH_TEMPLATES = {
+    "POSTGRES_USER": READ_ONCE_BY_THE_DB_IMAGE,
+    "POSTGRES_PASSWORD": READ_ONCE_BY_THE_DB_IMAGE,
+    "POSTGRES_DB": READ_ONCE_BY_THE_DB_IMAGE,
+    "WEB_BIND": (
+        "opens the login to that network over plain HTTP",
+        "On Linux, a host firewall does NOT block a published Docker port",
+    ),
+    "ALLOWED_HOSTS": (
+        "421 Misdirected Request",
+        "lock you out of your own install",
+        "Nothing is written or lost while it is wrong: fix the line, then `docker compose up -d`",
+    ),
+    "PUBLIC_BASE_URL": (
+        "a save from the browser is 403",
+        "the identity MCP clients are bound to",
+        RE_AUTHORISES,
+    ),
+    "MCP_OAUTH_SIGNING_KEY": ("Installation identity like PUBLIC_BASE_URL", RE_AUTHORISES),
+}
+#: The rest of the settings both carry, and why the release template owes nothing more.
+NOT_WARNED_IN_BOTH_TEMPLATES = {
+    "WEB_PORT": "only where the stack answers; changed at any time, nothing lost",
+    "TRUSTED_PROXIES": "left wrong, every visitor counts as the proxy: a degradation, mended "
+    "at any time",
+    "AUTH_MODE": "neither template says what switching does to the first administrator "
+    "(#57 proposes an issue)",
+    "OIDC_ISSUER": "neither template says what a new issuer does to the bound administrator "
+    "(#57 proposes an issue)",
+    "OIDC_CLIENT_ID": "a wrong value fails the next sign-in; nothing is stored",
+    "OIDC_CLIENT_SECRET": "a wrong value fails the next sign-in; nothing is stored",
+    "REFERENCE_CURRENCY": "the whole block is held word for word above (#19), and #58 owns it",
+}
+
+
+def comment_above(path: Path, name: str) -> str:
+    """The comment directly above the run of setting lines that names `name`, as one line
+    of prose. A run, because one comment explains settings written together (the three
+    POSTGRES_* lines), and a setting may be written twice as two examples."""
+    lines = path.read_text().splitlines()
+    named = [i for i, line in enumerate(lines) if (m := SETTING_LINE.match(line)) and m[1] == name]
+    assert named, f"{path.name} does not name {name}"
+    start = named[0]
+    while start > 0 and SETTING_LINE.match(lines[start - 1]):
+        start -= 1
+    end = named[0]
+    while end + 1 < len(lines) and SETTING_LINE.match(lines[end + 1]):
+        end += 1
+    assert named[-1] <= end, f"{path.name} names {name} in two places"
+    above = []
+    for line in reversed(lines[:start]):
+        if not line.startswith("#") or SETTING_LINE.match(line):
+            break
+        above.insert(0, line.removeprefix("#").strip())
+    return " ".join(" ".join(above).split())
+
+
+def test_every_setting_both_templates_carry_is_warned_in_both_or_exempt_for_a_reason():
+    # Compared with literals that are not empty, so a parse that saw nothing cannot pass.
+    both = set(template_settings(SOURCE_TEMPLATE)) & set(template_settings(RELEASE_TEMPLATE))
+    assert sorted(both) == sorted([*WARNED_IN_BOTH_TEMPLATES, *NOT_WARNED_IN_BOTH_TEMPLATES])
+    assert set(WARNED_IN_BOTH_TEMPLATES).isdisjoint(NOT_WARNED_IN_BOTH_TEMPLATES)
+
+
+@pytest.mark.parametrize("template", [SOURCE_TEMPLATE, RELEASE_TEMPLATE], ids=["source", "bundle"])
+@pytest.mark.parametrize(
+    ("name", "warning"),
+    sorted(WARNED_IN_BOTH_TEMPLATES.items()),
+    ids=sorted(WARNED_IN_BOTH_TEMPLATES),
+)
+def test_each_template_gives_the_settings_warning_directly_above_it(name, warning, template):
+    said = comment_above(template, name)
+    assert [phrase for phrase in warning if phrase not in said] == []
+
+
 @pytest.mark.parametrize("currency", [None, "EUR"])
 def test_a_bundles_reference_currency_reaches_the_first_migration(packaged, currency):
     """The setting is only a choice if it reaches `migrate`, the service that runs revision
