@@ -231,7 +231,8 @@ class SecurityEvent(UUIDPrimaryKeyMixin, Base):
     `tenant_id` is the tenant the event happened in wherever it has one (a
     sign-in, a token minted, a claim), and null for an event that has none (a
     rejected Host, an anonymous failure, a start-up sweep); `principal_id` is the
-    principal that acted, where one did. `event_type` is a free-text vocabulary
+    principal that acted, where one did, or the one a refused token belongs to
+    (#32). `event_type` is a free-text vocabulary
     that grows with the features that emit it. Retention is a documented prune.
     No `updated_at`: audit rows are append-only.
 

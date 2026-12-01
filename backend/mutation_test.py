@@ -256,6 +256,65 @@ CASES += [
     ),
 ]
 
+# --- #32: a refused token is described from the row it matched (rule 17), held by
+# tests/test_auth_tokens.py's use-after-revoke tests. One case per field of the row,
+# each broken on its own, the kind both ways, the tenant both ways (dropped, and
+# filled in from the default tenant), and the description put back through the
+# authorisation resolver, which is the defect #32 found.
+_TOKENS = ROOT / "app/services/tokens.py"
+_USE_AFTER_REVOKE = "use_after_revoke"
+CASES += [
+    (
+        "token-refused-no-principal",
+        _TOKENS,
+        "        principal_id=row.principal_id,\n",
+        "        principal_id=None,\n",
+        _USE_AFTER_REVOKE,
+    ),
+    (
+        "token-refused-no-subject",
+        _TOKENS,
+        "principal_id=row.principal_id,\n        subject=str(row.id),",
+        "principal_id=row.principal_id,\n        subject=None,",
+        _USE_AFTER_REVOKE,
+    ),
+    (
+        "token-refused-kind-never-write",
+        _TOKENS,
+        "scopes=token_format.decode_scopes(row.scopes),",
+        "scopes=frozenset(),",
+        _USE_AFTER_REVOKE,
+    ),
+    (
+        "token-refused-kind-always-write",
+        _TOKENS,
+        "scopes=token_format.decode_scopes(row.scopes),",
+        "scopes=frozenset({Scope.READ, Scope.WRITE}),",
+        _USE_AFTER_REVOKE,
+    ),
+    (
+        "token-refused-no-tenant",
+        _TOKENS,
+        "tenant_id=membership.tenant_id if membership is not None else None,",
+        "tenant_id=None,",
+        _USE_AFTER_REVOKE,
+    ),
+    (
+        "token-refused-default-tenant",
+        _TOKENS,
+        "tenant_id=membership.tenant_id if membership is not None else None,",
+        "tenant_id=(await tenancy.default_tenant(session)).id,",
+        _USE_AFTER_REVOKE,
+    ),
+    (
+        "token-refused-through-the-resolver",
+        _TOKENS,
+        "principal=_refused_token(row),",
+        "principal=await principal_for(session, row),",
+        _USE_AFTER_REVOKE,
+    ),
+]
+
 # --- #4 and #38: the revisions, held by the schema tests against the database itself. ---
 # One case per rule the database holds: each check, each unique key or index, and each
 # foreign key between tenant-owned tables, removed from the revision that creates it,

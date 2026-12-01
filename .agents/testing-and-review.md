@@ -35,7 +35,7 @@ a large jump either way is worth a look.
 | Frontend build | `npm run build` | `tsc -b` then Vite; also the compile-time check on every static `t("…")` key. |
 | Frontend lint | `npm run lint` | oxlint, then `scripts/check-palette.mjs`: colours come from the tokens in `src/index.css`, never a stock Tailwind palette utility. |
 | E2E (~13) | `npm run test:e2e` | Playwright; reuses an API on `DEV_API_PORT` (8000) and Vite on `DEV_WEB_PORT` (5173), else starts both. The `setup` project claims an **unclaimed** instance through `recovery reset-password --login-name` (`E2E_LOGIN_NAME`, `E2E_PASSWORD`; see `e2e/api.ts`) and only signs into a claimed one. `npx playwright install chromium` once. |
-| Mutation harness | `uv run python mutation_test.py` | 465 cases: the CI classifier's 73 (#5; `-k ci-`, about 12 minutes), the sign-in name rule's 6 (#10; `-k login-`), the MCP grant tenant's 7 (#8; `-k grant-`, about 3 minutes), the revisions' 362 (#4, #38 for revision 002's, and #41 for its four stops, `-k db-stop`; `-k db-`, about an hour) and the refusal-redaction policy's 17 (#9; `-k redact-`); see "Mutation testing". |
+| Mutation harness | `uv run python mutation_test.py` | 472 cases: the CI classifier's 73 (#5; `-k ci-`, about 12 minutes), the sign-in name rule's 6 (#10; `-k login-`), the MCP grant tenant's 7 (#8; `-k grant-`, about 3 minutes), the revisions' 362 (#4, #38 for revision 002's, and #41 for its four stops, `-k db-stop`; `-k db-`, about an hour), the refusal-redaction policy's 17 (#9; `-k redact-`) and the refused token's description 7 (#32; `-k token-refused`); see "Mutation testing". |
 
 **One pytest session per database.** Two runs against one database interfere: the
 conftest truncates between tests and migrates at session start, and the failure mode
@@ -239,7 +239,9 @@ record's tenant is written or carried, and the tenant put in an issued token. #9
 refusal-redaction policy's (`redact-*`): each part of `app/refusals.py` broken on its
 own, and each caller (the REST handler, the MCP conversion, `_build`, the log hygiene,
 the settings service's sentences) bypassing it, all held by
-`tests/test_refusal_redaction.py`. Each case is a label, a file, an exact source string, its replacement, and the
+`tests/test_refusal_redaction.py`. #32 added the refused token's (`token-refused-*`): each field
+of a use-after-revoke row broken on its own in `resolve_bearer`, and the row described
+through the authorisation resolver again. Each case is a label, a file, an exact source string, its replacement, and the
 `-k` expression over `tests/` that must go red. A PR adds the cases for the rules it
 implements. `uv run python mutation_test.py` runs every case, `-k <label part>` some;
 it refuses to start on a dirty tree (`app/`, `tests/`, `alembic/` and the paths in
