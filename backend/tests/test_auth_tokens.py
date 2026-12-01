@@ -795,6 +795,126 @@ async def test_mcp_use_after_revoke_is_audited(client, admin):
     ]
 
 
+# --- a refused token is described from the row it matched (#32, rule 17) -------------
+# A revoked token presented with its correct secret is audited as the token's own:
+# its principal, its kind as its grant names it, and its id, read from the token row,
+# whether or not that principal still resolves to a caller. The tenant is the one
+# the principal's membership names while there is a membership. Nothing records
+# the tenant a token was issued in, so once the membership is gone the row's tenant
+# is null: never the default tenant, never another principal's. Two principals in
+# two tenants, so a description taken from the wrong principal or the default tenant
+# shows. Both surfaces, since both call `resolve_bearer`. A read and a write grant, so
+# the kind has to be read from the grant.
+
+SURFACES = ["rest", "mcp"]
+GRANTS = [((Scope.READ,), "pat:read"), ((Scope.WRITE,), "pat:write")]
+
+
+async def _revoked_token(
+    principal_id: uuid.UUID, tenant_id: uuid.UUID, scopes: tuple[Scope, ...]
+) -> tuple[str, str]:
+    """A token minted for and revoked by its own principal. Returns `(raw, id)`."""
+    from app.auth.principal import administrator
+
+    holder = administrator(principal_id=principal_id, tenant_id=tenant_id)
+    raw, token_id = await _mint_direct(scopes=scopes, principal=holder)
+    await _revoke_direct(token_id)
+    return raw, token_id
+
+
+async def _drop_membership(principal_id: uuid.UUID) -> None:
+    """No M0 operation removes a membership. This is the state a later one leaves."""
+    from sqlalchemy import delete
+
+    from app.models import Membership
+
+    async with get_sessionmaker()() as session:
+        result = await session.execute(
+            delete(Membership).where(Membership.principal_id == principal_id)
+        )
+        assert result.rowcount == 1
+        await session.commit()
+
+
+async def _present_refused(surface: str, anon_client, raw: str) -> str:
+    """Present `raw` on one surface. Asserts the 401 and returns the target the
+    audit row should name."""
+    if surface == "rest":
+        resp = await anon_client.get("/meta", headers=_bearer(raw))
+        target = "/meta"
+    else:
+        async with _enforced_mcp() as mcp_client:
+            resp = await mcp_client.post(
+                "/mcp/", json=INITIALIZE, headers={**MCP_HEADERS, **_bearer(raw)}
+            )
+        target = "/mcp/"
+    assert resp.status_code == 401, (surface, resp.text)
+    return target
+
+
+@pytest.mark.parametrize("membership", ["kept", "deleted"])
+@pytest.mark.parametrize(("scopes", "kind"), GRANTS, ids=["read", "write"])
+@pytest.mark.parametrize("surface", SURFACES)
+async def test_use_after_revoke_describes_the_token_from_its_row(
+    anon_client, surface, scopes, kind, membership
+):
+    from tests.conftest import claim_principal, second_tenant
+
+    first_id, default_tenant_id = await claim_principal(login_name="first")
+    other_tenant_id = await second_tenant()
+    second_id, _ = await claim_principal(login_name="second", tenant_id=other_tenant_id)
+    first_raw, first_token = await _revoked_token(first_id, default_tenant_id, scopes)
+    second_raw, second_token = await _revoked_token(second_id, other_tenant_id, scopes)
+    if membership == "deleted":
+        await _drop_membership(second_id)
+
+    target = await _present_refused(surface, anon_client, second_raw)
+    await _present_refused(surface, anon_client, first_raw)
+
+    rows = await _audit_rows(audit.TOKEN_USE_AFTER_REVOKE)
+    described = [
+        (e.principal_id, e.principal_kind, e.principal_subject, e.tenant_id, e.target, e.detail)
+        for e in rows
+    ]
+    assert described == [
+        (
+            second_id,
+            kind,
+            second_token,
+            # The membership's tenant while there is one; with none, no tenant.
+            other_tenant_id if membership == "kept" else None,
+            target,
+            f"token={second_token}",
+        ),
+        # The other principal's row is its own, in its own tenant.
+        (first_id, kind, first_token, default_tenant_id, target, f"token={first_token}"),
+    ]
+
+
+@pytest.mark.parametrize("membership", ["kept", "deleted"])
+async def test_use_after_revoke_names_the_grant_not_what_the_role_narrows_it_to(
+    anon_client, membership
+):
+    """A user's role holds no scope until M3, so a user's write token authorises
+    nothing. The refused row still names what the token carries, so its kind is
+    the same whether or not the membership is there to narrow it."""
+    from app.models import Role
+    from tests.conftest import claim_principal, second_tenant
+
+    tenant_id = await second_tenant()
+    principal_id, _ = await claim_principal(login_name="user", tenant_id=tenant_id, role=Role.USER)
+    raw, token_id = await _revoked_token(principal_id, tenant_id, (Scope.WRITE,))
+    if membership == "deleted":
+        await _drop_membership(principal_id)
+
+    await _present_refused("rest", anon_client, raw)
+
+    rows = await _audit_rows(audit.TOKEN_USE_AFTER_REVOKE)
+    assert [(e.principal_id, e.principal_kind, e.principal_subject, e.tenant_id) for e in rows] == [
+        (principal_id, "pat:write", token_id, tenant_id if membership == "kept" else None)
+    ]
+
+
 async def test_mcp_tool_scope_over_http(client, admin):
     """T6 on the wire, and #2's acceptance: a personal access token works on
     `/mcp`. A read token calls the read tool; a token whose principal's role

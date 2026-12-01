@@ -18,7 +18,9 @@ the string must be shaped like a token (`ptk_<id>_<secret>`); the public id must
 name a row — when it does not, the compare still runs, against `DUMMY_DIGEST`
 (T11); the digest must match; the row must not be revoked — a revoked row whose
 secret matched is audited as use-after-revoke, because that is a leaked or
-never-rotated credential, not a guess; and the row must not be expired. A
+never-rotated credential, not a guess (the row describes the token from its own
+record, `_refused_token`, never through the principal it would resolve to); and
+the row must not be expired. A
 successful resolution touches `last_used_at` at most every
 `LAST_USED_WRITE_INTERVAL`, committed by the caller's transaction.
 
@@ -39,7 +41,7 @@ from starlette.requests import Request
 from app import error_codes
 from app.auth import credentials
 from app.auth import tokens as token_format
-from app.auth.principal import VIA_BEARER, Principal, Scope, pat
+from app.auth.principal import VIA_BEARER, Principal, PrincipalKind, Scope, pat
 from app.auth.sessions import LAST_USED_WRITE_INTERVAL
 from app.exceptions import InvalidInputError, NotFoundError
 from app.models import PersonalAccessToken
@@ -103,6 +105,24 @@ async def principal_for(session: AsyncSession, row: PersonalAccessToken) -> Prin
     )
 
 
+def _refused_token(row: PersonalAccessToken) -> Principal:
+    """A refused token, described for the security-event log from its own row: the
+    principal it belongs to, its kind as its grant names it (`pat:write` when the
+    grant holds write), and its id. Neither the membership nor the role plays a part.
+    Whether this principal would be authorised is `principal_for`'s question, and a
+    principal with no membership is still the owner of its leaked token (#32). The
+    scopes here are the grant, unnarrowed, so this is a description and never
+    authority: nothing but an audit row receives it, and it carries no tenant (the
+    caller names that)."""
+    return Principal(
+        kind=PrincipalKind.PAT,
+        principal_id=row.principal_id,
+        subject=str(row.id),
+        scopes=token_format.decode_scopes(row.scopes),
+        via=VIA_BEARER,
+    )
+
+
 async def resolve_bearer(
     session: AsyncSession,
     raw: str,
@@ -139,12 +159,17 @@ async def resolve_bearer(
     if not matched:
         return BearerResolution(None, "mismatch")
     if row.revoked_at is not None:
-        # The token's own principal, so the row names its kind, subject and the
-        # tenant it belongs to (rules 15 and 17), though the request is refused.
+        # The token as its own row describes it, though the request is refused
+        # (rule 17), whether or not its principal still resolves to a caller (#32).
+        # The tenant is the one the principal's membership names (rule 15). Nothing
+        # records the tenant a token was issued in, so a principal with no membership
+        # leaves the tenant null. It is never filled in from the default tenant.
+        membership = await tenancy.membership_of(session, row.principal_id)
         await audit.record_event(
             session,
             audit.TOKEN_USE_AFTER_REVOKE,
-            principal=await principal_for(session, row),
+            principal=_refused_token(row),
+            tenant_id=membership.tenant_id if membership is not None else None,
             request=request,
             target=request.url.path if request is not None else "/mcp/",
             detail=f"token={row.id}",
