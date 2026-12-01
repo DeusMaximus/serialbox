@@ -983,6 +983,29 @@ CASES += [
         "    raw_token = getattr(request.state, RAW_SESSION_TOKEN_ATTR, None)\n",
         _REDACT,
     ),
+    # ...as a form, which `form()` reads only on a form's content type (the orchestrator's
+    # finding on PR #52).
+    (
+        "redact-walk-form-body",
+        ROOT / "app/routers/auth.py",
+        "    secure = cookie_is_secure(get_settings())\n"
+        "    raw_token = getattr(request.state, RAW_SESSION_TOKEN_ATTR, None)\n",
+        "    await request.form()\n"
+        "    secure = cookie_is_secure(get_settings())\n"
+        "    raw_token = getattr(request.state, RAW_SESSION_TOKEN_ATTR, None)\n",
+        _REDACT,
+    ),
+    # ...through the ASGI receive, never touching `Request.stream`.
+    (
+        "redact-walk-receive",
+        ROOT / "app/routers/auth.py",
+        "    secure = cookie_is_secure(get_settings())\n"
+        "    raw_token = getattr(request.state, RAW_SESSION_TOKEN_ATTR, None)\n",
+        "    await request.receive()\n"
+        "    secure = cookie_is_secure(get_settings())\n"
+        "    raw_token = getattr(request.state, RAW_SESSION_TOKEN_ATTR, None)\n",
+        _REDACT,
+    ),
     # A route takes a body that is a mapping, not a model: FastAPI reads `dict` as a body.
     (
         "redact-walk-untyped-body",

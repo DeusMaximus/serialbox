@@ -441,6 +441,20 @@ def _probe_app(kind: str) -> tuple[FastAPI, dict[tuple[str, str], Reads]]:
             await request.json()
             return {}
 
+    elif kind == "a form read from the request":
+
+        @probe.post("/probe")
+        async def raw_form(request: Request) -> dict:
+            await request.form()
+            return {}
+
+    elif kind == "the ASGI receive":
+
+        @probe.post("/probe")
+        async def raw_receive(request: Request) -> dict:
+            await request.receive()
+            return {}
+
     elif kind == "an untyped Body()":
 
         @probe.post("/probe")
@@ -480,23 +494,44 @@ def test_a_body_the_walk_can_t_name_fields_in_turns_it_red(kind):
 @contextmanager
 def _watching(monkeypatch) -> Iterator[tuple[set, set]]:
     """The endpoints FastAPI ran and those whose request body was read meanwhile. Every
-    way to read a body (`body()`, `json()`, `form()`, FastAPI's own parse) streams it."""
+    way to read a body through `Request` (`body()`, `json()`, `form()` on a form's
+    content type, FastAPI's own parse) streams it, and a handler can also call the ASGI
+    `receive` itself. Only `Request`'s private attributes get past both."""
     ran: set = set()
     read: set = set()
     stream = Request.stream
+    receive = Request.receive
     run_endpoint = fastapi.routing.run_endpoint_function
 
     def watched_stream(self):
         read.add(self.scope.get("endpoint"))
         return stream(self)
 
+    def watched_receive(self):
+        inner = receive.fget(self)
+
+        async def received():
+            read.add(self.scope.get("endpoint"))
+            return await inner()
+
+        return received
+
     async def watched_run(*, dependant, values, is_coroutine):
         ran.add(dependant.call)
         return await run_endpoint(dependant=dependant, values=values, is_coroutine=is_coroutine)
 
     monkeypatch.setattr(Request, "stream", watched_stream)
+    monkeypatch.setattr(Request, "receive", property(watched_receive))
     monkeypatch.setattr(fastapi.routing, "run_endpoint_function", watched_run)
     yield ran, read
+
+
+#: The bodies `_check_reads` sends, as httpx's arguments: JSON, a form, and multipart.
+BODY_ENCODINGS = (
+    {"json": {"surprise": SECRET}},
+    {"data": {"surprise": SECRET}},
+    {"files": {"surprise": (None, SECRET)}},
+)
 
 
 async def _check_reads(
@@ -506,9 +541,11 @@ async def _check_reads(
     monkeypatch,
     origin: dict = ORIGIN,
 ) -> set:
-    """Send every route the inventory says takes no body a body, and refuse any that
-    reads it. Returns the endpoints that ran: a read behind a refusal the request meets
-    first goes unseen, so the caller says which must have run."""
+    """Send every route the inventory says takes no body a body in each encoding a
+    reader might want, and refuse any that reads it: `form()` reads nothing of a JSON
+    body, so a form and a multipart body go too (the orchestrator's finding on PR #52).
+    Returns the endpoints that ran: a read behind a refusal the request meets first goes
+    unseen, so the caller says which must have run."""
     endpoints = {
         (method, route.path): route.endpoint
         for route in iter_effective_routes(app_)
@@ -518,7 +555,8 @@ async def _check_reads(
     with _watching(monkeypatch) as (ran, read):
         for method, path in bodiless:
             url = path.replace("{token_id}", str(uuid.uuid4()))
-            await client.request(method, url, json={"surprise": SECRET}, headers=origin)
+            for body in BODY_ENCODINGS:
+                await client.request(method, url, **body, headers=origin)
     readers = sorted(key for key in bodiless if endpoints[key] in read)
     if readers:
         raise UndeclaredBodyRead(f"listed as taking no body, but read one: {readers}")
@@ -539,10 +577,14 @@ async def test_no_route_reads_a_body_it_does_not_declare_in_oidc_mode(monkeypatc
     assert ("GET", "/auth/oidc/callback") in ran
 
 
-async def test_a_route_that_reads_a_body_it_does_not_declare_turns_the_walk_red(monkeypatch):
+@pytest.mark.parametrize(
+    "kind", ["a raw Request body", "a form read from the request", "the ASGI receive"]
+)
+async def test_a_route_that_reads_a_body_it_does_not_declare_turns_the_walk_red(monkeypatch, kind):
     """The issue's probe: a handler reading the request itself, listed as taking nothing,
-    passes the inventory and is refused by the reads it makes."""
-    probe, inventory = _probe_app("a raw Request body")
+    passes the inventory and is refused by the reads it makes. `form()` reads only a
+    form's content type, so the walk sends one (the orchestrator's finding on PR #52)."""
+    probe, inventory = _probe_app(kind)
     _check_inventory(probe, inventory)
     async with AsyncClient(
         transport=ASGITransport(app=probe, raise_app_exceptions=False), base_url="http://test"
