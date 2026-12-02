@@ -1,0 +1,469 @@
+"""What the api process writes outside the logging module (rule 20's "The process's
+other loggers" and its known limit; #79).
+
+#69 made every record the logging module writes keep only server-owned text. The
+interpreter writes to stderr through five more channels, each of which prints an
+exception's message or a warning's words as they are:
+
+- `sys.excepthook`: an exception nothing caught in the main thread;
+- `threading.excepthook`: an exception that ended a thread;
+- `sys.unraisablehook`: "Exception ignored in …" (a finaliser, a generator or an async
+  generator closed without a caller, at shutdown too, a weak reference's callback, an
+  `atexit` callback), with the object's repr;
+- `warnings.showwarning`: a warning's words and its source line;
+- `logging.Handler.handleError`: a handler that failed, with the record's message and
+  arguments.
+
+`install_log_hygiene` (run by `create_app`) holds each one: its exception keeps frames
+and type, never a message, and the words are the server's. Each channel is driven in a
+process of its own that imports the app as uvicorn does, with the caller's text in the
+message, and stderr is read whole. The same script without the app is the control: it
+proves the row reaches the channel it names. The `migrate` service and the recovery CLI
+install nothing, and keep their whole error output.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import socket
+import subprocess
+import sys
+import threading
+import time
+import types
+from pathlib import Path
+
+import pytest
+
+from app import log_hygiene
+from app.log_hygiene import PrivateLogRecords
+
+#: The caller's text in every row: a value nothing the server keeps may hold.
+PLACEHOLDER = "placeholder-credential-value"
+
+BACKEND = Path(__file__).resolve().parents[1]
+
+#: The server's record for a warning, as a literal: a test naming the fix's constant
+#: fails to import against a tree without it, and masks the whole file.
+WARNING_RECORD = "Warning at %s:%s: %s; its words are withheld (rule 20)"
+
+#: A row: what the script does, and the lines the held channel must write.
+CHANNELS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "main thread": (
+        "def run_import():\n    raise RuntimeError('row failed: ' + PH)\nrun_import()\n",
+        ("Uncaught exception; the process stops\n", ", in run_import\n"),
+    ),
+    "thread": (
+        "import threading\n"
+        "def import_rows():\n"
+        "    raise ValueError('row failed: ' + PH)\n"
+        "worker = threading.Thread(target=import_rows, name='importer')\n"
+        "worker.start(); worker.join()\n",
+        ("Exception in thread importer\n", ", in import_rows\n", "builtins.ValueError: <omitted>"),
+    ),
+    "finaliser": (
+        "class Holder:\n"
+        "    def __del__(self):\n"
+        "        raise RuntimeError('finaliser failed: ' + PH)\n"
+        "Holder()\n",
+        ("Exception ignored in: builtins.function Holder.__del__\n", ", in __del__\n"),
+    ),
+    "generator": (
+        "def rows():\n"
+        "    try:\n"
+        "        yield 1\n"
+        "    finally:\n"
+        "        raise RuntimeError('cleanup failed: ' + PH)\n"
+        "reader = rows(); next(reader); del reader\n",
+        ("Exception ignored in: builtins.generator rows\n", ", in rows\n"),
+    ),
+    "generator at shutdown": (
+        "def rows():\n"
+        "    try:\n"
+        "        yield 1\n"
+        "    finally:\n"
+        "        raise RuntimeError('cleanup failed: ' + PH)\n"
+        "reader = rows(); next(reader)\n",
+        ("Exception ignored in: builtins.generator rows\n", ", in rows\n"),
+    ),
+    "async generator": (
+        "async def rows():\n"
+        "    try:\n"
+        "        yield 1\n"
+        "    finally:\n"
+        "        raise RuntimeError('cleanup failed: ' + PH)\n"
+        "reader = rows()\n"
+        "try:\n"
+        "    reader.asend(None).send(None)\n"
+        "except StopIteration:\n"
+        "    pass\n"
+        "del reader\n",
+        ("Exception ignored in: builtins.async_generator rows\n", ", in rows\n"),
+    ),
+    "weak reference callback": (
+        "import weakref\n"
+        "class Job:\n"
+        "    def __repr__(self):\n"
+        "        return 'Job for ' + PH\n"
+        "    def forget(self, _ref):\n"
+        "        raise RuntimeError('callback failed')\n"
+        "class Row:\n"
+        "    pass\n"
+        "job = Job(); row = Row(); ref = weakref.ref(row, job.forget); del row\n",
+        ("Exception ignored in: builtins.method Job.forget\n", ", in forget\n"),
+    ),
+    "atexit callback": (
+        "import atexit\n"
+        "def flush():\n"
+        "    raise RuntimeError('flush failed: ' + PH)\n"
+        "atexit.register(flush)\n",
+        ("Exception ignored in atexit callback: builtins.function flush\n", ", in flush\n"),
+    ),
+    "warning": (
+        "import warnings\nwarnings.warn('odd row: ' + PH)\n",
+        ("Warning at <string>:", ": builtins.UserWarning; its words are withheld (rule 20)\n"),
+    ),
+    "captured warning": (
+        "import logging, warnings\n"
+        "logging.basicConfig()\n"
+        "logging.captureWarnings(True)\n"
+        "warnings.warn('odd row: ' + PH)\n",
+        ("WARNING:py.warnings:Library diagnostic at py.warnings.", "; its words are withheld"),
+    ),
+    "handler failure": (
+        "import logging\nlogging.getLogger('serialbox.importer').error('row %d', PH)\n",
+        (
+            "--- Logging error ---\n"
+            "A handler failed to write the record at serialbox.importer.<module>:4.\n",
+            "builtins.TypeError: <omitted>",
+        ),
+    ),
+}
+
+#: Every row but the warnings' carries an exception whose type is kept.
+_TYPED = {"thread", "warning", "captured warning", "handler failure"}
+
+
+def _stderr(script: str, *, held: bool) -> subprocess.CompletedProcess[str]:
+    prelude = "import app.main\n" if held else ""
+    return subprocess.run(
+        [sys.executable, "-c", f"{prelude}PH = {PLACEHOLDER!r}\n{script}"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        cwd=BACKEND,
+        env={**os.environ, "AUTH_MODE": "local"},
+    )
+
+
+@pytest.mark.parametrize("channel", list(CHANNELS))
+def test_a_channel_keeps_frames_and_type_and_never_the_message(channel):
+    """Each channel, held: its record says the server's sentence, keeps the frames (the
+    raising function's own) and the type, and stderr holds nothing of the caller's."""
+    script, lines = CHANNELS[channel]
+    result = _stderr(script, held=True)
+    assert PLACEHOLDER not in result.stderr, result.stderr
+    for line in lines:
+        assert line in result.stderr, result.stderr
+    if channel not in _TYPED:
+        assert "builtins.RuntimeError: <omitted>" in result.stderr, result.stderr
+    assert result.returncode == (1 if channel == "main thread" else 0), result.stderr
+
+
+@pytest.mark.parametrize("channel", list(CHANNELS))
+def test_unheld_the_channel_writes_the_message(channel):
+    """The control: without the app, the same script writes the caller's text, so each
+    row above reaches the channel it names."""
+    result = _stderr(CHANNELS[channel][0], held=False)
+    assert PLACEHOLDER in result.stderr, result.stderr
+
+
+def _hook_args(**fields):
+    return types.SimpleNamespace(**fields)
+
+
+@pytest.fixture
+def process_records():
+    """What `serialbox.process` writes, formatted as the factory leaves it."""
+    lines: list[str] = []
+
+    class Collect(logging.Handler):
+        def emit(self, record):
+            lines.append(logging.Formatter().format(record))
+
+    logger = logging.getLogger("serialbox.process")
+    handler = Collect()
+    logger.addHandler(handler)
+    # The suite's migrations run alembic's `fileConfig`, which disables every logger
+    # that exists by then; uvicorn's configuration disables none.
+    disabled, logger.disabled = logger.disabled, False
+    previous = logging.getLogRecordFactory()
+    if not isinstance(previous, PrivateLogRecords):
+        logging.setLogRecordFactory(PrivateLogRecords(previous))
+    try:
+        yield lines
+    finally:
+        logger.removeHandler(handler)
+        logger.disabled = disabled
+        logging.setLogRecordFactory(previous)
+
+
+def _raised(message: str) -> RuntimeError:
+    try:
+        raise RuntimeError(message)
+    except RuntimeError as exc:
+        return exc
+
+
+def test_an_unregistered_sentence_and_an_object_s_repr_are_not_kept(process_records):
+    """A sentence CPython's source does not write is the default one, and an object that
+    is not code is named by its type, never its repr."""
+
+    class Row:
+        def __repr__(self):
+            return f"Row({PLACEHOLDER})"
+
+    exc = _raised(PLACEHOLDER)
+    log_hygiene._unraisable(
+        _hook_args(
+            err_msg=f"Exception ignored in {PLACEHOLDER}",
+            object=Row(),
+            exc_type=RuntimeError,
+            exc_value=exc,
+            exc_traceback=exc.__traceback__,
+        )
+    )
+    (line,) = process_records
+    assert line.startswith(
+        "Exception ignored in: tests.test_outside_logging."
+        "test_an_unregistered_sentence_and_an_object_s_repr_are_not_kept.<locals>.Row\n"
+    ), line
+    assert "builtins.RuntimeError: <omitted>" in line, line
+    assert PLACEHOLDER not in line, line
+
+
+def test_a_registered_sentence_is_kept(process_records):
+    exc = _raised(PLACEHOLDER)
+    log_hygiene._unraisable(
+        _hook_args(
+            err_msg="Exception ignored on threading shutdown",
+            object=None,
+            exc_type=RuntimeError,
+            exc_value=exc,
+            exc_traceback=exc.__traceback__,
+        )
+    )
+    (line,) = process_records
+    assert line.startswith("Exception ignored on threading shutdown: <unknown>\n"), line
+    assert PLACEHOLDER not in line, line
+
+
+def test_a_hook_handed_no_exception_names_its_type(process_records):
+    """A hook may be handed a type without an exception object: the type stands for it."""
+    log_hygiene._uncaught(ValueError, None, None)
+    assert process_records == [
+        "Uncaught exception; the process stops (builtins.ValueError: <omitted>)"
+    ]
+
+
+def test_a_thread_that_exits_writes_nothing(process_records):
+    """`SystemExit` ends a thread silently, as the interpreter's own hook has it."""
+    log_hygiene._thread_died(
+        _hook_args(
+            exc_type=SystemExit,
+            exc_value=SystemExit(PLACEHOLDER),
+            exc_traceback=None,
+            thread=threading.current_thread(),
+        )
+    )
+    assert process_records == []
+
+
+def test_a_hook_whose_record_fails_writes_a_fixed_sentence(monkeypatch, capsys):
+    """A hook never raises: an exception escaping it makes CPython print that one, with
+    its message, so a failed record leaves one fixed sentence."""
+
+    class Broken:
+        def error(self, *args, **kwargs):
+            raise RuntimeError(PLACEHOLDER)
+
+    monkeypatch.setattr(log_hygiene, "_process_log", Broken())
+    log_hygiene._uncaught(RuntimeError, _raised(PLACEHOLDER), None)
+    assert capsys.readouterr().err == (
+        "An exception was not reported: writing its record failed (rule 20).\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("msg", "args"),
+    [
+        # logging.captureWarnings' own record: the warning's words, formatted.
+        ("%s", (f"x.py:1: UserWarning: {PLACEHOLDER}\n",)),
+        # The server's template, with something other than a place and a category.
+        (WARNING_RECORD, ("x.py", "1", PLACEHOLDER)),
+        (WARNING_RECORD, ("x.py", 1, ["UserWarning", PLACEHOLDER])),
+    ],
+)
+def test_any_other_warning_record_keeps_its_place_and_not_its_words(msg, args):
+    record = PrivateLogRecords(logging.LogRecord)(
+        "py.warnings", logging.WARNING, __file__, 1, msg, args, None
+    )
+    assert record.getMessage().startswith("Library diagnostic at py.warnings."), record.msg
+    assert PLACEHOLDER not in record.getMessage()
+
+
+def test_the_server_s_warning_record_is_kept():
+    record = PrivateLogRecords(logging.LogRecord)(
+        "py.warnings",
+        logging.WARNING,
+        __file__,
+        1,
+        WARNING_RECORD,
+        ("x.py", 7, "builtins.UserWarning"),
+        None,
+    )
+    assert record.getMessage() == (
+        "Warning at x.py:7: builtins.UserWarning; its words are withheld (rule 20)"
+    )
+
+
+#: Where the `migrate` service and the recovery CLI run: neither builds the app.
+UNREACHABLE = "postgresql+asyncpg://nobody:unused@127.0.0.1:1/serialbox_unreachable"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [["-m", "alembic", "upgrade", "head"], ["-m", "app.auth.recovery", "list-principals"]],
+    ids=["migrate", "recovery"],
+)
+def test_migrate_and_the_recovery_cli_keep_their_whole_error(command):
+    """A first start that can't reach the database fails in `migrate`, and its whole
+    error is how the operator finds out why (the owner's call on PR #77); the recovery
+    CLI is the operator's own tool. Neither installs the hooks: their uncaught
+    exception keeps its message."""
+    result = subprocess.run(
+        [sys.executable, *command],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        cwd=BACKEND,
+        env={**os.environ, "DATABASE_URL": UNREACHABLE},
+    )
+    assert result.returncode == 1, result.stderr
+    assert "Traceback (most recent call last):" in result.stderr, result.stderr
+    assert "ConnectionRefusedError: [Errno " in result.stderr, result.stderr
+    assert "Connect call failed" in result.stderr, result.stderr
+    assert "Uncaught exception; the process stops" not in result.stderr, result.stderr
+    assert "<omitted>" not in result.stderr, result.stderr
+
+
+def test_the_hooks_are_installed_by_the_app_alone():
+    """Importing what `migrate` and the recovery CLI import leaves the interpreter's
+    hooks in place; building the app installs the server's."""
+    probe = (
+        "import logging, sys, threading, warnings\n"
+        "def hooks():\n"
+        "    return (sys.excepthook is sys.__excepthook__,\n"
+        "            threading.excepthook is threading.__excepthook__,\n"
+        "            sys.unraisablehook is sys.__unraisablehook__,\n"
+        "            warnings.showwarning is warnings._showwarning_orig,\n"
+        "            logging.Handler.handleError.__module__ == 'logging')\n"
+        "import app.auth.recovery, app.config, app.models\n"
+        "print(hooks())\n"
+        "import app.main\n"
+        "print(hooks())\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", probe],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        cwd=BACKEND,
+        env={**os.environ, "AUTH_MODE": "local"},
+    )
+    assert result.stdout.splitlines() == [
+        "(True, True, True, True, True)",
+        "(False, False, False, False, False)",
+    ], result.stderr
+
+
+#: A real uvicorn whose route, sent the caller's text, ends a thread with it, warns with
+#: it and drops an object whose finaliser raises with it, then answers.
+ROUTE_SCRIPT = """
+import socket, sys, threading, warnings, uvicorn
+import app.main as main
+
+def import_rows(text):
+    raise ValueError("row failed: " + text)
+
+class Holder:
+    def __del__(self):
+        raise RuntimeError("finaliser failed: " + sys.argv[2])
+
+async def healthz():
+    worker = threading.Thread(target=import_rows, args=(sys.argv[2],), name="importer")
+    worker.start(); worker.join()
+    warnings.warn("odd row: " + sys.argv[2])
+    Holder()
+    return {"status": "ok"}
+
+main.healthz = healthz
+sock = socket.socket(fileno=int(sys.argv[1]))
+uvicorn.Server(uvicorn.Config(main.create_app(authorization=True), http="h11",
+    proxy_headers=False, workers=1)).run(sockets=[sock])
+"""
+
+
+def test_under_a_real_server_a_route_s_thread_warning_and_finaliser_keep_no_message(
+    tmp_path,
+):
+    """The api process as uvicorn runs it: what a route sets off outside a request's
+    own exception (a thread's death, a warning, a finaliser) keeps frames and types."""
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    port = listener.getsockname()[1]
+    logfile = tmp_path / "uvicorn.log"
+    with logfile.open("w") as output:
+        process = subprocess.Popen(
+            [sys.executable, "-c", ROUTE_SCRIPT, str(listener.fileno()), PLACEHOLDER],
+            pass_fds=(listener.fileno(),),
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            env={**os.environ, "AUTH_MODE": "local"},
+            cwd=BACKEND,
+        )
+    listener.close()
+
+    def status() -> int:
+        with socket.create_connection(("127.0.0.1", port), timeout=2) as conn:
+            conn.sendall(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            return int(conn.recv(65536).split(b" ", 2)[1])
+
+    try:
+        deadline = time.monotonic() + 20
+        while True:
+            assert process.poll() is None, logfile.read_text()
+            try:
+                answered = status()
+                break
+            except OSError:
+                pass
+            assert time.monotonic() < deadline, logfile.read_text()
+            time.sleep(0.05)
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+    logged = logfile.read_text()
+    assert answered == 200, logged
+    assert "Exception in thread importer\n" in logged, logged
+    assert "builtins.ValueError: <omitted>" in logged, logged
+    assert ", in import_rows\n" in logged, logged
+    assert ": builtins.UserWarning; its words are withheld (rule 20)" in logged, logged
+    assert "Exception ignored in: builtins.function Holder.__del__\n" in logged, logged
+    assert "builtins.RuntimeError: <omitted>" in logged, logged
+    assert PLACEHOLDER not in logged, logged

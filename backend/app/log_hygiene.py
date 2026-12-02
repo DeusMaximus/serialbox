@@ -44,10 +44,28 @@ The process's other libraries are held the same way (#69):
   application" included) and on the app's own loggers (`serialbox.*`) keeps its frames
   and type, never its message (`_frames`): a database error quotes its statement's
   parameters, and a parser's error the bytes it was sent.
+
+What the process writes outside the logging module is held the same way (#79), by hooks
+`install_log_hygiene` installs once, in the api process only:
+
+- **An exception nothing caught** (`sys.excepthook`), **one that ends a thread**
+  (`threading.excepthook`) and **one Python ignores** (`sys.unraisablehook`) become a
+  record on `serialbox.process`, so the exception keeps its frames and type. An ignored
+  exception's object is named by its type and its code's name (`_described`), never by
+  its repr.
+- **A warning** (`warnings.showwarning`) is a record on `py.warnings` with its place and
+  category, never its words; any other record there (`logging.captureWarnings`' own)
+  keeps its code location.
+- **A handler that fails** (`logging.Handler.handleError`) writes the record's code
+  location and the failure's frames and type, never the record's message or arguments.
 """
 
 import logging
+import sys
+import threading
 import traceback
+import types
+import warnings
 from collections.abc import Callable, Mapping
 from http import HTTPStatus
 from typing import Any
@@ -323,6 +341,8 @@ class PrivateLogRecords:
             _keep_frames(record)
         elif _under(record.name, FRAMED_LOGGERS):
             _keep_frames(record)
+        elif record.name == "py.warnings":
+            _warning_record(record)
         return record
 
 
@@ -333,7 +353,206 @@ def _keep_frames(record: logging.LogRecord) -> None:
         record.exc_info = None
 
 
+# --- what the process writes outside the logging module (#79) ------------------------
+
+#: The logger the process's own channels write through, under the app's own loggers, so
+#: an exception it carries keeps its frames and type (`FRAMED_LOGGERS`).
+PROCESS_LOGGER = "serialbox.process"
+_process_log = logging.getLogger(PROCESS_LOGGER)
+
+#: What each channel says. Each is the server's sentence; the arguments are a thread's
+#: name, a sentence below, or a description of code (`_described`).
+UNCAUGHT = "Uncaught exception; the process stops"
+THREAD_DIED = "Exception in thread %s"
+UNRAISABLE = "%s: %s"
+
+#: The sentences CPython hands `sys.unraisablehook` that a record keeps as written: its
+#: own, from its C source. Any other is `UNRAISABLE_DEFAULT`.
+UNRAISABLE_DEFAULT = "Exception ignored in"
+UNRAISABLE_SENTENCES = frozenset(
+    {
+        UNRAISABLE_DEFAULT,
+        "Exception ignored in atexit callback",
+        "Exception ignored in thread started by",
+        "Exception ignored on threading shutdown",
+        "Exception ignored on calling ctypes callback function",
+        "Exception ignored when trying to write to the signal wakeup fd",
+        "Exception ignored in sys.unraisablehook",
+    }
+)
+
+#: The record a warning becomes: where it was raised and its category, never its words,
+#: which can quote a value (`warnings.warn(f"... {value}")`).
+WARNING_RECORD = "Warning at %s:%s: %s; its words are withheld (rule 20)"
+
+#: What `logging.Handler.handleError` writes when a handler fails, in place of the
+#: record's message and arguments.
+LOGGING_ERROR = "--- Logging error ---\nA handler failed to write the record at %s.\n"
+
+#: What a channel writes when writing its record failed: a fixed sentence, so the hook
+#: never raises (an exception escaping a hook makes CPython print it, message and all).
+CHANNEL_FAILED = "An exception was not reported: writing its record failed (rule 20).\n"
+
+#: The objects whose name is code: a function's, a method's, a generator's. Any other
+#: object an unraisable exception names is described by its type alone; its repr is its
+#: own, and can hold anything.
+_CODE_TYPES = (
+    types.FunctionType,
+    types.MethodType,
+    types.BuiltinFunctionType,
+    types.GeneratorType,
+    types.CoroutineType,
+    types.AsyncGeneratorType,
+)
+
+
+def _type_name(kind: type) -> str:
+    return f"{kind.__module__}.{kind.__qualname__}"
+
+
+def _described(obj: Any) -> str:
+    """The object an unraisable exception names, as a kept record may hold it: its
+    type, and the qualified name of the code it is, never its repr (a bound method's repr
+    is its instance's, and an instance's can be anything)."""
+    if obj is None:
+        return "<unknown>"
+    name = getattr(obj, "__qualname__", None) if isinstance(obj, _CODE_TYPES) else None
+    kind = _type_name(type(obj))
+    return f"{kind} {name}" if isinstance(name, str) else kind
+
+
+def _failed(_sys=sys, _sentence=CHANNEL_FAILED) -> None:
+    """What a channel writes when writing its record failed. Its defaults hold what it
+    needs, so it still works at exit, once the interpreter has cleared this module."""
+    try:
+        if _sys.stderr is not None:
+            _sys.stderr.write(_sentence)
+    except BaseException:
+        pass
+
+
+def _report(msg: str, args: tuple, exc_type: Any, exc_value: Any, tb: Any) -> None:
+    """Write a channel's record through `PROCESS_LOGGER` at ERROR, so the record factory
+    holds its exception (`_keep_frames`)."""
+    if not isinstance(exc_value, BaseException):
+        # No exception object: the type alone stands for it.
+        kind = exc_type if isinstance(exc_type, type) else type(None)
+        msg, args = f"{msg} (%s: {OMITTED})", (*args, _type_name(kind))
+        exc_info = None
+    else:
+        exc_info = (type(exc_value), exc_value, tb or exc_value.__traceback__)
+    _process_log.error(msg, *args, exc_info=exc_info)
+
+
+def _uncaught(exc_type: Any, exc_value: Any, tb: Any, _failed=_failed) -> None:
+    """`sys.excepthook`: an exception nothing caught in the main thread. Like every hook
+    here it never raises: an exception escaping a hook is printed by CPython, message
+    and all, so a failure leaves `CHANNEL_FAILED` instead."""
+    try:
+        _report(UNCAUGHT, (), exc_type, exc_value, tb)
+    except BaseException:
+        _failed()
+
+
+def _thread_died(hook_args: Any, _failed=_failed) -> None:
+    """`threading.excepthook`: an exception that ended a thread. A thread's name is the
+    code's (`Thread(name=…)`, or the default with its target's name); `SystemExit` ends
+    one silently, as the default hook has it."""
+    try:
+        if hook_args.exc_type is SystemExit:
+            return
+        thread = hook_args.thread
+        name = thread.name if thread is not None and isinstance(thread.name, str) else "<unknown>"
+        _report(
+            THREAD_DIED, (name,), hook_args.exc_type, hook_args.exc_value, hook_args.exc_traceback
+        )
+    except BaseException:
+        _failed()
+
+
+def _unraisable(hook_args: Any, _failed=_failed) -> None:
+    """`sys.unraisablehook`: "Exception ignored in …", from a finaliser, a generator or
+    an async generator closed without a caller, a weak reference's callback, an `atexit`
+    callback. The sentence is CPython's when registered, and the object is described
+    (`_described`), never its repr."""
+    try:
+        sentence = hook_args.err_msg if hook_args.err_msg in UNRAISABLE_SENTENCES else None
+        _report(
+            UNRAISABLE,
+            (sentence or UNRAISABLE_DEFAULT, _described(hook_args.object)),
+            hook_args.exc_type,
+            hook_args.exc_value,
+            hook_args.exc_traceback,
+        )
+    except BaseException:
+        _failed()
+
+
+def _show_warning(message, category, filename, lineno, file=None, line=None) -> None:
+    """`warnings.showwarning`: a warning as a record on `py.warnings` (the logger
+    `logging.captureWarnings` names) with its place and category, never its words or its
+    source line's text."""
+    try:
+        kind = category if isinstance(category, type) else type(message)
+        logging.getLogger("py.warnings").warning(
+            WARNING_RECORD, str(filename), lineno, _type_name(kind)
+        )
+    except BaseException:
+        _failed()
+
+
+def _warning_record(record: logging.LogRecord) -> None:
+    """A record on `py.warnings`: `WARNING_RECORD` with its place and category kept; any
+    other (`logging.captureWarnings`' own, which formats the warning's words into its
+    message) keeps its code location."""
+    args = record.args if isinstance(record.args, tuple) else ()
+    if (
+        record.msg == WARNING_RECORD
+        and len(args) == 3
+        and all(isinstance(arg, str) for arg in (args[0], args[2]))
+        and type(args[1]) is int
+    ):
+        return
+    record.msg = DIAGNOSTIC_WITHHELD
+    record.args = (_location(record),)
+    _keep_frames(record)
+
+
+def _handle_error(self: logging.Handler, record: logging.LogRecord) -> None:
+    """`logging.Handler.handleError`: a handler that failed to write a record. The
+    default prints the exception's message, the record's message and its arguments'
+    reprs; this writes the exception's frames and type and the record's code location."""
+    if not logging.raiseExceptions:
+        return
+    try:
+        if sys.stderr is not None:
+            sys.stderr.write(LOGGING_ERROR % _location(record) + _frames(sys.exc_info()) + "\n")
+    except BaseException:  # as the default: a failure here is ignored
+        pass
+
+
+_process_hooks_installed = False
+
+
+def _install_process_hooks() -> None:
+    """Hold what the process writes outside the logging module: an uncaught exception
+    in the main thread or a thread, an unraisable exception, a warning, a handler's
+    failure. Installed once per process, by the api process only (`create_app`): the
+    `migrate` service and the recovery CLI keep the interpreter's own. A hook something
+    installs later (pytest's, in the suite) is left in charge."""
+    global _process_hooks_installed
+    if _process_hooks_installed:
+        return
+    _process_hooks_installed = True
+    sys.excepthook = _uncaught
+    threading.excepthook = _thread_died
+    sys.unraisablehook = _unraisable
+    warnings.showwarning = _show_warning
+    logging.Handler.handleError = _handle_error
+
+
 def install_log_hygiene() -> None:
     previous = logging.getLogRecordFactory()
     if not isinstance(previous, PrivateLogRecords):
         logging.setLogRecordFactory(PrivateLogRecords(previous))
+    _install_process_hooks()
