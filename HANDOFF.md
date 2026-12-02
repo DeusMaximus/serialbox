@@ -42,12 +42,14 @@ Template:
 
 ---
 
-## 2026-12-02 — Claude Code (Opus 5.5, orchestrator) — #64 merged as `b1e00b4`; #67 to #69 filed; #58 still paused
+## 2026-12-02 — Claude Code (Opus 5.5, orchestrator) — #64 merged as `b1e00b4`; #67 to #71 filed; #65 and #68 started; #58 still paused
 - **Done:**
   - PR #66 (#64) merged as `b1e00b4` on the owner's word, at the head its briefed round passed (`f42031a`: GO with five P3s). The worker's entry is below.
   - The round's run was stopped by a safety filter before it posted. Its review file was complete except one placeholder line (mutation results), so the orchestrator posted it with that gap disclosed (issuecomment-7326606235), after re-running the `redact-*` mutants itself (24/24 killed). The stopped run left a mutated `app/refusals.py` in the reviewer's worktree; the worktree, its lane database and stack were removed. The orchestrator reproduced finding 1 (head: `Input should be 'placeholder-credential-value'`; `c46272b`: `Input should be …`).
   - Filed at the owner's direction, all M0: #67 (findings 1 and 5: trust only declarations fixed before the first request, and a work budget for the backstop; `briefed-review`), #68 (finding 2: the transport wrapper's leading BOM, stale `content-length` and compressed bodies), #69 (findings 3 and 4: the HTTP clients' caller-chosen URLs, an exception's message in a traceback, and an `expires_at` UTC can't hold refused with a 422). The worker's item F (an overlong method loses the ingress refusal's row) is a comment on #65 (issuecomment-7330811633).
   - Lane 2 closed out: worktree, local branch and `serialbox_test_64` removed; the orchestrator's `v66` scratch worktree and `serialbox_test_v66` too.
+  - Filed at the owner's direction, #58's two observations: #70 (a membership's write has no `audit_log` row, though rule 17 and the audited-table list say it should; M0, after #58) and #71 (the schema says where a currency's minor-unit exponent comes from; M1, design seat).
+  - Started on the owner's word: #65 on lane 2 (implementer, branch `65-request-method-kept`, `N=65`) and #68 on lane 1 (implementer, branch `68-transport-framings`, `N=68`), both from `82c1e48`, both owing the automatic reviews only. Lane 1 is lent while #58 is paused: #68's brief says to leave #58's worktree and database alone and to report if it still needs lane 1's ports after the Fable reset.
 - **Decisions (the owner's, 2026-12-02):**
   - #66 merged with its P3s filed, not fixed on the branch, and rule 20's edits approved.
   - #67's mechanism has had four patches (#7, #30, #34, #64). Before a worker builds #67, the orchestrator sends a diagnosis brief (`.agents/review-brief.md` → "The diagnosis brief"), and the owner chooses from its recommendation. #67's Scope is the round's remedy, to be confirmed or replaced by that choice.
@@ -63,13 +65,13 @@ Template:
   - Merged remote branches not deleted: fourteen, now with `64-refusal-declared-bounds`.
   - Known limits, each with its issue: #47 and #48.
 - **Waiting on the owner:**
-  - Two observations from #58's design seat, unfiled: the membership a claim creates is tenant-owned but recorded only in the security-event log; `docs/schema.md` doesn't say where a currency's minor-unit exponent comes from.
   - #69's operator trade-off (an unexpected 500 keeps frames and type, not its message) is decided at its PR.
   - #62 (the docs site). #47's question. #39's two questions. #33's question, #27 and #11.
   - `docs/design.md` → Open, and the items carried from the entry of 2026-11-23, as the orchestrator's entry of 2026-12-01 lists them.
 - **Next:**
-  - After the Fable reset: resume #58 in its thread (lane 1).
-  - Lane 2 is free. Ready without Fable: #65 (after #64, now merged; it shares `app/log_hygiene.py` and rule 20 with #69, so one of the two at a time) and #68. #67 waits for its diagnosis brief. #60 and #61 go after #58 (the env templates and `config.py`). In M1, #49, #50, #53 and #56 are ready; #53 before #56.
+  - Verify #65's and #68's PRs as they open. Whichever merges second takes `main` in (the harness file and the counts row).
+  - After the Fable reset: resume #58 in its thread (lane 1), once #68 no longer needs lane 1's ports.
+  - #69 goes after #65 (both edit `app/log_hygiene.py` and rule 20's loggers). #70 goes after #58. #67 waits for its diagnosis brief. #60 and #61 go after #58 (the env templates and `config.py`). In M1, #49, #50, #53 and #56 are ready; #53 before #56.
 
 ## 2026-12-02 — Claude Code (Opus 5.5, worker, lane 2) — #64: PR #66 at `f42031a`, round 1 GO with five open P3s, answered
 - **Done:**
@@ -118,7 +120,6 @@ Template:
   - Merged remote branches not deleted: thirteen, from `4-migration-001` to `57-release-template-warnings`, with `34-refusal-provenance-contract`.
   - Known limits, each with its issue: #47 and #48, unchanged from the entry below.
 - **Waiting on the owner:**
-  - Two observations from #58's design seat, unfiled: the membership a claim creates is tenant-owned but recorded only in the security-event log; `docs/schema.md` doesn't say where a currency's minor-unit exponent comes from.
   - #62 (the docs site). #47's question. #39's two questions. #33's question, #27 and #11.
   - `docs/design.md` → Open, and the items carried from the entry of 2026-11-23, as the orchestrator's entry of 2026-12-01 lists them.
 - **Next:** verify #58's and #64's PRs as they open and run their rounds. M0's other open issues are #60, #61 and #65: ready, automatic reviews, waiting for a lane. #60 and #61 touch the env templates and `config.py`, which #58 also edits, so they go after #58. #65 shares `app/log_hygiene.py` and rule 20 with #64, so it goes after #64. In M1, #49, #50, #53 and #56 are ready without the owner; #53 goes before #56.
