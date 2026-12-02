@@ -10,7 +10,9 @@ mutant and runs none of the named tests.
 The first test counts every case's anchor (#5 added the first cases, the CI
 classifier's); the second is the control that the counting itself works, so the
 table's contents are not the only thing standing between this file and a vacuous
-pass.
+pass. The third and fourth do the same for the tests a case names as the ones it
+expects to go red (#78): each must be a test that exists, so a renamed test fails
+the PR that renames it rather than reading ERROR in a later harness run.
 """
 
 from pathlib import Path
@@ -43,3 +45,49 @@ def test_an_anchor_matching_zero_or_two_places_is_reported(tmp_path: Path):
     assert [p.split(" — ")[0] for p in problems] == ["never", "twice"]
     assert "matched 0 times" in problems[0]
     assert "matched 2 times" in problems[1]
+
+
+def test_every_test_a_case_names_exists():
+    problems = mutation_test.expectation_problems(mutation_test.CASES)
+    assert not problems, (
+        "these mutation cases name tests that do not exist; name the test each one "
+        "was written for as it is now (.agents/testing-and-review.md → Mutation "
+        "testing):\n" + "\n".join(problems)
+    )
+
+
+def test_a_named_test_that_is_not_one_is_reported(tmp_path: Path):
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "test_probe.py").write_text(
+        "class TestGroup:\n    def test_inner(self): ...\n\n\n"
+        "async def test_async(): ...\n\n\ndef test_plain(): ...\n"
+    )
+    target = tmp_path / "target.txt"
+    good = (
+        "tests/test_probe.py",
+        "tests/test_probe.py::test_plain",
+        "tests/test_probe.py::test_plain[asyncio-1]",
+        "tests/test_probe.py::test_async",
+        "tests/test_probe.py::TestGroup::test_inner",
+    )
+    # Each wrong naming, and the reason it is reported for.
+    bad = {
+        "a bare string": ("tests/test_probe.py::test_plain", "not a tuple of node ids"),
+        "no tests": ((), "not a tuple of node ids"),
+        "a prefix": (("tests/test_probe.py::test_pl",), "defines no test_pl"),
+        "no such test": (("tests/test_probe.py::test_missing",), "defines no test_missing"),
+        "no such class": (("tests/test_probe.py::TestNone::test_inner",), "defines no TestNone"),
+        "no such file": (("tests/test_missing.py",), "no such file"),
+        "outside the suites": (("test_probe.py",), "not under tests"),
+        "parameters with no test": (("tests/test_probe.py[1]",), "not a node id"),
+        "a directory": (("tests",), "not a node id"),
+    }
+    (tmp_path / "test_probe.py").write_text("def test_plain(): ...\n")
+    cases = [("good", target, "a", "b", "k", good)]
+    cases += [(label, target, "a", "b", "k", named) for label, (named, _) in bad.items()]
+    cases.append(("naming-none", target, "a", "b", "k"))
+    problems = mutation_test.expectation_problems(cases, root=tmp_path)
+    assert [p.split(" — ")[0] for p in problems] == list(bad)
+    for problem, (_, why) in zip(problems, bad.values(), strict=True):
+        assert problem.endswith(why), problem

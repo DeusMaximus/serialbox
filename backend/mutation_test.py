@@ -34,17 +34,26 @@ short test summary (`-rf`), cut to its node id. The run stops at that failure
 (`-x`), so a test the mutant would also have failed later is not named. That
 node id is what a PR's mutation table puts in its "goes red" column (#74).
 
+A case may name the tests it was written for, as a sixth element: a tuple of
+node ids, each a test file, a test in it, or one parametrization of a test
+(`tests/test_a.py`, `tests/test_a.py::test_x`, `tests/test_a.py::test_x[3]`).
+A kill whose first failure is one of them reads RED. A kill stopped first by
+another test runs the named tests alone against the same mutant, still under the
+case's `-k`: RED, naming the one that went red, if one does, and **WRONG** if
+they all pass, because the case's own test does not see its mutant (#78).
+
 Restores from a backup in a `finally`, and refuses to start unless the tree is
 clean, so an interrupted run is obvious in `git status`.
 """
 
 import argparse
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from typing import NamedTuple
 
 ROOT = pathlib.Path(__file__).resolve().parent
@@ -64,11 +73,18 @@ EXTRA_TARGETS: list[pathlib.Path] = [
     ROOT.parent / ".env.example",
     ROOT.parent / "release.env.example",
     ROOT.parent / "docker-compose.yml",
+    ROOT / "mutation_test.py",
 ]
 
-#: The cases: `(label, file, exact source to replace, replacement, -k expression)`.
-#: Each rule's PR adds its own.
-CASES: list[tuple[str, pathlib.Path, str, str, str]] = []
+#: A case: `(label, file, exact source to replace, replacement, -k expression)`, and
+#: optionally a sixth element, the node ids of the tests it expects to go red (#78).
+Case = (
+    tuple[str, pathlib.Path, str, str, str]
+    | tuple[str, pathlib.Path, str, str, str, tuple[str, ...]]
+)
+
+#: The cases. Each rule's PR adds its own.
+CASES: list[Case] = []
 
 # --- #5: the CI classifier (ci_changes.py), held by tests/test_ci_changes.py. ---
 # Every rule twice: its verdict changed (narrowed where it runs several jobs, since
@@ -310,6 +326,11 @@ CASES += [
 _MCP_OAUTH = ROOT / "app/auth/mcp_oauth.py"
 _OIDC = ROOT / "app/services/oidc.py"
 _GRANT_TENANCY = "mcp_oauth_tenancy"
+_GRANT_TESTS = "tests/test_mcp_oauth_tenancy.py::"
+#: Each grant-ending path, as issued and after a refresh, rebind purge included (#78).
+_EVERY_ENDING = (
+    f"{_GRANT_TESTS}test_every_grant_ending_records_the_principal_and_tenant_it_was_issued_to",
+)
 CASES += [
     # The paths that end a grant: a client's revocation, either half…
     (
@@ -318,6 +339,7 @@ CASES += [
         'principal=_binding_principal(handle[1], getattr(grant, "tenant_id", None)),',
         "principal=_binding_principal(handle[1], None),",
         _GRANT_TENANCY,
+        _EVERY_ENDING,
     ),
     # …a refresh whose response names another identity (exchange or request)…
     (
@@ -326,6 +348,7 @@ CASES += [
         "principal=_binding_principal(transition.binding, transition.tenant_id),",
         "principal=_binding_principal(transition.binding, None),",
         _GRANT_TENANCY,
+        _EVERY_ENDING,
     ),
     # …and the host-side rebind purge.
     (
@@ -334,6 +357,7 @@ CASES += [
         "tenant_id = _grant_tenant(record)",
         "tenant_id = None",
         _GRANT_TENANCY,
+        _EVERY_ENDING,
     ),
     # Where the record's tenant comes from: the issuing principal at issuance…
     (
@@ -342,6 +366,7 @@ CASES += [
         "transition.tenant_id = verdict.caller.tenant_id",
         "transition.tenant_id = None",
         _GRANT_TENANCY,
+        _EVERY_ENDING,
     ),
     # …the record itself at a refresh, read before anything can refuse…
     (
@@ -350,6 +375,7 @@ CASES += [
         "transition.tenant_id = current.tenant_id",
         "transition.tenant_id = None",
         _GRANT_TENANCY,
+        _EVERY_ENDING,
     ),
     # …and the write that keeps it in the record.
     (
@@ -358,6 +384,7 @@ CASES += [
         "record.tenant_id = transition.tenant_id",
         "record.tenant_id = None",
         _GRANT_TENANCY,
+        _EVERY_ENDING,
     ),
     # The tenant in an issued token's payload, under a key that does not say so.
     (
@@ -366,6 +393,7 @@ CASES += [
         "return transition.binding.as_claims()",
         'return {**transition.binding.as_claims(), "t": str(transition.tenant_id)}',
         _GRANT_TENANCY,
+        (f"{_GRANT_TESTS}test_no_issued_token_carries_a_tenant_id",),
     ),
 ]
 
@@ -376,6 +404,9 @@ CASES += [
 # authorisation resolver, which is the defect #32 found.
 _TOKENS = ROOT / "app/services/tokens.py"
 _USE_AFTER_REVOKE = "use_after_revoke"
+#: The test #32 wrote for the row's description: each field, two tenants, a membership
+#: kept and deleted. The audit tests before it see some fields too (#78).
+_DESCRIBED = ("tests/test_auth_tokens.py::test_use_after_revoke_describes_the_token_from_its_row",)
 CASES += [
     (
         "token-refused-no-principal",
@@ -383,6 +414,7 @@ CASES += [
         "        principal_id=row.principal_id,\n",
         "        principal_id=None,\n",
         _USE_AFTER_REVOKE,
+        _DESCRIBED,
     ),
     (
         "token-refused-no-subject",
@@ -390,6 +422,7 @@ CASES += [
         "principal_id=row.principal_id,\n        subject=str(row.id),",
         "principal_id=row.principal_id,\n        subject=None,",
         _USE_AFTER_REVOKE,
+        _DESCRIBED,
     ),
     (
         "token-refused-kind-never-write",
@@ -397,6 +430,7 @@ CASES += [
         "scopes=token_format.decode_scopes(row.scopes),",
         "scopes=frozenset(),",
         _USE_AFTER_REVOKE,
+        _DESCRIBED,
     ),
     (
         "token-refused-kind-always-write",
@@ -404,6 +438,7 @@ CASES += [
         "scopes=token_format.decode_scopes(row.scopes),",
         "scopes=frozenset({Scope.READ, Scope.WRITE}),",
         _USE_AFTER_REVOKE,
+        _DESCRIBED,
     ),
     (
         "token-refused-no-tenant",
@@ -411,6 +446,7 @@ CASES += [
         "tenant_id=membership.tenant_id if membership is not None else None,",
         "tenant_id=None,",
         _USE_AFTER_REVOKE,
+        _DESCRIBED,
     ),
     (
         "token-refused-default-tenant",
@@ -418,6 +454,7 @@ CASES += [
         "tenant_id=membership.tenant_id if membership is not None else None,",
         "tenant_id=(await tenancy.default_tenant(session)).id,",
         _USE_AFTER_REVOKE,
+        _DESCRIBED,
     ),
     (
         "token-refused-through-the-resolver",
@@ -425,6 +462,11 @@ CASES += [
         "principal=_refused_token(row),",
         "principal=await principal_for(session, row),",
         _USE_AFTER_REVOKE,
+        (
+            *_DESCRIBED,
+            "tests/test_auth_tokens.py::"
+            "test_use_after_revoke_names_the_grant_not_what_the_role_narrows_it_to",
+        ),
     ),
 ]
 
@@ -2216,19 +2258,159 @@ CASES += [
     ),
 ]
 
+# --- #78: the harness's own verdict, held by tests/test_mutation_verdict.py against a
+# probe pytest really runs, and the check that a named test exists, by
+# tests/test_mutation_anchors.py. Each case names its test. Every anchor here spans a
+# line break: one that didn't would also match the string that spells it below, in
+# this file, and count twice. Under `-k mutation_anchors` the anchor count goes red
+# first, since each mutant moves its own anchor; that is the rerun at work.
+_HARNESS = ROOT / "mutation_test.py"
+_VERDICT = "mutation_verdict"
+_VERDICT_TESTS = "tests/test_mutation_verdict.py::"
+_NAMED_CHECK = "tests/test_mutation_anchors.py::test_a_named_test_that_is_not_one_is_reported"
+_RERUN_IF = "            and not is_named(outcome.first_failed, expected)\n        ):"
+_RERUN = "        ):\n            rerun = runner(expr, expected)"
+_BOUNDARY = (
+    '    under one."""\n    return any(node_id == e or node_id.startswith((f"{e}::", f"{e}["))'
+)
+CASES += [
+    # A kill by a test the case does not name is never checked: the old RED.
+    (
+        "mut78-no-rerun",
+        _HARNESS,
+        _RERUN_IF,
+        "            and False\n        ):",
+        _VERDICT,
+        (f"{_VERDICT_TESTS}test_a_kill_by_another_test_whose_named_test_passes_reads_wrong",),
+    ),
+    # A named test that went red first runs again, for nothing.
+    (
+        "mut78-rerun-on-a-match",
+        _HARNESS,
+        _RERUN_IF,
+        "            and True\n        ):",
+        _VERDICT,
+        (f"{_VERDICT_TESTS}test_a_named_test_that_goes_red_first_reads_red_and_is_not_run_again",),
+    ),
+    # The rerun is the whole selection again, which `-x` stops where it stopped.
+    (
+        "mut78-rerun-the-selection",
+        _HARNESS,
+        _RERUN,
+        "        ):\n            rerun = runner(expr, TEST_FILES)",
+        _VERDICT,
+        (
+            f"{_VERDICT_TESTS}"
+            "test_a_named_test_that_runs_after_the_first_failure_reads_red_and_is_named",
+        ),
+    ),
+    # The rerun leaves the case's `-k` behind, so it runs tests the case never selects.
+    (
+        "mut78-rerun-without-k",
+        _HARNESS,
+        _RERUN,
+        '        ):\n            rerun = runner("", expected)',
+        _VERDICT,
+        (
+            f"{_VERDICT_TESTS}"
+            "test_named_tests_the_selection_does_not_run_are_an_error_not_a_verdict",
+        ),
+    ),
+    # Named tests that pass against the mutant read as a kill.
+    (
+        "mut78-wrong-reads-red",
+        _HARNESS,
+        '    if rerun.code == 0:\n        return Verdict(\n            "WRONG",',
+        '    if rerun.code == 0:\n        return Verdict(\n            "RED",',
+        _VERDICT,
+        (f"{_VERDICT_TESTS}test_a_kill_by_another_test_whose_named_test_passes_reads_wrong",),
+    ),
+    # A name read as a plain prefix: `test_b` names `test_bc`.
+    (
+        "mut78-plain-prefix",
+        _HARNESS,
+        _BOUNDARY,
+        '    under one."""\n    return any(node_id == e or node_id.startswith(e)',
+        _VERDICT,
+        (f"{_VERDICT_TESTS}test_a_test_whose_name_only_starts_with_the_named_one_is_not_it",),
+    ),
+    # A named test's parametrization is not the named test.
+    (
+        "mut78-no-parametrization",
+        _HARNESS,
+        _BOUNDARY,
+        '    under one."""\n    return any(node_id == e or node_id.startswith(f"{e}::")',
+        _VERDICT,
+        (f"{_VERDICT_TESTS}test_a_named_parametrization_counts_as_the_named_test",),
+    ),
+    # A kill the summary names no test for is counted, unnamed (PR #76's survivor).
+    (
+        "mut78-unnamed-kill",
+        _HARNESS,
+        "    if not red:\n        # A failure the short summary",
+        "    if False:\n        # A failure the short summary",
+        _VERDICT,
+        (
+            f"{_VERDICT_TESTS}test_a_kill_whose_summary_names_no_test_is_an_error",
+            f"{_VERDICT_TESTS}test_an_unnamed_kill_fails_the_run",
+        ),
+    ),
+    # A WRONG case does not fail the run.
+    (
+        "mut78-wrong-passes-the-run",
+        _HARNESS,
+        '        if verdict.name != "RED":\n            failures.append(case[0])',
+        '        if verdict.name not in ("RED", "WRONG"):\n            failures.append(case[0])',
+        _VERDICT,
+        (f"{_VERDICT_TESTS}test_a_wrong_case_fails_the_run_and_is_listed",),
+    ),
+    # The check that a named test exists: the test's name not looked for…
+    (
+        "mut78-named-test-not-looked-for",
+        _HARNESS,
+        '    for name in match["names"].split("::")[1:]:\n        if not re.search(',
+        '    for name in match["names"].split("::")[1:]:\n        if False and re.search(',
+        "mutation_anchors",
+        (_NAMED_CHECK,),
+    ),
+    # …a file outside the suites taken…
+    (
+        "mut78-named-outside-the-suites",
+        _HARNESS,
+        '    path = match["path"]\n    if not any(path.startswith(f"{suite}/")',
+        '    path = match["path"]\n    if False and any(path.startswith(f"{suite}/")',
+        "mutation_anchors",
+        (_NAMED_CHECK,),
+    ),
+    # …and parameters with no test before them taken.
+    (
+        "mut78-named-parameters-alone",
+        _HARNESS,
+        '    if not match or (match["params"] and not match["names"]):\n',
+        "    if not match:\n",
+        "mutation_anchors",
+        (_NAMED_CHECK,),
+    ),
+]
+
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.
 TEST_FILES = ["tests"]
 
 
-def anchor_problems(cases: Iterable[tuple[str, pathlib.Path, str, str, str]]) -> list[str]:
+def expected_tests(case: Case) -> tuple[str, ...]:
+    """The node ids a case names as the tests it expects to go red, or () (#78)."""
+    return case[5] if len(case) > 5 else ()
+
+
+def anchor_problems(cases: Iterable[Case]) -> list[str]:
     """Every case whose anchor does not match exactly one place in its file,
     as `label — path: anchor matched N times`. Shared by the harness, which
     refuses to run such a case, and by `tests/test_mutation_anchors.py`, which
     fails the suite on one."""
     texts: dict[pathlib.Path, str] = {}
     stale = []
-    for label, path, anchor, _replacement, _expr in cases:
+    for label, path, anchor, *_ in cases:
         if path not in texts:
             texts[path] = path.read_text() if path.exists() else ""
         count = texts[path].count(anchor)
@@ -2236,6 +2418,55 @@ def anchor_problems(cases: Iterable[tuple[str, pathlib.Path, str, str, str]]) ->
             where = path.resolve().relative_to(ROOT.parent)
             stale.append(f"{label} — {where}: anchor matched {count} times")
     return stale
+
+
+#: A named test, as pytest takes one on its command line: a test file under one of
+#: `TEST_FILES`, then the names of a class and a test or of a test alone, then at
+#: most one parametrization. A prefix cut anywhere else (`::test_a` for `test_ab`)
+#: is not one: it could not be run on its own, and it would name tests it doesn't.
+NAMED_TEST = re.compile(r"(?P<path>[^:\[\]]+\.py)(?P<names>(?:::\w+)*)(?P<params>\[.*\])?")
+
+
+def expectation_problems(cases: Iterable[Case], root: pathlib.Path = ROOT) -> list[str]:
+    """Every case whose named tests are not tests that exist, as
+    `label — names <entry>: <why>`. Shared with `tests/test_mutation_anchors.py`,
+    which fails the suite on one, so a renamed test fails in the PR that renames
+    it rather than as an ERROR in a harness run (#78)."""
+    problems = []
+    for case in cases:
+        if len(case) <= 5:
+            continue
+        label, expected = case[0], case[5]
+        if not isinstance(expected, tuple) or not expected:
+            problems.append(f"{label} — names {expected!r}: not a tuple of node ids")
+            continue
+        for entry in expected:
+            why = _named_test_problem(entry, root)
+            if why:
+                problems.append(f"{label} — names {entry!r}: {why}")
+    return problems
+
+
+def _named_test_problem(entry: object, root: pathlib.Path) -> str | None:
+    match = NAMED_TEST.fullmatch(entry) if isinstance(entry, str) else None
+    if not match or (match["params"] and not match["names"]):
+        return "not a node id"
+    path = match["path"]
+    if not any(path.startswith(f"{suite}/") for suite in TEST_FILES):
+        return f"not under {', '.join(TEST_FILES)}"
+    if not (root / path).is_file():
+        return "no such file"
+    text = (root / path).read_text()
+    for name in match["names"].split("::")[1:]:
+        if not re.search(rf"^\s*(?:async\s+def|def|class)\s+{name}\b", text, re.MULTILINE):
+            return f"{path} defines no {name}"
+    return None
+
+
+def is_named(node_id: str, expected: Sequence[str]) -> bool:
+    """Whether `node_id` is one of the named tests, or a test or a parametrization
+    under one."""
+    return any(node_id == e or node_id.startswith((f"{e}::", f"{e}[")) for e in expected)
 
 
 #: pytest's exit status when collection found tests but `-k` deselected them all.
@@ -2249,6 +2480,9 @@ NO_TESTS_SELECTED = 5
 #: test summary listing what failed (`-rf`), and with no colour codes, which would
 #: otherwise reach the captured output under `FORCE_COLOR` and wrap the node id.
 PYTEST_OPTIONS = ["-q", "-x", "--no-header", "-rf", "--color=no"]
+
+#: The command each selection runs under, from `ROOT`.
+PYTEST = ["uv", "run", "pytest"]
 
 #: The separator pytest writes above the short test summary.
 SHORT_SUMMARY = "short test summary info"
@@ -2292,15 +2526,136 @@ def first_failed(lines: Sequence[str]) -> str | None:
     return None
 
 
-def run(expr: str) -> Outcome:
+def run(
+    expr: str,
+    paths: Sequence[str] = TEST_FILES,
+    *,
+    cwd: pathlib.Path = ROOT,
+    pytest: Sequence[str] = PYTEST,
+) -> Outcome:
+    """The tests under `paths` that `expr` selects, run once. `cwd` and `pytest`
+    are for the harness's own tests, which run it against a probe."""
     proc = subprocess.run(
-        ["uv", "run", "pytest", *TEST_FILES, "-k", expr, *PYTEST_OPTIONS],
-        cwd=ROOT,
+        [*pytest, *paths, "-k", expr, *PYTEST_OPTIONS],
+        cwd=cwd,
         capture_output=True,
         text=True,
     )
     lines = proc.stdout.strip().splitlines()
     return Outcome(proc.returncode, lines[-1] if lines else "", first_failed(lines))
+
+
+def is_kill(outcome: Outcome) -> bool:
+    """A kill is a test FAILURE on the named assertion — pytest exit 1 with a
+    summary saying "failed" and no errors. A mutant that stops the file
+    importing, or breaks collection, produces errors, not failures, and an
+    error proves the mutant is a syntax accident rather than a semantic
+    fault the suite caught."""
+    return outcome.code == 1 and "failed" in outcome.summary and "error" not in outcome.summary
+
+
+class Verdict(NamedTuple):
+    #: RED (killed, by a named test when the case names any), or a finding: GREEN,
+    #: WRONG, SICK, NONE, SKIP or ERROR.
+    name: str
+    #: What the harness prints for the case, the verdict's name first.
+    report: str
+
+
+def judge(case: Case, runner: Callable[..., Outcome] | None = None) -> Verdict:
+    """Run one case: its selection unmutated, then against its mutant, and, when
+    the case names its tests and another test stopped that run, the named tests
+    alone against the same mutant. The file is restored before this returns.
+    `runner` is `run` unless a test gives its own."""
+    runner = runner or run
+    label, path, old, new, expr = case[:5]
+    expected = expected_tests(case)
+    original = path.read_text()
+    if original.count(old) != 1:
+        return Verdict("SKIP", f"SKIP  {label}: anchor matched {original.count(old)} times")
+    # The unmutated selection has to PASS before the mutant means anything:
+    # a broken environment — a test DB migrated past
+    # this tree's alembic head, a stale fixture — fails every selection
+    # before the named assertion runs, and "any non-zero exit is a kill"
+    # counted exactly that as 63 kills once. This also subsumes the NONE
+    # check: exit 5 on a clean tree means the expression selects nothing.
+    base = runner(expr, TEST_FILES)
+    if base.code == NO_TESTS_SELECTED:
+        return Verdict(
+            "NONE",
+            f"NONE  {label}\n        -> -k {expr!r} selected no test in {', '.join(TEST_FILES)}",
+        )
+    if base.code != 0:
+        return Verdict(
+            "SICK", f"SICK  {label}\n        -> unmutated selection did not pass: {base.summary}"
+        )
+    backup = tempfile.mktemp()
+    shutil.copy(path, backup)
+    rerun = None
+    try:
+        path.write_text(original.replace(old, new))
+        outcome = runner(expr, TEST_FILES)
+        # `-x` stopped the run at its first failure. When that is not a test the
+        # case names, the named ones may never have run, so they run alone against
+        # the same mutant, under the same `-k`: a mismatch costs one more run, and a
+        # match costs nothing.
+        if (
+            expected
+            and is_kill(outcome)
+            and outcome.first_failed
+            and not is_named(outcome.first_failed, expected)
+        ):
+            rerun = runner(expr, expected)
+    finally:
+        shutil.copy(backup, path)
+    return _verdict(label, expr, expected, outcome, rerun)
+
+
+def _verdict(
+    label: str,
+    expr: str,
+    expected: tuple[str, ...],
+    outcome: Outcome,
+    rerun: Outcome | None,
+) -> Verdict:
+    code, summary, red = outcome
+    if code == 0:
+        return Verdict("GREEN", f"GREEN {label}\n        -> {summary}")
+    if not is_kill(outcome):
+        return Verdict("ERROR", f"ERROR {label}\n        -> exit {code}: {summary}")
+    if not red:
+        # A failure the short summary names no test for is a harness fault (a
+        # pytest whose summary reads differently), not a kill to count unnamed.
+        return Verdict(
+            "ERROR",
+            f"ERROR {label}\n        -> killed, but no FAILED line named a test: {summary}",
+        )
+    if rerun is None:
+        return Verdict("RED", f"RED   {label}\n        -> {summary}\n        -> killed by {red}")
+    named = ", ".join(expected)
+    if rerun.code == 0:
+        return Verdict(
+            "WRONG",
+            f"WRONG {label}\n        -> {summary}\n        -> killed by {red}, which it does"
+            f" not name\n        -> the tests it names pass against the mutant: {named}"
+            f" ({rerun.summary})",
+        )
+    if rerun.code == NO_TESTS_SELECTED:
+        return Verdict(
+            "ERROR",
+            f"ERROR {label}\n        -> -k {expr!r} selects none of the tests it names: {named}",
+        )
+    if is_kill(rerun) and rerun.first_failed and is_named(rerun.first_failed, expected):
+        return Verdict(
+            "RED",
+            f"RED   {label}\n        -> {summary}\n        -> killed by {rerun.first_failed}"
+            f"\n        -> first to fail was {red}, which it does not name",
+        )
+    return Verdict(
+        "ERROR",
+        f"ERROR {label}\n        -> the tests it names, run alone: exit {rerun.code}:"
+        f" {rerun.summary} (first FAILED: {rerun.first_failed})",
+    )
 
 
 def tree_is_clean() -> bool:
@@ -2333,61 +2688,16 @@ def main() -> int:
         print(f"no case label contains {args.filter!r}")
         return 2
 
-    for label, path, old, new, expr in selected:
-        original = path.read_text()
-        if original.count(old) != 1:
-            print(f"SKIP  {label}: anchor matched {original.count(old)} times")
-            failures.append(label)
-            continue
-        # The unmutated selection has to PASS before the mutant means anything:
-        # a broken environment — a test DB migrated past
-        # this tree's alembic head, a stale fixture — fails every selection
-        # before the named assertion runs, and "any non-zero exit is a kill"
-        # counted exactly that as 63 kills once. This also subsumes the NONE
-        # check: exit 5 on a clean tree means the expression selects nothing.
-        base_code, base_summary, _ = run(expr)
-        if base_code == NO_TESTS_SELECTED:
-            print(
-                f"NONE  {label}\n        -> -k {expr!r} selected no test in {', '.join(TEST_FILES)}"
-            )
-            failures.append(label)
-            continue
-        if base_code != 0:
-            print(f"SICK  {label}\n        -> unmutated selection did not pass: {base_summary}")
-            failures.append(label)
-            continue
-        backup = tempfile.mktemp()
-        shutil.copy(path, backup)
-        try:
-            path.write_text(original.replace(old, new))
-            code, summary, red = run(expr)
-        finally:
-            shutil.copy(backup, path)
-        if code == 0:
-            print(f"GREEN {label}\n        -> {summary}")
-            failures.append(label)
-            continue
-        # A kill is a test FAILURE on the named assertion — pytest exit 1 with a
-        # summary saying "failed" and no errors. A mutant that stops the file
-        # importing, or breaks collection, produces errors, not failures, and an
-        # error proves the mutant is a syntax accident rather than a semantic
-        # fault the suite caught.
-        killed = code == 1 and "failed" in summary and "error" not in summary
-        if killed and red:
-            print(f"RED   {label}\n        -> {summary}\n        -> killed by {red}")
-        elif killed:
-            # A failure the short summary names no test for is a harness fault (a
-            # pytest whose summary reads differently), not a kill to count unnamed.
-            print(f"ERROR {label}\n        -> killed, but no FAILED line named a test: {summary}")
-            failures.append(label)
-        else:
-            print(f"ERROR {label}\n        -> exit {code}: {summary}")
-            failures.append(label)
+    for case in selected:
+        verdict = judge(case)
+        print(verdict.report)
+        if verdict.name != "RED":
+            failures.append(case[0])
     if not tree_is_clean():
         print("\nWARNING: the tree is dirty after the run — a restore failed. `git diff`.")
         return 2
     if failures:
-        print("\nFAILURES (surviving, sick, none, or error — each one a finding):")
+        print("\nFAILURES (surviving, wrong, sick, none, skipped or error — each one a finding):")
         print(*(f"  - {label}" for label in failures), sep="\n")
         return 1
     print(f"\nall {len(selected)} mutants were killed")
