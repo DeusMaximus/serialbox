@@ -62,6 +62,18 @@ JWKS_URI = f"https://client.example/{PLACEHOLDER}/jwks.json"
 #: The address the pinned DNS answers: a documentation address (RFC 5737).
 PINNED_ADDRESS = "203.0.113.1"
 
+#: The loggers rule 20 says write nothing of a request, and the SDK's client logger.
+QUIET_LOGGERS = (
+    "authlib",
+    "asyncpg",
+    "griffe",
+    "key_value",
+    "dotenv",
+    "watchfiles",
+    "opentelemetry",
+    "mcp.client",
+)
+
 #: What the HTTP clients' record says for a URL the server did not name. Literals.
 WITHHELD_FETCH = 'HTTP Request: GET <omitted> "HTTP/1.1 200 OK"'
 #: The provider's discovery document, fetched by the app's own `httpx`: a URL the
@@ -240,6 +252,11 @@ async def test_the_cimd_key_set_fetch_keeps_no_url_the_caller_chose(pinned_cimd)
     withheld = [line for line in lines if line == f"httpx2 {WITHHELD_FETCH}"]
     assert len(withheld) == len(fetched) >= 2, (withheld, fetched)
     _keeps_nothing_of_the_caller(lines)
+    # Rule 20: the loggers it says write nothing of a request wrote nothing at all over
+    # a whole link (authlib's error class, the state store and the pool run in it), and
+    # the SDK's client logger, in no server path, wrote nothing either.
+    quiet = [line for line in lines if line.split(" ", 1)[0].startswith(QUIET_LOGGERS)]
+    assert not quiet, quiet[:3]
 
 
 #: (URL as the client logs it, kept). Literals: the discovery document of a configured
@@ -339,7 +356,8 @@ async def test_a_database_error_keeps_no_parameter_in_its_record(admin):
     hold the caller's text fails at the driver. Its message names the parameters it
     could not encode; the record `uvicorn.error` writes for it keeps frames and types,
     and the engine hides the parameters from the message itself (`hide_parameters`)."""
-    unholdable = datetime(9999, 12, 31, 23, 59, 59, tzinfo=timezone(-timedelta(hours=1)))
+    # The last instant Python holds, an hour west of UTC: past year 9999 in UTC.
+    unholdable = datetime.max.replace(tzinfo=timezone(-timedelta(hours=1)))
     async with get_sessionmaker()() as session:
         session.add(
             PersonalAccessToken(
@@ -361,7 +379,9 @@ async def test_a_database_error_keeps_no_parameter_in_its_record(admin):
     )
     line = logging.Formatter().format(record)
     assert "Traceback (most recent call last):" in line
-    assert ": <omitted>" in line and "9999" not in line and PLACEHOLDER not in line, line
+    # asyncpg's own message quotes the value it could not encode, as its repr.
+    assert ": <omitted>" in line and "datetime.datetime(" not in line, line
+    assert PLACEHOLDER not in line, line
 
 
 async def test_the_expiry_reproduction_keeps_nothing_of_the_caller(http_client, admin):
