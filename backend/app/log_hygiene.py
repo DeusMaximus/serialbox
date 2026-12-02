@@ -17,7 +17,9 @@ registration, and it fails closed:
 - **A registered record** (`LIBRARY_RECORDS`: its message template, read from the
   library's source) keeps its words, and each of its arguments goes through the
   policy registered for its position: a declared tool's name, or validation findings
-  rendered by `app.refusals` with their location as a kept record may spell it.
+  rendered by `app.refusals` with their location as a kept record may spell it and only
+  the parameters a declared tool's arguments state (#64): the record is written without
+  the call, so nothing it holds can be checked against what the caller sent.
 - **Any other record** keeps its logger, level and code location, and its words and
   arguments are replaced by `WITHHELD`.
 - **An exception** on either keeps its traceback's frames and its type, and loses its
@@ -34,7 +36,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from app.refusals import UNRECOGNISED_KEY, findings, recorded_location
+from app.refusals import UNRECOGNISED_KEY, UNSEEN, findings, recorded_location
 
 #: What a library diagnostic says in place of a structured value it was handed.
 OMITTED = "<omitted>"
@@ -62,17 +64,20 @@ def _tool_name(value: Any) -> Any:
 def _findings(value: Any) -> Any:
     """Validation findings as `app.refusals` renders them, each location spelled with
     the names the declared tools recognise (rule 20: a kept record never holds a key in
-    the caller's spelling). Anything else, a string included, is withheld."""
+    the caller's spelling). The record is written without the call it refused, so a
+    finding keeps only the parameters a declared tool's arguments state, and the request
+    is `UNSEEN`: nothing hands it the call through a second channel. Anything else, a
+    string included, is withheld."""
     if isinstance(value, ValidationError):
         value = value.errors(include_url=False)
     if not _is_findings(value):
         return OMITTED
-    from app.mcp import declared_parameter_names
+    from app.mcp import declared_parameter_names, declared_tool_parameters
 
     recognised = declared_parameter_names()
     return [
         {**entry, "loc": recorded_location(entry.get("loc", ()), recognised)}
-        for entry in findings(value)
+        for entry in findings(value, sent=UNSEEN, stated=declared_tool_parameters())
     ]
 
 

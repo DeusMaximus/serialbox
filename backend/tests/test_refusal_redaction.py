@@ -939,8 +939,9 @@ async def test_an_unregistered_validator_s_own_words_are_withheld(probe_client):
 async def test_a_custom_error_type_keeps_neither_its_context_nor_a_message_with_the_value(
     probe_client,
 ):
+    """Its type too: whoever raised it chose that name (#64)."""
     assert await _probe(probe_client, {"custom": SECRET}) == {
-        "type": "probe_rule",
+        "type": "unregistered",
         "loc": ["body", "custom"],
         "msg": "Invalid value",
     }
@@ -950,7 +951,7 @@ async def test_a_custom_error_type_keeps_no_parameter_even_under_a_schema_name(p
     """`SCHEMA_CONTEXT` names pydantic's parameters for pydantic's types: a custom type
     chose its own, whatever it called them."""
     assert await _probe(probe_client, {"named": SECRET}) == {
-        "type": "probe_named_rule",
+        "type": "unregistered",
         "loc": ["body", "named"],
         "msg": "Invalid value",
     }
@@ -959,13 +960,13 @@ async def test_a_custom_error_type_keeps_no_parameter_even_under_a_schema_name(p
 async def test_a_discriminator_s_tag_is_the_caller_s_value(probe_client):
     finding = await _probe(probe_client, {"pet": {"kind": SECRET}})
     assert finding["type"] == "union_tag_invalid"
-    # The discriminator's name is the schema's, and the caller sent it too (the key
-    # `kind`): the backstop withholds any parameter holding something the caller sent
-    # (#34), which costs the name here and nothing else.
+    # The discriminator's name is the schema's, though the caller sent it too (the key
+    # `kind`): the declared schema states it, so the backstop never sees it (#64). The
+    # tag is the caller's alone.
     assert finding["msg"] == (
-        "Input tag … found using … does not match any of the expected tags: 'cat', 'dog'"
+        "Input tag … found using 'kind' does not match any of the expected tags: 'cat', 'dog'"
     )
-    assert finding["ctx"] == {"expected_tags": "'cat', 'dog'"}
+    assert finding["ctx"] == {"discriminator": "'kind'", "expected_tags": "'cat', 'dog'"}
 
 
 async def test_a_parser_s_reading_of_the_input_is_withheld(probe_client):
@@ -1075,7 +1076,7 @@ def test_a_schema_built_in_a_tool_body_withholds_a_discriminator_s_tag():
     with pytest.raises(ToolError) as caught:
         _build(_Probe, "data", pet={"kind": SECRET})
     assert str(caught.value) == (
-        "invalid data.pet: Input tag … found using … does not match any of the "
+        "invalid data.pet: Input tag … found using 'kind' does not match any of the "
         "expected tags: 'cat', 'dog'"
     )
 

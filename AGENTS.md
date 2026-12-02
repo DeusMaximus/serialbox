@@ -263,18 +263,23 @@ mechanism.
     the server's because of how it was made, never because of the name it travels
     under** (`app/refusals.py`):
     - **its words and parameters** are pydantic's template for its own error type,
-      rendered from the parameters the schema declares, or a registered rule's
-      (`RULES`), or a fixed sentence. Every validator a request schema runs is a
+      rendered from the parameters it keeps, or a registered rule's (`RULES`), or a fixed
+      sentence. A parameter is kept when the declared schema states it: the route's
+      inputs, the tool's arguments, the model a tool body builds, the JSON-RPC envelope.
+      Any other is withheld when it holds anything the request carried, as a backstop,
+      and always in a kept record, which never sees the request. Every validator a
+      request model, a REST parameter or a tool argument runs, at any depth, is a
       registered rule (`VALIDATORS`); a schema or an error context built from a request
-      is never trusted, and a kept parameter holding anything the request carried is
-      withheld as a backstop. A service never formats a submitted value into a
-      `DomainError`;
+      is never trusted. A service never formats a submitted value into a `DomainError`;
+    - **its type** is pydantic's own or a registered rule's, and the fixed label
+      `unregistered` otherwise: whoever raised an error chose its type;
     - **its field path** (`detail[].loc`, `params.errors[].field`, an MCP refusal's
       path) names the caller's keys in the response only. Anything the server keeps
       spells a path with the schema's names, indices and a fixed marker;
     - **the MCP transport's JSON-RPC errors** keep their code and envelope, carry a
       message the server registered and no `data` but what it rebuilds from its own
-      constants (`app/mcp_transport.py`). A tool body's unexpected exception is masked;
+      constants (`app/mcp_transport.py`), whatever content type or event framing they
+      arrive in. A tool body's unexpected exception is masked;
     - **the MCP libraries' log records** keep their words only when registered, with a
       policy for each argument; any other keeps its code location, and an exception
       its frames and type, never its message (`app/log_hygiene.py`);
@@ -293,6 +298,20 @@ mechanism.
       the callback. "Public" is the protocol's classification, not a claim that the
       text is safe. Never a credential parameter;
     - **a JSON-RPC response's `id`** is the request's, as the protocol has it.
+
+    **The process's other loggers** (swept by #64). The app's own (`serialbox.*`) and
+    FastAPI's write server sentences, counts, claim names and configured URLs.
+    `uvicorn.error` writes fixed sentences. `httpx` and `httpx2` write an outgoing
+    request's method and URL, each from configuration or the provider's discovery
+    document. authlib (of which only an error class and a token generator run),
+    `asyncpg`'s pool, `griffe`, `key_value`, `dotenv`, `watchfiles` and OpenTelemetry
+    write nothing of a request, and the SDK's `client` logger runs in no server path.
+    SQLAlchemy writes statements and their parameters only when its logger is set to
+    INFO, which nothing here does. **A known limit, not an exception:** an exception's
+    message in a traceback (`uvicorn.error`'s "Exception in ASGI application", `asyncio`'s
+    and `concurrent.futures`' callback errors, a service's `log.exception`) is kept as the
+    exception wrote it, and a SQLAlchemy or asyncpg error quotes its statement's
+    parameters, which can be request text.
 
     (brief → *Architecture carried over*.)
     *Prevents:* a service that only works behind HTTP; an MCP client getting a 500

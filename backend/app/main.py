@@ -64,6 +64,7 @@ from app.ingress import (
 from app.log_hygiene import install_log_hygiene
 from app.mcp import mcp
 from app.mcp_transport import JsonRpcRefusals
+from app.refusals import declared
 from app.refusals import findings as refusal_findings
 from app.routers import auth, meta, settings, tokens
 from app.schemas.errors import ERROR_RESPONSES
@@ -176,6 +177,30 @@ class _EchoResponse(JSONResponse):
             return json.dumps(content, allow_nan=False, separators=(",", ":")).encode("ascii")
 
 
+def route_schemas(route: Any) -> list[Any]:
+    """The core schema of every input a route declares: its body and each path, query,
+    header and cookie parameter, its dependencies' included, each as FastAPI validates
+    it (the field's annotation with its metadata). What a refusal's parameters are
+    trusted from (rule 20); a route FastAPI didn't match declares nothing."""
+    dependant = getattr(route, "dependant", None)
+    schemas: list[Any] = []
+    pending = [dependant] if dependant is not None else []
+    while pending:
+        current = pending.pop()
+        pending.extend(current.dependencies)
+        for param in (
+            *current.path_params,
+            *current.query_params,
+            *current.header_params,
+            *current.cookie_params,
+            *current.body_params,
+        ):
+            adapter = getattr(param, "_type_adapter", None)
+            if adapter is not None:
+                schemas.append(adapter.core_schema)
+    return schemas
+
+
 async def request_validation_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
     """FastAPI's 422, in the envelope. `detail` stays the default list body —
     its list-vs-string shape against a service 422 is load-bearing for clients
@@ -186,9 +211,11 @@ async def request_validation_handler(request: Request, exc: RequestValidationErr
     every source (body, query, path, header, cookie), whatever the field is named.
     `loc` spells the caller's own keys, which go back only to this caller: nothing
     the server keeps records a 422's findings (rule 20). `sent` is what the request
-    carried in its body, query and path, for the policy's backstop."""
+    carried in its body, query and path, for the policy's backstop, and `stated` what
+    the route's declared parameters state (`route_schemas`)."""
     sent = [exc.body, list(request.query_params.values()), list(request.path_params.values())]
-    findings = jsonable_encoder(refusal_findings(exc.errors(), sent))
+    stated = declared(*route_schemas(request.scope.get("route")))
+    findings = jsonable_encoder(refusal_findings(exc.errors(), sent=sent, stated=stated))
     return _EchoResponse(
         status_code=422,
         content={
