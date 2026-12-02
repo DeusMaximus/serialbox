@@ -13,7 +13,8 @@ Axes, per the checklist:
 
 - **Values of the method:** a declared safe verb, a declared unsafe verb, a lower-case
   spelling of a declared verb (methods are case-sensitive, and no route answers `get`),
-  an undeclared token carrying a marker, the empty method, one far longer than
+  short upper-case verbs no route declares (`PUT`, which HTTP defines, and `BREW`, which
+  nothing does), an undeclared token carrying a marker, the empty method, one far longer than
   `detail`'s 500 characters, one holding a NUL byte (which Postgres text cannot store),
   and, at the log record only, a value that is not a string at all.
 - **Writers:** the ingress refusal's row, under both refusals it writes (a hostile Host
@@ -46,6 +47,10 @@ METHODS = [
     pytest.param("GET", "GET", id="declared-safe"),
     pytest.param("PATCH", "PATCH", id="declared-unsafe"),
     pytest.param("get", "undeclared", id="lower-case-declared"),
+    # Short upper-case verbs no route declares, the realistic case: one HTTP defines,
+    # one nothing does.
+    pytest.param("PUT", "undeclared", id="undeclared-standard-verb"),
+    pytest.param("BREW", "undeclared", id="undeclared-short-token"),
     pytest.param("FROB" + MARKER, "undeclared", id="undeclared-token"),
     pytest.param("", "undeclared", id="empty"),
     pytest.param(MARKER * 40, "undeclared", id="overlong"),

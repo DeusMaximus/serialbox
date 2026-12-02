@@ -1986,6 +1986,17 @@ CASES += [
         "    if not isinstance(method, str):\n        return method",
         "method_that_is_not_text",
     ),
+    # A short upper-case token is kept as sent: `PUT`, `TRACE`, `BREW` (the orchestrator's
+    # mutant on PR #73).
+    (
+        "method65-kept-short-token",
+        _REGISTRY,
+        "    return _KEPT_METHODS.get(method, UNDECLARED_METHOD)",
+        "    if method.isalpha() and method.isupper() and len(method) <= 7:\n"
+        "        return method\n"
+        "    return _KEPT_METHODS.get(method, UNDECLARED_METHOD)",
+        "names_only_a_declared_method",
+    ),
     # A verb the server serves is missing from the list, and is logged as undeclared.
     (
         "method65-list-drops",

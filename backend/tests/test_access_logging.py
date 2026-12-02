@@ -86,13 +86,16 @@ METHOD_MARKER = "CALLERMETHODMARKER"
 
 #: (method on the wire, what each parser's access record names, or None where the
 #: parser refuses the request line and writes no access record). Literals. httptools
-#: (llhttp) admits only the methods it knows, so its undeclared row is `PROPFIND`, a
-#: verb it parses and no route declares; h11 admits any token. Neither admits an empty
-#: method: that value is `tests/test_request_methods.py`'s, at the record factory.
+#: (llhttp) admits only the methods it knows: `PUT` and `PROPFIND`, verbs it parses and
+#: no route declares, reach the app and are logged `undeclared`; `BREW`, a short token it
+#: doesn't know, is refused like the longer ones. h11 admits any token. Neither admits an
+#: empty method: that value is `tests/test_request_methods.py`'s, at the record factory.
 WIRE_METHODS = [
     ("GET", {"h11": "GET", "httptools": "GET"}),
     ("PATCH", {"h11": "PATCH", "httptools": "PATCH"}),
     ("get", {"h11": "undeclared", "httptools": None}),
+    ("PUT", {"h11": "undeclared", "httptools": "undeclared"}),
+    ("BREW", {"h11": "undeclared", "httptools": None}),
     ("FROB" + METHOD_MARKER, {"h11": "undeclared", "httptools": None}),
     (METHOD_MARKER * 40, {"h11": "undeclared", "httptools": None}),
     ("PROPFIND", {"h11": "undeclared", "httptools": "undeclared"}),
@@ -164,6 +167,8 @@ def test_access_records_name_only_a_declared_method(tmp_path, protocol):
     assert METHOD_MARKER not in logged
     assert '"get /meta' not in logged
     assert "PROPFIND" not in logged
+    assert '"PUT /meta' not in logged
+    assert "BREW" not in logged
 
 
 @pytest.mark.parametrize(
