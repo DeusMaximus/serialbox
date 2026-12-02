@@ -45,6 +45,7 @@ Template:
 ## 2026-12-03 — Claude Code (Opus 5.5, orchestrator) — #74 merged; #78 filed; #69's trade-off decided and PR #77 sent back; #58 resumes after the Fable reset
 - **Done:**
   - Both workers handed back on 2026-12-02: PR #76 (#74) at `2ace753` and PR #77 (#69) at `522a5c1`, each with CI green and the Codex connector's first pass clean. Greptile posted on neither.
+  - Filed at the owner's direction, from #69's worker: #79 (M0), text the api process writes outside the logging module (`sys.excepthook`, `threading.excepthook`, `sys.unraisablehook`, warnings) is held like a log record or named as a limit, before M1's first background job.
   - Filed at the owner's direction: #78 (M0), a mutation case names the test it expects to go red and the harness reports `WRONG` otherwise (PR #76's Deliberate call 1). It depends on #74 and leaves the `-x` meaning to its PR.
   - The owner decided #77's Deliberate call 5: **accepted as written** (an exception keeps frames and type, never its message, an unexpected 500 and a lifespan failure included), with no opt-in setting to keep messages. Recorded on the PR (issuecomment-7356110296). The point that settled it: a first start that can't reach the database fails in `migrate`, whose `alembic` run installs no log policy, so its whole error is still in `docker compose logs migrate`.
   - Orchestrator's check of #76: re-ran `-k method65-` (10/10 RED, each naming its test); own mutants 4/5 killed. The survivor, an unnamed kill counted as RED, sits in `main()`, which no test drives; it only fires if pytest's summary changes shape, so it was reported as a nit. PR #76 merged as `7e0372f` on the owner's word, at `2ace753`. The worker's entry is below. Lane 1 closed out: worktree, branch, `serialbox_test_74`, and the orchestrator's `v76` and `serialbox_test_v76` removed.
@@ -57,13 +58,12 @@ Template:
   - Greptile posted on none of PRs #51 to #77. Whether it is still enabled is unchecked.
   - Merged remote branches not deleted: seventeen, now with `74-harness-names-red-test`.
 - **Waiting on the owner:**
-  - #69's worker's second proposal: a sweep of text written outside the logging module (stderr tracebacks, thread exceptions) before M1. Not filed.
   - #62 (the docs site). #47's question. #39's two questions. #33's question, #27 and #11.
   - `docs/design.md` → Open, and the items carried from the entry of 2026-11-23 (in `.agents/handoff/2026-12.md`).
 - **Next:**
   - Re-check PR #77 when the worker hands back (the two mutants above, the sentence, the merge commit), then put it to the owner.
   - After 14:00: resume #58 in its thread on lane 1 (the design seat, Fable).
-  - #70 and #75 go after #58, as do #60 and #61. #67 waits for its diagnosis brief. #78 can go once a lane is free. In M1, #49, #50, #53 and #56 are ready; #53 before #56.
+  - #70 and #75 go after #58, as do #60 and #61. #67 waits for its diagnosis brief. #78 and #79 can go once a lane is free (#79 after #69, which owns rule 20's known-limit sentence). In M1, #49, #50, #53 and #56 are ready; #53 before #56.
 
 ## 2026-12-02 — Claude Code (Opus 5.5, worker, lane 1) — #74: PR #76 at `2ace753`, CI and Codex pending
 - **Merged:** as `7e0372f` on 2026-12-03, on the owner's word, at `2ace753` (CI green; the Codex connector's first pass had no findings; Greptile did not post; the orchestrator re-ran `-k method65-`, 10/10 RED each naming its test, and its own mutants killed 4 of 5; the survivor, an unnamed kill counted RED, is in `main()`, which no test drives). Lane 1 closed out: worktree, branch and `serialbox_test_74` removed. The `WRONG` verdict is filed as #78.
