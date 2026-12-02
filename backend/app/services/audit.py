@@ -220,7 +220,8 @@ async def record_ingress_rejection(
     The guard deliberately runs before credential resolution, so the caller is
     recorded as anonymous and no credential-bearing header is inspected. The
     target is the route template the path matches, or `UNROUTED`: never the path, the
-    query string or the request body (rule 20).
+    query string or the request body (rule 20). The method is named only when the
+    server declares it, and is `UNDECLARED_METHOD` otherwise (#65).
     This owns its transaction because a rejected request never reaches FastAPI's
     request-scoped database session.
 
@@ -232,6 +233,8 @@ async def record_ingress_rejection(
     while the first refusals of it keep their address and path. The refusal
     itself is answered whatever the budget says; only the row is in question.
     """
+    from app.auth.registry import kept_method
+
     address = client_address_from_scope(scope, policy)
     summary = 0
     if budget is not None:
@@ -251,7 +254,9 @@ async def record_ingress_rejection(
             event_type,
             principal=anonymous(),
             target=route_target(scope),
-            detail=f"method={scope.get('method', '')} setting={setting}",
+            # The method as the server spells it, or one fixed word: never the caller's
+            # text, so the row always fits `detail` and is always written (rule 20; #65).
+            detail=f"method={kept_method(scope.get('method'))} setting={setting}",
             client_address=address,
         )
 

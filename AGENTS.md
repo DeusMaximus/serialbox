@@ -291,13 +291,19 @@ mechanism.
       policy for each argument; any other keeps its code location, and an exception
       its frames and type, never its message (`app/log_hygiene.py`);
     - **`security_event.target`** is the route template the request matched, `unrouted`,
-      or a host-side operation's name, never a path as it was sent.
+      or a host-side operation's name, never a path as it was sent;
+    - **a request's method**, wherever a kept record names it (an ingress refusal's
+      `security_event.detail`, uvicorn's access record, nginx's access line), is a verb
+      the server declares, in the server's spelling (`DECLARED_METHODS` in
+      `app/auth/registry.py`, which renders nginx's map), or the fixed word
+      `undeclared`, never the text sent (#65).
 
     The CSV importer and changeset preview and confirm (M1) render their refusals
     through the same policy, and their logs and audit rows are kept records under this
     rule. Declared exceptions, each no wider than the protocol or the operator needs:
     - **the access log** keeps the request's path and never its query: it is the
-      operator's log, and every proxy in front of the instance keeps the same path;
+      operator's log, and every proxy in front of the instance keeps the same path. The
+      exception is the path's alone: the line's method is a kept record's, as above;
     - **the MCP OAuth routes** answer in the protocol's error bodies, which name back
       what the protocol defines as public: a `client_id`, a `redirect_uri`, a requested
       `scope`, a client's registered `grant_types`, the `state` an authorization

@@ -36,6 +36,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from app.auth.registry import kept_method
 from app.refusals import UNRECOGNISED_KEY, UNSEEN, findings, recorded_location
 
 #: What a library diagnostic says in place of a structured value it was handed.
@@ -129,11 +130,14 @@ class PrivateLogRecords:
         record = self.previous(*args, **kwargs)
         if record.name == "uvicorn.access":
             # Both shipped HTTP parsers emit peer, method, path+query, version,
-            # status. Real-server tests pin this upstream record contract.
+            # status. Real-server tests pin this upstream record contract. The path
+            # is kept without its query (rule 20's access-log exception); the method
+            # only when the server declares it, else one fixed word (#65).
             if isinstance(record.args, tuple) and len(record.args) == 5:
                 peer, method, target, version, status = record.args
                 if isinstance(target, str):
-                    record.args = (peer, method, target.partition("?")[0], version, status)
+                    target = target.partition("?")[0]
+                record.args = (peer, kept_method(method), target, version, status)
         elif record.name.startswith(("fastmcp.server.auth.", "mcp.server.auth.")):
             # Library diagnostics include state/transaction IDs, provider error
             # descriptions and exceptions, sometimes already interpolated into
