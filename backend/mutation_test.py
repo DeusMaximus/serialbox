@@ -1825,6 +1825,89 @@ CASES += [
     ),
 ]
 
+# --- #65: a kept record names a request's method only when the server declares it, held
+# by tests/test_request_methods.py, the real-server case in tests/test_access_logging.py
+# and the template's in tests/test_ingress_generation.py. One case per writer (the
+# ingress refusal's row, uvicorn's access record, nginx's access line), then each part
+# they share: the list of verbs, the comparison, and the template's generated map.
+_REGISTRY = ROOT / "app/auth/registry.py"
+_TEMPLATE = ROOT.parent / "frontend/nginx/default.conf.template"
+CASES += [
+    # The ingress refusal's row keeps the method as sent.
+    (
+        "method65-audit-detail",
+        _AUDIT,
+        "            detail=f\"method={kept_method(scope.get('method'))} setting={setting}\",",
+        "            detail=f\"method={scope.get('method', '')} setting={setting}\",",
+        "ingress_refusal_row_names_only_a_declared_method",
+    ),
+    # uvicorn's access record keeps the method as sent.
+    (
+        "method65-access-record",
+        _HYGIENE,
+        "                record.args = (peer, kept_method(method), target, version, status)",
+        "                record.args = (peer, method, target, version, status)",
+        "access_record_names_only_a_declared_method or access_records_name_only",
+    ),
+    # nginx's access line logs `$request_method` again.
+    (
+        "method65-nginx-log-format",
+        _TEMPLATE,
+        '"$serialbox_log_method $serialbox_log_path $server_protocol"',
+        '"$request_method $serialbox_log_path $server_protocol"',
+        "access_line_names_only_a_declared_method",
+    ),
+    # nginx's map passes an undeclared method through.
+    (
+        "method65-nginx-map-default",
+        _TEMPLATE,
+        "    default undeclared;\n",
+        "    default $request_method;\n",
+        "request_method_region_equals or access_line_names_only_a_declared_method",
+    ),
+    # The render matches a map's plain string, which nginx compares ignoring case.
+    (
+        "method65-render-case",
+        _REGISTRY,
+        '    lines.extend(f"{indent}~^{method}$ {method};" for method in DECLARED_METHODS)',
+        '    lines.extend(f"{indent}{method} {method};" for method in DECLARED_METHODS)',
+        "request_method_region_equals",
+    ),
+    # The comparison ignores case: `get` is kept as `GET`.
+    (
+        "method65-kept-case",
+        _REGISTRY,
+        "    return _KEPT_METHODS.get(method, UNDECLARED_METHOD)",
+        "    return _KEPT_METHODS.get(method.upper(), UNDECLARED_METHOD)",
+        "names_only_a_declared_method",
+    ),
+    # A value that is not text is kept as it came.
+    (
+        "method65-kept-not-text",
+        _REGISTRY,
+        "    if not isinstance(method, str):\n        return UNDECLARED_METHOD",
+        "    if not isinstance(method, str):\n        return method",
+        "method_that_is_not_text",
+    ),
+    # A verb the server serves is missing from the list, and is logged as undeclared.
+    (
+        "method65-list-drops",
+        _REGISTRY,
+        'DECLARED_METHODS: tuple[str, ...] = ("GET", "HEAD", "POST", "PATCH", "DELETE", "OPTIONS")',
+        'DECLARED_METHODS: tuple[str, ...] = ("GET", "HEAD", "POST", "DELETE", "OPTIONS")',
+        "declared_methods_are_every_verb",
+    ),
+    # The list keeps a verb nothing serves.
+    (
+        "method65-list-adds",
+        _REGISTRY,
+        'DECLARED_METHODS: tuple[str, ...] = ("GET", "HEAD", "POST", "PATCH", "DELETE", "OPTIONS")',
+        'DECLARED_METHODS: tuple[str, ...] = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", '
+        '"OPTIONS")',
+        "declared_methods_are_every_verb",
+    ),
+]
+
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.
 TEST_FILES = ["tests"]

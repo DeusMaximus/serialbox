@@ -217,3 +217,59 @@ def test_an_oversized_body_earns_the_envelope_from_nginx_too():
     assert '"code":"ingress.body_too_large"' in body
     assert 'add_header Cache-Control "no-store" always;' in body
     assert "return 413 " in body
+
+
+# --- the access line's method (#65) ----------------------------------------------
+#
+# The new symbols are imported inside each test, so this file still imports on a tree
+# without them and its other tests stay green there (the negative control's greens).
+
+
+def test_the_request_method_region_equals_the_registry_render():
+    """The third generated region, held by the same drift guard as the first two."""
+    from app.auth.registry import NGINX_METHODS_BEGIN, NGINX_METHODS_END, render_log_methods
+
+    assert _generated_region(NGINX_METHODS_BEGIN, NGINX_METHODS_END) == render_log_methods(INDENT)
+
+
+def test_the_access_line_names_only_a_declared_method():
+    """nginx's access line logs the mapped method, never `$request_method`: each
+    declared verb maps to itself, matched case-sensitively (a map's plain string matches
+    ignoring case, so `get` would be logged as `GET`), and anything else, nginx's own `-`
+    for a request line it could not parse included, to `undeclared`. Pinned off literals
+    beside the drift guard, so an empty or loosened render cannot pass with it. The
+    packaged behaviour is the Integration job's (`ingress_matrix.py`'s method probe)."""
+    text = TEMPLATE.read_text(encoding="utf-8")
+    formats = re.findall(r"log_format\s+serialbox\s+((?:'[^']*'\s*)+);", text)
+    assert len(formats) == 1, formats
+    assert '"$serialbox_log_method $serialbox_log_path $server_protocol"' in formats[0]
+    assert "$request_method" not in formats[0]
+    assert "$request " not in formats[0] and "$request'" not in formats[0]
+    maps = re.findall(r"map \$request_method \$serialbox_log_method \{\n(.*?)\n\}", text, re.S)
+    assert len(maps) == 1, maps
+    entries = sorted(
+        line.strip() for line in maps[0].splitlines() if line.strip() and "#" not in line
+    )
+    assert entries == sorted(
+        [
+            "default undeclared;",
+            "~^GET$ GET;",
+            "~^HEAD$ HEAD;",
+            "~^POST$ POST;",
+            "~^PATCH$ PATCH;",
+            "~^DELETE$ DELETE;",
+            "~^OPTIONS$ OPTIONS;",
+        ]
+    )
+    # Every access log the template opens is in this format.
+    directives = [
+        line.strip()
+        for line in text.splitlines()
+        if line.strip().startswith("access_log") or line.strip().startswith("log_format")
+    ]
+    assert directives == [
+        "log_format serialbox '$remote_addr [$time_local] "
+        '"$serialbox_log_method $serialbox_log_path $server_protocol" \'',
+        "access_log /var/log/nginx/access.log serialbox;",
+        "access_log /var/log/nginx/access.log serialbox;",
+    ]

@@ -5,8 +5,9 @@ policy registry (upstream §5.5, rule 12).
     uv run python scripts/render_ingress.py           # write the template
     uv run python scripts/render_ingress.py --check    # exit 1 if it would change
 
-The `/api/` alias rejection list (`API_ALIAS_REJECTIONS`) and the body budgets
-(`max_body_bytes` on the anonymous routes; upstream #221 item 1) live in
+The `/api/` alias rejection list (`API_ALIAS_REJECTIONS`), the body budgets
+(`max_body_bytes` on the anonymous routes; upstream #221 item 1) and the request
+methods the access line may name (`DECLARED_METHODS`; #65) live in
 `app/auth/registry.py`; this writes each into
 `frontend/nginx/default.conf.template` between the registry's markers, so the
 template is a generated artifact and a change to a declaration that is not
@@ -22,10 +23,13 @@ from pathlib import Path
 from app.auth.registry import (
     NGINX_BODY_LIMITS_BEGIN,
     NGINX_BODY_LIMITS_END,
+    NGINX_METHODS_BEGIN,
+    NGINX_METHODS_END,
     NGINX_REJECTIONS_BEGIN,
     NGINX_REJECTIONS_END,
     render_api_alias_rejections,
     render_body_limits,
+    render_log_methods,
 )
 
 TEMPLATE = Path(__file__).resolve().parents[2] / "frontend/nginx/default.conf.template"
@@ -36,6 +40,7 @@ INDENT = "    "
 REGIONS = (
     (NGINX_REJECTIONS_BEGIN, NGINX_REJECTIONS_END, render_api_alias_rejections),
     (NGINX_BODY_LIMITS_BEGIN, NGINX_BODY_LIMITS_END, render_body_limits),
+    (NGINX_METHODS_BEGIN, NGINX_METHODS_END, render_log_methods),
 )
 
 
