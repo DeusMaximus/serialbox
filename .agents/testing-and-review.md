@@ -298,7 +298,12 @@ implements. `uv run python mutation_test.py` runs every case, `-k <label part>` 
 it refuses to start on a dirty tree (`app/`, `tests/`, `alembic/` and the paths in
 `EXTRA_TARGETS`), runs each selection unmutated first (SICK if that fails, NONE if it
 selects nothing), restores from a backup in a `finally`, and counts a kill only as a
-test failure with no errors. `tests/test_mutation_anchors.py` counts every anchor on
+test failure with no errors. A kill's line names the test that went red, read from
+pytest's short test summary (`-rf`) as the first `FAILED` node id; that is the entry
+for a PR's mutation table, so its "killed by" column is copied from the run, never
+filled in by hand. The run stops at the first failure (`-x`), so another test the
+mutant would also fail is not named, and a kill whose summary names no test is an
+ERROR (#74). `tests/test_mutation_anchors.py` counts every anchor on
 every suite run, so a change that moves an anchored line fails in its own PR.
 
 Two rules hold from the first case:

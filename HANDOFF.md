@@ -42,7 +42,7 @@ Template:
 
 ---
 
-## 2026-12-02 — Claude Code (Opus 5.5, orchestrator) — #64 and #68 merged; #67 to #71, #74 and #75 filed; #65 back for one test; #58 still paused
+## 2026-12-02 — Claude Code (Opus 5.5, orchestrator) — #64, #68 and #65 merged; #67 to #71, #74 and #75 filed; #69 and #74 in flight; #58 still paused
 - **Done:**
   - PR #66 (#64) merged as `b1e00b4` on the owner's word, at the head its briefed round passed (`f42031a`: GO with five P3s). The worker's entry is below.
   - The round's run was stopped by a safety filter before it posted. Its review file was complete except one placeholder line (mutation results), so the orchestrator posted it with that gap disclosed (issuecomment-7326606235), after re-running the `redact-*` mutants itself (24/24 killed). The stopped run left a mutated `app/refusals.py` in the reviewer's worktree; the worktree, its lane database and stack were removed. The orchestrator reproduced finding 1 (head: `Input should be 'placeholder-credential-value'`; `c46272b`: `Input should be …`).
@@ -52,11 +52,13 @@ Template:
   - Started on the owner's word: #65 on lane 2 (implementer, branch `65-request-method-kept`, `N=65`) and #68 on lane 1 (implementer, branch `68-transport-framings`, `N=68`), both from `82c1e48`, both owing the automatic reviews only. Lane 1 was lent while #58 is paused.
   - PR #72 (#68) merged as `99c7869` on the owner's word, at `f2d4f40` (CI green, Codex clean, the orchestrator's two mutants: one killed, one equivalent on the safe side). The worker's entry is below. Lane 1 closed out: worktree, branch and `serialbox_test_68` removed. Filed from its hand-back, both M0: #74 (the mutation harness names the test that killed each mutant) and #75 (the setup token's log line names the port the stack is published on; `bug`).
   - PR #73 (#65) at `f4600a7` (CI green, Codex clean) sent back on the owner's word for one test gap: no test sends a short undeclared verb, and a `kept_method` mutant keeping any upper-case word of up to seven letters as sent left the full suite green (3360 passed). The worker adds `PUT` and a short invented token to both method lists, a `method65-*` case for that mutant, merges `main` in (merge commit), and asks Codex's second pass. Its acceptance of the overlong-method note measured differently from the comment on #65: an overlong method cut `detail` short; a NUL byte lost the row. Both are fixed.
+  - PR #73 (#65) merged as `a975a47` on the owner's word, at `e5d4494` (`main` merged in by merge commit `67746d0`; CI green; the Codex connector's second and last pass clean; the orchestrator's mutant now kills 8 tests). The worker's entry is below. Lane 2 closed out: worktree, branch, `serialbox_test_65`, and the orchestrator's `v73` and `serialbox_test_v73` removed.
+  - Started on the owner's word, both from `a975a47`, both owing the automatic reviews only: #69 on lane 2 (implementer, branch `69-kept-logger-text`, `N=69`) and #74 on lane 1 (implementer, branch `74-harness-names-red-test`, `N=74`; lent while #58 is paused, needs no server). #69 appends harness cases and #74 owns the harness runner: the second to merge takes `main` in. #69's PR carries the owner's operator trade-off under Deliberate calls.
 - **Decisions (the owner's, 2026-12-02):**
   - #66 merged with its P3s filed, not fixed on the branch, and rule 20's edits approved.
   - #67's mechanism has had four patches (#7, #30, #34, #64). Before a worker builds #67, the orchestrator sends a diagnosis brief (`.agents/review-brief.md` → "The diagnosis brief"), and the owner chooses from its recommendation. #67's Scope is the round's remedy, to be confirmed or replaced by that choice.
 - **State:**
-  - `main` is `99c7869` plus this entry: two migrations, one head (`002`); #58's unpushed branch adds `003`. Backend 3355 passed, 1 xfailed; the harness has 617 cases.
+  - `main` is `a975a47` plus this entry: two migrations, one head (`002`); #58's unpushed branch adds `003`. Backend 3390 passed, 1 xfailed; the harness has 627 cases.
   - The regression #34 brought (the name `1` losing `min_length`) is fixed on `main`. #67's finding 1 is a new regression of the same family, reachable by no shipped tool.
   - Rule 20 on `main` still carries one sentence round 1 on #66 showed false: `httpx`/`httpx2` URLs "from configuration" (#69 corrects it). #68 replaced the other ("whatever content type or event framing") with a list.
   - **#58 is paused** (the owner's word: the Fable allowance is nearly spent; Fable work waits until it resets, 2026-12-03, 14:00 local). The design seat stopped mid-build with two local commits on `58-reference-currency-at-claim`, nothing pushed: `fe6be69` (the document) and `6558fa3` (work in progress). Its thread's last message says what is done, written but never run, and left; resume in that thread. `serialbox_test_58` is at revision 003 and is kept. #58 merges second now, so it takes `main` in with a merge commit; the counts row in `.agents/testing-and-review.md` and `backend/tests/test_refusal_redaction.py` are the likely conflicts.
@@ -64,16 +66,41 @@ Template:
   - The orchestrator seat runs on Opus 5.5 until the Fable allowance resets.
   - A combined background wait must brace its second condition: `until A || { B; C; }`.
   - Greptile posted on none of PRs #51 to #73. Whether it is still enabled is unchecked.
-  - Merged remote branches not deleted: fifteen, now with `64-refusal-declared-bounds` and `68-transport-framings`.
+  - Merged remote branches not deleted: sixteen, now with `64-refusal-declared-bounds`, `68-transport-framings` and `65-request-method-kept`.
   - Known limits, each with its issue: #47 and #48.
 - **Waiting on the owner:**
   - #69's operator trade-off (an unexpected 500 keeps frames and type, not its message) is decided at its PR.
   - #62 (the docs site). #47's question. #39's two questions. #33's question, #27 and #11.
   - `docs/design.md` → Open, and the items carried from the entry of 2026-11-23, as the orchestrator's entry of 2026-12-01 lists them (now in `.agents/handoff/2026-12.md`).
 - **Next:**
-  - Re-verify PR #73 at its new head (the new rows kill the mutant; `main` merged in; the Codex second pass), then put it to the owner. The orchestrator's scratch worktree `v73` and `serialbox_test_v73` go when it closes; lane 2's `serialbox_test_65` and worktree after the merge.
-  - After the Fable reset: resume #58 in its thread on lane 1, which is free.
-  - #69 goes after #65 (both edit `app/log_hygiene.py` and rule 20's loggers). #70 goes after #58. #67 waits for its diagnosis brief. #60 and #61 go after #58 (the env templates and `config.py`). In M1, #49, #50, #53 and #56 are ready; #53 before #56.
+  - Verify #69's and #74's PRs as they open.
+  - After the Fable reset: resume #58 in its thread on lane 1, once #74's worker has stopped using it.
+  - #70 goes after #58. #75 touches `config.py`, which #58 also edits, so it goes after #58. #67 waits for its diagnosis brief. #60 and #61 go after #58 (the env templates and `config.py`). In M1, #49, #50, #53 and #56 are ready; #53 before #56.
+
+## 2026-12-02 — Claude Code (Opus 5.5, worker, lane 2) — #65: PR #73 at `e5d4494`, CI green, Codex's two passes clean; waiting on the owner
+- **Done:**
+  - PR #73 closes #65. `DECLARED_METHODS` (`app/auth/registry.py`, held equal to the live route table both ways) and `kept_method`: the ingress refusal's `security_event.detail`, uvicorn's access record (`app/log_hygiene.py`) and nginx's access line name a declared verb in the server's spelling, else `undeclared`. nginx's line goes through a generated `map`, the template's third region, rendered by `scripts/render_ingress.py`.
+  - Rule 20 gains a bullet; the access-log exception covers the path alone. `docs/schema.md`'s `security_event.detail` row says so.
+  - `ingress_matrix.py --log-secrets-out` adds an undeclared-method probe, so CI's Integration log scan covers nginx's line.
+  - The orchestrator's check at `f4600a7` found that no test sent a short undeclared verb. `PUT` and `BREW` were added at every surface, and `method65-kept-short-token` holds that mutant.
+  - `main` (#72, `99c7869`) came in by merge commit `67746d0`. The counts row is 627 (12 `prov68-`, 10 `method65-`).
+  - Tests: `tests/test_request_methods.py` (31), 2 real-server cases in `test_access_logging.py`, 2 in `test_ingress_generation.py`. Negative control 29 red / 21 green at `99c7869`. 10 `method65-*` mutants, all killed.
+  - Packaged stack measured by hand at `f4600a7` and at `main` (lines in the PR body).
+  - CI 5/5 at `e5d4494`. The Codex connector: opening pass at `f4600a7` clean, second and last pass at `e5d4494` clean. Greptile did not post.
+- **Decisions:** Deliberate calls 1–8 in the PR body. The ones a reviewer is likeliest to question:
+  - nginx maps an undeclared method rather than refusing it, with regex entries (its plain-string keys ignore case);
+  - `PUT` and the WebDAV verbs log as `undeclared`;
+  - the probe expects the API parser's 400.
+- **State:**
+  - Backend 3390 passed, 1 xfailed. No migration. Frontend app untouched.
+  - The comment on #65 measured differently: on `main` an overlong method truncates `detail` but writes the row; a NUL byte in the method loses the row. Neither is reachable through a shipped parser. Both are fixed and tested.
+  - `serialbox_test_65` is kept for review reruns. Stacks, images and scratch worktrees are removed. The PR is unwatched.
+- **Waiting on the owner:** the merge, and approval of rule 20's new bullet and the `docs/schema.md` row.
+- **Next:**
+  - After the merge: drop `serialbox_test_65`, remove the lane-2 worktree and the branch.
+  - #69 can start (it shares `app/log_hygiene.py` and rule 20).
+  - The release gate's `deployment_gate.py` scan reads the log-secrets file with its new `method` key, unrun here.
+- **Merged:** 2026-12-02 as `a975a47`, at `e5d4494`, on the owner's word, with rule 20's method bullet, the narrowed access-log exception and the `security_event.detail` row approved. The orchestrator re-ran its mutant at `e5d4494`: 8 red, exactly the new rows. It also read `deployment_gate.py`'s `scan_logs`, which reads every key of the log-secrets file, so the `method` key is covered there without a change. The worktree, branch and `serialbox_test_65` are removed.
 
 ## 2026-12-02 — Claude Code (Opus 5.5, worker, lane 1) — #68: PR #72 at `f2d4f40`, CI green, Codex clean
 - **Done:**
@@ -143,28 +170,3 @@ Template:
   - #62 (the docs site). #47's question. #39's two questions. #33's question, #27 and #11.
   - `docs/design.md` → Open, and the items carried from the entry of 2026-11-23, as the orchestrator's entry of 2026-12-01 lists them (now in `.agents/handoff/2026-12.md`).
 - **Next:** verify #58's and #64's PRs as they open and run their rounds. M0's other open issues are #60, #61 and #65: ready, automatic reviews, waiting for a lane. #60 and #61 touch the env templates and `config.py`, which #58 also edits, so they go after #58. #65 shares `app/log_hygiene.py` and rule 20 with #64, so it goes after #64. In M1, #49, #50, #53 and #56 are ready without the owner; #53 goes before #56.
-
-## 2026-12-01 — Claude Code (Opus 5.5, worker, lane 2) — #34: PR #63 at `3065701`, round 1 GO with four P3s, answered; waiting on the owner
-- **Done:**
-  - PR #63 closes #34.
-    - Rule 20 is rewritten to the owner's contract: what goes back only to the caller may name its keys, what the server keeps holds only server-owned text, and each part of a refusal is the server's by how it was made.
-    - `app/refusals.py` is rewritten: registered rules, words only from pydantic's template, a registered rule or a fixed sentence, and a check of kept parameters against the whole request. The JSON-RPC wording tables live there too.
-    - New `app/mcp_transport.py`: every JSON-RPC error keeps its code and envelope, with a registered message and no `data`.
-    - FastMCP masks tool exceptions, and the MCP libraries' log records fail closed.
-    - `security_event.target` is a route template or `unrouted`; `docs/schema.md`'s row changed with it.
-    - `text_unstorable` is a registered rule with a browser catalogue entry and a shared fixture.
-  - Tests and harness: `tests/test_refusal_provenance.py` (61). The harness has 582 cases, and all 53 `redact-*` and `prov34-*` mutants are killed.
-  - Briefed round 1 (Codex, GPT-6.1 Sol): GO at `3065701` with four P3s. I reproduced all four at `3065701` and answered on the PR (issuecomment-7311585340). The PR body's counts and coverage record are updated; the head did not move.
-- **Decisions:**
-  - Deliberate calls 1 to 13 stand. Call 3 is qualified by findings 2 and 4.
-  - Per finding: fix 1, 2 and 4 (here or filed, the owner's choice); file 3 separately, swept to the access log's method.
-- **State:**
-  - Head `3065701`, CI green (Backend 3278 passed, 1 xfailed).
-  - Codex connector's opening pass covered `3065701` with no findings, and its second pass is unspent. Greptile has not posted.
-  - Finding 4 is a regression from `main`: `{"name":"1","scopes":[]}` loses `min_length`.
-  - `serialbox_test_34` is kept for reruns; drop it when the PR closes. The negative-control and probe worktrees are removed.
-  - The PR is not linked to the T3 thread: the link tool needs a thread id this client does not have.
-  - Whichever of #58 and #34 merges second merges `main` in.
-- **Waiting on the owner:** fix the four findings on this branch or file them; approval of rule 20's wording and the `docs/schema.md` row; follow-ups 1 to 7.
-- **Next:** if the owner wants fixes here, push them, ask `@codex review` once, and the orchestrator starts briefed round 2 at the new head. Otherwise file the issues and merge at `3065701`.
-- **Merged:** 2026-12-02 as `fe80e75`, at `3065701`, on the owner's word, with rule 20's rewrite, the `security_event.target` row and the fail-closed MCP library logging approved. The findings are filed, not fixed here: 1, 2 and 4 with follow-ups 5 to 7 as #64, and 3 as #65. The worktree and `serialbox_test_34` are removed.

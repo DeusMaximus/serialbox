@@ -29,6 +29,11 @@ rather than skipped quietly — a mutant that never got applied is not a mutant
 that was killed. `tests/test_mutation_anchors.py` counts every anchor on every
 run of the suite, so a change that moves an anchored line fails in its own PR.
 
+A kill's line names the test that went red: the first FAILED line of pytest's
+short test summary (`-rf`), cut to its node id. The run stops at that failure
+(`-x`), so a test the mutant would also have failed later is not named. That
+node id is what a PR's mutation table puts in its "goes red" column (#74).
+
 Restores from a backup in a `finally`, and refuses to start unless the tree is
 clean, so an interrupted run is obvious in `git status`.
 """
@@ -39,7 +44,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
+from typing import NamedTuple
 
 ROOT = pathlib.Path(__file__).resolve().parent
 #: Paths outside `app/`, `tests/` and `alembic/` that a case may mutate. Each one
@@ -2221,25 +2227,62 @@ def anchor_problems(cases: Iterable[tuple[str, pathlib.Path, str, str, str]]) ->
 NO_TESTS_SELECTED = 5
 
 
-def run(expr: str) -> tuple[int, str]:
-    targets = list(TEST_FILES)
+#: How each selection runs: quiet, stopping at the first failure, with the short
+#: test summary listing what failed (`-rf`), and with no colour codes, which would
+#: otherwise reach the captured output under `FORCE_COLOR` and wrap the node id.
+PYTEST_OPTIONS = ["-q", "-x", "--no-header", "-rf", "--color=no"]
+
+#: The separator pytest writes above the short test summary.
+SHORT_SUMMARY = "short test summary info"
+
+
+class Outcome(NamedTuple):
+    #: pytest's exit status.
+    code: int
+    #: pytest's last line: `1 failed, 40 passed in 2.10s`.
+    summary: str
+    #: The node id of the first test the short summary lists as FAILED, or None.
+    first_failed: str | None
+
+
+def failed_node_id(line: str) -> str:
+    """The node id in one `FAILED <node id>[ - <message>]` line of the short summary.
+
+    pytest appends the failure's message after ` - ` (trimmed to the terminal's
+    width, or whole on CI), and a parametrized id may hold spaces and brackets of
+    its own (`[203.0.113.8, [2001:db8::9]:4321, …]`). So a node id with parameters
+    ends at the first `] - `, or with the line, and one without ends at the first
+    ` - `. A parameter id holding `] - ` would be cut short; none does."""
+    rest = line.removeprefix("FAILED ")
+    head, bracket, _ = rest.partition("[")
+    if not bracket or " " in head:
+        return rest.split(" - ", 1)[0]
+    end = rest.find("] - ", len(head))
+    return rest if end == -1 else rest[: end + 1]
+
+
+def first_failed(lines: Sequence[str]) -> str | None:
+    """The first FAILED node id in the short test summary, read only below its
+    separator: a test's captured output above it can print a line that starts
+    with `FAILED ` too."""
+    in_summary = False
+    for line in lines:
+        if not in_summary:
+            in_summary = line.startswith("=") and SHORT_SUMMARY in line
+        elif line.startswith("FAILED "):
+            return failed_node_id(line)
+    return None
+
+
+def run(expr: str) -> Outcome:
     proc = subprocess.run(
-        [
-            "uv",
-            "run",
-            "pytest",
-            *targets,
-            "-q",
-            "-k",
-            expr,
-            "-x",
-            "--no-header",
-        ],
+        ["uv", "run", "pytest", *TEST_FILES, "-k", expr, *PYTEST_OPTIONS],
         cwd=ROOT,
         capture_output=True,
         text=True,
     )
-    return proc.returncode, proc.stdout.strip().splitlines()[-1] if proc.stdout else ""
+    lines = proc.stdout.strip().splitlines()
+    return Outcome(proc.returncode, lines[-1] if lines else "", first_failed(lines))
 
 
 def tree_is_clean() -> bool:
@@ -2284,7 +2327,7 @@ def main() -> int:
         # before the named assertion runs, and "any non-zero exit is a kill"
         # counted exactly that as 63 kills once. This also subsumes the NONE
         # check: exit 5 on a clean tree means the expression selects nothing.
-        base_code, base_summary = run(expr)
+        base_code, base_summary, _ = run(expr)
         if base_code == NO_TESTS_SELECTED:
             print(
                 f"NONE  {label}\n        -> -k {expr!r} selected no test in {', '.join(TEST_FILES)}"
@@ -2299,7 +2342,7 @@ def main() -> int:
         shutil.copy(path, backup)
         try:
             path.write_text(original.replace(old, new))
-            code, summary = run(expr)
+            code, summary, red = run(expr)
         finally:
             shutil.copy(backup, path)
         if code == 0:
@@ -2312,8 +2355,13 @@ def main() -> int:
         # error proves the mutant is a syntax accident rather than a semantic
         # fault the suite caught.
         killed = code == 1 and "failed" in summary and "error" not in summary
-        if killed:
-            print(f"RED   {label}\n        -> {summary}")
+        if killed and red:
+            print(f"RED   {label}\n        -> {summary}\n        -> killed by {red}")
+        elif killed:
+            # A failure the short summary names no test for is a harness fault (a
+            # pytest whose summary reads differently), not a kill to count unnamed.
+            print(f"ERROR {label}\n        -> killed, but no FAILED line named a test: {summary}")
+            failures.append(label)
         else:
             print(f"ERROR {label}\n        -> exit {code}: {summary}")
             failures.append(label)
