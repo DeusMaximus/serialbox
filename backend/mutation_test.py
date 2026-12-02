@@ -1823,6 +1823,103 @@ CASES += [
         '                end = max(pending.rfind(b"\\n"), pending.rfind(b"\\r")) + 1',
         "spread_over_an_event",
     ),
+    # #68: the framings the transport reads, as a client reads them.
+    # A byte-order mark at the stream's start is not read past.
+    (
+        "prov68-transport-bom",
+        _TRANSPORT,
+        "                pending = pending.removeprefix(BOM)",
+        "                pending = pending",
+        "opens_with_a_byte_order_mark",
+    ),
+    # A chunk that ends inside the mark is not held for the rest of it.
+    (
+        "prov68-transport-bom-carry",
+        _TRANSPORT,
+        "                if more and len(pending) < len(BOM) and BOM.startswith(pending):",
+        "                if False:",
+        "opens_with_a_byte_order_mark",
+    ),
+    # A mark at the start of every chunk is read past, not only the stream's.
+    (
+        "prov68-transport-bom-once",
+        _TRANSPORT,
+        "                fresh = False\n                pending = pending.removeprefix(BOM)",
+        "                pending = pending.removeprefix(BOM)",
+        "later_line_is_not_read_past",
+    ),
+    # A line whose field the format does not define is sent on.
+    (
+        "prov68-transport-undefined-field",
+        _TRANSPORT,
+        "    lines = [line for line in lines if _blank(line) or _field(line)[0] in SSE_FIELDS]",
+        "    lines = list(lines)",
+        "later_line_is_not_read_past or format_does_not_define",
+    ),
+    # A field the format defines is dropped with the undefined ones.
+    (
+        "prov68-transport-defined-field",
+        _TRANSPORT,
+        'SSE_FIELDS = frozenset({b"", b"data", b"event", b"id", b"retry"})',
+        'SSE_FIELDS = frozenset({b"", b"data", b"event"})',
+        "format_defines_leave",
+    ),
+    # An event stream's start keeps its length.
+    (
+        "prov68-transport-sse-length",
+        _TRANSPORT,
+        "                    await send(_without_body_headers(message))",
+        "                    await send(message)",
+        "rewrite_would_make_stale or agree_on_the_wire",
+    ),
+    # Only the length describes a body: a digest of the body replaced stays.
+    (
+        "prov68-transport-digest",
+        _TRANSPORT,
+        '    {b"content-length", b"content-md5", b"digest", b"content-digest", b"repr-digest"}',
+        '    {b"content-length"}',
+        "rewrite_would_make_stale or digest_of_the_body",
+    ),
+    # A compressed body is read as any other, and passes unread.
+    (
+        "prov68-transport-encoded",
+        _TRANSPORT,
+        "                if _encoded(message):",
+        "                if False:",
+        "compressed_body_is_refused",
+    ),
+    # Identity is taken for an encoding, and a plain body refused.
+    (
+        "prov68-transport-identity",
+        _TRANSPORT,
+        '        coding.strip() not in (b"", b"identity")',
+        '        coding.strip() != b""',
+        "identity_encoding",
+    ),
+    # Only the first encoding named is checked.
+    (
+        "prov68-transport-codings",
+        _TRANSPORT,
+        '        for coding in value.lower().split(b",")',
+        '        for coding in value.lower().split(b",")[:1]',
+        "compressed_body_is_refused",
+    ),
+    # The refusal answers no request's id.
+    (
+        "prov68-transport-refused-id",
+        _TRANSPORT,
+        '            "id": request.request_id(),',
+        '            "id": None,',
+        "request_s_id",
+    ),
+    # The refusal answers whatever the request's id was.
+    (
+        "prov68-transport-refused-id-shape",
+        _TRANSPORT,
+        "isinstance(sent, str | int) and not isinstance(sent, bool) else None",
+        "True else None",
+        "request_s_id",
+    ),
 ]
 
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so

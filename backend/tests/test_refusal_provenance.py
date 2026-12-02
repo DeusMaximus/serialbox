@@ -1299,7 +1299,7 @@ def test_a_refusal_s_cost_follows_the_request_not_the_request_times_its_findings
     assert large <= 5 * small, (small, large)
 
 
-# --- #64: the transport rebuilds an error in every shape it can arrive in ----------------
+# --- #64: the transport rebuilds an error over several lines and under any type ----------
 #
 # The round measured two shapes `JsonRpcRefusals` passed as they came: an event whose
 # `data:` spans several lines, and an error under a content type other than JSON or an
@@ -1315,12 +1315,16 @@ _LEAKY = {
 _REBUILT = {"jsonrpc": "2.0", "id": 7, "error": {"code": -32601, "message": "Unknown tool"}}
 
 
-def _stand_in(content_type: bytes | None, chunks: list[bytes], status: int = 200):
-    """An ASGI app that answers every request with `chunks` under `content_type`."""
+def _stand_in(content_type: bytes | None, chunks: list[bytes], status: int = 200, headers=()):
+    """An ASGI app that answers every request with `chunks` under `content_type`, with
+    `headers` beside it, once it has read the request as any producer does."""
 
     async def app_(scope, receive, send):
-        headers = [(b"content-type", content_type)] if content_type is not None else []
-        await send({"type": "http.response.start", "status": status, "headers": headers})
+        while (await receive()).get("more_body", False):
+            pass
+        sent = [(b"content-type", content_type)] if content_type is not None else []
+        sent += list(headers)
+        await send({"type": "http.response.start", "status": status, "headers": sent})
         for index, chunk in enumerate(chunks):
             more = index < len(chunks) - 1
             await send({"type": "http.response.body", "body": chunk, "more_body": more})
@@ -1328,12 +1332,17 @@ def _stand_in(content_type: bytes | None, chunks: list[bytes], status: int = 200
     return app_
 
 
-async def _through_the_wrapper(content_type, chunks, status=200):
+#: The request every stand-in answers.
+_CALL = {"jsonrpc": "2.0", "id": 7, "method": "tools/call"}
+
+
+async def _through_the_wrapper(content_type, chunks, status=200, headers=(), content=None):
     from app.mcp_transport import JsonRpcRefusals
 
-    wrapped = JsonRpcRefusals(_stand_in(content_type, chunks, status))
+    wrapped = JsonRpcRefusals(_stand_in(content_type, chunks, status, headers))
+    sent = json.dumps(_CALL).encode() if content is None else content
     async with AsyncClient(transport=ASGITransport(app=wrapped), base_url="http://test") as c:
-        return await c.post("/", json={"jsonrpc": "2.0", "id": 7, "method": "tools/call"})
+        return await c.post("/", content=sent, headers={"content-type": "application/json"})
 
 
 #: The event, its data spread over three lines at token boundaries.
@@ -1401,3 +1410,226 @@ async def test_a_body_with_no_error_leaves_as_it_came(content_type, body):
     assert resp.content == body
     assert resp.headers.get("content-type") == (content_type.decode() if content_type else None)
     assert "content-length" not in resp.headers or resp.headers["content-length"] == str(len(body))
+
+
+# --- #68: the framings the transport reads, as a client reads them ----------------------
+#
+# Round 1 on #66 and its author measured four shapes `JsonRpcRefusals` passed as they
+# came: a byte-order mark before the stream's first `data:` line, a finite event stream's
+# stale `content-length`, a body under `content-encoding: gzip`, and a byte-order mark
+# before a later `data:` line. No installed producer sends any of them; each is driven
+# through the stand-in, whole and in two chunks cut at every byte.
+
+#: Literals, not the fix's constants (step 10).
+_BOM = b"\xef\xbb\xbf"
+_REFUSED = {"jsonrpc": "2.0", "id": 7, "error": {"code": -32603, "message": "Internal error"}}
+_LEAKY_BYTES = json.dumps(_LEAKY).encode()
+
+
+def _splits(stream: bytes):
+    """`stream` whole, then in two chunks cut at every byte."""
+    yield [stream]
+    for split in range(1, len(stream)):
+        yield [stream[:split], stream[split:]]
+
+
+async def test_a_stream_that_opens_with_a_byte_order_mark_is_read_past_it():
+    """Item 1. The event-stream format ignores one byte-order mark at the start of the
+    stream; the wrapper read the first line's field as `BOM + data` and passed the error
+    as it came. The mark is read past, also when a chunk ends inside it, and not sent on."""
+    stream = _BOM + b"data: " + _LEAKY_BYTES + b"\r\n\r\n"
+    for chunks in _splits(stream):
+        resp = await _through_the_wrapper(b"text/event-stream", chunks)
+        assert not _echoes(resp.text), (len(chunks[0]), resp.text)
+        assert _sse_json(resp.text) == [_REBUILT], len(chunks[0])
+        assert resp.content.startswith(b"data: {"), len(chunks[0])
+
+
+async def test_a_byte_order_mark_before_a_later_line_is_not_read_past():
+    """Item 4. Past the stream's start, a byte-order mark is part of the line: its field
+    is `\\ufeffdata`, which no client reads as data, so the line is not sent on (not
+    rebuilt, which would read past a mark the format does not). The event's blank line
+    and the event before it leave byte for byte."""
+    first = b": ping\r\n\r\n"
+    stream = first + _BOM + b"data: " + _LEAKY_BYTES + b"\r\n\r\n"
+    for chunks in _splits(stream):
+        resp = await _through_the_wrapper(b"text/event-stream", chunks)
+        assert not _echoes(resp.text), (len(chunks[0]), resp.text)
+        assert resp.content == first + b"\r\n", len(chunks[0])
+
+
+async def test_a_line_whose_field_the_format_does_not_define_is_not_sent_on():
+    """The same class as item 4: any field the format does not define is one every
+    client ignores, whatever it carries."""
+    stream = b"x-note: " + _LEAKY_BYTES + b"\ndata: " + _LEAKY_BYTES + b"\n\n"
+    for chunks in _splits(stream):
+        resp = await _through_the_wrapper(b"text/event-stream", chunks)
+        assert not _echoes(resp.text), (len(chunks[0]), resp.text)
+        assert _sse_json(resp.text) == [_REBUILT], len(chunks[0])
+        assert resp.content.startswith(b"data: {"), len(chunks[0])
+
+
+#: Every field the format defines, a comment, and a mark inside a value, with no error:
+#: what the wrapper passes byte for byte.
+_DEFINED = (
+    b": ping - 2026-12-02 00:00:00\r\n\r\n"
+    b"id: 1\r\nretry: 1000\r\nevent: message\r\n"
+    b'data: {"jsonrpc":"2.0","id":7,"result":{"text":"\xef\xbb\xbf"}}\r\n'
+    b"data\r\n\r\n"
+)
+
+
+async def test_the_fields_the_format_defines_leave_as_they_came():
+    """The control for the two above: nothing the format defines is dropped, and a
+    byte-order mark anywhere but the stream's start is left where it is."""
+    for chunks in _splits(_DEFINED):
+        resp = await _through_the_wrapper(b"text/event-stream", chunks)
+        assert resp.content == _DEFINED, len(chunks[0])
+
+
+#: Headers that describe a body's bytes, as a producer might send them.
+_DIGESTS = [
+    (b"content-md5", b"Q2hlY2sgSW50ZWdyaXR5IQ=="),
+    (b"digest", b"sha-256=X48E9qOokqqrvdts8nOJRJN3OWDUoyWxBf7kbu9DBPE="),
+    (b"content-digest", b"sha-256=:X48E9qOokqqrvdts8nOJRJN3OWDUoyWxBf7kbu9DBPE=:"),
+    (b"repr-digest", b"sha-256=:X48E9qOokqqrvdts8nOJRJN3OWDUoyWxBf7kbu9DBPE=:"),
+]
+
+
+@pytest.mark.parametrize(
+    "described",
+    [pytest.param([], id="length"), pytest.param(_DIGESTS, id="length and digests")],
+)
+async def test_an_event_stream_leaves_without_headers_its_rewrite_would_make_stale(described):
+    """Item 2. An event stream's start goes out before its events are read, so it leaves
+    without a length, and streams chunked; and without any other header that describes
+    the bytes. Before, a finite stream sent with its length kept that length over a
+    shorter body."""
+    stream = b"event: message\r\ndata: " + _LEAKY_BYTES + b"\r\n\r\n"
+    length = [(b"content-length", str(len(stream)).encode())]
+    for chunks in _splits(stream):
+        resp = await _through_the_wrapper(b"text/event-stream", chunks, headers=length + described)
+        assert not _echoes(resp.text), (len(chunks[0]), resp.text)
+        assert _sse_json(resp.text) == [_REBUILT], len(chunks[0])
+        assert "content-length" not in resp.headers, len(chunks[0])
+        assert not {key.encode() for key in resp.headers} & {key for key, _ in _DIGESTS}
+
+
+async def test_a_rebuilt_body_leaves_without_a_digest_of_the_body_it_replaced():
+    """The whole-body side of item 2: the length is recomputed, the digests dropped."""
+    body = _LEAKY_BYTES
+    resp = await _through_the_wrapper(
+        b"application/json", [body], headers=[(b"content-length", b"999"), *_DIGESTS]
+    )
+    assert resp.json() == _REBUILT
+    assert resp.headers["content-length"] == str(len(resp.content))
+    assert not {key.encode() for key in resp.headers} & {key for key, _ in _DIGESTS}
+
+
+async def test_a_finite_event_stream_s_body_and_headers_agree_on_the_wire():
+    """Item 2 through a real uvicorn socket, where a stale length is a broken response
+    rather than a header: the stream leaves chunked, and the client reads all of it."""
+    import httpx
+
+    from app.mcp_transport import JsonRpcRefusals
+    from tests.test_mcp_modern_hold import _RunningServer
+
+    stream = b"event: message\r\ndata: " + _LEAKY_BYTES + b"\r\n\r\n"
+    for chunks in ([stream], [stream[:40], stream[40:]]):
+        stand_in = _stand_in(
+            b"text/event-stream", chunks, headers=[(b"content-length", str(len(stream)).encode())]
+        )
+        async with _RunningServer(JsonRpcRefusals(stand_in)) as server:
+            async with httpx.AsyncClient(base_url=server.base) as client:
+                resp = await client.post("/", json=_CALL)
+        assert not _echoes(resp.text), resp.text
+        assert _sse_json(resp.text) == [_REBUILT]
+        assert "content-length" not in resp.headers
+        assert resp.headers["transfer-encoding"] == "chunked"
+
+
+def _gzip(data: bytes) -> bytes:
+    import gzip
+
+    return gzip.compress(data, mtime=0)
+
+
+def _deflate(data: bytes) -> bytes:
+    import zlib
+
+    return zlib.compress(data)
+
+
+@pytest.mark.parametrize(
+    ("content_type", "payload"),
+    [
+        pytest.param(b"application/json", _LEAKY_BYTES, id="JSON"),
+        pytest.param(b"text/event-stream", b"data: " + _LEAKY_BYTES + b"\n\n", id="event stream"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("coding", "compress"),
+    [
+        pytest.param(b"gzip", _gzip, id="gzip"),
+        pytest.param(b"deflate", _deflate, id="deflate"),
+        pytest.param(b"Identity, GZIP", _gzip, id="identity then gzip"),
+    ],
+)
+async def test_a_compressed_body_is_refused_unread(content_type, payload, coding, compress):
+    """Item 3. A body under an encoding other than identity was passed unread; the
+    client decompressed the error as the library wrote it. The wrapper does not learn to
+    decompress: it answers with the code's own sentence and the request's id, as a 502,
+    and sends none of the producer's bytes."""
+    compressed = compress(payload)
+    for chunks in _splits(compressed):
+        resp = await _through_the_wrapper(
+            content_type, chunks, headers=[(b"content-encoding", coding)]
+        )
+        assert not _echoes(resp.text), (len(chunks[0]), resp.text)
+        assert resp.status_code == 502, len(chunks[0])
+        assert resp.json() == _REFUSED, len(chunks[0])
+        assert "content-encoding" not in resp.headers
+        assert resp.headers["content-length"] == str(len(resp.content))
+
+
+@pytest.mark.parametrize(
+    ("content_type", "payload"),
+    [
+        pytest.param(b"application/json", _LEAKY_BYTES, id="JSON"),
+        pytest.param(b"text/event-stream", b"data: " + _LEAKY_BYTES + b"\n\n", id="event stream"),
+    ],
+)
+async def test_an_identity_encoding_is_read_as_any_body(content_type, payload):
+    """The control for the refusal: identity is no encoding, and the body is rebuilt."""
+    resp = await _through_the_wrapper(
+        content_type, [payload], headers=[(b"content-encoding", b"identity")]
+    )
+    assert not _echoes(resp.text), resp.text
+    assert resp.status_code == 200
+    assert _messages(resp) == [_REBUILT]
+
+
+@pytest.mark.parametrize(
+    ("sent", "answered"),
+    [
+        pytest.param(json.dumps(_CALL).encode(), 7, id="a number"),
+        pytest.param(json.dumps({**_CALL, "id": "call-1"}).encode(), "call-1", id="a string"),
+        pytest.param(json.dumps({**_CALL, "id": True}).encode(), None, id="a boolean"),
+        pytest.param(json.dumps({**_CALL, "id": {"a": 1}}).encode(), None, id="an object"),
+        pytest.param(json.dumps({"jsonrpc": "2.0", "method": "x"}).encode(), None, id="none"),
+        pytest.param(json.dumps([_CALL]).encode(), None, id="a batch"),
+        pytest.param(b"not json", None, id="not JSON"),
+        pytest.param(b"", None, id="empty"),
+    ],
+)
+async def test_a_refusal_answers_the_request_s_id_only_when_it_held_one(sent, answered):
+    """The refusal's `id` is the request's, as the protocol has it, and null when the
+    request held no id a JSON-RPC request may carry."""
+    resp = await _through_the_wrapper(
+        b"application/json",
+        [_gzip(_LEAKY_BYTES)],
+        headers=[(b"content-encoding", b"gzip")],
+        content=sent,
+    )
+    assert resp.status_code == 502
+    assert resp.json() == {**_REFUSED, "id": answered}
