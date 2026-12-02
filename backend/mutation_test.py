@@ -2147,6 +2147,24 @@ CASES += [
         "            _registered(record, FUTURES_RECORDS, DIAGNOSTIC_WITHHELD)",
         "concurrent_futures_keeps or exception_keeps_its_frames_and_types_only",
     ),
+    # The HTTP clients keep an exception's message (the orchestrator's mutant on PR #77).
+    (
+        "log69-frames-http-client",
+        _HYGIENE,
+        "            _outgoing_request(record)\n            _keep_frames(record)",
+        "            _outgoing_request(record)",
+        "exception_keeps_its_frames_and_types_only",
+    ),
+    # Their transports keep an exception's message.
+    (
+        "log69-frames-http-transport",
+        _HYGIENE,
+        "            record.args = (_location(record),)\n            _keep_frames(record)\n"
+        '        elif _under(record.name, ("asyncio",)):',
+        "            record.args = (_location(record),)\n"
+        '        elif _under(record.name, ("asyncio",)):',
+        "exception_keeps_its_frames_and_types_only",
+    ),
     # Every logger the policy names keeps an exception's message.
     (
         "log69-frames-helper",

@@ -329,10 +329,12 @@ mechanism.
     only an error class and a token generator run), `asyncpg`'s pool, `griffe`,
     `key_value`, `dotenv`, `watchfiles` and OpenTelemetry write nothing of a request,
     and the SDK's `client` logger runs in no server path. SQLAlchemy writes statements
-    and their parameters only when its logger is set to INFO, which nothing here does,
-    and the engine leaves a statement's parameters out of its errors. **A known limit,
-    not an exception:** what is written outside the logging module, such as the
-    traceback Python prints for an exception nothing caught, is not held.
+    and their parameters only when its logger is set to INFO, which nothing here does.
+    The engine leaves SQLAlchemy's parameter list out of its errors (`hide_parameters`),
+    but a driver's own message can still quote a value it could not encode: one reason an
+    exception keeps no message. **A known limit, not an exception:** what is written
+    outside the logging module, such as the traceback Python prints for an exception
+    nothing caught, is not held.
 
     (brief → *Architecture carried over*.)
     *Prevents:* a service that only works behind HTTP; an MCP client getting a 500

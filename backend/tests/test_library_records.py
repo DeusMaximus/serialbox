@@ -335,7 +335,21 @@ def test_any_other_http_client_record_keeps_its_place_and_not_its_words(logger, 
 
 
 @pytest.mark.parametrize(
-    "logger", ["uvicorn.error", "serialbox", "serialbox.audit", "asyncio", "concurrent.futures"]
+    "logger",
+    [
+        "uvicorn.error",
+        "serialbox",
+        "serialbox.audit",
+        "asyncio",
+        "concurrent.futures",
+        # The HTTP clients and their transports, each by the logger it writes under: no
+        # version in the lock writes an exception on one today (the orchestrator's mutants
+        # on PR #77 found them claimed and not driven).
+        "httpx",
+        "httpx2",
+        "httpcore.connection",
+        "httpcore2.http11",
+    ],
 )
 def test_an_exception_keeps_its_frames_and_types_only(logger):
     record = _record(logger, "Exception in ASGI application\n", (), _raised(PLACEHOLDER))
@@ -355,7 +369,8 @@ async def test_a_database_error_keeps_no_parameter_in_its_record(admin):
     """The traceback the expiry reproduction wrote (#69): a statement whose parameters
     hold the caller's text fails at the driver. Its message names the parameters it
     could not encode; the record `uvicorn.error` writes for it keeps frames and types,
-    and the engine hides the parameters from the message itself (`hide_parameters`)."""
+    and the engine leaves SQLAlchemy's parameter list out of the message (`hide_parameters`);
+    the driver's own message beneath it still quotes the value it could not encode."""
     # The last instant Python holds, an hour west of UTC: past year 9999 in UTC.
     unholdable = datetime.max.replace(tzinfo=timezone(-timedelta(hours=1)))
     async with get_sessionmaker()() as session:
@@ -405,7 +420,8 @@ async def test_the_expiry_reproduction_keeps_nothing_of_the_caller(http_client, 
 
 def test_sqlalchemy_writes_no_statement_and_hides_parameters():
     """Rule 20: SQLAlchemy writes statements and their parameters only at INFO, which
-    nothing here sets, and the engine hides them from an error's message."""
+    nothing here sets, and the engine leaves its parameter list out of an error. The
+    driver's own message can still quote a value: the database error's test drives that."""
     import app.main  # noqa: F401  (the process as uvicorn imports it)
 
     assert not logging.getLogger("sqlalchemy.engine").isEnabledFor(logging.INFO)
