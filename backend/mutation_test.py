@@ -9,7 +9,8 @@ that should detect it, and restores the file. A **kill** is a test FAILURE:
 pytest exit 1, "failed" in the summary, no errors — a mutant that stops the file
 importing "fails" every test without any assertion running, which proves a
 syntax accident, not coverage. A mutant that **survives** (tests stay green) is
-the finding; SICK, NONE and ERROR verdicts are harness findings, not kills.
+the finding; SICK, NONE and ERROR verdicts are harness findings, not kills, and a
+WRONG one (below) is a finding about the case.
 
     uv run python mutation_test.py           # every case
     uv run python mutation_test.py -k auth-3 # cases whose label contains "auth-3"

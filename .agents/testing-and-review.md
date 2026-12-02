@@ -35,7 +35,7 @@ a large jump either way is worth a look.
 | Frontend build | `npm run build` | `tsc -b` then Vite; also the compile-time check on every static `t("…")` key. |
 | Frontend lint | `npm run lint` | oxlint, then `scripts/check-palette.mjs`: colours come from the tokens in `src/index.css`, never a stock Tailwind palette utility. |
 | E2E (~17) | `npm run test:e2e` | Playwright; reuses an API on `DEV_API_PORT` (8000) and Vite on `DEV_WEB_PORT` (5173), else starts both. The `setup` project claims an **unclaimed** instance through `recovery reset-password --login-name` (`E2E_LOGIN_NAME`, `E2E_PASSWORD`; see `e2e/api.ts`) and only signs into a claimed one. `e2e/setup.spec.ts` drives the setup form with every row of the sign-in name and password fixtures; the page is told the instance is unclaimed and its setup request is answered in the page, so it never claims. `npx playwright install chromium` once. |
-| Mutation harness | `uv run python mutation_test.py` | 649 cases: the CI classifier's 73 (#5; `-k ci-`, about 12 minutes), the sign-in name rule's 6 (#10; `-k login-`), the password and token-name rules' 12 (#21; `-k pw-`, `-k tokname-`), the MCP grant tenant's 7 (#8; `-k grant-`, about 3 minutes), the revisions' 362 (#4, #38 for revision 002's, and #41 for its four stops, `-k db-stop`; `-k db-`, about an hour), the refusal-redaction policy's and its route walk's 24 (#9, #35; `-k redact-`), the refusal provenance and output contract's 29 (#34; `-k prov34-`) and its declared bounds, kept records, walk, cost and transport shapes' 23 (#64; `-k prov64-`) and the transport's framings' 12 (#68; `-k prov68-`), the request method a kept record names, 10 (#65; `-k method65-`), what the process's other loggers keep and the token expiry's bound, 22 (#69; `-k log69-`), the refused token's description 7 (#32; `-k token-refused`), the reference currency's 13 (#19; `-k env19-`), the templates' warnings' 12 (#57; `-k env57-`) and the schema document's comparisons' 37 (#20; `-k 20-`); see "Mutation testing". |
+| Mutation harness | `uv run python mutation_test.py` | 661 cases: the CI classifier's 73 (#5; `-k ci-`, about 12 minutes), the sign-in name rule's 6 (#10; `-k login-`), the password and token-name rules' 12 (#21; `-k pw-`, `-k tokname-`), the MCP grant tenant's 7 (#8; `-k grant-`, about 3 minutes), the revisions' 362 (#4, #38 for revision 002's, and #41 for its four stops, `-k db-stop`; `-k db-`, about an hour), the refusal-redaction policy's and its route walk's 24 (#9, #35; `-k redact-`), the refusal provenance and output contract's 29 (#34; `-k prov34-`) and its declared bounds, kept records, walk, cost and transport shapes' 23 (#64; `-k prov64-`) and the transport's framings' 12 (#68; `-k prov68-`), the request method a kept record names, 10 (#65; `-k method65-`), what the process's other loggers keep and the token expiry's bound, 22 (#69; `-k log69-`), the refused token's description 7 (#32; `-k token-refused`), the reference currency's 13 (#19; `-k env19-`), the templates' warnings' 12 (#57; `-k env57-`), the schema document's comparisons' 37 (#20; `-k 20-`) and the harness's own verdict's 12 (#78; `-k mut78-`); see "Mutation testing". |
 
 **One pytest session per database.** Two runs against one database interfere: the
 conftest truncates between tests and migrates at session start, and the failure mode
@@ -307,6 +307,22 @@ filled in by hand. The run stops at the first failure (`-x`), so another test th
 mutant would also fail is not named, and a kill whose summary names no test is an
 ERROR (#74). `tests/test_mutation_anchors.py` counts every anchor on
 every suite run, so a change that moves an anchored line fails in its own PR.
+
+A case may name the tests it was written for, as a sixth element: a tuple of node ids,
+each a test file under `tests/`, a test in it, or one parametrization of a test
+(`tests/test_auth_tokens.py::test_use_after_revoke_describes_the_token_from_its_row`). A
+kill whose first failure is a named test, or a parametrization of one, reads RED. A kill
+that `-x` stopped at another test runs the named tests alone against the same mutant,
+under the case's own `-k`: RED if one goes red, naming it as the kill and the test that
+stopped the run on a line of its own, and **WRONG** if they all pass, which fails the
+run like GREEN, since the test the case was written for does not see its mutant. A named
+test the `-k` doesn't select is an ERROR. The extra run happens only on a mismatch, so a
+full run's length barely moves. A case naming no test reads as before. Name the test
+whenever the `-k` selects more than the one test a case is about: a file, a group of
+tests, or a word several share. `tests/test_mutation_anchors.py` checks on every suite
+run that each named test exists, so renaming a test fails the PR that renames it (#78).
+The cases that name their tests so far are #78's own (`mut78-*`), the refused token's
+(`token-refused-*`) and the MCP grant tenant's (`grant-*`).
 
 Two rules hold from the first case:
 
