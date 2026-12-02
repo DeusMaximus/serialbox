@@ -35,7 +35,7 @@ a large jump either way is worth a look.
 | Frontend build | `npm run build` | `tsc -b` then Vite; also the compile-time check on every static `t("…")` key. |
 | Frontend lint | `npm run lint` | oxlint, then `scripts/check-palette.mjs`: colours come from the tokens in `src/index.css`, never a stock Tailwind palette utility. |
 | E2E (~17) | `npm run test:e2e` | Playwright; reuses an API on `DEV_API_PORT` (8000) and Vite on `DEV_WEB_PORT` (5173), else starts both. The `setup` project claims an **unclaimed** instance through `recovery reset-password --login-name` (`E2E_LOGIN_NAME`, `E2E_PASSWORD`; see `e2e/api.ts`) and only signs into a claimed one. `e2e/setup.spec.ts` drives the setup form with every row of the sign-in name and password fixtures; the page is told the instance is unclaimed and its setup request is answered in the page, so it never claims. `npx playwright install chromium` once. |
-| Mutation harness | `uv run python mutation_test.py` | 614 cases: the CI classifier's 73 (#5; `-k ci-`, about 12 minutes), the sign-in name rule's 6 (#10; `-k login-`), the password and token-name rules' 12 (#21; `-k pw-`, `-k tokname-`), the MCP grant tenant's 7 (#8; `-k grant-`, about 3 minutes), the revisions' 362 (#4, #38 for revision 002's, and #41 for its four stops, `-k db-stop`; `-k db-`, about an hour), the refusal-redaction policy's and its route walk's 24 (#9, #35; `-k redact-`), the refusal provenance and output contract's 29 (#34; `-k prov34-`) and its declared bounds, kept records, walk, cost and transport shapes' 23 (#64; `-k prov64-`), the request method a kept record names, 9 (#65; `-k method65-`), the refused token's description 7 (#32; `-k token-refused`), the reference currency's 13 (#19; `-k env19-`), the templates' warnings' 12 (#57; `-k env57-`) and the schema document's comparisons' 37 (#20; `-k 20-`); see "Mutation testing". |
+| Mutation harness | `uv run python mutation_test.py` | 627 cases: the CI classifier's 73 (#5; `-k ci-`, about 12 minutes), the sign-in name rule's 6 (#10; `-k login-`), the password and token-name rules' 12 (#21; `-k pw-`, `-k tokname-`), the MCP grant tenant's 7 (#8; `-k grant-`, about 3 minutes), the revisions' 362 (#4, #38 for revision 002's, and #41 for its four stops, `-k db-stop`; `-k db-`, about an hour), the refusal-redaction policy's and its route walk's 24 (#9, #35; `-k redact-`), the refusal provenance and output contract's 29 (#34; `-k prov34-`) and its declared bounds, kept records, walk, cost and transport shapes' 23 (#64; `-k prov64-`) and the transport's framings' 12 (#68; `-k prov68-`), the request method a kept record names, 10 (#65; `-k method65-`), the refused token's description 7 (#32; `-k token-refused`), the reference currency's 13 (#19; `-k env19-`), the templates' warnings' 12 (#57; `-k env57-`) and the schema document's comparisons' 37 (#20; `-k 20-`); see "Mutation testing". |
 
 **One pytest session per database.** Two runs against one database interfere: the
 conftest truncates between tests and migrates at session start, and the failure mode
@@ -267,12 +267,13 @@ schema states and each writer that hands the policy its schema (REST's route and
 dependencies, a tool's arguments, `_build`, the envelope, the kept record), each part of
 reading a schema, the kept record's declared-only rule, the type's label, each reading of
 the validator walk (in the test file itself, since the walk is the check), the backstop's
-two costs, and each shape the transport rebuilds; it re-anchored twelve #9 and #34 cases. #65 added the
+two costs, and each shape the transport rebuilds; it re-anchored twelve #9 and #34 cases. #68 added the transport's framings (`prov68-*`, held by the same file): the byte-order mark at a stream's start read past, held across chunks and read past nowhere else, the lines whose field the event-stream format does not define dropped and the ones it does kept, the headers that describe a body's bytes dropped from an event stream's start and from a rebuilt body, and a body under an encoding refused, with the request's id. #65 added the
 request method's (`method65-*`): each writer that names a method (the ingress refusal's
 row, uvicorn's access record, nginx's access line) given the text sent again, nginx's map
 passing an undeclared method through, the render matching a map's case-blind plain string,
-the comparison ignoring case or passing a value that is not text, and the list of verbs
-dropping one the server serves or keeping one nothing serves. #32 added the refused token's (`token-refused-*`): each field
+the comparison ignoring case, passing a value that is not text or keeping a short
+upper-case token as sent, and the list of verbs dropping one the server serves or keeping
+one nothing serves. #32 added the refused token's (`token-refused-*`): each field
 of a use-after-revoke row broken on its own in `resolve_bearer`, and the row described
 through the authorisation resolver again. #19 added the reference currency's
 (`env19-*`): the release template's setting, its default and its read-once warning

@@ -278,8 +278,15 @@ mechanism.
       spells a path with the schema's names, indices and a fixed marker;
     - **the MCP transport's JSON-RPC errors** keep their code and envelope, carry a
       message the server registered and no `data` but what it rebuilds from its own
-      constants (`app/mcp_transport.py`), whatever content type or event framing they
-      arrive in. A tool body's unexpected exception is masked;
+      constants (`app/mcp_transport.py`). It reads them in these framings, as a client
+      does: a whole body under any content type, a leading byte-order mark included;
+      and an event stream's events, ended by LF, CRLF or CR and cut across chunks
+      anywhere, with their `data:` lines joined and one byte-order mark at the stream's
+      start read past. An event-stream line whose field the format does not define is
+      not sent on, and an event stream leaves without the headers that describe its
+      bytes. A body under any `content-encoding` but identity is not read and not sent:
+      it is answered with the code's own sentence. A tool body's unexpected exception
+      is masked;
     - **the MCP libraries' log records** keep their words only when registered, with a
       policy for each argument; any other keeps its code location, and an exception
       its frames and type, never its message (`app/log_hygiene.py`);
