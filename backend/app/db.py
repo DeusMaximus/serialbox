@@ -30,6 +30,10 @@ def get_engine() -> AsyncEngine:
             # pooled connection severed by one of those restarts is otherwise
             # handed to the next request, which 500s on a dead socket.
             pool_pre_ping=True,
+            # A statement's parameters can be request text, and an error's message
+            # is kept wherever it is logged: a backstop beside the log policy, which
+            # keeps an exception's frames and type only (rule 20, #69).
+            hide_parameters=True,
             **kwargs,
         )
     return _engine

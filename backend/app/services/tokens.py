@@ -217,6 +217,8 @@ def validate_name(name: str) -> str:
 
 
 def validate_expiry(expires_at: datetime | None, *, now: datetime) -> datetime | None:
+    """The expiry a mint stores: none, or an aware instant after `now` that a stored
+    expiry can be read back as. Every writer that mints calls this (rule 16)."""
     if expires_at is None:
         return None
     if expires_at.tzinfo is None:
@@ -229,6 +231,18 @@ def validate_expiry(expires_at: datetime | None, *, now: datetime) -> datetime |
         )
     if expires_at <= now:
         raise InvalidInputError(_EXPIRY_IN_PAST, code=error_codes.AUTH_TOKEN_EXPIRY_IN_PAST)
+    try:
+        # The column is stored and read back in UTC, as a Python datetime: an offset
+        # that moves the instant past year 9999 is a value the driver cannot encode,
+        # and was a 500 with the request's values in its traceback (#69). An instant
+        # before year 1 has already been refused as past.
+        expires_at.astimezone(UTC)
+    except OverflowError:
+        raise InvalidInputError(
+            "The expiry has to be no later than the end of year 9999 in UTC.",
+            code=error_codes.SETTINGS_VALUE_INVALID,
+            params={"field": "expires_at"},
+        ) from None
     return expires_at
 
 
