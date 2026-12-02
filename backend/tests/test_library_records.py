@@ -43,7 +43,7 @@ from joserfc.jwk import RSAKey
 from sqlalchemy.exc import DBAPIError, StatementError
 
 from app.db import get_engine, get_sessionmaker
-from app.log_hygiene import PrivateLogRecords, name_outgoing_url
+from app.log_hygiene import PrivateLogRecords
 from app.models import PersonalAccessToken
 from tests.oidc_fake import FakeIdp
 from tests.test_mcp_oauth import CIMD_CB, _bind_administrator, _pkce, authorize, oauth_app
@@ -242,27 +242,40 @@ async def test_the_cimd_key_set_fetch_keeps_no_url_the_caller_chose(pinned_cimd)
     _keeps_nothing_of_the_caller(lines)
 
 
-#: (URL as the client logs it, kept). Literals: a URL the server named is kept as
-#: `httpx` spells it; the same origin at another path, another query, or another
-#: scheme is not (the CIMD client ID may sit on the issuer's own host).
-NAMED = "https://idp.named.test/oauth/token"
+#: (URL as the client logs it, kept). Literals: the discovery document of a configured
+#: issuer is kept as `httpx` spells it; the same origin at another path, another query,
+#: or another scheme is not (the CIMD client ID may sit on the issuer's own host).
+NAMED = "https://idp.named.test/.well-known/openid-configuration"
 URLS = [
     (NAMED, True),
     (httpx.URL(NAMED), True),
     (httpx2.URL(NAMED), True),
     (f"https://idp.named.test/{PLACEHOLDER}/client.json", False),
     (f"{NAMED}?{PLACEHOLDER}=1", False),
-    ("http://idp.named.test/oauth/token", False),
-    (f"https://{PLACEHOLDER}.test/oauth/token", False),
+    ("http://idp.named.test/.well-known/openid-configuration", False),
+    (f"https://{PLACEHOLDER}.test/.well-known/openid-configuration", False),
     ("", False),
     (None, False),
 ]
 
 
+def _provider(issuer: str) -> None:
+    """A provider for `issuer`, built as the app builds one: the server's own call that
+    names the issuer's discovery document."""
+    from app.services.oidc import OidcProvider
+
+    OidcProvider(
+        issuer=issuer,
+        client_id="c",
+        client_secret="s",
+        public_base_url="https://serialbox.example",
+    )
+
+
 @pytest.mark.parametrize("logger", ["httpx", "httpx2"])
 @pytest.mark.parametrize(("url", "kept"), URLS)
 def test_a_request_record_names_only_a_url_the_server_named(logger, url, kept):
-    name_outgoing_url(NAMED)
+    _provider("https://idp.named.test")
     record = _record(logger, 'HTTP Request: %s %s "%s %d %s"', ("POST", url, "HTTP/1.1", 200, "OK"))
     expected = NAMED if kept else "<omitted>"
     assert record.getMessage() == f'HTTP Request: POST {expected} "HTTP/1.1 200 OK"'
@@ -520,20 +533,13 @@ def test_a_route_s_unexpected_exception_keeps_its_frames_and_type(tmp_path, prot
 
 def test_the_kept_url_list_is_the_server_s():
     """Nothing but the server's own calls names a URL: the provider names its discovery
-    document when built and the endpoints that document names once read. The module
-    registers nothing on import."""
-    from app.services.oidc import OidcProvider
-
-    provider = OidcProvider(
-        issuer="https://idp.built.test",
-        client_id="c",
-        client_secret="s",
-        public_base_url="https://serialbox.example",
-    )
+    document when built, and the endpoints that document names only once it has read
+    it (`test_the_cimd_fetch_keeps_no_url_the_caller_chose` reads one)."""
+    _provider("https://idp.built.test")
     record = _record(
         "httpx",
         'HTTP Request: %s %s "%s %d %s"',
-        ("GET", provider.discovery_url, "HTTP/1.1", 200, "OK"),
+        ("GET", "https://idp.built.test/.well-known/openid-configuration", "HTTP/1.1", 200, "OK"),
     )
     assert "https://idp.built.test/.well-known/openid-configuration" in record.getMessage()
     unread = _record(
