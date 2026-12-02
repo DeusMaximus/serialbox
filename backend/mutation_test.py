@@ -1556,17 +1556,17 @@ CASES += [
     (
         "prov34-log-withheld",
         _HYGIENE,
-        "                record.msg = WITHHELD\n",
-        "                pass\n",
+        "        record.msg = withheld\n",
+        "        pass\n",
         _PROVENANCE,
     ),
     # A library record's exception keeps its message.
     (
         "prov34-log-exception",
         _HYGIENE,
-        "                record.exc_text = _frames(record.exc_info)\n"
-        "                record.exc_info = None",
-        "                pass",
+        "            _registered(record, LIBRARY_RECORDS, WITHHELD)\n"
+        "            _keep_frames(record)",
+        "            _registered(record, LIBRARY_RECORDS, WITHHELD)",
         _PROVENANCE,
     ),
     # A kept finding spells the caller's key.
@@ -2019,6 +2019,200 @@ CASES += [
         'DECLARED_METHODS: tuple[str, ...] = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", '
         '"OPTIONS")',
         "declared_methods_are_every_verb",
+    ),
+]
+
+# --- #69: what the process's other loggers keep, held by tests/test_library_records.py,
+# and an expiry UTC can't hold, held by tests/test_auth_tokens.py. The HTTP clients'
+# record (each part of it, the branch, and the provider that names its URLs), each
+# logger whose exception keeps frames and type only, asyncio's and concurrent.futures'
+# sentences, the engine's backstop, and the expiry's bound.
+_DB = ROOT / "app/db.py"
+CASES += [
+    # The HTTP clients' record names any URL it fetched.
+    (
+        "log69-http-url-any",
+        _HYGIENE,
+        "    return text if text is not None and text in _NAMED_URLS else OMITTED",
+        "    return text if text is not None else OMITTED",
+        "url_the_caller_chose or names_only_a_url_the_server_named",
+    ),
+    # The issue's first remedy: a URL kept for its origin. The CIMD client ID may sit on
+    # the issuer's own host.
+    (
+        "log69-http-url-origin",
+        _HYGIENE,
+        "    return text if text is not None and text in _NAMED_URLS else OMITTED",
+        "    named = {httpx.URL(url).netloc for url in _NAMED_URLS}\n"
+        "    return text if text is not None and httpx.URL(text).netloc in named else OMITTED",
+        "names_only_a_url_the_server_named",
+    ),
+    # The HTTP clients' records are left as the libraries wrote them.
+    (
+        "log69-http-branch",
+        _HYGIENE,
+        "        elif _under(record.name, HTTP_CLIENT_LOGGERS):",
+        "        elif _under(record.name, ()):",
+        "url_the_caller_chose or request_record or http_client_record",
+    ),
+    # The method is kept as the client sent it.
+    (
+        "log69-http-method",
+        _HYGIENE,
+        "            kept_method(method),\n            _kept_url(url),",
+        "            method,\n            _kept_url(url),",
+        "server_s_words_for_what_the_other_end_sent",
+    ),
+    # The protocol version is kept as the other end wrote it.
+    (
+        "log69-http-version",
+        _HYGIENE,
+        "        kept_version = version if isinstance(version, str) and version in HTTP_VERSIONS "
+        "else OMITTED",
+        "        kept_version = version",
+        "server_s_words_for_what_the_other_end_sent",
+    ),
+    # The reason phrase is kept as the other end wrote it.
+    (
+        "log69-http-phrase",
+        _HYGIENE,
+        "            _standard_phrase(status),",
+        "            _phrase,",
+        "server_s_words_for_what_the_other_end_sent",
+    ),
+    # Any other record of the HTTP clients keeps its words.
+    (
+        "log69-http-other",
+        _HYGIENE,
+        "        )\n    else:\n        record.msg = DIAGNOSTIC_WITHHELD\n"
+        "        record.args = (_location(record),)\n\n\n# --- asyncio",
+        "        )\n    else:\n        pass\n\n\n# --- asyncio",
+        "any_other_http_client_record",
+    ),
+    # The transports' records keep their words.
+    (
+        "log69-http-transport",
+        _HYGIENE,
+        "        elif _under(record.name, HTTP_TRANSPORT_LOGGERS):",
+        "        elif _under(record.name, ()):",
+        "any_other_http_client_record",
+    ),
+    # The provider no longer names its discovery document's URL.
+    (
+        "log69-provider-discovery",
+        _OIDC,
+        "        name_outgoing_url(self.discovery_url)\n",
+        "",
+        "cimd_fetch_keeps_no_url or kept_url_list_is_the_server_s",
+    ),
+    # The provider no longer names the endpoints its discovery document names.
+    (
+        "log69-provider-endpoints",
+        _OIDC,
+        "                if endpoint is not None:\n                    name_outgoing_url(endpoint)",
+        "                if endpoint is not None:\n                    pass",
+        "cimd_fetch_keeps_no_url",
+    ),
+    # `uvicorn.error` keeps an exception's message.
+    (
+        "log69-frames-uvicorn",
+        _HYGIENE,
+        'FRAMED_LOGGERS = ("uvicorn.error", "serialbox")',
+        'FRAMED_LOGGERS = ("serialbox",)',
+        "exception_keeps_its_frames_and_types_only or route_s_unexpected_exception "
+        "or database_error_keeps",
+    ),
+    # The app's own loggers keep an exception's message.
+    (
+        "log69-frames-app",
+        _HYGIENE,
+        'FRAMED_LOGGERS = ("uvicorn.error", "serialbox")',
+        'FRAMED_LOGGERS = ("uvicorn.error",)',
+        "exception_keeps_its_frames_and_types_only or app_s_own_records",
+    ),
+    # asyncio keeps an exception's message.
+    (
+        "log69-frames-asyncio",
+        _HYGIENE,
+        "            _asyncio(record)\n            _keep_frames(record)",
+        "            _asyncio(record)",
+        "asyncio_keeps_its_sentence or exception_keeps_its_frames_and_types_only",
+    ),
+    # concurrent.futures keeps an exception's message.
+    (
+        "log69-frames-futures",
+        _HYGIENE,
+        "            _registered(record, FUTURES_RECORDS, DIAGNOSTIC_WITHHELD)\n"
+        "            _keep_frames(record)",
+        "            _registered(record, FUTURES_RECORDS, DIAGNOSTIC_WITHHELD)",
+        "concurrent_futures_keeps or exception_keeps_its_frames_and_types_only",
+    ),
+    # The HTTP clients keep an exception's message (the orchestrator's mutant on PR #77).
+    (
+        "log69-frames-http-client",
+        _HYGIENE,
+        "            _outgoing_request(record)\n            _keep_frames(record)",
+        "            _outgoing_request(record)",
+        "exception_keeps_its_frames_and_types_only",
+    ),
+    # Their transports keep an exception's message.
+    (
+        "log69-frames-http-transport",
+        _HYGIENE,
+        "            record.args = (_location(record),)\n            _keep_frames(record)\n"
+        '        elif _under(record.name, ("asyncio",)):',
+        "            record.args = (_location(record),)\n"
+        '        elif _under(record.name, ("asyncio",)):',
+        "exception_keeps_its_frames_and_types_only",
+    ),
+    # Every logger the policy names keeps an exception's message.
+    (
+        "log69-frames-helper",
+        _HYGIENE,
+        "        record.exc_text = _frames(record.exc_info)\n        record.exc_info = None",
+        "        pass",
+        "exception_keeps_its_frames_and_types_only",
+    ),
+    # asyncio keeps the context it appends to its sentence.
+    (
+        "log69-asyncio-context",
+        _HYGIENE,
+        "        record.msg = head\n",
+        "        record.msg = message\n",
+        "asyncio_keeps_its_sentence",
+    ),
+    # An unregistered asyncio record keeps its words.
+    (
+        "log69-asyncio-other",
+        _HYGIENE,
+        "        record.args = ()\n    else:\n        record.msg = DIAGNOSTIC_WITHHELD\n"
+        "        record.args = (_location(record),)",
+        "        record.args = ()\n    else:\n        pass",
+        "asyncio_keeps_its_sentence",
+    ),
+    # concurrent.futures keeps the future it describes.
+    (
+        "log69-futures-argument",
+        _HYGIENE,
+        '    "exception calling callback for %r": (_omitted,),',
+        '    "exception calling callback for %r": (str,),',
+        "concurrent_futures_keeps",
+    ),
+    # The engine puts a statement's parameters in its errors again.
+    (
+        "log69-hide-parameters",
+        _DB,
+        "            hide_parameters=True,",
+        "            hide_parameters=False,",
+        "sqlalchemy_writes_no_statement or database_error_keeps",
+    ),
+    # An expiry UTC can't hold reaches the database.
+    (
+        "log69-expiry-bound",
+        _TOKENS,
+        "        expires_at.astimezone(UTC)\n    except OverflowError:",
+        "        pass\n    except OverflowError:",
+        "expiry",
     ),
 ]
 

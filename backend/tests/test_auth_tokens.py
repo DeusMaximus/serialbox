@@ -316,6 +316,67 @@ async def test_expiry_null_future_and_past(client, admin):
     assert naive.json()["code"] == error_codes.SETTINGS_VALUE_INVALID
 
 
+#: The reproduction's name (#69): a value the caller chose, which no kept record and no
+#: response but the mint's own may hold.
+EXPIRY_PLACEHOLDER = "placeholder-credential-value"
+
+#: (expires_at as sent, the refusal's code, or None where it mints). Literals (#69). The
+#: latest instant a stored expiry can be read back as is the last microsecond of 9999 in
+#: UTC (Python's `datetime.max`; the column itself, `timestamptz`, holds more). A negative
+#: offset moves the UTC instant later: `-01:00` on 23:59:59 is 00:59:59 in year 10000, the
+#: reproduction, and `-01:00` on 23:00:00 is one second past the last whole second that
+#: mints. A positive offset on year 1's first hour overflows at the other end, an instant
+#: already refused as past.
+OUT_OF_RANGE = error_codes.SETTINGS_VALUE_INVALID
+IN_THE_PAST = error_codes.AUTH_TOKEN_EXPIRY_IN_PAST
+EXPIRY_BOUNDARY = [
+    ("9999-12-31T23:59:59Z", None),
+    ("9999-12-31T23:59:59.999999Z", None),
+    ("9999-12-31T22:59:59-01:00", None),
+    ("9999-12-31T23:00:00-01:00", OUT_OF_RANGE),
+    ("9999-12-31T23:59:59-01:00", OUT_OF_RANGE),
+    ("9999-12-31T23:59:59-00:01", OUT_OF_RANGE),
+    ("0001-01-01T00:00:00+01:00", IN_THE_PAST),
+]
+
+
+@pytest.mark.parametrize(("expires_at", "code"), EXPIRY_BOUNDARY)
+async def test_an_expiry_utc_cannot_hold_is_a_422_naming_the_field(
+    http_client, admin, expires_at, code
+):
+    """#69: an expiry whose UTC instant falls past what a stored expiry can be read back
+    as is refused by the service, naming `expires_at`, not a 500 at the database; the
+    last instant inside it mints and reads back as sent."""
+    resp = await http_client.post(
+        "/auth/tokens",
+        json={"name": EXPIRY_PLACEHOLDER, "scopes": READ, "expires_at": expires_at},
+    )
+    if code is None:
+        assert resp.status_code == 201, resp.text
+        stored = datetime.fromisoformat(resp.json()["expires_at"])
+        assert stored == datetime.fromisoformat(expires_at)
+        return
+    assert resp.status_code == 422, resp.text
+    body = resp.json()
+    assert body["code"] == code
+    if code == OUT_OF_RANGE:
+        assert body["params"] == {"field": "expires_at"}
+    assert EXPIRY_PLACEHOLDER not in resp.text and expires_at not in resp.text
+
+
+@pytest.mark.parametrize(("expires_at", "code"), EXPIRY_BOUNDARY)
+async def test_the_expiry_bound_is_the_services(admin, expires_at, code):
+    """The predicate is the service's (rule 16), so every writer that mints holds it: the
+    service refuses what the route refuses, with the same domain error."""
+    value = datetime.fromisoformat(expires_at)
+    if code is None:
+        assert token_service.validate_expiry(value, now=datetime.now(UTC)) == value
+        return
+    with pytest.raises(token_service.InvalidInputError) as refused:
+        token_service.validate_expiry(value, now=datetime.now(UTC))
+    assert refused.value.code == code
+
+
 async def test_revoke_is_idempotent_and_an_unknown_id_is_404(client, admin):
     _raw, minted = await _mint(client)
     first = await client.delete(f"/auth/tokens/{minted['id']}")

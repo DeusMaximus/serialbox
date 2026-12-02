@@ -27,13 +27,32 @@ registration, and it fails closed:
 
 The authentication libraries' records keep only their severity and source, as T10
 decided.
+
+The process's other libraries are held the same way (#69):
+
+- **The HTTP clients** (`httpx`, `httpx2`) write one record per request. It keeps the
+  method, the status, the protocol version and the status's standard phrase, and the
+  URL only when it is one the server named (`name_outgoing_url`: the configured
+  issuer's discovery document and the endpoints that document names). Any other URL
+  was chosen by someone else (a CIMD client's document, the key set it names) and is
+  `OMITTED`. Their transports (`httpcore`, `httpcore2`) keep their code location only.
+- **asyncio** keeps the sentence its exception handler was given when it is one this
+  module registers (`ASYNCIO_SENTENCES`), and drops the context it appends (a task, a
+  future, a callback, each as its repr). **concurrent.futures** keeps its registered
+  records (`FUTURES_RECORDS`) with a future's description withheld.
+- **An exception** on any of those, on `uvicorn.error` (a route's "Exception in ASGI
+  application" included) and on the app's own loggers (`serialbox.*`) keeps its frames
+  and type, never its message (`_frames`): a database error quotes its statement's
+  parameters, and a parser's error the bytes it was sent.
 """
 
 import logging
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from http import HTTPStatus
 from typing import Any
 
+import httpx
 from pydantic import ValidationError
 
 from app.auth.registry import kept_method
@@ -44,6 +63,10 @@ OMITTED = "<omitted>"
 
 #: What an unregistered MCP library record says, with its code location.
 WITHHELD = "MCP library diagnostic at %s; its words are withheld (rule 20)"
+
+#: What an unregistered record of the process's other libraries says, with its code
+#: location (#69).
+DIAGNOSTIC_WITHHELD = "Library diagnostic at %s; its words are withheld (rule 20)"
 
 
 def _is_findings(value: Any) -> bool:
@@ -99,6 +122,140 @@ def _library(name: str) -> bool:
     return name.split(".", 1)[0] in LIBRARY_LOGGERS
 
 
+def _under(name: str, loggers: tuple[str, ...]) -> bool:
+    """`name` is one of `loggers` or a child of one."""
+    return any(name == logger or name.startswith(logger + ".") for logger in loggers)
+
+
+def _omitted(_value: Any) -> str:
+    return OMITTED
+
+
+def _location(record: logging.LogRecord) -> str:
+    return f"{record.name}.{record.funcName}:{record.lineno}"
+
+
+def _registered(
+    record: logging.LogRecord,
+    registry: Mapping[str, tuple[Callable[[Any], Any], ...]],
+    withheld: str,
+) -> None:
+    """Keep a registered record's words, each argument through its policy; any other
+    record says `withheld` with its code location."""
+    policies = registry.get(record.msg) if isinstance(record.msg, str) else None
+    args = record.args if isinstance(record.args, tuple) else ()
+    if policies is not None and len(policies) == len(args):
+        record.args = tuple(policy(arg) for policy, arg in zip(policies, args, strict=True))
+    else:
+        record.msg = withheld
+        record.args = (_location(record),)
+
+
+# --- the HTTP clients (#69) ----------------------------------------------------------
+
+#: The HTTP clients' loggers, and their transports'.
+HTTP_CLIENT_LOGGERS = ("httpx", "httpx2")
+HTTP_TRANSPORT_LOGGERS = ("httpcore", "httpcore2")
+
+#: The record both clients write after each response, as their source writes it:
+#: method, URL, protocol version, status, reason phrase.
+HTTP_REQUEST_RECORD = 'HTTP Request: %s %s "%s %d %s"'
+
+#: The protocol versions a record keeps as written.
+HTTP_VERSIONS = frozenset({"HTTP/0.9", "HTTP/1.0", "HTTP/1.1", "HTTP/2", "HTTP/3"})
+
+#: The outgoing URLs a record may name, as `httpx` spells them.
+_NAMED_URLS: set[str] = set()
+
+
+def _url_text(value: Any) -> str | None:
+    try:
+        return str(httpx.URL(str(value)))
+    except (httpx.InvalidURL, TypeError, ValueError):
+        return None
+
+
+def name_outgoing_url(url: str) -> None:
+    """Let an HTTP client's record name `url`: the server chose it, from configuration
+    or from a document fetched from a URL it chose (`OidcProvider`). Nothing a request
+    carries is ever named here."""
+    text = _url_text(url)
+    if text is not None:
+        _NAMED_URLS.add(text)
+
+
+def _kept_url(value: Any) -> str:
+    text = _url_text(value)
+    return text if text is not None and text in _NAMED_URLS else OMITTED
+
+
+def _standard_phrase(status: int) -> str:
+    try:
+        return HTTPStatus(status).phrase
+    except ValueError:
+        return ""
+
+
+def _outgoing_request(record: logging.LogRecord) -> None:
+    """An HTTP client's request record: the method as a declared verb, the URL when the
+    server named it, the version when it is one, the status, and the status's standard
+    phrase rather than the one the other end sent. Any other record is withheld."""
+    args = record.args if isinstance(record.args, tuple) else ()
+    if record.msg == HTTP_REQUEST_RECORD and len(args) == 5 and type(args[3]) is int:
+        method, url, version, status, _phrase = args
+        kept_version = version if isinstance(version, str) and version in HTTP_VERSIONS else OMITTED
+        record.args = (
+            kept_method(method),
+            _kept_url(url),
+            kept_version,
+            status,
+            _standard_phrase(status),
+        )
+    else:
+        record.msg = DIAGNOSTIC_WITHHELD
+        record.args = (_location(record),)
+
+
+# --- asyncio and concurrent.futures (#69) ---------------------------------------------
+
+#: The sentences asyncio's exception handler keeps: the `message` asyncio wrote, as the
+#: first line of its record. The lines after it are the context it appends, each value
+#: as its repr (a task's repr names its exception's message), and are dropped.
+ASYNCIO_SENTENCES = frozenset(
+    {
+        "Task exception was never retrieved",
+        "Future exception was never retrieved",
+        "Task was destroyed but it is pending!",
+        "Unhandled error in exception handler",
+        "unhandled exception during asyncio.run() shutdown",
+    }
+)
+
+
+def _asyncio(record: logging.LogRecord) -> None:
+    message = record.msg if isinstance(record.msg, str) else None
+    head = message.split("\n", 1)[0] if message is not None else None
+    if head in ASYNCIO_SENTENCES and not record.args:
+        record.msg = head
+        record.args = ()
+    else:
+        record.msg = DIAGNOSTIC_WITHHELD
+        record.args = (_location(record),)
+
+
+#: concurrent.futures' records that keep their words, as its source writes them, with
+#: the policy for each argument: a future's description is withheld.
+FUTURES_RECORDS: dict[str, tuple[Callable[[Any], Any], ...]] = {
+    "exception calling callback for %r": (_omitted,),
+    "Exception in worker": (),
+    "Exception in initializer:": (),
+}
+
+#: The loggers whose exception keeps its frames and type only (#69), beside the
+#: libraries above: uvicorn's error log and the app's own.
+FRAMED_LOGGERS = ("uvicorn.error", "serialbox")
+
+
 def _frames(exc_info: Any) -> str:
     """An exception as a kept record may hold it: each frame of the traceback (the
     code's own file, line and source) and the exception's type, for the exception and
@@ -149,17 +306,31 @@ class PrivateLogRecords:
             record.exc_text = None
             record.stack_info = None
         elif _library(record.name):
-            policies = LIBRARY_RECORDS.get(record.msg) if isinstance(record.msg, str) else None
-            args = record.args if isinstance(record.args, tuple) else ()
-            if policies is not None and len(policies) == len(args):
-                record.args = tuple(policy(arg) for policy, arg in zip(policies, args, strict=True))
-            else:
-                record.msg = WITHHELD
-                record.args = (f"{record.name}.{record.funcName}:{record.lineno}",)
-            if record.exc_info:
-                record.exc_text = _frames(record.exc_info)
-                record.exc_info = None
+            _registered(record, LIBRARY_RECORDS, WITHHELD)
+            _keep_frames(record)
+        elif _under(record.name, HTTP_CLIENT_LOGGERS):
+            _outgoing_request(record)
+            _keep_frames(record)
+        elif _under(record.name, HTTP_TRANSPORT_LOGGERS):
+            record.msg = DIAGNOSTIC_WITHHELD
+            record.args = (_location(record),)
+            _keep_frames(record)
+        elif _under(record.name, ("asyncio",)):
+            _asyncio(record)
+            _keep_frames(record)
+        elif _under(record.name, ("concurrent.futures",)):
+            _registered(record, FUTURES_RECORDS, DIAGNOSTIC_WITHHELD)
+            _keep_frames(record)
+        elif _under(record.name, FRAMED_LOGGERS):
+            _keep_frames(record)
         return record
+
+
+def _keep_frames(record: logging.LogRecord) -> None:
+    """A record's exception as a kept record may hold it (`_frames`)."""
+    if record.exc_info:
+        record.exc_text = _frames(record.exc_info)
+        record.exc_info = None
 
 
 def install_log_hygiene() -> None:

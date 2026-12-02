@@ -88,6 +88,7 @@ from app.auth.principal import anonymous, internal
 from app.auth.setup_token import SetupToken
 from app.config import Settings, get_settings
 from app.exceptions import UnavailableError
+from app.log_hygiene import name_outgoing_url
 from app.models import MCP_OAUTH_STATE_TABLE, OidcLogin, PrincipalRecord, Role
 from app.models.enums import AuthMode
 from app.services import audit, tenancy
@@ -296,6 +297,14 @@ class OidcProvider:
         self._metadata: ProviderMetadata | None = None
         self._keys: KeySet | None = None
         self._lock = asyncio.Lock()
+        # The URLs this provider fetches are the server's: an HTTP client's record may
+        # name them, and no other (rule 20, #69).
+        name_outgoing_url(self.discovery_url)
+
+    @property
+    def discovery_url(self) -> str:
+        """The discovery document's URL: the configured issuer's (OpenID Discovery §4)."""
+        return self.issuer.rstrip("/") + _DISCOVERY
 
     @classmethod
     def from_settings(
@@ -362,7 +371,7 @@ class OidcProvider:
         async with self._lock:
             if self._metadata is not None:
                 return self._metadata
-            document = await self._get_json(self.issuer.rstrip("/") + _DISCOVERY)
+            document = await self._get_json(self.discovery_url)
             issuer = document.get("issuer")
             if issuer != self.issuer:
                 log.error(
@@ -401,6 +410,14 @@ class OidcProvider:
                 jwks_uri=document["jwks_uri"],
                 revocation_endpoint=revocation if _is_usable_endpoint(revocation) else None,
             )
+            for endpoint in (
+                metadata.authorization_endpoint,
+                metadata.token_endpoint,
+                metadata.jwks_uri,
+                metadata.revocation_endpoint,
+            ):
+                if endpoint is not None:
+                    name_outgoing_url(endpoint)
             self._metadata = metadata
             return metadata
 

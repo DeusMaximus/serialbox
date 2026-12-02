@@ -312,19 +312,29 @@ mechanism.
       text is safe. Never a credential parameter;
     - **a JSON-RPC response's `id`** is the request's, as the protocol has it.
 
-    **The process's other loggers** (swept by #64). The app's own (`serialbox.*`) and
-    FastAPI's write server sentences, counts, claim names and configured URLs.
-    `uvicorn.error` writes fixed sentences. `httpx` and `httpx2` write an outgoing
-    request's method and URL, each from configuration or the provider's discovery
-    document. authlib (of which only an error class and a token generator run),
-    `asyncpg`'s pool, `griffe`, `key_value`, `dotenv`, `watchfiles` and OpenTelemetry
-    write nothing of a request, and the SDK's `client` logger runs in no server path.
-    SQLAlchemy writes statements and their parameters only when its logger is set to
-    INFO, which nothing here does. **A known limit, not an exception:** an exception's
-    message in a traceback (`uvicorn.error`'s "Exception in ASGI application", `asyncio`'s
-    and `concurrent.futures`' callback errors, a service's `log.exception`) is kept as the
-    exception wrote it, and a SQLAlchemy or asyncpg error quotes its statement's
-    parameters, which can be request text.
+    **The process's other loggers** (swept by #64, held by #69 in `app/log_hygiene.py`).
+    The app's own (`serialbox.*`) and FastAPI's write server sentences, counts, claim
+    names and configured URLs. `uvicorn.error` writes fixed sentences. `httpx` and
+    `httpx2` write an outgoing request's method as a declared verb, its status with the
+    status's standard phrase, its protocol version, and its URL only when the server
+    named it: the configured issuer's discovery document and the endpoints that
+    document names. Any other URL (a CIMD client's document, the key set that document
+    names) is `<omitted>`. Any other record of theirs, and every record of their
+    transports (`httpcore`, `httpcore2`), keeps only its code location. `asyncio` keeps
+    a sentence registered for it and none of the context it appends, and
+    `concurrent.futures` its registered sentences with the future withheld. Any other
+    record of either keeps its code location. **An exception** on any of these loggers
+    (a route's "Exception in ASGI application", a task's, a callback's, a service's
+    `log.exception`) keeps its frames and type, never its message. authlib (of which
+    only an error class and a token generator run), `asyncpg`'s pool, `griffe`,
+    `key_value`, `dotenv`, `watchfiles` and OpenTelemetry write nothing of a request,
+    and the SDK's `client` logger runs in no server path. SQLAlchemy writes statements
+    and their parameters only when its logger is set to INFO, which nothing here does.
+    The engine leaves SQLAlchemy's parameter list out of its errors (`hide_parameters`),
+    but a driver's own message can still quote a value it could not encode: one reason an
+    exception keeps no message. **A known limit, not an exception:** what is written
+    outside the logging module, such as the traceback Python prints for an exception
+    nothing caught, is not held.
 
     (brief → *Architecture carried over*.)
     *Prevents:* a service that only works behind HTTP; an MCP client getting a 500
