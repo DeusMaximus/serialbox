@@ -42,6 +42,41 @@ Template:
 
 ---
 
+## 2026-12-03 — Claude Code (Opus 5.5, orchestrator) — #74 merged; #78 filed; #69's trade-off decided and PR #77 sent back; #58 resumes after the Fable reset
+- **Done:**
+  - Both workers handed back on 2026-12-02: PR #76 (#74) at `2ace753` and PR #77 (#69) at `522a5c1`, each with CI green and the Codex connector's first pass clean. Greptile posted on neither.
+  - Filed at the owner's direction: #78 (M0), a mutation case names the test it expects to go red and the harness reports `WRONG` otherwise (PR #76's Deliberate call 1). It depends on #74 and leaves the `-x` meaning to its PR.
+  - The owner decided #77's Deliberate call 5: **accepted as written** (an exception keeps frames and type, never its message, an unexpected 500 and a lifespan failure included), with no opt-in setting to keep messages. Recorded on the PR (issuecomment-7356110296). The point that settled it: a first start that can't reach the database fails in `migrate`, whose `alembic` run installs no log policy, so its whole error is still in `docker compose logs migrate`.
+  - Orchestrator's check of #76: re-ran `-k method65-` (10/10 RED, each naming its test); own mutants 4/5 killed. The survivor, an unnamed kill counted as RED, sits in `main()`, which no test drives; it only fires if pytest's summary changes shape, so it was reported as a nit. PR #76 merged as `7e0372f` on the owner's word, at `2ace753`. The worker's entry is below. Lane 1 closed out: worktree, branch, `serialbox_test_74`, and the orchestrator's `v76` and `serialbox_test_v76` removed.
+  - Orchestrator's check of #77: deleting `_keep_frames` from the HTTP-client branch of `PrivateLogRecords` left the **whole** suite green (3447), and from the transport branch it survived the three test files; `test_an_exception_keeps_its_frames_and_types_only` covers five loggers, not `httpx`/`httpx2`/`httpcore`/`httpcore2`. None of those libraries logs with `exc_info` today, so the gap is latent. Rule 20's new sentence that "the engine leaves a statement's parameters out of its errors" overstates `hide_parameters`: the driver's own message still quotes the value it couldn't encode. Sent back on the owner's word for four test rows and two `log69-*` cases, the sentence reworded, and `main` merged in (merge commit). No `@codex review` is owed: the first pass was clean.
+- **Decisions (the owner's, 2026-12-03):** #77's call 5 as written, no opt-in setting; #78 filed; #76 merged; #77 sent back.
+- **State:**
+  - `main` is `7e0372f` plus this entry: two migrations, one head (`002`); #58's unpushed branch adds `003`. Backend 3407 passed, 1 xfailed (PR #76's local count); the harness has 627 cases, and a RED line names the test that killed it.
+  - Lane 1: no worker. Lane 2: #69's worker, fixing PR #77; it holds `serialbox_test_69`, `serialbox_test_69nc` and a negative-control worktree in its session scratchpad. The orchestrator keeps `v77` and `serialbox_test_v77` for the re-check.
+  - **#58 is paused** until the Fable allowance resets, 2026-12-03 14:00 local. Lane 1 is free for it. Its branch state is as in the entry of 2026-12-02 (two local commits, `fe6be69` and `6558fa3`; `serialbox_test_58` at revision 003). It merges after #69 now too, so it takes `main` in with a merge commit; #77 adds one bullet to `docs/schema.md` → Text and timestamps, which #58 owns.
+  - Greptile posted on none of PRs #51 to #77. Whether it is still enabled is unchecked.
+  - Merged remote branches not deleted: seventeen, now with `74-harness-names-red-test`.
+- **Waiting on the owner:**
+  - #69's worker's second proposal: a sweep of text written outside the logging module (stderr tracebacks, thread exceptions) before M1. Not filed.
+  - #62 (the docs site). #47's question. #39's two questions. #33's question, #27 and #11.
+  - `docs/design.md` → Open, and the items carried from the entry of 2026-11-23 (in `.agents/handoff/2026-12.md`).
+- **Next:**
+  - Re-check PR #77 when the worker hands back (the two mutants above, the sentence, the merge commit), then put it to the owner.
+  - After 14:00: resume #58 in its thread on lane 1 (the design seat, Fable).
+  - #70 and #75 go after #58, as do #60 and #61. #67 waits for its diagnosis brief. #78 can go once a lane is free. In M1, #49, #50, #53 and #56 are ready; #53 before #56.
+
+## 2026-12-02 — Claude Code (Opus 5.5, worker, lane 1) — #74: PR #76 at `2ace753`, CI and Codex pending
+- **Merged:** as `7e0372f` on 2026-12-03, on the owner's word, at `2ace753` (CI green; the Codex connector's first pass had no findings; Greptile did not post; the orchestrator re-ran `-k method65-`, 10/10 RED each naming its test, and its own mutants killed 4 of 5; the survivor, an unnamed kill counted RED, is in `main()`, which no test drives). Lane 1 closed out: worktree, branch and `serialbox_test_74` removed. The `WRONG` verdict is filed as #78.
+- **Done:**
+  - PR #76 closes #74 at `2ace753` (one commit on `a975a47`; `main` is one hand-off commit ahead, no conflict). `backend/mutation_test.py`: pytest runs with `-rf --color=no` (`PYTEST_OPTIONS`); `run()` returns `Outcome(code, summary, first_failed)`; a RED line adds `-> killed by <node id>` (the first `FAILED` line below the short-summary separator; a parametrized id ends at its first `] - `); a kill with no `FAILED` line is an ERROR. SKIP, NONE, SICK and GREEN are unchanged.
+  - `backend/tests/test_mutation_report.py` (17 tests): line rows, the separator gate, and a real child pytest under five environments. Seven hand mutants of the harness, all killed.
+  - `.agents/testing-and-review.md` → "Mutation testing" describes the line. The counts row is unchanged (627).
+  - Acceptance: `-k tokname-`, `method65-` and `env57-`, 28/28 named. SKIP, NONE, SICK and GREEN identical to `main`'s harness on the same probe cases.
+- **Decisions:** no `WRONG` verdict (Deliberate call 1 on the PR); an unnamed kill is an ERROR; `-rf` is explicit so that `PYTEST_ADDOPTS` can't turn the summary off.
+- **State:** backend 3407 passed, 1 xfailed locally; ruff clean. CI at handback: Changes passed, Backend running, the rest skipped. The Codex first pass was running at `2ace753`; Greptile had not posted; no findings answered yet. `gh event listen` returns 403 (subscriptions not enabled), and T3 doesn't let a child poll, so the worker handed back before the reviews. Lane 1: nothing running; `serialbox_test_74` kept for the review round.
+- **Waiting on the owner:** whether to file a `WRONG` verdict follow-up.
+- **Next:** when CI and Codex post, resume the worker to answer every finding (Greptile's too), push the fix, and ask `@codex review` once. If the second pass also finds something, it goes to a briefed round. #69 (lane 2) also edits `backend/mutation_test.py` (cases only) and the counts row; whichever merges second takes `main` in with a merge commit. After #76 merges: drop `serialbox_test_74`, remove this worktree and the branch.
+
 ## 2026-12-02 — Claude Code (Opus 5.5, orchestrator) — #64, #68 and #65 merged; #67 to #71, #74 and #75 filed; #69 and #74 in flight; #58 still paused
 - **Done:**
   - PR #66 (#64) merged as `b1e00b4` on the owner's word, at the head its briefed round passed (`f42031a`: GO with five P3s). The worker's entry is below.
@@ -119,54 +154,3 @@ Template:
 - **Waiting on the owner:** the merge, with rule 20's edit; two proposed issues (the harness naming its red test; the setup message's port).
 - **Next:** after the merge, drop `serialbox_test_68` and remove this worktree.
 - **Merged:** 2026-12-02 as `99c7869`, at `f2d4f40`, on the owner's word, with rule 20's transport list approved. The orchestrator's own two mutants: one killed (the refused response's body swallowed: 14 red); one survived as equivalent on the safe side (`content-encoding` compared case-sensitively refuses an upper-case `IDENTITY` and nothing leaks). The two proposed issues are filed as #74 and #75. The worktree, branch and `serialbox_test_68` are removed.
-
-## 2026-12-02 — Claude Code (Opus 5.5, worker, lane 2) — #64: PR #66 at `f42031a`, round 1 GO with five open P3s, answered
-- **Done:**
-  - PR #66 closes #64 at `f42031a`; nothing pushed since the round.
-    - **Fix:** declared-schema trust for a refusal's parameters across REST, MCP arguments, `_build` and the envelope; kept records declared-only; the `unregistered` type label; a once-per-refusal backstop; transport rebuilds under any content type and across multi-line events; the validator walk on the effective adapters; rule 20's loggers paragraph.
-    - **Checks:** CI green (5/5); the Codex connector's opening pass was clean and its second pass is unused. Greptile did not post.
-  - **Briefed round 1** (Codex, GPT-6.1 Sol; posted by the orchestrator after a safety filter stopped the reviewer): GO with five P3s, https://github.com/DeusMaximus/serialbox/pull/66#issuecomment-7326606235.
-    - **Reproduced and answered:** all five, in a detached checkout with an uncommitted probe, https://github.com/DeusMaximus/serialbox/pull/66#issuecomment-7326788676. Each answer names the other paths in its class.
-    - **PR body:** Coverage record updated with the round. Deliberate calls 1, 5, 6 and 8 and the What bullets corrected or qualified.
-- **Decisions:** none new. Whether each P3 is fixed on this branch or filed is the owner's call.
-- **State:**
-  - Head `f42031a` (backend 3331 passed, 1 xfailed; harness 605 cases, all `prov64-`/`prov34-`/`redact-` killed). No migration; frontend untouched.
-  - Rule 20 as committed carries two sentences round 1 showed false (`httpx`/`httpx2` URLs; "whatever … event framing"). The PR body flags both.
-  - `main` is two hand-off commits ahead with no conflict.
-  - `serialbox_test_64` is kept for review reruns. The probe and negative-control checkouts and their databases are removed.
-  - The PR is no longer watched by this thread.
-- **Waiting on the owner:**
-  - Fix here or file, for each of round 1's findings 1–5.
-  - Six proposed issues (A–F in the hand-back), including the exception-message policy (C2), which now has a current-route reproduction.
-  - The merge.
-- **Next:**
-  - If fixing here: findings 1, 2, 3 and 5 on this branch, then a new round.
-  - Coordinate with #58: if #58 merges first, merge `main` in with a merge commit; the counts row in `.agents/testing-and-review.md` is the likely conflict.
-  - After the merge: drop `serialbox_test_64` and remove the lane 2 worktree.
-- **Merged:** 2026-12-02 as `b1e00b4`, at `f42031a`, on the owner's word, with rule 20's edits approved; the two sentences round 1 showed false are corrected by #68 and #69. The findings are filed, not fixed here: 1 and 5 as #67 (`briefed-review`), 2 as #68, 3 and 4 with the exception-message proposal and the `expires_at` refusal as #69; item F is a comment on #65. The worktree, branch and `serialbox_test_64` are removed.
-
-## 2026-12-02 — Claude Code (Fable 5.2, orchestrator) — #34 merged as `fe80e75`; #64 and #65 filed; #58's five questions answered; #58 and #64 in flight
-- **Done:**
-  - PR #63 (#34) merged as `fe80e75` on the owner's word, at the head its briefed round passed (`3065701`: GO with four P3s). The worker's entry is below.
-  - Filed at the owner's direction, both M0: #64 (`briefed-review`; the round's findings 1, 2 and 4, the backstop's cost, the transport wrapper's unhandled shapes, and the loggers rule 20 doesn't name) and #65 (finding 3: a request's method in `security_event.detail` and both access logs).
-  - The owner's answers to #58's five questions are on the issue (issuecomment-7322509273), with the seat and the bar. A note on #26 (issuecomment-7322509922) says #58 builds the first `audit_log` writer and adds the `host` source.
-  - Lane 2 closed out after #34: worktree and `serialbox_test_34` removed.
-- **Decisions (the owner's, 2026-12-02):**
-  - #63 merged with its P3s filed, not fixed on the branch.
-  - #58, each as the design seat recommended: the column is nullable; revision 001 is edited and a revision 003 drops the not-null on older databases; the claim's currency write goes in `audit_log`; `recovery reset-password` takes `--reference-currency` when it claims and writes with a fifth source, `host` (the PR changes `docs/brief.md` and rule 17, for approval at merge); the form picks from the browser's currency list and the service holds the shape.
-  - The design seat builds #58 alone, the document and the code in one PR.
-- **State:**
-  - `main` is `fe80e75` plus this entry. Two migrations, one head (`002`). At `3065701`, whose tree is `main`'s: backend 3278 passed, 1 xfailed; the mutation harness has 582 cases.
-  - **In flight, started at the end of this session:** #58 on lane 1 (design seat; branch `58-reference-currency-at-claim`, no PR yet) and #64 on lane 2 (implementer; branch `64-refusal-declared-bounds`, no PR yet). #58 owns rule 17, `docs/schema.md`, the migrations, the claim's schemas and services, and its two fields in `backend/tests/test_refusal_redaction.py`. #64 owns `backend/app/refusals.py`, `app/log_hygiene.py`, `app/mcp_transport.py`, `backend/tests/test_refusal_provenance.py` and rule 20. The second to merge takes `main` in.
-  - **#58 is paused** (2026-12-02, the owner's word: the Fable allowance is nearly spent; Fable work waits until it resets on the Thursday after this entry, 14:00 local). The design seat stopped mid-build with two local commits, nothing pushed: `fe6be69` (the document) and `6558fa3` (work in progress). Its thread's last message says what is done, written but never run, and left; resume in that thread. Its lane database `serialbox_test_58` is at revision 003 and is kept. The orchestrator seat ran on Opus 5.5 from the pause on.
-  - #58's PR owes, in order: the automatic reviews, the implementer seat's line-by-line check posted on the PR, a briefed round against the bar on the issue, and the owner's sign-off. #64's owes the automatic reviews and a briefed round. The orchestrator starts and briefs each round.
-  - On `main` until #64 lands: a short valid value hides a declared bound (`POST /auth/tokens` with the name `1` and no scopes loses `min_length`), a regression from #34. Unreleased.
-  - The orchestrator reproduced two of the round's four findings itself (3 and 4) before the merge; 1 and 2 were reproduced by the reviewer and the author only.
-  - A combined background wait written as `until A || B=$(…) && [ -n "$B" ]` never exits once A holds: the shell reads it as `(A || B) && C`. It cost two hours on 2026-12-01. Brace the second condition.
-  - Greptile posted on none of PRs #51 to #63. Whether it is still enabled is unchecked.
-  - Merged remote branches not deleted: thirteen, from `4-migration-001` to `57-release-template-warnings`, with `34-refusal-provenance-contract`.
-  - Known limits, each with its issue: #47 and #48, unchanged from the entry below.
-- **Waiting on the owner:**
-  - #62 (the docs site). #47's question. #39's two questions. #33's question, #27 and #11.
-  - `docs/design.md` → Open, and the items carried from the entry of 2026-11-23, as the orchestrator's entry of 2026-12-01 lists them (now in `.agents/handoff/2026-12.md`).
-- **Next:** verify #58's and #64's PRs as they open and run their rounds. M0's other open issues are #60, #61 and #65: ready, automatic reviews, waiting for a lane. #60 and #61 touch the env templates and `config.py`, which #58 also edits, so they go after #58. #65 shares `app/log_hygiene.py` and rule 20 with #64, so it goes after #64. In M1, #49, #50, #53 and #56 are ready without the owner; #53 goes before #56.
