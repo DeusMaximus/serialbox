@@ -303,13 +303,17 @@ def test_a_hook_whose_record_fails_writes_a_fixed_sentence(monkeypatch, capsys):
         # The server's template, with something other than a place and a category.
         (WARNING_RECORD, ("x.py", "1", PLACEHOLDER)),
         (WARNING_RECORD, ("x.py", 1, ["UserWarning", PLACEHOLDER])),
+        # Another template with the server's argument shape (a place, a line, a text):
+        # only the server's own template is kept, whatever its arguments look like.
+        ("%s:%s: %s", ("x.py", 1, PLACEHOLDER)),
     ],
 )
 def test_any_other_warning_record_keeps_its_place_and_not_its_words(msg, args):
     record = PrivateLogRecords(logging.LogRecord)(
         "py.warnings", logging.WARNING, __file__, 1, msg, args, None
     )
-    assert record.getMessage().startswith("Library diagnostic at py.warnings."), record.msg
+    assert record.msg == "Library diagnostic at %s; its words are withheld (rule 20)"
+    assert record.args == (f"py.warnings.{record.funcName}:1",)
     assert PLACEHOLDER not in record.getMessage()
 
 
@@ -386,6 +390,34 @@ def test_the_hooks_are_installed_by_the_app_alone():
         "(True, True, True, True, True)",
         "(False, False, False, False, False)",
     ], result.stderr
+
+
+def test_a_hook_installed_later_stays_in_charge():
+    """The hooks go in once per process: a hook something installs after the app is
+    built (pytest's, in the suite) is still in place after the app is built again."""
+    probe = (
+        "import logging, sys, threading, warnings\n"
+        "import app.main\n"
+        "from app.log_hygiene import install_log_hygiene\n"
+        "def later(*args):\n"
+        "    pass\n"
+        "sys.excepthook = threading.excepthook = sys.unraisablehook = later\n"
+        "warnings.showwarning = logging.Handler.handleError = later\n"
+        "install_log_hygiene()\n"
+        "app.main.create_app()\n"
+        "print((sys.excepthook is later, threading.excepthook is later,\n"
+        "       sys.unraisablehook is later, warnings.showwarning is later,\n"
+        "       logging.Handler.handleError is later))\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", probe],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        cwd=BACKEND,
+        env={**os.environ, "AUTH_MODE": "local"},
+    )
+    assert result.stdout.splitlines() == ["(True, True, True, True, True)"], result.stderr
 
 
 #: A real uvicorn whose route, sent the caller's text, ends a thread with it, warns with
