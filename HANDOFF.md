@@ -61,10 +61,13 @@ Template:
     - #90 (M0, low priority): one real first claim through the setup form in the Playwright suite, with no product change that exposes the token.
   - Two of #86's four proposals were already filed, as #70 (a membership's audit row) and #71 (the minor-unit exponent), so they were not filed again.
   - A second machine is linked in T3 Code for small jobs. It is disposable: nothing may live only there. Its details are in the orchestrator's memory, not in this repository.
-- **Decisions (the owner's, 2026-12-03):** #85 merged; #87 to #90 filed; #83 started on lane 2 earlier the same afternoon.
+- **Decisions (the owner's, 2026-12-03):** #85 merged; #87 to #90 filed; #83 started on lane 2 earlier the same afternoon; then #87 started on lane 2, and a lane opened on the second machine for something small, which is #88.
 - **State:**
   - `main` is `07cb6f1` plus this entry: two migrations, one head (`002`); PR #86 adds `003`. Backend 3543 passed, 1 xfailed (PR #85's count). The harness has 690 cases.
-  - Lane 1: #58's worker (the design seat, Fable), answering the two checks on PR #86. Its branch has moved past `fe77581` locally. Lane 2: free. Lane 3: free.
+  - Lane 1: #58's worker (the design seat, Fable), answering the two checks on PR #86. Its branch has moved past `fe77581` locally. Lane 3: free.
+  - Lane 2: #87's worker (implementer, branch `87-harness-stops-a-hang`, `N=87`, from `650aee8`), started on the owner's word; it owes the automatic reviews only.
+  - The second machine, its lane 1: #88's worker (implementer, branch `88-kept-exception-cases`, `N=88`, from `650aee8`), started on the owner's word; it owes the automatic reviews only. It is the first Serialbox suite run on that machine (Linux, arm64): the worker runs the untouched suite before it changes anything, pushes after every commit, and stops the Postgres container it started when it finishes. The orchestrator verifies its PR here, from the pushed branch.
+  - #86, #87 and #88 each append harness cases and change the counts row: whichever merges after another takes `main` in.
   - The orchestrator keeps a `v86` worktree and `serialbox_test_v86` for the re-check.
   - PR #86 still owes, in order: the worker's answers, the briefed round (GPT-6.1 Sol) from the head it hands back, and the owner's sign-off. The owner approves at merge: the brief's fifth write source (`host`), rule 17, the spec, revision 001 edited in place, and four calls beyond the owner's answers (PR #86 → Deliberate calls 5 to 8).
   - Greptile posted on none of PRs #51 to #86. Whether it is still enabled is unchecked.
@@ -75,7 +78,8 @@ Template:
   - `docs/design.md` → Open, and the items carried from the entry of 2026-11-23 (in `.agents/handoff/2026-12.md`).
 - **Next:**
   - When #58's worker hands back: check the new commits, write `.dev/58/review-brief-1.md` from the template, and start the briefed round with `delegate_task`.
-  - Lane 2 is free for #82, #87, #88, #84, #70 or #75 (implementer seat). #70 and #75 wait for #58 to merge; #82 and #87 both edit `mutation_test.py`, as PR #86 does.
+  - When #87's or #88's PR opens: verify it (CI, the Codex connector's passes, one claim re-measured, the orchestrator's own mutants) before it goes to the owner. #88's worker also reports how the suite ran on the second machine.
+  - Next for a free implementer lane: #82, #84, #70 or #75. #70 and #75 wait for #58 to merge; #82 edits `mutation_test.py`, as PR #86 and #87 do.
   - #60 and #61 go after #58. #67 waits for its diagnosis brief. In M1, #49, #50, #53 and #56 are ready; #53 before #56.
 
 ## 2026-12-03 — Claude Code (Opus 5.5, worker, lane 2) — #83: kept exceptions name a group's members and say cause or context
