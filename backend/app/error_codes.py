@@ -22,6 +22,10 @@ NAME_BLANK = "name.blank"
 VALUE_OUT_OF_RANGE = "value.out_of_range"
 SETTINGS_FIELD_REQUIRED = "settings.field_required"
 SETTINGS_VALUE_INVALID = "settings.value_invalid"
+# The reference currency a first claim chooses (#58): left out or blank, or not three
+# letters. `params.field` names the field; the submitted code is never echoed.
+SETTINGS_REFERENCE_CURRENCY_REQUIRED = "settings.reference_currency_required"
+SETTINGS_REFERENCE_CURRENCY_INVALID = "settings.reference_currency_invalid"
 
 # --- ingress refusals (before routing — app/ingress.py, upstream §5.6) ----------------
 # 421: the Host header names nothing the instance answers to. 403: an unsafe

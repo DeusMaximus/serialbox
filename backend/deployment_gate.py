@@ -742,13 +742,35 @@ def idp_sign_in(ctx: Context, authorization_url: str) -> str:
     return answer.headers["location"]
 
 
+#: The reference currency this harness's first claim chooses. The instance has no
+#: default (#58): a claim names one, so the gate does, as `ingress_matrix.py` does.
+CLAIM_REFERENCE_CURRENCY = "AUD"
+
+
+def oidc_start_payload(setup_token: str | None, session: dict) -> dict:
+    """What `POST /api/auth/oidc/start` is sent, given the anonymous session read
+    taken before it: the setup token while the instance is unbound, and the
+    reference currency when that read says the claim is a first claim (no
+    administrator at all), which is the only start that chooses one (#58). A
+    rebind and a plain sign-in send no currency."""
+    payload: dict = {}
+    if setup_token:
+        payload["setup_token"] = setup_token
+        if session.get("first_claim") is True:
+            payload["reference_currency"] = CLAIM_REFERENCE_CURRENCY
+    return payload
+
+
 def oidc_login(ctx: Context, setup_token: str | None, *, base: str | None = None) -> Credential:
     """The browser OIDC login headlessly: start (the setup token in the body while
-    unbound), the provider's form, the callback with the login-binding cookie,
-    then the session cookie and CSRF token from `/api/auth/session`."""
+    unbound, with a reference currency when it is a first claim), the provider's
+    form, the callback with the login-binding cookie, then the session cookie and
+    CSRF token from `/api/auth/session`."""
     base = base or ctx.base
     with ctx.http() as browser:
-        payload = {"setup_token": setup_token} if setup_token else {}
+        payload = oidc_start_payload(
+            setup_token, session_state(ctx, None, base=base) if setup_token else {}
+        )
         started = browser.post(
             f"{base}/api/auth/oidc/start", json=payload, headers={"Origin": base}
         )

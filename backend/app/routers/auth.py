@@ -115,6 +115,10 @@ async def _session_read(
         display_name=record.display_name if record is not None else None,
         login_name=record.login_name if record is not None else None,
         role=principal.role.value if signed_in and principal and principal.role else None,
+        first_claim=(
+            state is auth_service.InstanceState.UNCLAIMED
+            and not await auth_service.is_claimed(session)
+        ),
     )
 
 
@@ -171,7 +175,8 @@ async def setup(
     request: Request, response: Response, session: SessionDep, payload: SetupRequest
 ) -> SessionRead:
     """Claim an unclaimed instance with the setup token from the API log, a
-    sign-in name and a first password: the first principal, its administrator
+    sign-in name, a first password and the reference currency the claimer chose:
+    the default tenant's currency, the first principal, its administrator
     membership in the default tenant, its first session. 410 once claimed; 403
     on a wrong token; 429 when throttled. Local mode only — in OIDC mode the
     claim is the first provider login."""
@@ -192,7 +197,11 @@ async def setup(
     if not token_state.matches(payload.token):
         await auth_service.record_setup_failure(session, budgets, request=request)
     raw = await auth_service.claim_instance(
-        session, login_name=payload.login_name, password=payload.password, request=request
+        session,
+        login_name=payload.login_name,
+        password=payload.password,
+        reference_currency=payload.reference_currency,
+        request=request,
     )
     token_state.consume()
     ladder.reset()
@@ -238,6 +247,7 @@ async def oidc_start(
         setup_token=payload.setup_token,
         setup_state=setup_token_state(request.app),
         budgets=_budget(request),
+        reference_currency=payload.reference_currency,
     )
     set_oidc_login_cookie(response, binding, secure=cookie_is_secure(get_settings()))
     return OidcStartRead(authorization_url=url)

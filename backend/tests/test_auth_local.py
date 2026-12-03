@@ -81,7 +81,12 @@ async def _claim(client, *, password: str = PASSWORD) -> str:
     token = _issue_setup_token()
     resp = await client.post(
         "/auth/setup",
-        json={"login_name": "admin", "token": token, "password": password},
+        json={
+            "login_name": "admin",
+            "token": token,
+            "password": password,
+            "reference_currency": "AUD",
+        },
         headers=ORIGIN,
     )
     assert resp.status_code == 200, resp.text
@@ -185,7 +190,12 @@ async def test_a_malformed_sign_in_name_is_refused_at_setup_and_claims_nothing(a
     token = _issue_setup_token()
     resp = await anon_client.post(
         "/auth/setup",
-        json={"login_name": "not a name!", "token": token, "password": PASSWORD},
+        json={
+            "login_name": "not a name!",
+            "token": token,
+            "password": PASSWORD,
+            "reference_currency": "AUD",
+        },
         headers=ORIGIN,
     )
     assert resp.status_code == 422
@@ -231,7 +241,12 @@ async def test_setup_claims_opens_a_working_session_and_then_410s(anon_client):
     async with fresh_client() as other:
         again = await other.post(
             "/auth/setup",
-            json={"login_name": "admin", "token": _issue_setup_token(), "password": PASSWORD},
+            json={
+                "login_name": "admin",
+                "token": _issue_setup_token(),
+                "password": PASSWORD,
+                "reference_currency": "AUD",
+            },
             headers=ORIGIN,
         )
     assert again.status_code == 410
@@ -243,7 +258,12 @@ async def test_a_wrong_setup_token_is_403_and_leaves_the_instance_unclaimed(anon
     _issue_setup_token()
     resp = await anon_client.post(
         "/auth/setup",
-        json={"login_name": "admin", "token": "not-the-token", "password": PASSWORD},
+        json={
+            "login_name": "admin",
+            "token": "not-the-token",
+            "password": PASSWORD,
+            "reference_currency": "AUD",
+        },
         headers=ORIGIN,
     )
     # 403, not 401: a 401 owes a challenge and this route refuses the only
@@ -258,7 +278,12 @@ async def test_setup_token_is_single_use(anon_client):
     token = _issue_setup_token()
     first = await anon_client.post(
         "/auth/setup",
-        json={"login_name": "admin", "token": token, "password": PASSWORD},
+        json={
+            "login_name": "admin",
+            "token": token,
+            "password": PASSWORD,
+            "reference_currency": "AUD",
+        },
         headers=ORIGIN,
     )
     assert first.status_code == 200
@@ -266,7 +291,12 @@ async def test_setup_token_is_single_use(anon_client):
     async with fresh_client() as other:
         again = await other.post(
             "/auth/setup",
-            json={"login_name": "admin", "token": token, "password": PASSWORD},
+            json={
+                "login_name": "admin",
+                "token": token,
+                "password": PASSWORD,
+                "reference_currency": "AUD",
+            },
             headers=ORIGIN,
         )
     assert again.status_code == 410
@@ -316,7 +346,12 @@ async def test_a_short_password_is_422(anon_client):
     token = _issue_setup_token()
     resp = await anon_client.post(
         "/auth/setup",
-        json={"login_name": "admin", "token": token, "password": "short"},
+        json={
+            "login_name": "admin",
+            "token": token,
+            "password": "short",
+            "reference_currency": "AUD",
+        },
         headers=ORIGIN,
     )
     assert resp.status_code == 422
@@ -663,7 +698,12 @@ async def test_the_session_cookie_is_httponly_and_lax(anon_client):
     raw_token = _issue_setup_token()
     resp = await anon_client.post(
         "/auth/setup",
-        json={"login_name": "admin", "token": raw_token, "password": PASSWORD},
+        json={
+            "login_name": "admin",
+            "token": raw_token,
+            "password": PASSWORD,
+            "reference_currency": "AUD",
+        },
         headers=ORIGIN,
     )
     set_cookie = resp.headers["set-cookie"]
@@ -852,7 +892,12 @@ async def test_recovery_on_an_unclaimed_instance_claims_it(anon_client):
         with pytest.raises(RecoveryError, match="--login-name"):
             await recovery_reset_password(session, password="fresh-owner-password")
     async with get_sessionmaker()() as session:
-        await recovery_reset_password(session, password="fresh-owner-password", login_name="admin")
+        await recovery_reset_password(
+            session,
+            password="fresh-owner-password",
+            login_name="admin",
+            reference_currency="AUD",
+        )
     async with get_sessionmaker()() as session:
         assert await is_claimed(session) is True
         membership = (await session.execute(select(Membership))).scalar_one()
@@ -887,7 +932,12 @@ async def test_a_wrong_setup_token_spends_no_verification(anon_client):
         async with _client_from(f"203.0.113.{i + 1}") as guesser:
             wrong = await guesser.post(
                 "/auth/setup",
-                json={"login_name": "admin", "token": "not-it", "password": "x"},
+                json={
+                    "login_name": "admin",
+                    "token": "not-it",
+                    "password": "x",
+                    "reference_currency": "AUD",
+                },
                 headers=ORIGIN,
             )
             assert wrong.status_code == 403
@@ -896,7 +946,12 @@ async def test_a_wrong_setup_token_spends_no_verification(anon_client):
     async with _client_from("198.51.100.1") as owner:
         ok = await owner.post(
             "/auth/setup",
-            json={"login_name": "admin", "token": token, "password": PASSWORD},
+            json={
+                "login_name": "admin",
+                "token": token,
+                "password": PASSWORD,
+                "reference_currency": "AUD",
+            },
             headers=ORIGIN,
         )
     assert ok.status_code == 200

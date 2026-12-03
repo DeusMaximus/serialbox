@@ -1,13 +1,19 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState, type ReactNode } from "react";
-import { useForm } from "react-hook-form";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useForm, type UseFormRegisterReturn } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 
 import { ApiError, api, authSessionQuery, setCsrfToken } from "../api/client";
 import { providerName } from "../lib/labels";
 import { canonicalLoginName, submittedLoginName } from "../lib/loginName";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, passwordRefusal } from "../lib/password";
-import { Button, Card, ErrorBanner, Field, Input } from "./ui";
+import {
+  canonicalReferenceCurrency,
+  currencyChoices,
+  submittedReferenceCurrency,
+} from "../lib/referenceCurrency";
+import { serviceStrip } from "../lib/serviceText";
+import { Button, Card, ErrorBanner, Field, Input, Select } from "./ui";
 
 /** The authentication boundary. Every render of the app passes through here:
  *  an unclaimed instance shows the setup screen, an anonymous browser the
@@ -39,7 +45,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
     // with no provider binding yet, which the same screen handles: the setup
     // token plus a sign-in at the provider binds whoever completes it.
     if (session.state === "unclaimed") {
-      return <OidcSetupScreen issuer={session.oidc_issuer} />;
+      // Only a first claim chooses the reference currency: binding an
+      // administrator who already exists never asks.
+      return <OidcSetupScreen issuer={session.oidc_issuer} firstClaim={session.first_claim} />;
     }
     if (session.state !== "signed_in") {
       return <OidcLoginScreen issuer={session.oidc_issuer} />;
@@ -95,12 +103,62 @@ function oidcErrorKey(code: string): OidcErrorKey {
  *  sets the login-binding cookie, so the navigation happens in this tab; the
  *  callback brings the browser back to `/` with the session cookie, or with
  *  `?auth_error=…`. */
-async function startOidcLogin(setupToken?: string): Promise<void> {
-  const { authorization_url } = await api.oidcStart(setupToken);
+async function startOidcLogin(setupToken?: string, referenceCurrency?: string): Promise<void> {
+  const { authorization_url } = await api.oidcStart(setupToken, referenceCurrency);
   window.location.assign(authorization_url);
 }
 
-function OidcSetupScreen({ issuer }: { issuer: string | null }) {
+/** The reference currency a first claim chooses. It starts empty, with nothing
+ *  suggested from the locale: an installation's currency is one somebody chose.
+ *  The choices are the browser's own list; where it has none, the code is typed.
+ *  The check is the service's rule (`lib/referenceCurrency`). */
+function ReferenceCurrencyField({
+  registration,
+  error,
+}: {
+  registration: UseFormRegisterReturn;
+  error?: string;
+}) {
+  const { t, i18n } = useTranslation();
+  const choices = useMemo(() => currencyChoices(i18n.language), [i18n.language]);
+  return (
+    <Field
+      label={t("auth.referenceCurrencyLabel")}
+      hint={t("auth.referenceCurrencyHint")}
+      required
+      error={error}
+    >
+      {choices.length > 0 ? (
+        <Select defaultValue="" {...registration}>
+          <option value="">{t("auth.referenceCurrencyChoose")}</option>
+          {choices.map((choice) => (
+            <option key={choice.code} value={choice.code}>
+              {choice.name === choice.code ? choice.code : `${choice.code} · ${choice.name}`}
+            </option>
+          ))}
+        </Select>
+      ) : (
+        <Input autoComplete="off" autoCapitalize="characters" spellCheck={false} {...registration} />
+      )}
+    </Field>
+  );
+}
+
+/** react-hook-form's rule for the field above: the service's two refusals, in
+ *  the catalogue's words for them. */
+function useReferenceCurrencyRule() {
+  const { t } = useTranslation();
+  const required = t("api.settings.reference_currency_required");
+  const invalid = t("api.settings.reference_currency_invalid");
+  return {
+    validate: (value: string) => {
+      if (canonicalReferenceCurrency(value) !== null) return true;
+      return serviceStrip(value) === "" ? required : invalid;
+    },
+  };
+}
+
+function OidcSetupScreen({ issuer, firstClaim }: { issuer: string | null; firstClaim: boolean }) {
   const { t } = useTranslation();
   const callbackError = useOidcCallbackError();
   const [error, setError] = useState<string | null>(
@@ -112,14 +170,18 @@ function OidcSetupScreen({ issuer }: { issuer: string | null }) {
     handleSubmit,
     watch,
     formState: { errors, isSubmitting },
-  } = useForm<{ token: string }>();
+  } = useForm<{ token: string; referenceCurrency: string }>();
   const provider = providerName(issuer);
+  const currencyRule = useReferenceCurrencyRule();
 
   const onSubmit = handleSubmit(async (values) => {
     setError(null);
     try {
       setRedirecting(true);
-      await startOidcLogin(values.token.trim());
+      await startOidcLogin(
+        values.token.trim(),
+        firstClaim ? submittedReferenceCurrency(values.referenceCurrency) : undefined,
+      );
     } catch (err) {
       setRedirecting(false);
       setError(messageFor(err, t("common.requestFailed")));
@@ -140,6 +202,12 @@ function OidcSetupScreen({ issuer }: { issuer: string | null }) {
           >
             <Input autoFocus autoComplete="off" {...register("token", { required: true })} />
           </Field>
+          {firstClaim && (
+            <ReferenceCurrencyField
+              registration={register("referenceCurrency", currencyRule)}
+              error={errors.referenceCurrency?.message}
+            />
+          )}
           <Button
             type="submit"
             disabled={!watch("token")}
@@ -225,7 +293,14 @@ function SetupScreen({ onDone }: { onDone: () => void }) {
     handleSubmit,
     watch,
     formState: { errors, isSubmitting },
-  } = useForm<{ token: string; loginName: string; password: string; confirm: string }>();
+  } = useForm<{
+    token: string;
+    loginName: string;
+    password: string;
+    confirm: string;
+    referenceCurrency: string;
+  }>();
+  const currencyRule = useReferenceCurrencyRule();
 
   const onSubmit = handleSubmit(async (values) => {
     setError(null);
@@ -237,7 +312,12 @@ function SetupScreen({ onDone }: { onDone: () => void }) {
       // The name the check judged, in the form the service stores: what the
       // service then judges is exactly what the browser did. The password goes
       // as typed: the service never trims one.
-      await api.setup(values.token.trim(), submittedLoginName(values.loginName), values.password);
+      await api.setup(
+        values.token.trim(),
+        submittedLoginName(values.loginName),
+        values.password,
+        submittedReferenceCurrency(values.referenceCurrency),
+      );
       await onDone();
     } catch (err) {
       setError(messageFor(err, t("common.requestFailed")));
@@ -309,6 +389,10 @@ function SetupScreen({ onDone }: { onDone: () => void }) {
               {...register("confirm", { required: true })}
             />
           </Field>
+          <ReferenceCurrencyField
+            registration={register("referenceCurrency", currencyRule)}
+            error={errors.referenceCurrency?.message}
+          />
           {/* Beside the button that failed, not at the form's head. */}
           <ErrorBanner message={error} />
           <Button type="submit" disabled={!watch("token")} pending={isSubmitting} className="w-full">

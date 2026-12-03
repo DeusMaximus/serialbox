@@ -37,15 +37,16 @@ class AuditLog(UUIDPrimaryKeyMixin, Base):
     )
     #: What the write came through.
     source: Mapped[str] = mapped_column(Text)
-    #: Who wrote. Null: scheduled work with no signed-in caller.
+    #: Who wrote. Null: scheduled work or a host-side command, neither of which has a signed-in
+    #: caller.
     principal_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("principal.id", ondelete="RESTRICT")
     )
     #: The kind of credential used: a session, a personal access token, an MCP grant. Null:
-    #: scheduled work.
+    #: scheduled work or a host-side command.
     credential_kind: Mapped[str | None] = mapped_column(Text)
     #: The credential's id, never its secret. Not a foreign key: a credential can be removed, and
-    #: the audit row stays. Null: scheduled work.
+    #: the audit row stays. Null: scheduled work or a host-side command.
     credential_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
     #: The confirmed changeset that created the record. Null: the write was not a confirmed
     #: changeset's. Always null on a row written while a changeset is still a draft.
@@ -71,7 +72,7 @@ class AuditLog(UUIDPrimaryKeyMixin, Base):
     after: Mapped[Any | None] = mapped_column(JSON_DOCUMENT)
 
     __table_args__ = (
-        one_of("source", "write_source"),
+        one_of("source", "audit_source"),
         one_of("credential_kind", "credential_kind"),
         one_of("entity_type", "audited_tables"),
         one_of("action", "audit_action"),
@@ -92,6 +93,7 @@ class AuditLog(UUIDPrimaryKeyMixin, Base):
         CheckConstraint(
             "num_nulls(principal_id, credential_kind, credential_id) IN (0, 3)", name="who_is_whole"
         ),
+        CheckConstraint("source <> 'host' OR principal_id IS NULL", name="host_has_no_principal"),
         CheckConstraint(
             (
                 "entity_type <> 'changesets' OR (before IS NULL AND after IS NULL AND changeset_id "

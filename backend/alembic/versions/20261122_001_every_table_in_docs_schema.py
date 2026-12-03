@@ -22,9 +22,15 @@ vocabulary check `ck_<table>_<column>`, `fk_<table>_<column>_<target>`,
 **Seed rows,** written by the migration before any request can be made, and the
 same on every instance (`AGENTS.md` rule 17 declares them): the default tenant,
 found by `is_default` and never by its id; the instance-settings singleton; the
-default tenant's settings row, with `en-AU`, `UTC` and the reference currency the
-environment gives (`REFERENCE_CURRENCY`, read this once); and its Devices section.
-No principal: claiming the instance creates the first one.
+default tenant's settings row, with `en-AU`, `UTC` and no reference currency; and its
+Devices section. No principal: claiming the instance creates the first one, and
+chooses the reference currency.
+
+**Edited in place once, by #58,** with the owner's word: until then this revision
+created `tenant_settings.reference_currency` `NOT NULL` and seeded it from a
+`REFERENCE_CURRENCY` setting that defaulted to `AUD`, a currency nobody chose (rule
+6). Revision 003 brings a database that earlier form built to this shape, and leaves
+what it stored.
 
 Downgrade drops everything: there is no release to downgrade from.
 
@@ -367,7 +373,7 @@ def upgrade() -> None:
             "formatting_locale", sa.Text(), server_default=sa.text("'en-AU'"), nullable=False
         ),
         sa.Column("time_zone", sa.Text(), server_default=sa.text("'UTC'"), nullable=False),
-        sa.Column("reference_currency", sa.Text(), nullable=False),
+        sa.Column("reference_currency", sa.Text(), nullable=True),
         sa.Column("asset_tag_auto", sa.Boolean(), server_default=sa.text("true"), nullable=False),
         sa.Column("asset_tag_prefix", sa.Text(), server_default=sa.text("''"), nullable=False),
         sa.Column(
@@ -4076,16 +4082,11 @@ def upgrade() -> None:
         "INSERT INTO instance_settings (id, interface_language, date_style, hour_cycle) "
         "VALUES (1, 'en-AU', 'locale', 'locale')"
     )
-    # The default tenant's settings: en-AU, UTC, and the reference currency the
-    # environment gives at this first migration. The rest take their defaults.
-    from app.config import get_settings
-
+    # The default tenant's settings: en-AU and UTC. No reference currency: the first
+    # claim writes the one somebody chose (#58). The rest take their defaults.
     op.execute(
-        sa.text(
-            "INSERT INTO tenant_settings (tenant_id, formatting_locale, time_zone, "
-            "reference_currency) SELECT id, 'en-AU', 'UTC', :currency FROM tenant "
-            "WHERE is_default"
-        ).bindparams(currency=get_settings().reference_currency)
+        "INSERT INTO tenant_settings (tenant_id, formatting_locale, time_zone) "
+        "SELECT id, 'en-AU', 'UTC' FROM tenant WHERE is_default"
     )
     # The default tenant's Devices section: system features on, and a new item's
     # primary assignee is a person.

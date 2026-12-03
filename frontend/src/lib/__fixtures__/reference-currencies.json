@@ -1,0 +1,130 @@
+{
+  "note": "Reference currencies as submitted at a first claim, and the verdict both sides must give, shared by two suites: backend/tests/test_reference_currency_fixture.py drives every row through tenant_settings.canonical_reference_currency and POST /auth/setup, and src/lib/referenceCurrency.test.ts drives every row through the setup screen's check. `canonical` is the stored form, or null for a code the service refuses. The service is the authority: a row records what it does, and the browser follows. Changing a verdict here changes the rule on both sides at once (#58).",
+  "currencies": [
+    {
+      "code": "EUR",
+      "canonical": "EUR",
+      "why": "a code as ISO 4217 writes it"
+    },
+    {
+      "code": "AUD",
+      "canonical": "AUD",
+      "why": "the code the suites' claims choose"
+    },
+    {
+      "code": "eur",
+      "canonical": "EUR",
+      "why": "lower case, as someone might type it: stored upper-cased"
+    },
+    {
+      "code": "AuD",
+      "canonical": "AUD",
+      "why": "mixed case: stored upper-cased"
+    },
+    {
+      "code": " usd ",
+      "canonical": "USD",
+      "why": "spaces either side are trimmed"
+    },
+    {
+      "code": "\tjpy\n",
+      "canonical": "JPY",
+      "why": "a tab and a newline are trimmed"
+    },
+    {
+      "code": "\u00a0CHF\u0085",
+      "canonical": "CHF",
+      "why": "a no-break space and U+0085 are whitespace to the service"
+    },
+    {
+      "code": "XXX",
+      "canonical": "XXX",
+      "why": "three letters ISO 4217 keeps for no currency: the service holds the shape, not a list"
+    },
+    {
+      "code": "QQQ",
+      "canonical": "QQQ",
+      "why": "three letters ISO 4217 has never assigned: the service holds the shape, not a list"
+    },
+    {
+      "code": "",
+      "canonical": null,
+      "why": "nothing chosen"
+    },
+    {
+      "code": "   ",
+      "canonical": null,
+      "why": "only spaces: nothing chosen"
+    },
+    {
+      "code": "\u00a0\t",
+      "canonical": null,
+      "why": "only whitespace of other kinds: nothing chosen"
+    },
+    {
+      "code": "EU",
+      "canonical": null,
+      "why": "two letters"
+    },
+    {
+      "code": "EURO",
+      "canonical": null,
+      "why": "four letters"
+    },
+    {
+      "code": "E",
+      "canonical": null,
+      "why": "one letter"
+    },
+    {
+      "code": "E1R",
+      "canonical": null,
+      "why": "a digit"
+    },
+    {
+      "code": "978",
+      "canonical": null,
+      "why": "ISO 4217's numeric code is not the code stored"
+    },
+    {
+      "code": "EU R",
+      "canonical": null,
+      "why": "a space inside"
+    },
+    {
+      "code": "EU-",
+      "canonical": null,
+      "why": "punctuation"
+    },
+    {
+      "code": "\u20acUR",
+      "canonical": null,
+      "why": "a currency sign is not a letter of a code"
+    },
+    {
+      "code": "\ufeffEUR",
+      "canonical": null,
+      "why": "a byte-order mark is not whitespace to the service, so it is not trimmed"
+    },
+    {
+      "code": "\u0131sk",
+      "canonical": null,
+      "why": "a dotless i upper-cases to I: only the letters A to Z, in either case, are a code"
+    },
+    {
+      "code": "\u017fek",
+      "canonical": null,
+      "why": "a long s upper-cases to S: only the letters A to Z, in either case, are a code"
+    },
+    {
+      "code": "\uff25\uff35\uff32",
+      "canonical": null,
+      "why": "full-width letters are not the letters A to Z"
+    },
+    {
+      "code": "EUR EUR",
+      "canonical": null,
+      "why": "two codes"
+    }
+  ]
+}

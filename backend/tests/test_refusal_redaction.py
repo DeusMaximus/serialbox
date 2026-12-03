@@ -275,12 +275,20 @@ INVENTORY: dict[tuple[str, str], Reads] = {
     ),
     ("GET", "/auth/session"): NOTHING,
     ("POST", "/auth/setup"): Reads(
-        body={"token": ISSUED, "login_name": "walker", "password": PASSWORD}, state="unclaimed"
+        body={
+            "token": ISSUED,
+            "login_name": "walker",
+            "password": PASSWORD,
+            "reference_currency": "AUD",
+        },
+        state="unclaimed",
     ),
     ("POST", "/auth/login"): Reads(
         body={"login_name": "admin", "password": PASSWORD}, state="claimed"
     ),
-    ("POST", "/auth/oidc/start"): Reads(body={"setup_token": ISSUED}, state="OIDC, unbound"),
+    ("POST", "/auth/oidc/start"): Reads(
+        body={"setup_token": ISSUED, "reference_currency": "AUD"}, state="OIDC, unbound"
+    ),
     ("GET", "/auth/oidc/callback"): Reads(query=("state", "code", "error")),
     ("POST", "/auth/logout"): NOTHING,
     ("GET", "/auth/tokens"): NOTHING,
@@ -430,8 +438,8 @@ def test_the_inventory_drives_every_state():
     assert len(INVENTORY) == 26
     assert len(BODY_ROUTES) == 5
     assert {reads.state for _, _, reads in BODY_ROUTES} == set(STATES)
-    assert len(PLACEMENTS) == 22
-    assert len(VALID_PLACEMENTS) == 12 * len(SHAPE_VALUES) + 7
+    assert len(PLACEMENTS) == 24
+    assert len(VALID_PLACEMENTS) == 14 * len(SHAPE_VALUES) + 9
 
 
 def _probe_app(kind: str) -> tuple[FastAPI, dict[tuple[str, str], Reads]]:
@@ -707,7 +715,12 @@ async def _in_state(state: str) -> AsyncIterator[tuple[AsyncClient, str, dict]]:
         transport=ASGITransport(app=app, raise_app_exceptions=False), base_url="http://test"
     ) as client:
         if state == "claimed":
-            body = {"token": token, "login_name": "admin", "password": PASSWORD}
+            body = {
+                "token": token,
+                "login_name": "admin",
+                "password": PASSWORD,
+                "reference_currency": "AUD",
+            }
             claimed = await client.post("/auth/setup", json=body, headers=ORIGIN)
             assert claimed.status_code == 200, claimed.text
             client.cookies.clear()

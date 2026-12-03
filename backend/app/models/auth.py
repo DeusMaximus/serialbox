@@ -288,7 +288,10 @@ class OidcLogin(UUIDPrimaryKeyMixin, Base):
     transaction. `nonce` is echoed inside the signed id_token and compared on
     return; the PKCE `code_verifier` is sent with the code exchange. `claiming`
     records that the setup token matched at start, so the callback may bind an
-    identity. Never portable; expired rows are pruned when a new login starts.
+    identity. `reference_currency` carries the choice made on the setup screen to
+    the callback that creates the first administrator (#58): set only when the
+    start is a first claim, and never the setting itself. Never portable; expired
+    rows are pruned when a new login starts.
     """
 
     __tablename__ = "oidc_login"
@@ -298,9 +301,16 @@ class OidcLogin(UUIDPrimaryKeyMixin, Base):
     nonce: Mapped[str]
     code_verifier: Mapped[str]
     claiming: Mapped[bool] = mapped_column(default=False)
+    #: ISO 4217 code: the reference currency chosen on the setup screen. Null: this
+    #: sign-in is not a first claim, so it chooses nothing.
+    reference_currency: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        CheckConstraint("reference_currency ~ '^[A-Z]{3}$'", name="reference_currency_code"),
+    )
 
 
 #: The MCP OAuth proxy's state store: one key-value table FastMCP's proxy reads

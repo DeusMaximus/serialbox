@@ -2,6 +2,7 @@
 upstream §5.6; upstream #188, made tenant-aware by #2).
 
 The first administrator claims the instance once with the setup token: that
+writes the reference currency they chose to the default tenant's settings, and
 creates a principal (an instance record), its administrator membership in the
 default tenant, its credential and its first session, in one transaction. After
 that a principal signs in with its sign-in name and password; a browser session
@@ -55,7 +56,7 @@ from app.exceptions import (
 from app.models import Credential, PrincipalRecord, Role
 from app.models import Session as SessionRow
 from app.models.enums import AuthMode
-from app.services import audit, tenancy
+from app.services import audit, audit_log, tenancy, tenant_settings
 from app.services.write_gate import acquire_write_gate
 
 log = logging.getLogger("serialbox.auth")
@@ -276,19 +277,27 @@ async def claim_instance(
     *,
     login_name: str,
     password: str,
+    reference_currency: str | None,
     request: Request | None = None,
 ) -> str:
-    """`POST /auth/setup` after the token matched: create the first principal,
-    its administrator membership in the default tenant and its credential, and
-    open its first session. Returns the raw session token. 410 when the
-    instance is already claimed — the token check happens before this and is
-    the router's, because the token lives in the process, not the database."""
+    """`POST /auth/setup` after the token matched: write the reference currency
+    the claimer chose to the default tenant's settings, create the first
+    principal, its administrator membership in the default tenant and its
+    credential, and open its first session. Returns the raw session token. 410
+    when the instance is already claimed — the token check happens before this
+    and is the router's, because the token lives in the process, not the
+    database. The currency's audit row names the new principal and the session
+    this claim opens (rule 17)."""
     await acquire_write_gate(session)
     if await tenancy.is_claimed(session):
         raise GoneError(_SETUP_CLAIMED, code=error_codes.AUTH_SETUP_CLAIMED)
     name = tenancy.canonical_login_name(login_name)
     validate_password(password)
+    currency = tenant_settings.canonical_reference_currency(reference_currency)
     tenant = await tenancy.default_tenant(session)
+    chosen = await tenant_settings.choose_reference_currency(
+        session, tenant_id=tenant.id, code=currency
+    )
     principal = await tenancy.create_principal(
         session, tenant=tenant, role=Role.ADMINISTRATOR, login_name=name
     )
@@ -296,6 +305,7 @@ async def claim_instance(
     raw, row = new_session_row(_now(), principal_id=principal.id, auth_mode=AuthMode.LOCAL)
     session.add(row)
     await session.flush()
+    await chosen.record(session, audit_log.browser_session(principal.id, row.id))
     await audit.record_event(
         session,
         audit.SETUP_CLAIMED,
@@ -519,30 +529,46 @@ async def recovery_reset_password(
     password: str,
     login_name: str | None = None,
     principal_id=None,
+    reference_currency: str | None = None,
 ) -> int:
     """The host-side break-glass (upstream §5.6, credentials lost): set a principal's
     password and revoke every one of its sessions. On an unclaimed instance this
     claims it — the first administrator, in the default tenant, signing in as
-    `login_name` (required then). On a claimed one it acts on the principal
-    `recovery_principal` picks, giving it `login_name` when one is named and the
-    principal has none (a principal first bound in OIDC mode). Never an HTTP
-    endpoint. Returns the number of sessions revoked."""
+    `login_name` (required then), with the `reference_currency` whoever runs it
+    chose (required then, by the one predicate every claim uses, and refused at
+    any other time: this command never changes a claimed instance's currency).
+    On a claimed one it acts on the principal `recovery_principal` picks, giving
+    it `login_name` when one is named and the principal has none (a principal
+    first bound in OIDC mode). Never an HTTP endpoint. Returns the number of
+    sessions revoked. The currency's audit row is the host's, with no principal
+    (rule 17)."""
     validate_password(password)
     await acquire_write_gate(session)
     principal = await recovery_principal(session, principal_id=principal_id, login_name=login_name)
+    chosen = None
     if principal is None:
         if login_name is None:
             raise RecoveryError(
                 "the instance is unclaimed: name its first administrator with --login-name"
             )
+        name = tenancy.canonical_login_name(login_name)
+        currency = tenant_settings.canonical_reference_currency(reference_currency)
+        tenant = await tenancy.default_tenant(session)
+        chosen = await tenant_settings.choose_reference_currency(
+            session, tenant_id=tenant.id, code=currency
+        )
         principal = await tenancy.create_principal(
-            session,
-            tenant=await tenancy.default_tenant(session),
-            role=Role.ADMINISTRATOR,
-            login_name=tenancy.canonical_login_name(login_name),
+            session, tenant=tenant, role=Role.ADMINISTRATOR, login_name=name
+        )
+    elif reference_currency is not None:
+        raise RecoveryError(
+            "this instance is already claimed: --reference-currency is chosen once, at "
+            "the claim, and this command does not change it"
         )
     elif login_name is not None and principal.login_name is None:
         principal.login_name = tenancy.canonical_login_name(login_name)
+    if chosen is not None:
+        await chosen.record(session, audit_log.HOST)
     caller = await tenancy.caller_for(session, principal.id)
     tenant_id = caller.tenant_id if caller is not None else None
     await _replace_credential(session, principal, password)

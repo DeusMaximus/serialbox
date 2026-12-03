@@ -42,6 +42,9 @@ from app.services.instance_settings import DEFAULTS as _SETTINGS_DEFAULTS  # noq
 #: tables (revision 001's tests roll back), so a plain delete suffices, and one that ever
 #: does fails here loudly on the foreign key instead of being wiped unseen.
 _CLEANUP = (
+    # A first claim writes one audit row, about the tenant's settings (#58), and that
+    # row names the principal. No test leaves any other.
+    "DELETE FROM audit_log",
     "DELETE FROM security_event",
     "DELETE FROM session",
     "DELETE FROM personal_access_token",
@@ -57,6 +60,13 @@ _CLEANUP = (
 #: a second tenant inserts one — and the default stays, with its id, as it would
 #: on a real instance.
 _DROP_OTHER_TENANTS = "DELETE FROM tenant WHERE NOT is_default"
+#: A second tenant that was given an administrator has a settings row (invariant S17).
+_DROP_OTHER_SETTINGS = (
+    "DELETE FROM tenant_settings WHERE tenant_id IN (SELECT id FROM tenant WHERE NOT is_default)"
+)
+#: The default tenant's reference currency goes back to nobody's, as the migration
+#: seeds it: the next test's instance is unclaimed, and an unclaimed tenant has none.
+_RESET_CURRENCY = "UPDATE tenant_settings SET reference_currency = NULL"
 
 # The instance_settings singleton is deliberately NOT in _TABLES — truncating it
 # would delete the row migrations created, which nothing at runtime can do.
@@ -101,7 +111,9 @@ async def clean_tables(apply_migrations):
     async with get_sessionmaker()() as session:
         for statement in _CLEANUP:
             await session.execute(text(statement))
+        await session.execute(text(_DROP_OTHER_SETTINGS))
         await session.execute(text(_DROP_OTHER_TENANTS))
+        await session.execute(text(_RESET_CURRENCY))
         await session.execute(text(_RESET_SETTINGS), _SETTINGS_DEFAULTS)
         await session.commit()
 
@@ -180,12 +192,33 @@ async def anon_client():
         yield c
 
 
+#: The reference currency the suite's claims choose, unless a test is about the choice.
+REFERENCE_CURRENCY = "AUD"
+
+_GIVE_CURRENCY = (
+    "INSERT INTO tenant_settings (tenant_id, reference_currency) VALUES (:tenant, :code) "
+    "ON CONFLICT (tenant_id) DO UPDATE SET reference_currency = EXCLUDED.reference_currency "
+    "WHERE tenant_settings.reference_currency IS NULL"
+)
+
+
+async def give_reference_currency(session, tenant_id) -> None:
+    """Give `tenant_id` a reference currency where it has none, in the caller's
+    transaction: what a claim would have chosen, for a test that creates an
+    administrator through the tenancy service without driving a claim (invariant
+    S17; #58)."""
+    await session.execute(text(_GIVE_CURRENCY), {"tenant": tenant_id, "code": REFERENCE_CURRENCY})
+
+
 async def claim_principal(
     *, login_name: str = "admin", tenant_id=None, role=None, oidc: tuple[str, str] | None = None
 ):
     """A real principal and its membership — in the default tenant unless
     `tenant_id` names another — committed, through the tenancy service. Returns
-    `(principal_id, tenant_id)`."""
+    `(principal_id, tenant_id)`. The tenant is given a reference currency first when
+    it has none, as a claim would have chosen one: the tenancy service gives no
+    tenant an administrator without it (invariant S17; #58). The claim paths
+    themselves are driven by the tests about them, not by this helper."""
     from app.models import Role, Tenant
     from app.services import tenancy
 
@@ -195,6 +228,7 @@ async def claim_principal(
             if tenant_id is not None
             else await tenancy.default_tenant(session)
         )
+        await give_reference_currency(session, tenant.id)
         principal = await tenancy.create_principal(
             session,
             tenant=tenant,

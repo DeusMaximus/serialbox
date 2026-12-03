@@ -213,7 +213,8 @@ mechanism.
     *Prevents:* a guard that one writer holds and another lacks; a preview that
     passes what confirm refuses.
 17. **Every write is audit-logged with its source.** One audit log, from the first
-    write: who wrote, through what (`ui`, `api`, `mcp` or `import`), and for records a
+    write: who wrote, through what (`ui`, `api`, `mcp` or `import`, or `host` for a
+    command run on the host, which has no principal: #58), and for records a
     confirmed changeset created, the changeset. The audit log records who changed a
     record. Domain events record what happened to the hardware. They are separate
     tables, and neither stands in for the other. A write path with no audit row is a
@@ -224,7 +225,9 @@ mechanism.
     (built by the starter template as `audit_event`, renamed by revision 001 (#4)). A
     deliberate exception is declared in this rule, by name, with its reason.
     Declared (#2): protocol bookkeeping no person decides, which records no row of
-    its own — the in-flight OIDC login transactions (`oidc_login`), the MCP OAuth
+    its own — the in-flight OIDC login transactions (`oidc_login`; on a first claim
+    the row also carries the chosen reference currency to the callback, whose write
+    to `tenant_settings` is the audited one: #58), the MCP OAuth
     proxy's state store (client registrations, consent transactions, authorization
     codes, token mappings: registration is anonymous by protocol, so a row per
     registration would let anyone fill the table; the grants issued and ended are
@@ -233,7 +236,9 @@ mechanism.
     default tenant, the instance-settings singleton, the default tenant's settings row
     and its Devices section, which a migration inserts. No principal writes them, they
     are written before any request can be made, and they are the same on every
-    instance. A data migration that changes or derives existing records is not covered
+    instance. The settings row names no reference currency (#58): the first claim
+    writes the one somebody chose, and that write is in the audit log like any other.
+    A data migration that changes or derives existing records is not covered
     by this exception. Also declared (#38): revision 002's four `asset_tags_…` columns
     on `tenant_settings`, which take their column default on rows that already exist,
     the same on every instance. No other column. An exception for a write that a later
@@ -593,7 +598,9 @@ Schema changes: edit the models, `uv run alembic revision --autogenerate -m "…
 **hand-check the generated migration** (constraint names, `ondelete`, enum CHECKs:
 rule 19), `upgrade head`, and run the suite, which migrates both directions. Revision
 001 creates every table in `docs/schema.md` at once, and revision 002 (#38) is the
-first to alter one; a vocabulary is a `text` column
+first to alter one. Revision 001 was edited in place once, with the owner's word (#58:
+it seeds no reference currency), and revision 003 brings a database an earlier 001
+built to the same shape. A vocabulary is a `text` column
 with a check `one_of` builds (`app/models/vocabularies.py`), so `alembic check` has no
 enum to misread and the suite's drift test is the same comparison. A database stamped
 with the template's removed provisional revision (`0a1b2c3d4e5f`) cannot migrate: drop
@@ -626,7 +633,8 @@ backend/
                        #   attention, audit_log), and the vocabularies (rule 19)
     schemas/           # Pydantic v2 request/response models (RequestModel is the base)
     services/          # ALL business logic (rule 16): tenancy, auth, oidc, tokens,
-                       #   audit, instance settings, write gate, read snapshot, text
+                       #   audit (security events), audit log, tenant settings, instance
+                       #   settings, write gate, read snapshot, text
     routers/           # REST endpoints, thin over services
     mcp.py             # MCP tools, thin over services (get_meta only, for now)
     mcp_transport.py   # the MCP transport's JSON-RPC errors, rebuilt by the refusal policy
@@ -634,7 +642,8 @@ backend/
     log_hygiene.py     # what a log record may keep: access lines, library diagnostics
     ingress.py         # Host/Origin guard, forwarded-client resolution (rule 22)
   alembic/             # migrations: revision 001 creates every table and the seed rows;
-                       #   002 adds two forms, a role, the form keys and the tag settings
+                       #   002 adds two forms, a role, the form keys and the tag settings;
+                       #   003 lets the reference currency be nobody's until the first claim
   scripts/render_ingress.py  # writes the nginx template's generated regions
   ingress_matrix.py    # T2: the ingress matrix against a running packaged stack
   deployment_gate.py   # the release gate's deployment harness (.agents/deployment-gate/)
@@ -653,8 +662,8 @@ frontend/
     api/               # hand-typed API client and types mirroring the backend schemas
     i18n/              # language manifest + en-AU catalogue (the canonical one)
     components/        # the placeholder shell (Layout), AuthGate, ThemeSwitch, ui
-    lib/               # API errors, formatting, theme, sign-out, the sign-in name, password
-                       #   and token-name checks;
+    lib/               # API errors, formatting, theme, sign-out, the sign-in name, password,
+                       #   token-name and reference-currency checks;
                        #   __fixtures__/ holds the fixtures the backend suite reads too
     pages/             # Home (a placeholder) and settings/ (language, tokens, about)
   e2e/                 # Playwright: setup claims and signs in; auth, the setup form, tokens,
