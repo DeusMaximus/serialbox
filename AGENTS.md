@@ -325,9 +325,13 @@ mechanism.
     `concurrent.futures` its registered sentences with the future withheld. Any other
     record of either keeps its code location. **An exception** on any of these loggers
     (a route's "Exception in ASGI application", a task's, a callback's, a service's
-    `log.exception`) keeps its frames and type, never its message. authlib (of which
-    only an error class and a token generator run), `asyncpg`'s pool, `griffe`,
-    `key_value`, `dotenv`, `watchfiles` and OpenTelemetry write nothing of a request,
+    `log.exception`) keeps its frames and type, never its message, in Python's own
+    layout: each link it was raised from or while handling after Python's sentence for a
+    cause or a context, and an exception group's members (a task group's failures), each
+    with its own chain, at any depth up to Python's bounds; a group's message is withheld
+    like any other (#83). authlib (of which only an error class and a token generator
+    run), `asyncpg`'s pool, `griffe`, `key_value`, `dotenv`, `watchfiles` and
+    OpenTelemetry write nothing of a request,
     and the SDK's `client` logger runs in no server path. SQLAlchemy writes statements
     and their parameters only when its logger is set to INFO, which nothing here does.
     The engine leaves SQLAlchemy's parameter list out of its errors (`hide_parameters`),
