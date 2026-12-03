@@ -169,6 +169,34 @@ def a_group_that_is_its_member_s_context():
     raise group
 
 
+def a_chain_that_loops():
+    """Two exceptions, each the other's context: Python's own raise never makes one, and
+    an assignment can."""
+    first = _caught(first_member)
+    second = _caught(lambda: _raise(ValueError(PLACEHOLDER)))
+    first.__context__, second.__context__ = second, first
+    raise first
+
+
+def a_chain_that_loops_further_down():
+    """A chain whose loop doesn't return to its newest link: the newest's context is an
+    exception whose context and the one before it are each other's."""
+    newest = _caught(first_member)
+    middle = _caught(lambda: _raise(ValueError(PLACEHOLDER)))
+    oldest = _caught(lambda: _raise(LookupError(PLACEHOLDER)))
+    newest.__context__ = middle
+    middle.__context__, oldest.__context__ = oldest, middle
+    raise newest
+
+
+def causes_that_loop():
+    """Two exceptions, each the other's cause."""
+    first = _caught(first_member)
+    second = _caught(lambda: _raise(ValueError(PLACEHOLDER)))
+    first.__cause__, second.__cause__ = second, first
+    raise first
+
+
 def a_group_never_raised():
     """A group built and handed to the logger without being raised: no traceback of its
     own, and its members' frames."""
@@ -184,6 +212,9 @@ ROWS = {
     "wide group": a_wide_group,
     "deep group": a_deep_group,
     "cycle through a group": a_group_that_is_its_member_s_context,
+    "chain that loops": a_chain_that_loops,
+    "chain that loops further down": a_chain_that_loops_further_down,
+    "causes that loop": causes_that_loop,
     "group never raised": a_group_never_raised,
 }
 
