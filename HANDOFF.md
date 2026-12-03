@@ -42,7 +42,7 @@ Template:
 
 ---
 
-## 2026-12-03 — Claude Code (Opus 5.5, orchestrator) — #74, #69, #78 and #79 merged; #82 to #84 filed; #58 resumed on lane 1
+## 2026-12-03 — Claude Code (Opus 5.5, orchestrator) — #74, #69, #78 and #79 merged; #82 to #84 filed; #58 resumed on lane 1; #83 started on lane 2
 - **Done:**
   - Both workers handed back on 2026-12-02: PR #76 (#74) at `2ace753` and PR #77 (#69) at `522a5c1`, each with CI green and the Codex connector's first pass clean. Greptile posted on neither.
   - Filed at the owner's direction, from #69's worker: #79 (M0), text the api process writes outside the logging module (`sys.excepthook`, `threading.excepthook`, `sys.unraisablehook`, warnings) is held like a log record or named as a limit, before M1's first background job.
@@ -81,7 +81,8 @@ Template:
 - **State:**
   - `main` is `c8e0e67` plus this entry: two migrations, one head (`002`); #58's unpushed branch adds `003`. Backend 3523 passed, 1 xfailed (PR #81's count). The harness has 681 cases. A RED line names the test that killed it, and a case may name the test it expects (`WRONG` otherwise).
   - Rule 20's "other loggers" paragraph is now true as written: the false `httpx` sentence is gone, and the known limit is narrowed to text written outside the logging module (#79).
-  - Lane 1: #58's worker (the design seat, Fable), resumed in its thread at 14:36 on 2026-12-03. Lane 2: free.
+  - Lane 1: #58's worker (the design seat, Fable), resumed in its thread at 14:36 on 2026-12-03. Lane 2: #83's worker (implementer, branch `83-kept-exception-groups`, `N=83`, from `cea0ba2`), started on the owner's word; it owes the automatic reviews only.
+  - #58 and #83 both append harness cases and change the counts row: the second to merge takes `main` in.
   - The orchestrator runs on Fable 5.2 again from the same time. The only test databases left are `serialbox_test` and `serialbox_test_58`.
   - Rule 20's known limit now names only what is written before the app is built and what native code writes itself (#79). #83 and #84 are its follow-ups.
   - **#58 is running again.** Its resume message told it to:
@@ -97,7 +98,7 @@ Template:
   - `docs/design.md` → Open, and the items carried from the entry of 2026-11-23 (in `.agents/handoff/2026-12.md`).
 - **Next:**
   - Verify #58's PR when its worker hands back, then arrange the line-by-line check and the briefed round.
-  - #70 and #75 go after #58, as do #60 and #61. #67 waits for its diagnosis brief. #82 to #84 are open and unstarted; #84 is low priority. In M1, #49, #50, #53 and #56 are ready; #53 before #56.
+  - #70 and #75 go after #58, as do #60 and #61. #67 waits for its diagnosis brief. #82 and #84 are open and unstarted; #84 is low priority. Verify #83's PR when it opens. In M1, #49, #50, #53 and #56 are ready; #53 before #56.
 
 ## 2026-12-03 — Claude Code (Opus 5.5, worker, lane 2) — #79: what the api process writes outside logging is held; PR #81 back for the owner after the orchestrator's round
 - **Done:**
