@@ -65,6 +65,7 @@ EXTRA_TARGETS: list[pathlib.Path] = [
     ROOT.parent / "frontend/src/lib/__fixtures__/login-names.json",
     ROOT.parent / "frontend/src/lib/__fixtures__/passwords.json",
     ROOT.parent / "frontend/src/lib/__fixtures__/token-names.json",
+    ROOT.parent / "frontend/src/lib/__fixtures__/reference-currencies.json",
     ROOT.parent / "frontend/nginx/default.conf.template",
     ROOT.parent / "frontend/nginx/15-serialbox-server-names.envsh",
     ROOT / "Dockerfile",
@@ -471,53 +472,60 @@ CASES += [
     ),
 ]
 
-# --- #19: the reference currency, read once by revision 001. The release template carries
-# the setting and its warning as `.env.example` gives them, every other setting of
-# `.env.example` is in the release template or named as left out, and a bundle's setting
-# reaches the migrate service: held by tests/test_release_artifacts.py. No later revision
-# rewrites a stored currency, whichever rows it would pick: held by
-# tests/test_schema_seeds.py, which runs every later revision down and up.
+# --- #19 and #58: the reference currency. #19 held the templates' setting and its
+# read-once warning; #58 removed the setting, so what is held now is that no template
+# names a currency, that every other setting of `.env.example` is still in the release
+# template or named as left out, and that a bundle's `.env` reaches the migrate service:
+# tests/test_release_artifacts.py. No revision seeds a currency and no later revision
+# rewrites a stored one, whichever rows it would pick: tests/test_schema_seeds.py, which
+# runs every revision from empty and every later revision down and up. Revision 003
+# drops the `NOT NULL` an earlier revision 001 created, and stops on its way down on a
+# `host` audit row: the same file, and tests/test_schema_revision_stops.py.
 _SOURCE_ENV = ROOT.parent / ".env.example"
 _RELEASE_ENV = ROOT.parent / "release.env.example"
-_CARRIES = "carries_the_reference_currency"
+_NO_CURRENCY = "no_template_names_a_currency"
 _SWEEP = "released_or_left_out"
 _REACHES = "reaches_the_first_migration"
 _KEPT = "no_later_revision_rewrites"
+_FROM_EMPTY = "migrated_from_empty_holds_no_reference_currency"
+_EARLIER_001 = "an_earlier_001_built"
+_REV1 = ROOT / "alembic/versions/20261122_001_every_table_in_docs_schema.py"
 _REV2 = ROOT / "alembic/versions/20261130_002_forms_link_ends_and_tag_settings.py"
-_FROM_ENV = (
-    '    op.execute("UPDATE tenant_settings SET reference_currency = \'" + '
-    "__import__('app.config', fromlist=['x']).get_settings().reference_currency + \"'"
+_REV3 = ROOT / "alembic/versions/20261202_003_reference_currency_chosen_at_claim.py"
+_RELEASE_ARTIFACTS = "tests/test_release_artifacts.py"
+_SEEDS = "tests/test_schema_seeds.py"
+_T_NO_CURRENCY = (f"{_RELEASE_ARTIFACTS}::test_no_template_names_a_currency_or_a_setting_for_one",)
+_T_KEPT = (f"{_SEEDS}::test_no_later_revision_rewrites_a_stored_reference_currency",)
+_T_FROM_EMPTY = (
+    f"{_SEEDS}::test_a_database_migrated_from_empty_holds_no_reference_currency_at_any_revision",
+)
+_T_EARLIER_001 = (
+    f"{_SEEDS}::test_revision_003_on_a_database_an_earlier_001_built_leaves_the_stored_currency",
+)
+#: A statement that writes a currency nobody chose, as a revision might: its `WHERE`
+#: follows.
+_WRITES = "    op.execute(\"UPDATE tenant_settings SET reference_currency = 'USD'"
+_SEED_001 = "        \"SELECT id, 'en-AU', 'UTC' FROM tenant WHERE is_default\"\n    )\n"
+_NOT_NULL_003 = (
+    '    op.alter_column("tenant_settings", "reference_currency", existing_type=sa.Text(), '
+    "nullable=True)\n"
 )
 CASES += [
     (
-        "env19-release-setting-dropped",
+        "env58-release-names-a-currency",
         _RELEASE_ENV,
-        "# REFERENCE_CURRENCY=AUD\n",
-        "",
-        f"{_CARRIES} or {_SWEEP} or {_REACHES}",
+        "# MCP_OAUTH_SIGNING_KEY=\n",
+        "# MCP_OAUTH_SIGNING_KEY=\n\n# REFERENCE_CURRENCY=AUD\n",
+        _NO_CURRENCY,
+        _T_NO_CURRENCY,
     ),
     (
-        "env19-release-setting-shows-another-default",
-        _RELEASE_ENV,
-        "# REFERENCE_CURRENCY=AUD\n",
-        "# REFERENCE_CURRENCY=USD\n",
-        _CARRIES,
-    ),
-    (
-        "env19-release-warning-dropped",
-        _RELEASE_ENV,
-        "Read once, by the first\n# migration, which seeds it into the database; from then on "
-        "the database is the\n# setting, and editing this does nothing to an existing "
-        "installation. ",
-        "",
-        _CARRIES,
-    ),
-    (
-        "env19-source-warning-reworded",
+        "env58-source-names-a-currency",
         _SOURCE_ENV,
-        "editing this does nothing to an existing installation",
-        "editing this changes the currency",
-        _CARRIES,
+        "# AUDIT_RETENTION_DAYS=180\n",
+        "# AUDIT_RETENTION_DAYS=180\n\n# REFERENCE_CURRENCY=AUD\n",
+        _NO_CURRENCY,
+        _T_NO_CURRENCY,
     ),
     (
         "env19-source-gains-a-setting",
@@ -529,15 +537,15 @@ CASES += [
     (
         "env19-release-gains-a-left-out-setting",
         _RELEASE_ENV,
-        "# REFERENCE_CURRENCY=AUD\n",
-        "# REFERENCE_CURRENCY=AUD\n# AUDIT_RETENTION_DAYS=180\n",
+        "# MCP_OAUTH_SIGNING_KEY=\n",
+        "# MCP_OAUTH_SIGNING_KEY=\n# AUDIT_RETENTION_DAYS=180\n",
         _SWEEP,
     ),
     (
         "env19-release-gains-its-own-setting",
         _RELEASE_ENV,
-        "# REFERENCE_CURRENCY=AUD\n",
-        "# REFERENCE_CURRENCY=AUD\n# RELEASE_ONLY=1\n",
+        "# MCP_OAUTH_SIGNING_KEY=\n",
+        "# MCP_OAUTH_SIGNING_KEY=\n# RELEASE_ONLY=1\n",
         _SWEEP,
     ),
     (
@@ -546,45 +554,367 @@ CASES += [
         '    restart: "no"\n    env_file: .env\n',
         '    restart: "no"\n',
         _REACHES,
+        (f"{_RELEASE_ARTIFACTS}::test_a_bundles_env_file_reaches_the_first_migration",),
+    ),
+    # Revision 001 as it was before #58: a currency nobody chose, or the environment's.
+    (
+        "env58-001-seeds-a-currency",
+        _REV1,
+        _SEED_001,
+        _SEED_001 + _WRITES + '")\n',
+        f"{_FROM_EMPTY} or default_tenant_has_its_settings_row",
+        _T_FROM_EMPTY,
+    ),
+    (
+        "env58-001-seeds-the-environments-currency",
+        _REV1,
+        _SEED_001,
+        _SEED_001 + '    op.execute(sa.text("UPDATE tenant_settings SET reference_currency = :c")'
+        '.bindparams(c=(__import__("os").environ.get("REFERENCE_CURRENCY") or "").upper() '
+        "or None))\n",
+        _FROM_EMPTY,
+        _T_FROM_EMPTY,
+    ),
+    (
+        "env58-003-seeds-where-there-is-none",
+        _REV3,
+        _NOT_NULL_003,
+        _NOT_NULL_003 + _WRITES + ' WHERE reference_currency IS NULL")\n',
+        f"{_FROM_EMPTY} or {_KEPT}",
+        _T_FROM_EMPTY,
+    ),
+    (
+        # The design the owner's second answer ruled out: an unclaimed tenant's stored
+        # currency cleared by a migration.
+        "env58-003-clears-an-unclaimed-tenants-currency",
+        _REV3,
+        _NOT_NULL_003,
+        _NOT_NULL_003
+        + '    op.execute("UPDATE tenant_settings SET reference_currency = NULL WHERE '
+        "tenant_id NOT IN (SELECT tenant_id FROM membership WHERE role = 'administrator')\")\n",
+        f"{_KEPT} or {_EARLIER_001}",
+        _T_KEPT,
+    ),
+    (
+        "env58-003-keeps-the-not-null",
+        _REV3,
+        _NOT_NULL_003,
+        "",
+        _EARLIER_001,
+        _T_EARLIER_001,
     ),
     (
         "env19-upgrade-rewrites-every-row",
         _REV2,
         "def upgrade() -> None:\n",
-        "def upgrade() -> None:\n" + _FROM_ENV + '")\n',
+        "def upgrade() -> None:\n" + _WRITES + '")\n',
         _KEPT,
+        _T_KEPT,
     ),
     (
         "env19-upgrade-rewrites-rows-holding-the-default",
         _REV2,
         "def upgrade() -> None:\n",
-        "def upgrade() -> None:\n" + _FROM_ENV + " WHERE reference_currency = 'AUD'\")\n",
+        "def upgrade() -> None:\n" + _WRITES + " WHERE reference_currency = 'AUD'\")\n",
         _KEPT,
+        _T_KEPT,
     ),
     (
         "env19-upgrade-rewrites-the-default-tenant",
         _REV2,
         "def upgrade() -> None:\n",
         "def upgrade() -> None:\n"
-        + _FROM_ENV
+        + _WRITES
         + ' WHERE tenant_id IN (SELECT id FROM tenant WHERE is_default)")\n',
         _KEPT,
+        _T_KEPT,
     ),
     (
         "env19-upgrade-rewrites-other-tenants",
         _REV2,
         "def upgrade() -> None:\n",
         "def upgrade() -> None:\n"
-        + _FROM_ENV
+        + _WRITES
         + ' WHERE tenant_id NOT IN (SELECT id FROM tenant WHERE is_default)")\n',
         _KEPT,
+        _T_KEPT,
     ),
     (
         "env19-downgrade-rewrites-every-row",
         _REV2,
         "def downgrade() -> None:\n",
-        "def downgrade() -> None:\n" + _FROM_ENV + '")\n',
+        "def downgrade() -> None:\n" + _WRITES + '")\n',
         _KEPT,
+        _T_KEPT,
+    ),
+    (
+        "env58-003-downgrade-rewrites-every-row",
+        _REV3,
+        "def downgrade() -> None:\n",
+        "def downgrade() -> None:\n" + _WRITES + '")\n',
+        _KEPT,
+        _T_KEPT,
+    ),
+]
+
+# --- #58: the reference currency a first claim chooses. Each of the three paths that
+# create a first administrator (the setup form, the first provider sign-in, the recovery
+# command) broken on its own, at each thing it owes: the predicate, the write to the
+# claimed tenant's row and no other, the audit row and who it names. Then what must not
+# write: a rebind, an ordinary start, a recovery reset on a claimed instance. Then
+# invariant S17 where it is checked, the session read's `first_claim`, and the predicate
+# itself against the fixture the browser's suite reads too (the browser's mutants are
+# vitest's, which this harness does not run). Held by
+# tests/test_reference_currency_claim.py and tests/test_reference_currency_fixture.py.
+_AUTH58 = ROOT / "app/services/auth.py"
+_OIDC58 = ROOT / "app/services/oidc.py"
+_TENANCY58 = ROOT / "app/services/tenancy.py"
+_SETTINGS58 = ROOT / "app/services/tenant_settings.py"
+_ROUTER58 = ROOT / "app/routers/auth.py"
+_CURRENCIES = ROOT.parent / "frontend/src/lib/__fixtures__/reference-currencies.json"
+_CLAIM = "tests/test_reference_currency_claim.py"
+_CUR_FIXTURE = "tests/test_reference_currency_fixture.py"
+_CLAIM_K = "reference_currency_claim"
+_FIXTURE_K = "reference_currency_fixture"
+_T_FORM = (f"{_CLAIM}::test_the_setup_form_claims_with_the_chosen_currency",)
+_T_RECOVERY = (f"{_CLAIM}::test_recovery_claims_with_the_chosen_currency_as_the_host",)
+_T_PROVIDER = (f"{_CLAIM}::test_the_first_provider_sign_in_claims_with_the_chosen_currency",)
+_T_REBIND = (f"{_CLAIM}::test_a_rebind_and_a_sign_in_carry_and_write_no_currency",)
+_T_S17 = (f"{_CLAIM}::test_a_tenant_is_given_no_administrator_while_it_has_no_reference_currency",)
+_T_FIXTURE_REFUSED = (f"{_CUR_FIXTURE}::test_the_service_refuses_the_code_and_names_the_field",)
+_T_FIXTURE_STORED = (f"{_CUR_FIXTURE}::test_the_service_stores_the_canonical_form",)
+_PREDICATE_CALL = "currency = tenant_settings.canonical_reference_currency(reference_currency)"
+_FORM_AUDIT = "    await chosen.record(session, audit_log.browser_session(principal.id, row.id))\n"
+_PROVIDER_AUDIT = (
+    "        await chosen.record(session, audit_log.browser_session(principal.id, "
+    "session_row.id))\n"
+)
+_CURRENCY_RE = 'REFERENCE_CURRENCY_RE = re.compile(r"[A-Za-z]{3}")'
+CASES += [
+    # --- the setup form
+    (
+        "cur58-form-skips-the-predicate",
+        _AUTH58,
+        "    validate_password(password)\n    " + _PREDICATE_CALL,
+        "    validate_password(password)\n    currency = reference_currency",
+        f"{_CLAIM_K} or {_FIXTURE_K}",
+        _T_FORM,
+    ),
+    ("cur58-form-audit-row-dropped", _AUTH58, _FORM_AUDIT, "", _CLAIM_K, _T_FORM),
+    (
+        "cur58-form-audit-row-is-the-hosts",
+        _AUTH58,
+        _FORM_AUDIT,
+        "    await chosen.record(session, audit_log.HOST)\n",
+        _CLAIM_K,
+        _T_FORM,
+    ),
+    # --- the recovery command
+    (
+        "cur58-recovery-skips-the-predicate",
+        _AUTH58,
+        "        name = tenancy.canonical_login_name(login_name)\n        " + _PREDICATE_CALL,
+        "        name = tenancy.canonical_login_name(login_name)\n"
+        "        currency = reference_currency",
+        _CLAIM_K,
+        _T_RECOVERY,
+    ),
+    (
+        "cur58-recovery-audit-row-dropped",
+        _AUTH58,
+        "        await chosen.record(session, audit_log.HOST)\n",
+        "        pass\n",
+        _CLAIM_K,
+        _T_RECOVERY,
+    ),
+    (
+        "cur58-recovery-claims-with-no-currency-asked",
+        _AUTH58,
+        "        if reference_currency is None:\n",
+        "        if False:\n",
+        _CLAIM_K,
+        (f"{_CLAIM}::test_recovery_refuses_to_claim_with_no_currency_and_keeps_nothing",),
+    ),
+    (
+        "cur58-recovery-takes-a-currency-on-a-claimed-instance",
+        _AUTH58,
+        "    elif reference_currency is not None:\n",
+        "    elif False:\n",
+        _CLAIM_K,
+        (f"{_CLAIM}::test_recovery_on_a_claimed_instance_never_writes_the_currency",),
+    ),
+    # --- the first provider sign-in
+    (
+        "cur58-provider-skips-the-predicate",
+        _OIDC58,
+        "        " + _PREDICATE_CALL,
+        "        currency = reference_currency",
+        _CLAIM_K,
+        _T_PROVIDER,
+    ),
+    (
+        "cur58-provider-audit-row-dropped",
+        _OIDC58,
+        _PROVIDER_AUDIT,
+        "        pass\n",
+        _CLAIM_K,
+        _T_PROVIDER,
+    ),
+    (
+        "cur58-provider-audit-row-is-the-hosts",
+        _OIDC58,
+        _PROVIDER_AUDIT,
+        "        await chosen.record(session, audit_log.HOST)\n",
+        _CLAIM_K,
+        _T_PROVIDER,
+    ),
+    (
+        "cur58-provider-carries-a-currency-on-a-rebind",
+        _OIDC58,
+        "    if claiming and not await tenancy.is_claimed(session):\n",
+        "    if claiming:\n",
+        _CLAIM_K,
+        _T_REBIND,
+    ),
+    (
+        "cur58-provider-carries-a-currency-on-any-start",
+        _OIDC58,
+        "    if claiming and not await tenancy.is_claimed(session):\n",
+        "    if reference_currency is not None:\n",
+        _CLAIM_K,
+        _T_REBIND,
+    ),
+    (
+        "cur58-provider-claims-from-a-row-with-no-currency",
+        _OIDC58,
+        "        if currency is None:\n",
+        "        if False:\n",
+        _CLAIM_K,
+        (f"{_CLAIM}::test_a_first_claim_whose_row_carries_no_currency_is_refused_at_the_callback",),
+    ),
+    # --- the write, and its images
+    (
+        "cur58-choice-reaches-every-tenants-row",
+        _SETTINGS58,
+        "    row.reference_currency = code\n",
+        "    row.reference_currency = code\n"
+        '    await session.execute(__import__("sqlalchemy").update(TenantSettings)'
+        ".values(reference_currency=code))\n",
+        _CLAIM_K,
+    ),
+    (
+        "cur58-audit-after-image-is-the-before",
+        _SETTINGS58,
+        "before=before, after=audit_log.image(row))",
+        "before=before, after=before)",
+        _CLAIM_K,
+    ),
+    # --- invariant S17, where a membership is written
+    (
+        "cur58-s17-not-checked",
+        _TENANCY58,
+        "    if role == Role.ADMINISTRATOR and not await has_reference_currency(session, "
+        "tenant.id):\n",
+        "    if False:\n",
+        _CLAIM_K,
+        _T_S17,
+    ),
+    (
+        "cur58-s17-reads-any-tenants-currency",
+        _TENANCY58,
+        "                    TenantSettings.tenant_id == tenant_id,\n",
+        "",
+        _CLAIM_K,
+        _T_S17,
+    ),
+    (
+        "cur58-s17-holds-users-too",
+        _TENANCY58,
+        "    if role == Role.ADMINISTRATOR and not await has_reference_currency(",
+        "    if not await has_reference_currency(",
+        _CLAIM_K,
+        _T_S17,
+    ),
+    # --- the session read
+    (
+        "cur58-first-claim-on-every-unclaimed-read",
+        _ROUTER58,
+        "            state is auth_service.InstanceState.UNCLAIMED\n"
+        "            and not await auth_service.is_claimed(session)\n",
+        "            state is auth_service.InstanceState.UNCLAIMED\n",
+        _CLAIM_K,
+        (f"{_CLAIM}::test_in_oidc_mode_a_rebind_is_unclaimed_and_not_a_first_claim",),
+    ),
+    (
+        "cur58-first-claim-never",
+        _ROUTER58,
+        "            state is auth_service.InstanceState.UNCLAIMED\n"
+        "            and not await auth_service.is_claimed(session)\n",
+        "            False\n",
+        _CLAIM_K,
+        (
+            f"{_CLAIM}::"
+            "test_the_session_read_says_a_first_claim_is_owed_only_while_nobody_has_claimed",
+        ),
+    ),
+    # --- the predicate, against the fixture both suites read
+    (
+        "cur58-predicate-no-strip",
+        _SETTINGS58,
+        "    code = raw.strip()\n    if not REFERENCE_CURRENCY_RE",
+        "    code = raw\n    if not REFERENCE_CURRENCY_RE",
+        _FIXTURE_K,
+        _T_FIXTURE_STORED,
+    ),
+    (
+        "cur58-predicate-no-upper",
+        _SETTINGS58,
+        "    return code.upper()\n",
+        "    return code\n",
+        _FIXTURE_K,
+        _T_FIXTURE_STORED,
+    ),
+    (
+        # The hole the first draft had: a dotless i and a long s upper-case into A to Z.
+        "cur58-predicate-matches-after-the-upper-casing",
+        _SETTINGS58,
+        "    if not REFERENCE_CURRENCY_RE.fullmatch(code):\n",
+        "    if not REFERENCE_CURRENCY_RE.fullmatch(code.upper()):\n",
+        _FIXTURE_K,
+        _T_FIXTURE_REFUSED,
+    ),
+    (
+        "cur58-predicate-four-letters",
+        _SETTINGS58,
+        _CURRENCY_RE,
+        'REFERENCE_CURRENCY_RE = re.compile(r"[A-Za-z]{3,4}")',
+        _FIXTURE_K,
+        _T_FIXTURE_REFUSED,
+    ),
+    (
+        "cur58-predicate-any-three-characters",
+        _SETTINGS58,
+        _CURRENCY_RE,
+        'REFERENCE_CURRENCY_RE = re.compile(r"\\S{3}")',
+        _FIXTURE_K,
+        _T_FIXTURE_REFUSED,
+    ),
+    (
+        "cur58-predicate-blank-is-not-required",
+        _SETTINGS58,
+        "    if raw is None or not raw.strip():\n",
+        "    if raw is None:\n",
+        _FIXTURE_K,
+        _T_FIXTURE_REFUSED,
+    ),
+    (
+        # A fixture row flipped: the suite, not the service, is what changed.
+        "cur58-fixture-row-flipped",
+        _CURRENCIES,
+        '      "code": "eur",\n      "canonical": "EUR",',
+        '      "code": "eur",\n      "canonical": null,',
+        _FIXTURE_K,
+        _T_FIXTURE_REFUSED,
     ),
 ]
 
@@ -707,6 +1037,7 @@ CASES += [
 _REVISIONS = [
     ROOT / "alembic/versions/20261122_001_every_table_in_docs_schema.py",
     ROOT / "alembic/versions/20261130_002_forms_link_ends_and_tag_settings.py",
+    ROOT / "alembic/versions/20261202_003_reference_currency_chosen_at_claim.py",
 ]
 _PROBE = "test_the_database_refuses_the_violation_by_name"
 _VOCABULARY = "test_each_value_is_accepted_and_one_outside_is_refused"
@@ -888,6 +1219,18 @@ CASES += [
         '"SELECT 1 FROM categories",\n        "categories holds rows',
         '"SELECT 1 FROM categories LIMIT 0",\n        "categories holds rows',
         _STOPS,
+    ),
+    (
+        # #58: revision 003's one stop, on an audit row revision 002 cannot hold.
+        "db-stop-003-downgrade-on-a-host-audit-row",
+        _REVISIONS[2],
+        "\"SELECT 1 FROM audit_log WHERE source = 'host'\",",
+        "\"SELECT 1 FROM audit_log WHERE source = 'host' LIMIT 0\",",
+        _STOPS,
+        (
+            "tests/test_schema_revision_stops.py::"
+            "test_revision_003s_downgrade_stops_on_a_host_audit_row",
+        ),
     ),
 ]
 CASES.append(

@@ -2,9 +2,11 @@
 column asks for that are not a single refusal (#4).
 
 - The seed rows (`AGENTS.md` rule 17 declares them): the default tenant, the
-  instance-settings singleton, the default tenant's settings row with the reference
-  currency the environment gives, and its Devices section. No principal.
-- That reference currency is read once (#19): no later revision rewrites a stored one.
+  instance-settings singleton, the default tenant's settings row with no reference
+  currency, and its Devices section. No principal.
+- The reference currency is one somebody chose (#58): a database migrated from empty
+  holds none at any revision, no setting names one, no later revision rewrites a
+  stored one (#19), and revision 003 leaves what an earlier revision 001 seeded.
 - Rule 3: a drive that is failed, installed, and waiting on a claim is three ordinary
   rows, and is accepted.
 - Rule 5: a recorded time is never null and defaults to the database clock.
@@ -44,7 +46,8 @@ async def test_the_default_tenant_has_its_settings_row_and_its_devices_section()
         row = settings[0]
         assert row["tenant_id"] == tenant_id
         assert (row["formatting_locale"], row["time_zone"]) == ("en-AU", "UTC")
-        assert row["reference_currency"] == get_settings().reference_currency
+        # Nobody has chosen one: the first claim does (#58).
+        assert row["reference_currency"] is None
         assert (row["asset_tag_auto"], row["asset_tag_prefix"], row["asset_tag_digits"]) == (
             True,
             "",
@@ -76,12 +79,18 @@ async def test_the_default_tenant_has_its_settings_row_and_its_devices_section()
         ] == [(tenant_id, "devices", "Devices", True, "person")]
 
 
+def _revisions() -> list:
+    """Every revision, newest first."""
+    scripts = ScriptDirectory.from_config(Config("alembic.ini"))
+    found = list(scripts.walk_revisions("base", "heads"))
+    # Not empty, and whole: a walk that found nothing would run nothing below.
+    assert found[-1].revision == "001" and len(found) >= 2
+    return found
+
+
 def _later_revisions() -> list:
     """Every revision after 001, newest first: the ones an existing installation runs."""
-    scripts = ScriptDirectory.from_config(Config("alembic.ini"))
-    later = [r for r in scripts.walk_revisions("base", "heads") if r.revision != "001"]
-    assert "002" in {r.revision for r in later}
-    return later
+    return [r for r in _revisions() if r.revision != "001"]
 
 
 async def _run(conn, step) -> None:
@@ -97,24 +106,77 @@ async def _currencies(conn) -> dict:
     return dict(found.all())
 
 
+async def _not_null(conn, table: str, column: str) -> bool:
+    found = await conn.execute(
+        text(
+            "SELECT a.attnotnull FROM pg_attribute a WHERE a.attrelid = to_regclass(:t) "
+            "AND a.attname = :c"
+        ),
+        {"t": table, "c": column},
+    )
+    return found.scalar_one()
+
+
+#: `REFERENCE_CURRENCY` as an operator might still have it in an `.env` written before
+#: #58. Nothing reads it: no revision and no setting.
+ENVIRONMENTS = [None, "AUD", "usd"]
+
+
+@pytest.mark.parametrize("environment", ENVIRONMENTS)
+async def test_a_database_migrated_from_empty_holds_no_reference_currency_at_any_revision(
+    monkeypatch, environment
+):
+    """#58: the first start cannot produce an installation whose currency nobody
+    chose. Every revision is run from an empty schema, one at a time, with the old
+    `REFERENCE_CURRENCY` setting unset, set to the old default and set to another
+    code: after each revision the seeded row holds no currency. Until #58, revision
+    001 seeded `AUD`, or whatever the environment named. On one connection, in a
+    transaction that is rolled back (`tests.db_rows.database`)."""
+    revisions = _revisions()
+    try:
+        if environment is None:
+            monkeypatch.delenv("REFERENCE_CURRENCY", raising=False)
+        else:
+            monkeypatch.setenv("REFERENCE_CURRENCY", environment)
+        get_settings.cache_clear()
+        async with database() as conn:
+            for revision in revisions:
+                await _run(conn, revision.module.downgrade)
+            assert await _columns(conn, "tenant_settings") == set()
+            for revision in reversed(revisions):
+                await _run(conn, revision.module.upgrade)
+                assert list((await _currencies(conn)).values()) == [None], revision.revision
+                assert not await _not_null(conn, "tenant_settings", "reference_currency")
+    finally:
+        monkeypatch.undo()
+        get_settings.cache_clear()
+
+
+def test_no_setting_names_a_reference_currency():
+    """#58: the application has no setting that could carry a default currency."""
+    assert not any("currency" in name for name in type(get_settings()).model_fields)
+
+
 @pytest.mark.parametrize(
     ("stored", "environment"),
     [
-        ("EUR", None),  # REFERENCE_CURRENCY unset: the application's default
-        ("EUR", "AUD"),  # set to that default
-        ("EUR", "usd"),  # set to another currency, as an operator might type it
-        ("AUD", "USD"),  # the row holds the default, and the setting differs
+        ("EUR", None),
+        ("EUR", "AUD"),  # the old setting's default, as an old `.env` might still say
+        ("EUR", "usd"),
+        ("AUD", "USD"),  # the row holds what an earlier revision 001 seeded by default
+        (None, "USD"),  # an unclaimed tenant: nobody has chosen, and no revision does
     ],
 )
 async def test_no_later_revision_rewrites_a_stored_reference_currency(
     monkeypatch, stored, environment
 ):
-    """Revision 001 reads `REFERENCE_CURRENCY` once (#19): from then on the stored row is
-    the setting. Every later revision, run down to 001's shape and up again with the
-    setting changed, leaves each tenant's row as it was: the default tenant's, and a
-    second tenant's that differs from it and from the setting. A row that holds the
-    application's default is a choice like any other. The revisions run on one connection,
-    in a transaction that is rolled back (`tests.db_rows.database`)."""
+    """From the first claim on, the stored row is the setting (#19, #58). Every later
+    revision, run down to 001's shape and up again, leaves each tenant's row as it
+    was: the default tenant's, and a second tenant's that differs from it. A row that
+    holds what an earlier revision 001 seeded is left alone like any other, and so is
+    a row that holds none. The old `REFERENCE_CURRENCY` setting is in the environment
+    throughout, and changes nothing. The revisions run on one connection, in a
+    transaction that is rolled back (`tests.db_rows.database`)."""
     later = _later_revisions()
     try:
         if environment is None:
@@ -122,7 +184,6 @@ async def test_no_later_revision_rewrites_a_stored_reference_currency(
         else:
             monkeypatch.setenv("REFERENCE_CURRENCY", environment)
         get_settings.cache_clear()
-        assert get_settings().reference_currency != stored
         async with database() as conn:
             rows = await Rows.default(conn)
             second = await Rows.second(conn)
@@ -145,6 +206,35 @@ async def test_no_later_revision_rewrites_a_stored_reference_currency(
     finally:
         monkeypatch.undo()
         get_settings.cache_clear()
+
+
+@pytest.mark.parametrize("seeded", ["AUD", "USD"])
+async def test_revision_003_on_a_database_an_earlier_001_built_leaves_the_stored_currency(seeded):
+    """Until #58, revision 001 created the column `NOT NULL` and seeded it from the
+    environment. Such a database, stamped at 002, runs revision 003: the column loses
+    its `NOT NULL` and each tenant's stored currency is untouched, the default
+    tenant's and a second tenant's. The earlier shape is rebuilt here by walking down
+    to revision 002 and putting the `NOT NULL` back by hand."""
+    three = next(r for r in _revisions() if r.revision == "003")
+    async with database() as conn:
+        rows = await Rows.default(conn)
+        second = await Rows.second(conn)
+        for tenant, currency in ((rows.tenant_id, seeded), (second.tenant_id, "JPY")):
+            await conn.execute(
+                text("UPDATE tenant_settings SET reference_currency = :c WHERE tenant_id = :t"),
+                {"c": currency, "t": tenant},
+            )
+        expected = {rows.tenant_id: seeded, second.tenant_id: "JPY"}
+        await _run(conn, three.module.downgrade)
+        await conn.execute(
+            text("ALTER TABLE tenant_settings ALTER COLUMN reference_currency SET NOT NULL")
+        )
+        assert await _not_null(conn, "tenant_settings", "reference_currency")
+
+        await _run(conn, three.module.upgrade)
+
+        assert not await _not_null(conn, "tenant_settings", "reference_currency")
+        assert await _currencies(conn) == expected
 
 
 async def _columns(conn, table: str) -> set[str]:

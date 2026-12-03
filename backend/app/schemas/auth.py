@@ -39,17 +39,26 @@ class SessionRead(BaseModel):
     login_name: str | None = None
     #: The signed-in principal's role in its tenant, null when not signed in.
     role: Literal["administrator", "user"] | None = None
+    #: True on an `unclaimed` read when the instance has no administrator at all:
+    #: the claim that follows is a first claim, which chooses the reference
+    #: currency (#58), so the setup screen asks for it. False for the other
+    #: `unclaimed` (OIDC mode, an administrator with no binding yet), which never
+    #: asks, and on every other state.
+    first_claim: bool = False
 
 
 class SetupRequest(BaseModel):
-    """`POST /auth/setup`: the token from the API log, and the first
-    administrator's sign-in name and password. The name's shape is the
-    service's to judge (`tenancy.canonical_login_name`), so the 422 names the
-    rule rather than a length."""
+    """`POST /auth/setup`: the token from the API log, the first administrator's
+    sign-in name and password, and the reference currency they chose (#58:
+    required, never defaulted). The name's shape and the currency's are the
+    service's to judge (`tenancy.canonical_login_name`,
+    `tenant_settings.canonical_reference_currency`), so the 422 names the rule
+    rather than a length."""
 
     token: str = Field(min_length=1, max_length=256)
     login_name: str = Field(min_length=1, max_length=256)
     password: str = Field(min_length=1, max_length=4096)
+    reference_currency: str = Field(min_length=1, max_length=64)
 
 
 class LoginRequest(BaseModel):
@@ -61,11 +70,15 @@ class OidcStartRequest(BaseModel):
     """`POST /auth/oidc/start`: begin a login at the provider. `setup_token` is
     required only while the instance needs a binding (it reports `unclaimed`):
     it is what lets the identity that completes this login be bound to an
-    administrator — a new one on an unclaimed instance."""
+    administrator — a new one on an unclaimed instance. `reference_currency` is
+    required by the service exactly when the login is a first claim (no
+    administrator exists yet; `first_claim` on the session read), and is stored
+    nowhere at any other start (#58)."""
 
     model_config = ConfigDict(extra="forbid")
 
     setup_token: str | None = Field(default=None, min_length=1, max_length=256)
+    reference_currency: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class OidcStartRead(BaseModel):

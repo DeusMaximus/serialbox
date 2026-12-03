@@ -19,7 +19,10 @@ host, not a request, so no network path can reach it (upstream §5.6, route bypa
 principal it is told about — `--login-name`, or `--principal` with an id from
 `list-principals` — and, told about none, on the only administrator there is,
 refusing when there are several. On an unclaimed instance `reset-password
---login-name NAME` claims it: the first administrator, in the default tenant.
+--login-name NAME --reference-currency CODE` claims it: the first administrator,
+in the default tenant, with the reference currency whoever runs it chose (#58).
+Both are required then, and `--reference-currency` is refused on a claimed
+instance: a claim chooses the currency once, and this command never changes it.
 
 Every command prints what it did and appends an audit event, except
 `list-principals`, which only reads.
@@ -61,11 +64,18 @@ async def _rebind_oidc(principal_id: uuid.UUID | None) -> tuple[oidc_service.Reb
 
 
 async def _reset_password(
-    password: str, login_name: str | None, principal_id: uuid.UUID | None
+    password: str,
+    login_name: str | None,
+    principal_id: uuid.UUID | None,
+    reference_currency: str | None = None,
 ) -> int:
     async with get_sessionmaker()() as session:
         return await auth_service.recovery_reset_password(
-            session, password=password, login_name=login_name, principal_id=principal_id
+            session,
+            password=password,
+            login_name=login_name,
+            principal_id=principal_id,
+            reference_currency=reference_currency,
         )
 
 
@@ -116,6 +126,12 @@ def main(argv: list[str] | None = None) -> int:
         help="set a principal's password and revoke its sessions; claims an unclaimed instance",
     )
     reset.add_argument("--login-name", default=None, help="the principal's sign-in name")
+    reset.add_argument(
+        "--reference-currency",
+        default=None,
+        help="an ISO 4217 code, such as EUR: required when this claims an unclaimed "
+        "instance, and refused on a claimed one",
+    )
     _principal_argument(reset)
     reset.add_argument(
         "--password-stdin",
@@ -156,7 +172,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "reset-password":
         password = _read_password(args.password_stdin)
         try:
-            revoked = asyncio.run(_reset_password(password, args.login_name, args.principal))
+            revoked = asyncio.run(
+                _reset_password(password, args.login_name, args.principal, args.reference_currency)
+            )
         except (InvalidInputError, auth_service.RecoveryError) as exc:
             raise SystemExit(str(exc)) from exc
         print(f"Password reset. {revoked} session(s) revoked. Sign in with the new password.")

@@ -795,6 +795,11 @@ async def _who(rows: Rows, kind, cred) -> dict:
     return {"principal_id": await _principal(rows), "credential_kind": kind, "credential_id": cred}
 
 
+async def _host_who(rows: Rows) -> dict:
+    """A host-side write that names a principal and its credential."""
+    return {**await _who(rows, kind="session", cred=uuid.uuid4()), "source": "host"}
+
+
 ISSUER = "https://id.example.com"
 
 PROBES: list[Probe | Statement] = [
@@ -832,6 +837,20 @@ PROBES: list[Probe | Statement] = [
         same_value("personal_access_token", "token_prefix", "prefixx"),
     ),
     U("ix_oidc_login_state_hash", "oidc_login", same_value("oidc_login", "state_hash", "s")),
+    C(
+        "ck_oidc_login_reference_currency_code",
+        "oidc_login",
+        {"reference_currency": "eur"},
+        {"reference_currency": "EUR"},
+        {"reference_currency": None},
+        label="lower-case",
+    ),
+    C(
+        "ck_oidc_login_reference_currency_code",
+        "oidc_login",
+        {"reference_currency": "EURO"},
+        label="four-letters",
+    ),
     C(
         "ck_security_event_event_type_shape",
         "security_event",
@@ -874,6 +893,8 @@ PROBES: list[Probe | Statement] = [
         "tenant_settings",
         settings(reference_currency="aud"),
         settings(reference_currency="USD"),
+        # Nobody has chosen one: an unclaimed tenant's row (#58).
+        settings(reference_currency=None),
         label="lower-case",
     ),
     C(
@@ -2267,6 +2288,13 @@ PROBES: list[Probe | Statement] = [
         "audit_log",
         {"credential_kind": "pat", "credential_id": uuid.uuid4()},
         label="credential-alone",
+    ),
+    C(
+        "ck_audit_log_host_has_no_principal",
+        "audit_log",
+        lambda r: _host_who(r),
+        {"source": "host"},
+        lambda r: _who(r, kind="session", cred=uuid.uuid4()),
     ),
     C(
         "ck_audit_log_no_draft_images",

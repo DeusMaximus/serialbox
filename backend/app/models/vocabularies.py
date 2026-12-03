@@ -94,6 +94,7 @@ VOCABULARIES: dict[str, tuple[str, ...]] = {
     "correction_kind": ("amended", "removed"),
     "changeset_status": ("draft", "confirmed"),
     "write_source": ("ui", "api", "mcp", "import"),
+    "audit_source": ("ui", "api", "mcp", "import", "host"),
     "audit_action": ("create", "update", "delete", "confirm", "discard"),
     "credential_kind": ("session", "pat", "mcp"),
     "principal_kind": (

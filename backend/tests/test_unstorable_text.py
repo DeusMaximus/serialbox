@@ -244,7 +244,15 @@ async def test_a_credential_with_no_utf8_form_is_a_422(http_client, path, body, 
     [
         ("/auth/login", {"login_name": "admin", "password": "a\x00b"}),
         ("/auth/login", {"login_name": "a\x00b", "password": "p"}),
-        ("/auth/setup", {"login_name": "admin", "token": "a\x00b", "password": "p"}),
+        (
+            "/auth/setup",
+            {
+                "login_name": "admin",
+                "token": "a\x00b",
+                "password": "p",
+                "reference_currency": "AUD",
+            },
+        ),
     ],
 )
 async def test_a_nul_in_a_credential_stays_a_wrong_answer(http_client, path_and_body):

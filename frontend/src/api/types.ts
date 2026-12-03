@@ -59,6 +59,11 @@ export interface AuthSession {
   /** The signed-in principal's role in its tenant membership; null when no one
    *  is signed in. */
   role: "administrator" | "user" | null;
+  /** True on an `unclaimed` read when the instance has no administrator at all:
+   *  the claim that follows is a first claim, which chooses the reference
+   *  currency, so the setup screen asks for it. False for the other `unclaimed`
+   *  (OIDC mode, an administrator with no binding yet) and on every other state. */
+  first_claim: boolean;
 }
 
 /** `POST /auth/oidc/start`: where the browser goes next. The response also sets

@@ -16,6 +16,9 @@ there is one of either:
 
 This module writes nothing on its own behalf beyond `create_principal`, and its
 callers hold the write gate (rule 18) before they read what they decide from.
+`create_principal` is the one path that writes a membership, so it is where
+invariant S17 is checked: a tenant is given an administrator only once it has a
+reference currency (`docs/schema.md` → *The invariants*; #58).
 The design of these tables is *Schema design*'s (#3); their signed-off form
 lands in revision 001 (#4).
 """
@@ -31,7 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import error_codes
 from app.exceptions import InvalidInputError
-from app.models import Membership, PrincipalRecord, Role, Tenant
+from app.models import Membership, PrincipalRecord, Role, Tenant, TenantSettings
 
 #: A sign-in name: what local password sign-in names a principal by. Short,
 #: case-insensitive (stored lowercased), and from a small alphabet so it reads
@@ -41,10 +44,20 @@ LOGIN_NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 _MISSING_DEFAULT_TENANT = (
     "the default tenant is missing — migrations create it; run `alembic upgrade head`"
 )
+_S17 = (
+    "S17: a tenant is given an administrator only once it has a reference currency — "
+    "the operation that claims it writes the one somebody chose first"
+)
 _LOGIN_NAME_INVALID = (
     "A sign-in name is 1 to 64 letters, digits, dots, hyphens or underscores, "
     "starting with a letter or digit."
 )
+
+
+class InvariantBroken(RuntimeError):
+    """A write would leave the stored state breaking one of the invariants the
+    service holds (`docs/schema.md` → *The invariants*). The message names it. A
+    defect in the operation that tried, never a client's error."""
 
 
 @dataclass(frozen=True)
@@ -138,6 +151,21 @@ async def principal_by_identity(
     return (await session.execute(query)).scalar_one_or_none()
 
 
+async def has_reference_currency(session: AsyncSession, tenant_id: uuid.UUID) -> bool:
+    """Invariant S17's other half: whether `tenant_id`'s settings row holds a
+    reference currency. A tenant with no settings row has none."""
+    return bool(
+        await session.scalar(
+            select(
+                exists().where(
+                    TenantSettings.tenant_id == tenant_id,
+                    TenantSettings.reference_currency.is_not(None),
+                )
+            )
+        )
+    )
+
+
 async def create_principal(
     session: AsyncSession,
     *,
@@ -149,7 +177,11 @@ async def create_principal(
     display_name: str | None = None,
 ) -> PrincipalRecord:
     """A principal and its one membership, in `tenant` with `role`. The caller
-    holds the write gate and commits."""
+    holds the write gate and commits. An administrator is refused while the tenant
+    has no reference currency (invariant S17): a first claim writes the chosen one
+    before it calls this."""
+    if role == Role.ADMINISTRATOR and not await has_reference_currency(session, tenant.id):
+        raise InvariantBroken(_S17)
     principal = PrincipalRecord(
         login_name=login_name,
         oidc_issuer=oidc_issuer,
