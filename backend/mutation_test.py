@@ -2892,6 +2892,16 @@ CASES += [
         "python_s_traceback",
         (_KEPT + "test_a_kept_exception_is_python_s_traceback_with_the_server_s_type_lines",),
     ),
+    # A group's members read through `exc.exceptions`, which a subclass can replace, not
+    # from the group's own tuple (#88; the orchestrator's mutant on PR #85).
+    (
+        "log83-own-members",
+        _HYGIENE,
+        "        members = BaseExceptionGroup.exceptions.__get__(exc)\n",
+        "        members = exc.exceptions\n",
+        "replaces_its_members",
+        (_KEPT + "test_a_group_that_replaces_its_members_is_written_from_its_own",),
+    ),
 ]
 
 # --- #78: the harness's own verdict, held by tests/test_mutation_verdict.py against a
