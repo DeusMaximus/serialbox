@@ -42,7 +42,7 @@ Template:
 
 ---
 
-## 2026-12-03 — Claude Code (Fable 5.2, orchestrator) — #83 and #58 merged; PRs #91 (#88) and #92 (#87) verified, taking `main` in before their merge; #87 to #90, #93 and #94 filed
+## 2026-12-03 — Claude Code (Fable 5.2, orchestrator) — #83, #58 and #88 merged; PR #92 (#87) verified, taking `main` in before its merge; #87 to #90, #93 and #94 filed
 - **Done:**
   - PR #85 (#83) merged as `07cb6f1` on the owner's word, at `d938886`. Own mutants 6 of 7 killed; the survivor (a group's members read through `exc.exceptions`) became #88.
   - **PR #86 (#58) merged as `5021d33` on the owner's word, at `8d9398c`.** The worker's entry is below.
@@ -50,17 +50,17 @@ Template:
     - The briefed round (GPT-6.1 Sol, `.dev/58/review-brief-1.md`) at `8d9398c`: GO, no findings (issuecomment-7377592972, copy in `.dev/58/review-1.md`). It re-measured the negative control, ran the PR's 50 tracked cases at the merged head, built eight migration shapes up and down, and claimed through the packaged stack's nginx.
     - The owner's sign-off is on the PR (issuecomment-7377762578): Deliberate calls 1 to 19, with the brief's fifth write source (`host`), rule 17, the spec and revision 001 edited in place.
     - Lane 1 closed out: worktree, local and remote branch, `serialbox_test_58`, the reviewer's worktree, and the orchestrator's `v86` and `serialbox_test_v86` removed.
-  - PR #91 (#88, the second machine's lane) checked at `6270fef`: 27 passed here, `-k log83-own-members` RED, four own mutants on the guarded read all killed. The owner has said to merge it.
+  - **PR #91 (#88, the second machine's lane) merged as `6524aba` on the owner's word, at `da792cc`.** Checked at `6270fef`: 27 passed here, `-k log83-own-members` RED, four own mutants on the guarded read all killed. Its merge of `main` (`da792cc`) differed from a mechanical one only in the counts row, CI passed there and the Codex connector's last pass was clean. The worker's entry is below.
   - PR #92 (#87, lane 2) checked at `a2e428d`: the harness's own tests 28 passed; `-k log87-` 3 of 3, `-k mut87-` 12 of 12 and `-k mut78-rerun` 3 of 3 RED, tree clean, no process left. Deliberate call 1 holds (the check at the top of `_KeptTraceback.exception` ends no cycle: with it removed the suite ends in 5 seconds). Of seven own mutants on the harness four survived, all small; they are #93. The owner has said to merge it as it is.
   - Filed at the owner's direction: #87, #88, #89 (M1; one question for the owner), #90, then #93 (the harness's limit: four surviving mutants and two unheld branches; low) and #94 (a kept exception through a task group the framework runs, under a real server; low).
-- **Decisions (the owner's, 2026-12-03):** #85 and #86 merged; #91 and #92 to merge, each after it takes `main` in and the orchestrator checks that merge; #92 merges with its survivors filed, not fixed; a lane on the second machine for something small.
+- **Decisions (the owner's, 2026-12-03):** #85, #86 and #91 merged; #92 to merge after it takes `main` in and the orchestrator checks that merge; #92 merges with its survivors filed, not fixed; a lane on the second machine for something small.
 - **State:**
-  - `main` is `5021d33` plus this entry: three migrations, one head (`003`); revision 001 was edited in place, once. Backend 3706 passed, 1 xfailed. The harness has 725 cases. `REFERENCE_CURRENCY` is gone: a claim chooses the currency.
-  - The second machine's lane: #88's worker is merging `main` into PR #91 (the counts row becomes 726), then asks for the Codex connector's last pass. The orchestrator watches CI from here, because that machine's `gh` token cannot read checks.
-  - Lane 2: #87's worker has handed back and waits. PR #92 takes `main` in after #91 merges (the counts row becomes 741). Its worktree, branch and `serialbox_test_87` are kept. Its Codex passes are spent, so the orchestrator checks the merge commit itself.
+  - `main` is `6524aba` plus this entry: three migrations, one head (`003`); revision 001 was edited in place, once. Backend 3709 collected (3706 passed, 1 xfailed at `5021d33`, and #88's three tests). The harness has 726 cases. `REFERENCE_CURRENCY` is gone: a claim chooses the currency.
+  - The second machine's lane: #88's worker has been asked to remove its worktree and branch there; its database is dropped and its Postgres container stopped. Nothing of the project's exists only on that machine.
+  - Lane 2: #87's worker is merging `main` (`6524aba`) into PR #92 (the counts row becomes 741). Its worktree, branch and `serialbox_test_87` are kept. Its Codex passes are spent, so the orchestrator checks the merge commit itself.
   - Lanes 1 and 3 are free.
   - The second machine: the backend suite gives `main`'s count there. It has no git identity, its `gh` token cannot read the checks API, and `gh issue view --comments` fails there (`--json` works). A brief for it says so.
-  - The orchestrator keeps `v91` and `v92` worktrees and `serialbox_test_v91` and `_v92`.
+  - The orchestrator keeps a `v92` worktree and `serialbox_test_v92`.
   - Greptile posted on none of PRs #51 to #92. Whether it is still enabled is unchecked.
   - Stale local branches from earlier review rounds (`t3/review-brief…`, `t3/follow-review-brief…`) are still in the main checkout.
 - **Waiting on the owner:**
@@ -68,9 +68,29 @@ Template:
   - #89's question. #62 (the docs site). #47's question. #39's two questions. #33's question, #27 and #11.
   - `docs/design.md` → Open, and the items carried from the entry of 2026-11-23 (in `.agents/handoff/2026-12.md`).
 - **Next:**
-  - Merge #91 when its merged head is green and checked, then have #87's worker take `main` in on #92, check it, and merge. Close out each lane (the second machine's worktree, branch and container too) and commit each worker's entry with its Merged line.
+  - When #87's worker hands back: check its merge commit against a mechanical merge, CI green, then merge #92 on the owner's word already given. Close out lane 2 and commit the worker's entry with its Merged line. Confirm the second machine's lane is closed out.
   - For a free implementer lane: #70 and #75 (both waited for #58), #82, #84, #93, #94, #60, #61. #82 and #93 edit `mutation_test.py`: after #92.
   - #26's body calls its person row "the first write to `audit_log`"; #86 wrote the first. #67 waits for its diagnosis brief. In M1, #49, #50, #53 and #56 are ready; #53 before #56.
+
+## 2026-12-03 — Claude Code (Opus 5.5, worker, second machine) — #88: kept-exception tests for anyio's task groups and a subclass that replaces its members
+- **Done:**
+  - PR #91 (closes #88), opened at `6270fef`, CI green (Changes, Backend; the rest skipped by the classifier).
+  - `backend/tests/test_kept_exceptions.py`: 3 tests (20 → 23).
+    - `test_an_anyio_task_group_s_failures_are_each_named`: a real anyio task group; each member's type and frames, no placeholder, anyio's group message withheld; equal to Python's own traceback with the server's type lines.
+    - `test_a_group_that_replaces_its_members_is_written_from_its_own`, for an `ExceptionGroup` and a `BaseExceptionGroup` subclass whose `exceptions` returns a decoy exception and a string. The record is written from the real members, without raising.
+  - `log83-own-members` (`exc.exceptions` for the guarded read), naming the subclass test. The `log83-` group 9 → 10.
+  - `main` (`5021d33`) merged in as `da792cc` (parents `6270fef`, `5021d33`); the counts row is 726. Re-run there: 726 cases; the two test files 27 passed; `-k log83-own-members` RED. The full suite was not re-run at `da792cc`.
+- **Decisions:** the PR's Deliberate calls. Chiefly: the case stays in `log83-`; the subclass test's expected text is Python's traceback of a plain group (Python's own formatter reads `exc.exceptions`); asyncio backend only; no real server for anyio. No product, brief, spec or `AGENTS.md` change.
+- **State:**
+  - Backend 3546 passed, 1 xfailed at `6270fef` (`main`'s 3543 on this machine, 17 min 20 s). `-k log83-`: 10/10 RED. Negative control on `cea0ba2`: 3 red, 0 green.
+  - The Codex connector's first pass clean at `6270fef`, its second and last clean at `da792cc`. Greptile silent.
+  - `serialbox_test_88` dropped; this machine's `serialbox-db-1` stopped.
+- **On the second machine:**
+  - No git identity: commits use `-c user.name/user.email` with the repository's usual noreply address.
+  - The `gh` token gets 403 on the checks API, so T3's PR watch failed; CI read from the Actions runs instead.
+  - `gh issue view --comments` and `gh pr edit` fail on Projects (classic); use `--json`, and `gh api -X PATCH repos/…/pulls/N -F body=@file`.
+- **Next:** proposed and since filed as #94: an anyio failure through Starlette's own task groups under a real server.
+- **Merged** as `6524aba` on the owner's word, at `da792cc` (2026-12-03). The lane on the second machine closed out at the orchestrator's request.
 
 ## 2026-12-03 — Claude Code (Fable 5.2, design seat, lane 1) — #58: PR #86 at `8d9398c`, GO from the briefed round, waiting on the owner's sign-off
 - **Done:**
@@ -178,26 +198,3 @@ Template:
 - **Next:**
   - Verify #58's PR when its worker hands back, then arrange the line-by-line check and the briefed round.
   - #70 and #75 go after #58, as do #60 and #61. #67 waits for its diagnosis brief. #82 and #84 are open and unstarted; #84 is low priority. Verify #83's PR when it opens. In M1, #49, #50, #53 and #56 are ready; #53 before #56.
-
-## 2026-12-03 — Claude Code (Opus 5.5, worker, lane 2) — #79: what the api process writes outside logging is held; PR #81 back for the owner after the orchestrator's round
-- **Done:**
-  - PR #81 (closes #79), head `2120d91`, CI green (5 checks; Frontend skipped).
-  - `app/log_hygiene.py`: `install_log_hygiene()` also installs, once per process, `sys.excepthook`, `threading.excepthook`, `sys.unraisablehook`, `warnings.showwarning` and `logging.Handler.handleError`.
-    - Exceptions become records on `serialbox.process`: frames and type; an ignored exception's object by type and code name; CPython's sentence only when registered.
-    - Warnings become a `py.warnings` record with place and category only, and the factory withholds any other `py.warnings` record.
-    - A failing handler writes the record's code location plus frames and type.
-    - Hooks never raise (`_failed`).
-  - Rule 20: a new paragraph, and the known limit now names only output before the app is built and native code's own output. Library survey: no `print` or stderr write in a server path.
-  - Orchestrator's round: two surviving mutants put under test. `log79-warning-template` is killed by a new other-template row; `log79-hooks-once` by `test_a_hook_installed_later_stays_in_charge`. Every `log79-*` case names its tests (#78's sixth element). `main` (`055bb28`, #80) merged in by merge commit `459ac39`; the counts row is 681.
-  - `tests/test_outside_logging.py`: 37 tests. Negative control on `055bb28`: 22 red, 15 green. Suite: 3523 passed, 1 xfailed. Harness `-k log79-`: 20/20 RED, all by named tests.
-- **Decisions:** PR #81's Deliberate calls 1–8. Chiefly:
-  - channels written through logging;
-  - installed once, with a later hook left in charge;
-  - a thread keeps its name;
-  - warnings lose their words, per #77's call 5;
-  - `handleError` patched on the base class;
-  - no brief or spec change.
-- **State:** the Codex connector made two passes, `f5ce389` and `2120d91`, both clean; that is all it gets. Greptile did not post.
-- **Waiting on the owner:** the merge; the three proposed issues (filed as #83, which holds the two `_frames` proposals, and #84).
-- **Next:** after merge, close out lane 2 (worktree, branch, `serialbox_test_79`).
-- **Merged** as `c8e0e67` on the owner's word, at `2120d91` (2026-12-03). Lane 2 closed out by the orchestrator.
