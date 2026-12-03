@@ -91,7 +91,7 @@ from app.exceptions import UnavailableError
 from app.log_hygiene import name_outgoing_url
 from app.models import MCP_OAUTH_STATE_TABLE, OidcLogin, PrincipalRecord, Role
 from app.models.enums import AuthMode
-from app.services import audit, tenancy
+from app.services import audit, audit_log, tenancy, tenant_settings
 from app.services import auth as auth_service
 from app.services.text import is_storable_text
 from app.services.write_gate import acquire_write_gate
@@ -585,12 +585,19 @@ async def begin_login(
     setup_token: str | None,
     setup_state: SetupToken,
     budgets: FailureBudgets,
+    reference_currency: str | None = None,
 ) -> tuple[str, str]:
     """`POST /auth/oidc/start`. Returns the provider authorization URL the
     browser goes to and the raw binding value for the cookie. While the instance
     needs a binding the setup token is required and counts against the failure budget
     exactly as `POST /auth/setup` does (T8); a match is remembered on the row,
-    the token itself is consumed only when the callback binds."""
+    the token itself is consumed only when the callback binds.
+
+    A **first claim** — the token matched and no administrator exists — also
+    names the reference currency (#58): required then, judged by the one
+    predicate, and carried on the row to the callback that creates the
+    administrator. At any other start (a rebind, an ordinary sign-in) a submitted
+    currency is not stored and nothing is written from it."""
     # Discovery first, outside the gate: network I/O holds no lock, and an
     # unreachable provider is a 503 before anything is written.
     metadata = await provider.metadata()
@@ -605,6 +612,9 @@ async def begin_login(
                 session, budgets, request=request, target="/auth/oidc/start"
             )
         claiming = True
+    currency = None
+    if claiming and not await tenancy.is_claimed(session):
+        currency = tenant_settings.canonical_reference_currency(reference_currency)
     now = _now()
     # Housekeeping: rows that can no longer complete.
     await session.execute(
@@ -621,6 +631,7 @@ async def begin_login(
             nonce=nonce,
             code_verifier=verifier,
             claiming=claiming,
+            reference_currency=currency,
             expires_at=now + LOGIN_TTL,
         )
     )
@@ -698,6 +709,7 @@ async def complete_login(
         )
     row.used_at = now
     claiming, nonce, verifier = row.claiming, row.nonce, row.code_verifier
+    currency = row.reference_currency
     await session.commit()
 
     if error is not None or not code:
@@ -746,10 +758,24 @@ async def complete_login(
             code=CallbackError.SETUP_REQUIRED,
             detail="binding needed, no setup token at start",
         )
+    chosen = None
     if not await tenancy.is_claimed(session):
+        # A first claim chooses the reference currency (#58). A start that carried
+        # none was not one when it began: the setup screen starts again.
+        if currency is None:
+            raise await _refuse(
+                session,
+                request,
+                code=CallbackError.SETUP_REQUIRED,
+                detail="first claim, no reference currency at start",
+            )
+        tenant = await tenancy.default_tenant(session)
+        chosen = await tenant_settings.choose_reference_currency(
+            session, tenant_id=tenant.id, code=currency
+        )
         target = await tenancy.create_principal(
             session,
-            tenant=await tenancy.default_tenant(session),
+            tenant=tenant,
             role=Role.ADMINISTRATOR,
             oidc_issuer=provider.issuer,
             oidc_subject=subject,
@@ -770,7 +796,9 @@ async def complete_login(
         if display_name:
             target.display_name = display_name
         await session.flush()
-    raw = await _open_session(session, request, target, now, event=audit.SETUP_CLAIMED, commit=True)
+    raw = await _open_session(
+        session, request, target, now, event=audit.SETUP_CLAIMED, commit=True, chosen=chosen
+    )
     # Spent by what committed. Consumed before it, a failure in between left the
     # instance unclaimed with no token, and only a restart issues another (upstream #353).
     setup_state.consume()
@@ -785,14 +813,19 @@ async def _open_session(
     *,
     event: str,
     commit: bool = True,
+    chosen: tenant_settings.ChosenCurrency | None = None,
 ) -> str:
     """A fresh OIDC-mode session for `principal`, audited as `event` with the
-    tenant its membership names; committed."""
+    tenant its membership names; committed. `chosen` is the reference currency a
+    first claim wrote: its audit row names the principal and this session (rule
+    17), in the same transaction."""
     raw, session_row = auth_service.new_session_row(
         now, principal_id=principal.id, auth_mode=AuthMode.OIDC
     )
     session.add(session_row)
     await session.flush()
+    if chosen is not None:
+        await chosen.record(session, audit_log.browser_session(principal.id, session_row.id))
     await audit.record_event(
         session,
         event,

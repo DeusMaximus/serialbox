@@ -16,6 +16,9 @@ server's: `<module>.<qualname>: <omitted>`. So the expected text is Python's own
 traceback of the same exception, with its type lines rewritten that way. That is the
 traceback module's output, never the code under test's. Every message, a group's
 included, holds the caller's text, and the record holds none of it.
+
+#88 adds anyio's task groups, and a group whose class replaces `exceptions`: its members
+are read from the group itself, not from what the subclass hands back.
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ import time
 import traceback
 from pathlib import Path
 
+import anyio
 import pytest
 
 from app.log_hygiene import PrivateLogRecords
@@ -327,6 +331,93 @@ def test_a_task_group_s_failures_are_each_named():
     assert "builtins.ExceptionGroup: <omitted>" in kept, kept
     assert "builtins.ValueError: <omitted>" in kept and ", in import_rows\n" in kept, kept
     assert "builtins.KeyError: <omitted>" in kept and ", in fetch_document\n" in kept, kept
+
+
+def test_an_anyio_task_group_s_failures_are_each_named():
+    """anyio's task group, which Starlette and FastMCP run requests and sessions under:
+    two tasks fail with the caller's text, and the record names both tasks' types and
+    frames. It is Python's own traceback with the server's type lines, anyio's sentence for
+    the group withheld like any other message (#88)."""
+
+    async def import_rows():
+        raise ValueError(PLACEHOLDER)
+
+    async def fetch_document():
+        raise KeyError(PLACEHOLDER)
+
+    async def run():
+        async with anyio.create_task_group() as group:
+            group.start_soon(import_rows)
+            group.start_soon(fetch_document)
+
+    exc = _caught(lambda: anyio.run(run))
+    # The row is what it says: anyio's group, holding both tasks' failures.
+    assert type(exc) is ExceptionGroup and len(exc.exceptions) == 2, exc
+    kept = _kept(exc, logger="serialbox.jobs")
+    assert PLACEHOLDER not in kept, kept
+    assert exc.message not in kept, kept
+    assert "  | builtins.ExceptionGroup: <omitted>\n" in kept, kept
+    assert "+---------------- 1 ----------------\n" in kept, kept
+    assert "+---------------- 2 ----------------\n" in kept, kept
+    assert "    | builtins.ValueError: <omitted>\n" in kept and ", in import_rows\n" in kept, kept
+    assert "    | builtins.KeyError: <omitted>\n" in kept and ", in fetch_document\n" in kept, kept
+    # anyio's sentence for the group holds no placeholder, so its line is rewritten here.
+    python_s = _python_s_own(exc)
+    group_line = f"  | ExceptionGroup: {exc}\n"
+    assert python_s.count(group_line) == 1, python_s
+    expected = python_s.replace(group_line, "  | builtins.ExceptionGroup: <omitted>\n")
+    assert kept == "Exception in ASGI application\n" + expected
+
+
+#: What a group that replaces its members hands back: an exception that is none of them,
+#: whose message holds the caller's text, and an object that is no exception at all.
+def _not_its_members() -> tuple:
+    return (PermissionError(PLACEHOLDER), f"not an exception: {PLACEHOLDER}")
+
+
+class GroupThatReplacesItsMembers(ExceptionGroup):
+    @property
+    def exceptions(self):
+        return _not_its_members()
+
+
+class BaseGroupThatReplacesItsMembers(BaseExceptionGroup):
+    @property
+    def exceptions(self):
+        return _not_its_members()
+
+
+def a_group_of_two_as(kind: type) -> BaseException:
+    """`a_group_of_two`'s members in a group of `kind`, raised from one place whatever
+    the kind, so two kinds' tracebacks differ only in the group's type."""
+
+    def raise_it():
+        raise kind(PLACEHOLDER, _members())
+
+    return _caught(raise_it)
+
+
+@pytest.mark.parametrize("kind", [GroupThatReplacesItsMembers, BaseGroupThatReplacesItsMembers])
+def test_a_group_that_replaces_its_members_is_written_from_its_own(kind):
+    """A subclass whose `exceptions` hands back something else: the record is written
+    from the members the group was built with, and writing it does not raise. It is
+    Python's own traceback of a plain group of the same members, with the subclass's type
+    line (#88)."""
+    exc = a_group_of_two_as(kind)
+    # The row is what it says: the group's `exceptions` is the replacement, not its members.
+    assert type(exc) is kind, exc
+    assert [type(e) for e in exc.exceptions] == [PermissionError, str], exc.exceptions
+    kept = _kept(exc)
+    assert PLACEHOLDER not in kept, kept
+    assert "PermissionError" not in kept, kept
+    assert "not an exception" not in kept, kept
+    for member in ("KeyError", "LookupError", "ValueError"):
+        assert f"    | builtins.{member}: <omitted>\n" in kept, kept
+    plain = _python_s_own(a_group_of_two_as(ExceptionGroup))
+    plain_line = "  | builtins.ExceptionGroup: <omitted>\n"
+    assert plain.count(plain_line) == 1, plain
+    own_line = f"  | {kind.__module__}.{kind.__qualname__}: <omitted>\n"
+    assert kept == "Exception in ASGI application\n" + plain.replace(plain_line, own_line)
 
 
 #: A real server's route runs a task group whose two tasks fail with the caller's text.

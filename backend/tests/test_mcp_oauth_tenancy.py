@@ -28,7 +28,7 @@ from app.db import get_sessionmaker
 from app.models import Membership, PrincipalRecord, Role, Tenant
 from app.services import audit, tenancy
 from app.services import oidc as oidc_module
-from tests.conftest import second_tenant
+from tests.conftest import give_reference_currency, second_tenant
 from tests.oidc_fake import ISSUER, OWNER_SUB, FakeIdp, oidc_settings
 from tests.test_mcp_oauth import (
     _audit_reference,
@@ -68,6 +68,8 @@ async def _two_tenants() -> dict[str, tuple[uuid.UUID, uuid.UUID]]:
     async with get_sessionmaker()() as session:
         owner = (await tenancy.administrators(session))[0]
         owner_caller = await tenancy.caller_for(session, owner.id)
+        # The second tenant's claim would have chosen its currency (S17; #58).
+        await give_reference_currency(session, other)
         second = await tenancy.create_principal(
             session,
             tenant=await session.get(Tenant, other),

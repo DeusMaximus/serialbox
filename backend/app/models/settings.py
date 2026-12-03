@@ -83,8 +83,9 @@ class TenantSettings(Base):
     #: IANA zone name. It decides what "today" is for a live event.
     time_zone: Mapped[str] = mapped_column(Text, server_default=text("'UTC'"))
     #: ISO 4217 code. The default for new entries and the currency of new conversion snapshots.
-    #: Changing it never restates a stored amount (rule 7).
-    reference_currency: Mapped[str] = mapped_column(Text)
+    #: Changing it never restates a stored amount (rule 7). Null: nobody has chosen one, because
+    #: the tenant has no administrator yet. Never a default (rule 6).
+    reference_currency: Mapped[str | None] = mapped_column(Text)
     #: Whether a new record of a kind that uses tags gets the next number.
     asset_tag_auto: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
     #: Whether devices and assemblies use asset tags.

@@ -109,17 +109,33 @@ export const api = {
    *  language for the setup and sign-in screens, and the CSRF token. */
   getAuthSession: () => request<AuthSession>("/auth/session"),
   /** Claim an unclaimed instance (local mode): the setup token from the API log,
-   *  the administrator's sign-in name and a password. */
-  setup: (token: string, loginName: string, password: string) =>
-    request<AuthSession>("/auth/setup", post({ token, login_name: loginName, password })),
+   *  the administrator's sign-in name, a password, and the reference currency
+   *  they chose (an ISO 4217 code; never defaulted). */
+  setup: (token: string, loginName: string, password: string, referenceCurrency: string) =>
+    request<AuthSession>(
+      "/auth/setup",
+      post({
+        token,
+        login_name: loginName,
+        password,
+        reference_currency: referenceCurrency,
+      }),
+    ),
   /** A wrong name and a wrong password are one refusal, `auth.login_failed`. */
   login: (loginName: string, password: string) =>
     request<AuthSession>("/auth/login", post({ login_name: loginName, password })),
   logout: () => request<void>("/auth/logout", { method: "POST" }),
   /** OIDC mode: begin a sign-in at the provider. The setup token is needed only
-   *  while the instance reports `unclaimed`; the caller navigates to the URL. */
-  oidcStart: (setupToken?: string) =>
-    request<OidcStart>("/auth/oidc/start", post(setupToken ? { setup_token: setupToken } : {})),
+   *  while the instance reports `unclaimed`, and the reference currency only
+   *  when that is a first claim (`first_claim`); the caller navigates to the URL. */
+  oidcStart: (setupToken?: string, referenceCurrency?: string) =>
+    request<OidcStart>(
+      "/auth/oidc/start",
+      post({
+        ...(setupToken ? { setup_token: setupToken } : {}),
+        ...(referenceCurrency ? { reference_currency: referenceCurrency } : {}),
+      }),
+    ),
 
   /** Personal access tokens, managed from a browser session only. The mint
    *  response is the one time the secret is readable. */

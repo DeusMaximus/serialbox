@@ -1,5 +1,6 @@
 """Revision 002 stops on rows it would have to guess about, going up and going down
-(#38, #41).
+(#38, #41), and revision 003's downgrade stops on an audit row revision 002 cannot hold
+(#58; the last section).
 
 `docs/schema.md` → *What revision 002 changes*: the revision converts no row. Where a
 row would make it write a value no principal chose (rule 17) or drop one somebody set,
@@ -207,3 +208,73 @@ async def test_the_upgrade_goes_through_with_no_category():
         await _run(conn, _REVISION.downgrade)
         await _run(conn, _REVISION.upgrade)
         assert "asset_tags_in_use" in await _columns(conn, "categories")
+
+
+# --- revision 003 (#58): going down ---------------------------------------------------
+# `docs/schema.md` → *What revision 003 changes*: its downgrade stops on an audit row
+# whose source is `host`, which revision 002's four-source check cannot hold. The audit
+# log is never rewritten to fit an older check. It writes no currency either way.
+
+_THREE = ScriptDirectory.from_config(Config("alembic.ini")).get_revision("003").module
+_HOST_ROW = "revision 003 stops: an audit row was written by a host-side command"
+
+
+async def _host_row(rows: Rows) -> None:
+    await rows.add("audit_log", source="host")
+
+
+async def _host_row_of_a_second_tenant(rows: Rows) -> None:
+    await (await Rows.second(rows.conn)).add("audit_log", source="host")
+
+
+@pytest.mark.parametrize("write", [_host_row, _host_row_of_a_second_tenant])
+async def test_revision_003s_downgrade_stops_on_a_host_audit_row(write):
+    async with database() as conn:
+        rows = await Rows.default(conn)
+        await rows.add("audit_log", source="ui")
+        await write(rows)
+        before = await _columns(conn, "oidc_login")
+        with pytest.raises(RuntimeError) as stopped:
+            await _run(conn, _THREE.downgrade)
+        assert str(stopped.value).startswith(_HOST_ROW), str(stopped.value)
+        # Nothing was changed first: the column and the five-source check are there.
+        assert await _columns(conn, "oidc_login") == before
+        await rows.add("audit_log", source="host")
+
+
+async def test_revision_003s_downgrade_goes_through_with_the_other_four_sources():
+    """The control: an audit row of each of revision 002's sources, a tenant with no
+    currency and one with a currency take the downgrade to the end. Afterwards the
+    column on `oidc_login` is gone, `host` is refused by the four-source check, and
+    each tenant's reference currency is what it was, the null included: revision 001
+    creates the column nullable, so the downgrade puts no `NOT NULL` back."""
+    async with database() as conn:
+        rows = await Rows.default(conn)
+        second = await Rows.second(conn)
+        await conn.execute(
+            text("UPDATE tenant_settings SET reference_currency = 'JPY' WHERE tenant_id = :t"),
+            {"t": second.tenant_id},
+        )
+        for source in ("ui", "api", "mcp", "import"):
+            await rows.add("audit_log", source=source)
+        # The rows above were written in this transaction, and `audit_log` has one
+        # deferred key: check it now, as a commit would have, so the table can be altered.
+        await conn.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
+
+        await _run(conn, _THREE.downgrade)
+
+        assert "reference_currency" not in await _columns(conn, "oidc_login")
+        stored = await conn.execute(
+            text("SELECT tenant_id, reference_currency FROM tenant_settings")
+        )
+        assert dict(stored.all()) == {rows.tenant_id: None, second.tenant_id: "JPY"}
+        savepoint = await conn.begin_nested()
+        with pytest.raises(DBAPIError) as refused:
+            await rows.add("audit_log", source="host")
+        await savepoint.rollback()
+        cause = refused.value.orig.__cause__
+        assert (cause.sqlstate, cause.constraint_name) == (CHECK, "ck_audit_log_source")
+
+        await _run(conn, _THREE.upgrade)
+        assert "reference_currency" in await _columns(conn, "oidc_login")
+        await rows.add("audit_log", source="host")

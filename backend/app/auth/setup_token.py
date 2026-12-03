@@ -67,7 +67,7 @@ def announce(app: FastAPI, *, setup_url: str, oidc_issuer: str | None = None) ->
     value is for tests, the log line is the product."""
     raw = setup_token_state(app).issue()
     if oidc_issuer is None:
-        how = "enter this setup token with a sign-in name and password:"
+        how = "enter this setup token with a sign-in name, a password and your reference currency:"
         then = "until the instance is claimed."
     else:
         how = (

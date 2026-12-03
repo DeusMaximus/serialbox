@@ -38,6 +38,9 @@ export const API_CREDENTIALS = path.join(AUTH_DIR, "api.json");
  *  the suite will not overwrite a credential it did not create. */
 export const ADMIN_LOGIN_NAME = process.env.E2E_LOGIN_NAME ?? "e2e-admin";
 export const ADMIN_PASSWORD = process.env.E2E_PASSWORD ?? "e2e-admin-password";
+/** The reference currency the claim chooses: a first claim names one, and
+ *  nothing defaults it (#58). Unused on an instance somebody already claimed. */
+export const ADMIN_REFERENCE_CURRENCY = process.env.E2E_REFERENCE_CURRENCY ?? "AUD";
 
 export type ApiCredentials = {
   /** `name=value` of the session cookie, whichever name the scheme selected. */

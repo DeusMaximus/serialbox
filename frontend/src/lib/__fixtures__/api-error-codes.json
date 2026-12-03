@@ -100,6 +100,16 @@
         "field"
       ]
     },
+    "settings.reference_currency_invalid": {
+      "params": [
+        "field"
+      ]
+    },
+    "settings.reference_currency_required": {
+      "params": [
+        "field"
+      ]
+    },
     "settings.value_invalid": {
       "params": [
         "field"

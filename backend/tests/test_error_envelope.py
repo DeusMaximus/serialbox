@@ -106,7 +106,12 @@ async def test_410_with_no_params_sends_an_empty_object(anon_client):
     async with fresh_client() as browser:
         resp = await browser.post(
             "/auth/setup",
-            json={"login_name": "second", "token": "irrelevant", "password": "x" * 20},
+            json={
+                "login_name": "second",
+                "token": "irrelevant",
+                "password": "x" * 20,
+                "reference_currency": "AUD",
+            },
             headers={"Origin": "http://test"},
         )
     assert resp.status_code == 410

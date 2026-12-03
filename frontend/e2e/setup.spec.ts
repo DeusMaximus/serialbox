@@ -7,10 +7,15 @@
  *   own field, and the form sends nothing.
  * - A name the service accepts is sent as the service stores it, and a password
  *   exactly as typed.
+ * - The reference currency starts empty, whatever the browser's locale, and the
+ *   form sends nothing until one is chosen (#58). It offers the browser's own
+ *   list; where the browser has none the code is typed, and that field is driven
+ *   with every row of the currency fixture.
  *
  * The fixtures tie the service to the checks (`test_login_name_fixture.py`,
- * `test_password_fixture.py`) and the checks to their rules (vitest). This spec
- * is the last link: that the form calls the checks and sends what they judged.
+ * `test_password_fixture.py`, `test_reference_currency_fixture.py`) and the
+ * checks to their rules (vitest). This spec is the last link: that the form
+ * calls the checks and sends what they judged.
  *
  * Nothing here claims the instance. The page is told the instance is unclaimed
  * (the real session answer with its `state` replaced), and `POST /auth/setup`
@@ -35,13 +40,17 @@ function readJson<T>(relative: string): T {
 
 type NameRow = { name: string; canonical: string | null; why: string };
 type PasswordRow = { password: string; code: string | null; why: string };
+type CurrencyRow = { code: string; canonical: string | null; why: string };
 
 const NAMES = readJson<{ names: NameRow[] }>("lib/__fixtures__/login-names.json").names;
 const PASSWORDS = readJson<{ passwords: PasswordRow[] }>("lib/__fixtures__/passwords.json")
   .passwords;
+const CURRENCIES = readJson<{ currencies: CurrencyRow[] }>(
+  "lib/__fixtures__/reference-currencies.json",
+).currencies;
 const CATALOGUE = readJson<{
   validation: { loginNameInvalid: string };
-  api: { auth: Record<string, string> };
+  api: { auth: Record<string, string>; settings: Record<string, string> };
 }>("i18n/catalogues/en-AU.json");
 
 /** What the screen shows under each field, from the canonical catalogue with
@@ -52,10 +61,15 @@ const PASSWORD_MESSAGES: Record<string, string> = {
   "auth.password_too_long": CATALOGUE.api.auth.password_too_long.replace("{{max}}", "1024"),
 };
 
+const CURRENCY_REQUIRED = CATALOGUE.api.settings.reference_currency_required;
+const CURRENCY_INVALID = CATALOGUE.api.settings.reference_currency_invalid;
+
 /** Not a real setup token: the request never reaches the API. */
 const TOKEN = "e2e-setup-token-never-sent";
 const NAME = "e2e-setup";
 const PASSWORD = "e2e-setup-password";
+/** The currency the rows about a name or a password choose. */
+const CURRENCY = "NZD";
 
 /** The row as a quoted literal with everything outside printable ASCII escaped,
  *  so a step about U+0085 or U+FEFF names it in the report. Long rows are cut
@@ -84,6 +98,8 @@ async function stubSetup(page: Page): Promise<{ sent: Request[] }> {
   const session = {
     ...((await real.json()) as Record<string, unknown>),
     state: "unclaimed",
+    // No administrator at all: the claim is a first claim, which chooses the currency.
+    first_claim: true,
     csrf_token: null,
     login_name: null,
     display_name: null,
@@ -120,12 +136,28 @@ function field(page: Page, name: string): Locator {
   return page.locator("label").filter({ hasText: new RegExp(`^${name}`) });
 }
 
+type Values = {
+  name: string;
+  password: string;
+  /** The currency to choose from the list. `null` leaves the field as the page
+   *  loaded it; `typed` fills the text field a browser with no list shows. */
+  currency?: string | null;
+  typed?: string;
+};
+
 /** Fill the form and press Create administrator. */
-async function submit(page: Page, values: { name: string; password: string }) {
+async function submit(page: Page, values: Values) {
   await field(page, "Setup token").locator("input").fill(TOKEN);
   await field(page, "Sign-in name").locator("input").fill(values.name);
   await field(page, "Password").locator("input").fill(values.password);
   await field(page, "Confirm password").locator("input").fill(values.password);
+  if (values.typed !== undefined) {
+    await field(page, "Reference currency").locator("input").fill(values.typed);
+  } else if (values.currency !== null) {
+    await field(page, "Reference currency")
+      .locator("select")
+      .selectOption(values.currency ?? CURRENCY);
+  }
   await page.getByRole("button", { name: "Create administrator" }).click();
 }
 
@@ -134,7 +166,7 @@ async function submit(page: Page, values: { name: string; password: string }) {
 async function expectRefused(
   page: Page,
   sent: Request[],
-  values: { name: string; password: string },
+  values: Values,
   fieldName: string,
   message: string,
 ) {
@@ -160,8 +192,8 @@ async function expectRefused(
 async function expectSent(
   page: Page,
   sent: Request[],
-  values: { name: string; password: string },
-  body: { token: string; login_name: string; password: string },
+  values: Values,
+  body: { token: string; login_name: string; password: string; reference_currency: string },
 ) {
   await openSetupScreen(page);
   const before = sent.length;
@@ -201,7 +233,7 @@ test("the setup form checks every sign-in name in the fixture, and sends the sto
           page,
           sent,
           { name: row.name, password: PASSWORD },
-          { token: TOKEN, login_name: row.canonical, password: PASSWORD },
+          { token: TOKEN, login_name: row.canonical, password: PASSWORD, reference_currency: CURRENCY },
         );
       }
     });
@@ -233,9 +265,164 @@ test("the setup form checks every password in the fixture, and sends it as typed
           page,
           sent,
           { name: NAME, password: row.password },
-          { token: TOKEN, login_name: NAME, password: row.password },
+          { token: TOKEN, login_name: NAME, password: row.password, reference_currency: CURRENCY },
         );
       }
     });
   }
+});
+
+test.describe("the reference currency, whatever the browser's locale", () => {
+  // A locale whose own currency a guess would pick: nothing may be chosen for it.
+  for (const locale of ["en-AU", "de-DE", "ja-JP"]) {
+    test.describe(locale, () => {
+      test.use({ locale });
+
+      test("starts empty, is required, and is sent as chosen", async ({ page }) => {
+        const { sent } = await stubSetup(page);
+        await openSetupScreen(page);
+        const select = field(page, "Reference currency").locator("select");
+        // Nothing is chosen for anyone: the empty option is the selected one.
+        await expect(select).toHaveValue("");
+        await expect(select.locator("option:checked")).toHaveText("Choose a currency…");
+        const offered = await select
+          .locator("option")
+          .evaluateAll((options) => options.map((option) => (option as HTMLOptionElement).value));
+        expect(offered[0]).toBe("");
+        expect(offered.length).toBeGreaterThan(100);
+        for (const code of ["AUD", "EUR", "JPY", "USD"]) expect(offered).toContain(code);
+
+        await expectRefused(
+          page,
+          sent,
+          { name: NAME, password: PASSWORD, currency: null },
+          "Reference currency",
+          CURRENCY_REQUIRED,
+        );
+        for (const code of ["EUR", "JPY"]) {
+          await expectSent(
+            page,
+            sent,
+            { name: NAME, password: PASSWORD, currency: code },
+            { token: TOKEN, login_name: NAME, password: PASSWORD, reference_currency: code },
+          );
+        }
+      });
+    });
+  }
+});
+
+test("a browser with no currency list takes the code as text, and checks every row in the fixture", async ({
+  page,
+}) => {
+  test.slow();
+  expect(CURRENCIES.filter((row) => row.canonical === null).length).toBeGreaterThan(0);
+  expect(CURRENCIES.filter((row) => row.canonical !== null && row.canonical !== row.code).length)
+    .toBeGreaterThan(0);
+
+  // As a browser without `Intl.supportedValuesOf("currency")` answers.
+  await page.addInitScript(() => {
+    Intl.supportedValuesOf = () => {
+      throw new RangeError("Invalid key : currency");
+    };
+  });
+  const { sent } = await stubSetup(page);
+  for (const row of CURRENCIES) {
+    await test.step(`${label(row.code)}: ${row.why}`, async () => {
+      if (row.canonical === null) {
+        await expectRefused(
+          page,
+          sent,
+          { name: NAME, password: PASSWORD, typed: row.code },
+          "Reference currency",
+          // The fixture's blank rows are blank to JavaScript's trim as well.
+          row.code.trim() === "" ? CURRENCY_REQUIRED : CURRENCY_INVALID,
+        );
+      } else {
+        await expectSent(
+          page,
+          sent,
+          { name: NAME, password: PASSWORD, typed: row.code },
+          {
+            token: TOKEN,
+            login_name: NAME,
+            password: PASSWORD,
+            reference_currency: row.canonical,
+          },
+        );
+      }
+    });
+  }
+});
+
+/** OIDC mode's setup screen, told what kind of `unclaimed` this is. The start
+ *  request is recorded and answered in the page with the service's refusal for
+ *  an unreachable provider, so the browser never leaves for one. */
+async function stubOidcSetup(page: Page, firstClaim: boolean): Promise<{ sent: unknown[] }> {
+  const sent: unknown[] = [];
+  const real = await page.request.get("/api/auth/session");
+  expect(real.status(), await real.text()).toBe(200);
+  const session = {
+    ...((await real.json()) as Record<string, unknown>),
+    state: "unclaimed",
+    auth_mode: "oidc",
+    oidc_issuer: "https://id.example.com",
+    first_claim: firstClaim,
+    csrf_token: null,
+    login_name: null,
+    display_name: null,
+  };
+  await page.route("**/api/auth/session", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    await route.fulfill({ json: session });
+  });
+  await page.route("**/api/auth/oidc/start", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    sent.push(route.request().postDataJSON());
+    await route.fulfill({
+      status: 503,
+      json: {
+        detail: "The identity provider can't be reached right now. Try again shortly.",
+        code: "auth.oidc_provider_unavailable",
+        params: {},
+      },
+    });
+  });
+  return { sent };
+}
+
+test("in OIDC mode a first claim chooses the currency, and it is sent with the setup token", async ({
+  page,
+}) => {
+  const { sent } = await stubOidcSetup(page, true);
+  await openSetupScreen(page);
+  const select = field(page, "Reference currency").locator("select");
+  await expect(select).toHaveValue("");
+  const start = page.getByRole("button", { name: /^Continue with / });
+
+  // None chosen: refused on the field, and no sign-in is started.
+  await field(page, "Setup token").locator("input").fill(TOKEN);
+  await start.click();
+  await expect(
+    field(page, "Reference currency").getByText(CURRENCY_REQUIRED, { exact: true }),
+  ).toBeVisible();
+  expect(sent).toEqual([]);
+
+  await select.selectOption("EUR");
+  await start.click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  expect(sent).toEqual([{ setup_token: TOKEN, reference_currency: "EUR" }]);
+});
+
+test("in OIDC mode binding an administrator who already exists asks for no currency", async ({
+  page,
+}) => {
+  const { sent } = await stubOidcSetup(page, false);
+  await openSetupScreen(page);
+  await expect(field(page, "Setup token")).toBeVisible();
+  await expect(field(page, "Reference currency")).toHaveCount(0);
+  await field(page, "Setup token").locator("input").fill(TOKEN);
+  await page.getByRole("button", { name: /^Continue with / }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  expect(sent).toEqual([{ setup_token: TOKEN }]);
 });
