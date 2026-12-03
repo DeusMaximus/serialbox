@@ -42,7 +42,7 @@ Template:
 
 ---
 
-## 2026-12-03 — Claude Code (Opus 5.5, orchestrator) — #74, #69, #78 and #79 merged; #82 to #84 filed; lanes free; #58 resumes at 14:00
+## 2026-12-03 — Claude Code (Opus 5.5, orchestrator) — #74, #69, #78 and #79 merged; #82 to #84 filed; #58 resumed on lane 1
 - **Done:**
   - Both workers handed back on 2026-12-02: PR #76 (#74) at `2ace753` and PR #77 (#69) at `522a5c1`, each with CI green and the Codex connector's first pass clean. Greptile posted on neither.
   - Filed at the owner's direction, from #69's worker: #79 (M0), text the api process writes outside the logging module (`sys.excepthook`, `threading.excepthook`, `sys.unraisablehook`, warnings) is held like a log record or named as a limit, before M1's first background job.
@@ -81,16 +81,22 @@ Template:
 - **State:**
   - `main` is `c8e0e67` plus this entry: two migrations, one head (`002`); #58's unpushed branch adds `003`. Backend 3523 passed, 1 xfailed (PR #81's count). The harness has 681 cases. A RED line names the test that killed it, and a case may name the test it expects (`WRONG` otherwise).
   - Rule 20's "other loggers" paragraph is now true as written: the false `httpx` sentence is gone, and the known limit is narrowed to text written outside the logging module (#79).
-  - Lane 1: free; #58 takes it at 14:00. Lane 2: free. The only test databases left are `serialbox_test` and `serialbox_test_58`.
+  - Lane 1: #58's worker (the design seat, Fable), resumed in its thread at 14:36 on 2026-12-03. Lane 2: free.
+  - The orchestrator runs on Fable 5.2 again from the same time. The only test databases left are `serialbox_test` and `serialbox_test_58`.
   - Rule 20's known limit now names only what is written before the app is built and what native code writes itself (#79). #83 and #84 are its follow-ups.
-  - **#58 is paused** until the Fable allowance resets, 2026-12-03 14:00 local. Lane 1 is free for it. Its branch state is as in the entry of 2026-12-02 (two local commits, `fe6be69` and `6558fa3`; `serialbox_test_58` at revision 003). It takes `main` in with a merge commit; #77 added one bullet to `docs/schema.md` → Text and timestamps, which #58 owns.
+  - **#58 is running again.** Its resume message told it to:
+    - fold the `tenant_settings` sentence correction into its unpushed document commit;
+    - take `main` in by merge commit (a dry run from `fe80e75`-based `6558fa3` is textually clean);
+    - meet what landed since: #64's registered validators, #77's `docs/schema.md` bullet in the section it owns, #78's named tests, #81's `conftest.py` change;
+    - finish its own list, open the PR, wait with `watch_pull_request`, and hand back.
+  - #58 carries `briefed-review`. After it hands back, its PR owes, in order: the implementer seat's line-by-line check, a briefed round, and the owner's sign-off.
   - Greptile posted on none of PRs #51 to #77. Whether it is still enabled is unchecked.
   - Merged remote branches not deleted: eighteen, with `74-harness-names-red-test` and `69-kept-logger-text`. `78-mutation-expected-test` and `79-outside-logging` were deleted at close-out.
 - **Waiting on the owner:**
   - #62 (the docs site). #47's question. #39's two questions. #33's question, #27 and #11.
   - `docs/design.md` → Open, and the items carried from the entry of 2026-11-23 (in `.agents/handoff/2026-12.md`).
 - **Next:**
-  - After 14:00: resume #58 in its thread on lane 1 (the design seat, Fable).
+  - Verify #58's PR when its worker hands back, then arrange the line-by-line check and the briefed round.
   - #70 and #75 go after #58, as do #60 and #61. #67 waits for its diagnosis brief. #82 to #84 are open and unstarted; #84 is low priority. In M1, #49, #50, #53 and #56 are ready; #53 before #56.
 
 ## 2026-12-03 — Claude Code (Opus 5.5, worker, lane 2) — #79: what the api process writes outside logging is held; PR #81 back for the owner after the orchestrator's round
