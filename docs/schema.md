@@ -14,7 +14,9 @@ here: the tables are, and what each one must refuse.
 **Revisions.** Revision 001 creates every table here. Revision 002 (#38) changes what
 the owner's answers of 2026-11-30 changed: two forms and a role, the forms an
 installation and a link run between, and which kinds use asset tags
-([What revision 002 changes](#what-revision-002-changes)). The document
+([What revision 002 changes](#what-revision-002-changes)). Revision 003 (#58) is the
+reference currency's: nobody's until the first claim chooses it
+([What revision 003 changes](#what-revision-003-changes)). The document
 describes the schema at the newest revision. "Revision 001's tests" are the tests that
 compare the database with this document, and they run against the newest revision.
 
@@ -205,7 +207,10 @@ Rule 7, as columns:
   the snapshot's own currency code, null together by a check. It is never
   recalculated, and because its code is on its own row it cannot be read under any
   other. A share of a line has no snapshot of its own: it reads its line's
-  ([Reference currency](#reference-currency)).
+  ([Reference currency](#reference-currency)). "The reference currency of the day"
+  always names one: an amount is entered by a principal, a principal's tenant has an
+  administrator, and a tenant with an administrator has a reference currency
+  (invariant S17).
 - **A snapshot is of its amount.** Correcting an amount re-enters its snapshot or
   clears it, in the same write. A snapshot left beside a corrected amount would
   convert at a rate nobody entered.
@@ -421,6 +426,36 @@ row, and the downgrade gives no existing row a value. These stops, and the upgra
 are questions asked of the database, so a script written by `alembic upgrade --sql` or
 `alembic downgrade --sql` carries none of them.
 
+### What revision 003 changes
+
+Revision 003 is #58's. It adds no table and writes no row:
+
+| Change | In the schema | Section |
+| --- | --- | --- |
+| The reference currency is nobody's until the first claim | `tenant_settings.reference_currency` may be null | [`tenant_settings`](#tenant_settings) |
+| The choice crosses the provider in OIDC mode | `oidc_login.reference_currency`, with `ck_oidc_login_reference_currency_code` | [`oidc_login`](#oidc_login) |
+| A host-side command is a source of an audited write | `ck_audit_log_source`, with the longer list (`audit_source`), and `ck_audit_log_host_has_no_principal` | [The audit log](#the-audit-log-rule-17) |
+
+**Revision 001 is edited as well, in place** (the owner's decision on #58, 2026-12-02).
+It creates `tenant_settings.reference_currency` nullable and seeds the default
+tenant's row with no currency, so a new installation holds none at any step of its
+first migration. Until #58 it created the column `NOT NULL` and seeded it from a
+`REFERENCE_CURRENCY` setting that defaulted to `AUD`. That setting is gone from the
+application and from both templates.
+
+**So revision 003's first change exists for one kind of database:** one an earlier
+revision 001 built. There the column is `NOT NULL` and holds what was seeded.
+Revision 003 drops the `NOT NULL` and leaves the stored currency as it is. On a
+database the edited 001 built, the same statement changes nothing. **No revision
+rewrites a stored currency,** in either direction, on any tenant's row.
+
+**Its downgrade stops where a row says what revision 002 cannot:** an `audit_log` row
+whose source is `host`, which the four-source check refuses. It does not put the
+`NOT NULL` back: revision 001, as edited, creates the column without it, and that is
+the shape a downgrade returns to. A sign-in in flight loses the currency it carried,
+with the column, and is refused at the callback as any first claim with no currency
+is.
+
 ## Tenancy and sign-in
 
 Rule 15 is held here. The design of these tables belongs to this document. The starter
@@ -434,7 +469,9 @@ the form below.
 - **A principal** is a sign-in, and belongs to the instance. It holds no role.
 - **A membership** is a principal's role in a tenant: administrator or user. Claiming
   an unclaimed instance creates the first principal and its administrator membership
-  in the default tenant, in one transaction under the write gate. "Administrator" is
+  in the default tenant, in one transaction under the write gate. The same transaction
+  writes the tenant's reference currency, which whoever claims chooses
+  ([`tenant_settings`](#tenant_settings)). "Administrator" is
   never a row with a fixed id, and no code asks for "the administrator".
 - **A person** (`people`, in [Reference records](#reference-records)) is a tenant
   record: an owner, an assignee, a secondary user. A person is linked to a membership
@@ -641,7 +678,7 @@ Indexes: `ix_personal_access_token_principal_id` (`principal_id`).
 
 #### `oidc_login`
 
-*Instance-scoped.* One in-flight browser sign-in at the OIDC provider: single-use and short-lived. As built by the starter template.
+*Instance-scoped.* One in-flight browser sign-in at the OIDC provider: single-use and short-lived. As built by the starter template, with one column revision 003 adds (#58).
 
 | Column | Type | Null | Meaning, and what a null means |
 | --- | --- | --- | --- |
@@ -650,6 +687,7 @@ Indexes: `ix_personal_access_token_principal_id` (`principal_id`).
 | `nonce` | text | no | Echoed in the signed ID token and compared on return. |
 | `code_verifier` | text | no | The PKCE verifier sent with the code exchange. |
 | `claiming` | boolean | no | True when the setup token matched at the start, so the callback may bind the first identity. |
+| `reference_currency` | text | yes | ISO 4217 code: the reference currency chosen on the setup screen, carried through the provider to the callback that creates the first administrator. Null: this sign-in is not a first claim, so it chooses nothing. |
 | `expires_at` | timestamptz | no | Ten minutes after creation. |
 | `used_at` | timestamptz | yes | Null: not consumed yet. |
 
@@ -658,6 +696,17 @@ Standard columns: `id`, `created_at`.
 Keys and constraints, beyond the standard ones:
 
 - `ix_oidc_login_state_hash`: unique (`state_hash`). The lookup key.
+- `ck_oidc_login_reference_currency_code`: `reference_currency ~ '^[A-Z]{3}$'`. An ISO 4217 code.
+
+**The row carries a choice, and is never the setting.** In OIDC mode the first claim is
+a sign-in at the provider, so what the setup screen asked for has to cross a redirect.
+The start writes the chosen code here only when it is a first claim: the setup token
+matched and no administrator exists. The callback writes it to `tenant_settings` only
+in the branch that creates the first administrator, in that transaction. A rebind (an
+administrator exists and has no identity yet) and an ordinary sign-in store nothing
+here and write no setting. A first claim whose row holds no code is refused, and the
+setup screen starts again. The row is deleted with the others once it is used or
+expired, and the choice of record is the `audit_log` row the claim writes.
 
 #### `mcp_oauth_state`
 
@@ -770,7 +819,7 @@ Keys and constraints, beyond the standard ones:
 | `tenant_id` | uuid | no | The tenant key, and the primary key. → `tenant`. |
 | `formatting_locale` | text, default `'en-AU'` | no | BCP 47 tag for dates, numbers and money. Separate from the interface language on purpose. |
 | `time_zone` | text, default `'UTC'` | no | IANA zone name. It decides what "today" is for a live event. |
-| `reference_currency` | text | no | ISO 4217 code. The default for new entries and the currency of new conversion snapshots. Changing it never restates a stored amount (rule 7). |
+| `reference_currency` | text | yes | ISO 4217 code. The default for new entries and the currency of new conversion snapshots. Changing it never restates a stored amount (rule 7). Null: nobody has chosen one, because the tenant has no administrator yet. Never a default (rule 6). |
 | `asset_tag_auto` | boolean, default `true` | no | Whether a new record of a kind that uses tags gets the next number. |
 | `asset_tags_systems` | boolean, default `true` | no | Whether devices and assemblies use asset tags. |
 | `asset_tags_parts` | boolean, default `false` | no | Whether parts use asset tags. |
@@ -797,10 +846,50 @@ Keys and constraints, beyond the standard ones:
 
 `tenant_settings` has no `id`: its tenant is its key, so there cannot be two rows of
 settings for one tenant. Revision 001 seeds the default tenant's row with `en-AU`,
-`UTC` and the reference currency the environment gives at first migration, as the
-template's source seeded its own settings. The four `asset_tags_…` settings take their
+`UTC` and no reference currency. The four `asset_tags_…` settings take their
 defaults, on every tenant's row, when revision 002 adds them
 ([Which kinds use tags](#which-kinds-use-tags)).
+
+**The reference currency is one somebody chose** (the owner's decision on #58,
+2026-12-01). No setting, template line or column default names a currency, so an
+installation cannot hold one by accident.
+
+- **Before the first claim it is null.** The seeded row has none, and nothing can be
+  recorded under it: with no administrator there is no principal to enter an amount.
+- **The first claim writes it.** The operation that creates a tenant's first
+  administrator writes the code that whoever claims chose, in the same transaction,
+  after the write gate, to that tenant's row and no other. There are three such
+  paths, and each refuses a claim that names no currency: the setup form
+  (`POST /auth/setup`), the first provider sign-in in OIDC mode (the choice rides on
+  [`oidc_login`](#oidc_login)), and the host-side `recovery reset-password` when it
+  claims an unclaimed instance (`--reference-currency`, required exactly then).
+- **Nothing else writes it.** An OIDC rebind, a recovery reset on a claimed instance
+  and a sign-in never ask and never write. No migration writes it: revision 003
+  changes whether the column may be null and touches no stored value, and no later
+  revision rewrites a stored one (`tests/test_schema_seeds.py`). A screen that shows
+  and changes it is a later issue, and that change will restate no stored amount
+  (rule 7).
+- **Nothing writes it back to null.** The service has no operation that clears it.
+  Invariant S17 is the stored-state rule: a tenant with an administrator has a
+  reference currency.
+- **One predicate for every writer.** The service trims the submitted code, accepts
+  exactly three of the letters A to Z, in either case, and stores them upper-cased:
+  the shape the check holds. The letters are matched before the upper-casing, so a
+  letter outside A to Z that upper-cases into it (a dotless i, a long s) is refused,
+  and nothing is stored that nobody typed. Whether the three letters are a currency
+  ISO 4217 lists is not checked anywhere in this schema, for any currency column. The
+  setup form offers the browser's own list of currencies, so the ordinary path cannot
+  mistype one. The browser restates the predicate, and one fixture holds both sides
+  to it.
+- **It is an audited write.** One `audit_log` row: an `update` of `tenant_settings`,
+  with the row before and after ([The audit log](#the-audit-log-rule-17)). The form
+  and the provider sign-in write it as `ui`, by the new principal, under the session
+  the claim opens. The recovery command writes it as `host`, with no principal.
+- **A database an earlier revision 001 built** holds the currency that revision
+  seeded from the environment, `AUD` unless the operator set another. It is left
+  alone: a claimed instance keeps what it has and is never asked. An unclaimed one is
+  asked like any other, and the first claim's choice replaces the seeded value, which
+  nobody could have recorded anything under.
 
 #### `backup_runs`
 
@@ -3741,10 +3830,10 @@ read `tenant_settings` and `notification_targets` per tenant.
 | Column | Type | Null | Meaning, and what a null means |
 | --- | --- | --- | --- |
 | `recorded_at` | timestamptz, default `now()` | no | When the write happened. |
-| `source` | text, `write_source` | no | What the write came through. |
-| `principal_id` | uuid | yes | Who wrote. Null: scheduled work with no signed-in caller. → `principal`. |
-| `credential_kind` | text, `credential_kind` | yes | The kind of credential used: a session, a personal access token, an MCP grant. Null: scheduled work. |
-| `credential_id` | uuid | yes | The credential's id, never its secret. Not a foreign key: a credential can be removed, and the audit row stays. Null: scheduled work. |
+| `source` | text, `audit_source` | no | What the write came through. |
+| `principal_id` | uuid | yes | Who wrote. Null: scheduled work or a host-side command, neither of which has a signed-in caller. → `principal`. |
+| `credential_kind` | text, `credential_kind` | yes | The kind of credential used: a session, a personal access token, an MCP grant. Null: scheduled work or a host-side command. |
+| `credential_id` | uuid | yes | The credential's id, never its secret. Not a foreign key: a credential can be removed, and the audit row stays. Null: scheduled work or a host-side command. |
 | `changeset_id` | uuid | yes | The confirmed changeset that created the record. Null: the write was not a confirmed changeset's. Always null on a row written while a changeset is still a draft. |
 | `changeset_status` | text | yes | `confirmed` whenever `changeset_id` is set, and null otherwise. It exists to be the third column of the key below. |
 | `operation_id` | uuid | no | Shared by every row of one operation, and by that operation's events. |
@@ -3764,7 +3853,8 @@ Keys and constraints, beyond the standard ones:
 - `ck_audit_log_delete_has_no_after`: `action <> 'delete' OR after IS NULL`. A deleted row has no after-image.
 - `ck_audit_log_update_has_both_images`: `action <> 'update' OR entity_type = 'changesets' OR (before IS NOT NULL AND after IS NOT NULL)`. An update records what the row was and what it became.
 - `ck_audit_log_changeset_actions`: `action NOT IN ('confirm', 'discard') OR entity_type = 'changesets'`. Only a changeset is confirmed or discarded.
-- `ck_audit_log_who_is_whole`: `num_nulls(principal_id, credential_kind, credential_id) IN (0, 3)`. A write by a principal names the credential, and scheduled work names neither.
+- `ck_audit_log_who_is_whole`: `num_nulls(principal_id, credential_kind, credential_id) IN (0, 3)`. A write by a principal names the credential, and scheduled work and a host-side command name neither.
+- `ck_audit_log_host_has_no_principal`: `source <> 'host' OR principal_id IS NULL`. A host-side command is run by whoever holds the host, never by a signed-in principal.
 - `ck_audit_log_no_draft_images`: `entity_type <> 'changesets' OR (before IS NULL AND after IS NULL AND changeset_id IS NULL)`. An audit row about a changeset carries no image and no key to it, only its id as `entity_id`. So a draft's contents cannot outlive its discard in a log that is never pruned, and the row cannot hold the draft in place.
 - `ck_audit_log_changeset_status_confirmed`: `changeset_status = 'confirmed'`. The only status an audit row can name.
 - `ck_audit_log_changeset_status_pair`: `(changeset_id IS NULL) = (changeset_status IS NULL)`. The status travels with the changeset.
@@ -3778,7 +3868,16 @@ Indexes: `ix_audit_log_recorded` (`tenant_id`, `recorded_at`); `ix_audit_log_ent
   with one `operation_id`. The rule for what gets a row is mechanical, so no write
   path has to decide whether it is worth auditing.
 - **Who:** `principal_id`, with the kind and id of the credential used.
-- **Through what:** `source`, one of `ui`, `api`, `mcp`, `import`.
+- **Through what:** `source`, one of `ui`, `api`, `mcp`, `import`, `host`. The first
+  four are the ways a principal or a changeset writes, and are all a changeset's
+  `source` can be. **`host` is a command run on the host** (`python -m
+  app.auth.recovery`), by whoever holds the machine: it has no principal and no
+  credential, and `ck_audit_log_host_has_no_principal` holds that. It is the fifth
+  source since #58 (the owner's decision, 2026-12-02), because the recovery command
+  writes a tenant-owned record when it claims an unclaimed instance, and none of the
+  four says what wrote it. A browser claim is `ui`, under the session the claim itself
+  opens: the principal and its first credential are created by the write they are
+  named on.
 - **From which changeset:** `changeset_id`, on every row a confirmed changeset
   created.
 - **Never a secret:** secret field values (M2) and target URLs are left out of
@@ -3843,6 +3942,13 @@ the owner's approval, so that the rule and this section say the same thing:
   `tenant_settings` row and its Devices section, beside the default tenant and the
   instance-settings row.
 
+#58 amended it once more (2026-12-02), again with the owner's approval. The seeded
+settings row names no reference currency, so the rule's "the same on every instance"
+is now true of every seeded value: it was not while revision 001 read one from the
+environment. The currency is a principal's or the host operator's write at the first
+claim, and is audited. And the rule names five sources, with `host` for a command run
+on the host.
+
 Three writes below are not declared, on purpose. Their tables are in revision 001,
 which #4 creates, and nothing writes a row to them until M1. Rule 17 says an exception
 for a write that a later PR adds is declared by that PR. So each is owed by the M1 PR
@@ -3855,7 +3961,7 @@ the backup run.
 | The MCP OAuth state store (`mcp_oauth_state`) | The same. Grants issued and ended are in the security-event log | Declared |
 | `last_used_at` on sessions and tokens | A clock, not a decision | Declared |
 | The migration's seed rows: the default tenant and the instance-settings row | Written by the migration, before anyone can act | Declared |
-| The migration's seed rows: the default tenant's settings and its Devices section | The same | Declared |
+| The migration's seed rows: the default tenant's settings and its Devices section | The same. The settings row names no reference currency: the first claim writes that, and it is audited (#58) | Declared |
 | Revision 002's four `asset_tags_…` columns on `tenant_settings`, which take their column default on rows that already exist | A column's own default, the same on every instance. No row is derived from another. No other column of revision 002 writes a value: the two `asset_tags_in_use` columns are added null, the five form columns and the dropped `tags_by_default` are on tables the revision requires to be empty. Its downgrade adds `tags_by_default` back with a default, and stops on any category first (#41), so that default lands on no row | Declared (#38), for these four columns and no others |
 | `alert_deliveries` | A record of what a scheduled run sent | By the M1 PR that adds notification delivery |
 | `alert_states` rows created and pruned by the scheduled attention run | The run computes a condition, and decides nothing. A person's acknowledgement or snooze is audited | By the M1 PR that adds the attention run |
@@ -3936,6 +4042,7 @@ from the code.
 | S14 | No interval certainly ends before it starts. | `installations.opened_event_id`, `installations.closed_event_id`, `placements.opened_event_id`, `placements.closed_event_id`, `links.opened_event_id`, `links.closed_event_id`, `ownerships.opened_event_id`, `ownerships.closed_event_id`, `assignments.opened_event_id`, `assignments.closed_event_id`, `support_periods.opened_event_id`, `support_periods.closed_event_id`, `role_periods.opened_event_id`, `role_periods.closed_event_id`, `events.occurred_at`, `events.occurred_at_latest`, `events.occurred_precision` | 5 |
 | S15 | A `select` value is one of its field's options. | `product_field_values.field_id`, `product_field_values.value_text`, `fields.data_type`, `fields.options` | None numbered |
 | S16 | A line's snapshot is in another currency than its acquisition's. | `acquisition_lines.ref_currency`, `acquisition_lines.acquisition_id`, `acquisitions.currency` | 7 |
+| S17 | A tenant with an administrator has a reference currency. | The rows of `membership`, `membership.role`, the rows of `tenant_settings`, `tenant_settings.reference_currency` | 6, 7 |
 
 The [rule map](#the-rule-map) says which constraint holds each rule that is not in this
 table. A rule about one write alone, such as "no writer supplies a recorded time", is
@@ -3990,7 +4097,7 @@ expansion was any item with an open *attached to* link. An expansion is now a fo
 `ck_links_ends_by_type` holds an attachment to run from an expansion to a device or an
 assembly, and `ck_installations_only_a_part_is_installed` holds all three out of every
 installation, open or closed. Neither rule can be broken by any write, so no write has
-to check it. The numbers are kept and not reused, so that S6 to S16 mean what they did.
+to check it. The numbers are kept and not reused, so that S6 to S17 mean what they did.
 
 ```sql
 -- S6: slots used by more than one item
@@ -4186,7 +4293,17 @@ JOIN acquisitions a ON a.tenant_id = al.tenant_id AND a.id = al.acquisition_id
 WHERE al.ref_currency = a.currency;
 ```
 
-Six notes on what these say:
+```sql
+-- S17: tenants with an administrator and no reference currency
+SELECT DISTINCT m.tenant_id
+FROM membership m
+WHERE m.role = 'administrator'
+  AND NOT EXISTS (SELECT 1 FROM tenant_settings s
+                  WHERE s.tenant_id = m.tenant_id
+                    AND s.reference_currency IS NOT NULL);
+```
+
+Seven notes on what these say:
 
 - **S6 counts the item a link is a fact about.** A port named as `to_slot_id` is used by
   the link's `from` item, and so is a port named as `from_slot_id`. A module installed
@@ -4215,6 +4332,14 @@ Six notes on what these say:
   its acquisition's currency, which is on another row. This is also what makes
   correcting an acquisition's currency clear or re-enter the snapshots under it: a
   correction to the currency a snapshot is already in would be refused.
+- **S17 is checked where an administrator is made.** A reference currency cannot be
+  required by a `NOT NULL`: before the first claim there is none, and that is a fact,
+  not a gap (rule 6). So the rule is about two tables: the write that gives a tenant
+  an administrator membership is refused unless the tenant's settings row already
+  holds a currency in that transaction. Each first-claim path therefore writes the
+  currency before it creates the administrator. A tenant with no settings row at all
+  breaks S17 too, once it has an administrator. No operation clears a currency, so the
+  other column in the read set has no write that could break it.
 - **S11 leaves out disposed items.** A device that has been sold or recycled keeps its
   owner and needs no assignee. It no longer leaves out installed ones, because a device
   or an assembly is never installed. A part, an accessory and an expansion need an
@@ -4373,8 +4498,8 @@ and a service part, both are listed, and both are tested.
 | **3. Condition, placement and claim progress are independent, and lifecycle is a fourth** | **Structure:** four places and no shared column: `items.condition`, `items.stage` (with `items.disposition`), an open `installations` or `placements` row, `claims.status`. **Constraints:** `ck_items_disposition_matches_stage` is the only coupling, and it is inside lifecycle. `ck_events_disposition_with_disposal` holds the same rule on the event that records the change. | **001:** an item that is `failed`, has an open installation, and has a case with a claim `waiting_on_supplier` is accepted, and no column of `items` is named `status`. A disposed item with no disposition is refused, and so is a change to `disposed` that does not say how, or a disposition on any other event. **M1:** recording a failure changes `condition` and nothing else. Removing the part with no new stage given changes placement and nothing else. Removing it "to spares" also writes one `stage_changed` event in the same operation, and no operation changes a stage it was not asked to. Updating the claim changes `claims` and nothing else. |
 | **4. History is fact** | **Constraints:** every foreign key is `ON DELETE RESTRICT` except the cascades listed in [Appendix B](#cascades), so a referenced item, product, party or acquisition cannot be deleted. **Structure:** `corrections` is a table of its own, and a correction writes no event. Drafts live in `changesets.manifest`, and no table has an `is_draft` column. `ck_audit_log_no_draft_images` keeps a draft's contents out of the permanent audit log, and `fk_audit_log_changeset_id_changesets` lets an audit row name a confirmed changeset only, so nothing permanent points at a draft. **Service:** no delete operation exists for items, products, parties, acquisitions, people, places or sections. A form recorded wrongly is put right by an `amended` correction of the item's own row, and never by an event ([A form never changes](#a-form-never-changes)). | **001:** deleting an item an event refers to, a party an acquisition names, a product an item uses, and an acquisition with lines are each refused. The database's cascading foreign keys are exactly the literal list. No table has an `is_draft` column. Deleting a draft changeset removes its reserved tags and staged files and nothing else. An audit row about a changeset that carries an image or a `changeset_id` is refused. An audit row whose `changeset_id` names a draft is refused at commit. A draft with audit rows about it can be deleted, and a confirmed changeset that audit rows name cannot be deleted or made a draft again. **M1:** a correction leaves a `corrections` row with before and after, an audit row, and no new row in `events`. A discarded draft leaves no row in any live table, and a distinctive string placed in its manifest, its source notes, a staged file's name and a reserved tag is found in no table afterwards, `audit_log` included. The test drives a draft that was created, edited and then discarded, not only one discarded untouched. Correcting a form: a device with a tag, an acquisition, coverage and two events, corrected to an accessory, has the same id, tag, funding row, coverage link and events afterwards, one `corrections` row whose `before` and `after` hold the two forms, audit rows, and no new event. The correction is refused, naming what is in the way, for each kind of row the new form cannot have, open and closed, and for a present slot when the new form is an accessory, and goes through once it is cleared, with a slot whose `removed_at` is set still there. Two corrections of one item's form that race leave one waiting for the other. **002:** an item that a correction names cannot be deleted. |
 | **5. Every event has two dates** | **Constraints:** `events.occurred_at`, `occurred_at_latest` and `occurred_precision`, held to three shapes by `ck_events_occurred_date_shape`. `events.recorded_at` is not null and defaults to the database clock. `case_entries` has the same pair. **Service:** no writer supplies a recorded time, so the default is the only value it gets. Every other dated fact has the same triple ([Appendix B](#dated-fact-columns)). Invariant S14: no interval certainly ends before it starts, in any of the seven interval tables. | **001:** each precision is accepted in its shape. An exact date with no date, an unknown date with a date, and an approximate date whose ends are equal or reversed are each refused. For every dated fact in Appendix B, a known precision with the upper date missing and with the lower date missing is refused, for `exact` and for `approximate`: four cases a fact. `recorded_at` cannot be null. **M1:** a backdated event keeps today's `recorded_at`, and writes no correction. No request model, MCP tool or CSV column accepts a recorded time, for `events`, `case_entries`, `corrections` or `audit_log`: each writer is driven with one and it is refused or ignored, never stored. "Late 2025" is stored and returned as a range, and sorts after a date in February 2025. An interval whose closing event is certainly dated before its opening event is refused in each of the seven interval tables, on an insert and on a correction to either event's date, and one that closes on the day it opened, or whose ranges overlap, is accepted. A drafted event's `recorded_at` is its confirmation. |
-| **6. Unknown is not zero** | **Constraints:** no `…_minor` column has a default, and each is nullable where unknown is possible ([Appendix B](#money-columns)). `items.condition`, `acquisitions.seller_type`, `acquisitions.condition` and every `…_precision` default to `unknown`. `ck_acquisition_lines_amount_known_unless_item_or_coverage`. **Structure:** no coverage row means unknown coverage. No value row means an unrecorded specification. `categories.asset_tags_in_use` is nullable, and null means the category has no say, not "no". **Service:** every total reports its unknowns. "Expired" means `ends_on_latest` is before today. A missing asset tag is not a fault: nothing reads its absence. | **001:** no money column has a default. A new item's condition is `unknown`. A shipping line with no amount is refused. **M1:** a total over a tree with one unknown share reports the share as unknown and does not add 0 for it. An item with no coverage is in the data-debt view and not in "expired". Coverage with an unknown end is never expired. Each is driven with the null and with the default value. An item with no tag is in no attention rule and no data-debt entry, whether or not its kind uses tags. **002:** a new category's `asset_tags_in_use` is null, and true and false are stored as given. |
-| **7. Money is stored once, as entered** | **Constraints:** every amount is `bigint` minor units ([Appendix B](#money-columns)). Currency codes are checked against `^[A-Z]{3}$`. Amount and currency pairs are null together, and so is every snapshot with its own currency (`ck_acquisition_lines_ref_pair`, and the pairs on `case_costs` and `disposals`). Amounts are not negative. An amount of 0 has a snapshot of 0, on each of the three tables that hold one (`ck_acquisition_lines_ref_zero_when_amount_zero`, `ck_case_costs_ref_zero_when_amount_zero`, `ck_disposals_proceeds_ref_zero_when_proceeds_zero`). A snapshot is in another currency than its amount (`ck_case_costs_ref_in_another_currency`, `ck_disposals_proceeds_ref_in_another_currency`, and invariant S16 for a line, whose amount is in its acquisition's currency). The only `numeric` or floating-point columns are the three listed in [Conventions → Money](#money). **Structure:** an acquisition's currency is on the acquisition once. A snapshot is a stored pair with its own currency, and no code path writes one except entry and correction. A share has no snapshot of its own: its part of its line's is derived on read, so a line's snapshot is stored once. Amounts never travel: a share is an amount of its own line and of nothing else, and an inherited cost is read through lineage, never copied. **Service, each a rule about one write:** correcting an amount re-enters its snapshot or clears it. Correcting an acquisition's currency clears the snapshots under it. An audit image or a correction's image of a line or a share includes the acquisition's currency at the write. | **001:** the columns named `…_minor` are exactly the literal list and are all `bigint`. The `numeric` and floating-point columns are exactly the literal list, each with its type. A lower-case or four-letter code is refused. A negative amount is refused. A snapshot without its currency, or a currency without its snapshot, is refused on each of the three tables that hold one. An amount of 0 with a snapshot that is not 0 is refused on each of the three. **M1:** changing the reference currency changes no stored row. A drive bought in one currency with a snapshot in a second, replaced under warranty after the reference currency became a third: the replacement's cost is the original's share in the first currency, a total in the second converts it at the original line's snapshot, a total in the third lists it as not converted, and no amount is stored under the replacement's acquisition. Driven with the snapshot present and absent. Three items on one line whose snapshot does not divide evenly: together they convert to exactly the line's snapshot, and one alone converts rounded down. A line's snapshot corrected, cleared and re-entered in another currency: every total that reads it follows, with no other row written. After an acquisition's currency is corrected, the audit image of an earlier write to one of its lines still shows the old currency beside the amount. A total then lists the old amounts as not converted. An amount is rendered in the currency stored with it. |
+| **6. Unknown is not zero** | **Constraints:** no `…_minor` column has a default, and each is nullable where unknown is possible ([Appendix B](#money-columns)). `items.condition`, `acquisitions.seller_type`, `acquisitions.condition` and every `…_precision` default to `unknown`. `ck_acquisition_lines_amount_known_unless_item_or_coverage`. **Structure:** no coverage row means unknown coverage. No value row means an unrecorded specification. `categories.asset_tags_in_use` is nullable, and null means the category has no say, not "no". `tenant_settings.reference_currency` is nullable with no default, and null means nobody has chosen one: no setting, template line or seed names a currency. **Service:** a tenant is given an administrator only once it has a reference currency (S17). Every total reports its unknowns. "Expired" means `ends_on_latest` is before today. A missing asset tag is not a fault: nothing reads its absence. | **001:** no money column has a default. A new item's condition is `unknown`. A shipping line with no amount is refused. **M1:** a total over a tree with one unknown share reports the share as unknown and does not add 0 for it. An item with no coverage is in the data-debt view and not in "expired". Coverage with an unknown end is never expired. Each is driven with the null and with the default value. An item with no tag is in no attention rule and no data-debt entry, whether or not its kind uses tags. **002:** a new category's `asset_tags_in_use` is null, and true and false are stored as given. **003 (#58):** a database migrated from empty holds no reference currency at any revision, whatever the environment says. Each first-claim path (the setup form, the first provider sign-in, the recovery command) refuses a claim that names no currency, and leaves no administrator behind. Giving a tenant an administrator while it has no currency is refused, naming S17, with the null, with no settings row, and with a second tenant that has one. |
+| **7. Money is stored once, as entered** | **Constraints:** every amount is `bigint` minor units ([Appendix B](#money-columns)). Currency codes are checked against `^[A-Z]{3}$`. Amount and currency pairs are null together, and so is every snapshot with its own currency (`ck_acquisition_lines_ref_pair`, and the pairs on `case_costs` and `disposals`). Amounts are not negative. An amount of 0 has a snapshot of 0, on each of the three tables that hold one (`ck_acquisition_lines_ref_zero_when_amount_zero`, `ck_case_costs_ref_zero_when_amount_zero`, `ck_disposals_proceeds_ref_zero_when_proceeds_zero`). A snapshot is in another currency than its amount (`ck_case_costs_ref_in_another_currency`, `ck_disposals_proceeds_ref_in_another_currency`, and invariant S16 for a line, whose amount is in its acquisition's currency). The only `numeric` or floating-point columns are the three listed in [Conventions → Money](#money). **Structure:** an acquisition's currency is on the acquisition once. A snapshot is a stored pair with its own currency, and no code path writes one except entry and correction. A share has no snapshot of its own: its part of its line's is derived on read, so a line's snapshot is stored once. Amounts never travel: a share is an amount of its own line and of nothing else, and an inherited cost is read through lineage, never copied. **Service, each a rule about one write:** correcting an amount re-enters its snapshot or clears it. Correcting an acquisition's currency clears the snapshots under it. An audit image or a correction's image of a line or a share includes the acquisition's currency at the write. The reference currency is written by the first claim, as chosen, and by no migration. | **001:** the columns named `…_minor` are exactly the literal list and are all `bigint`. The `numeric` and floating-point columns are exactly the literal list, each with its type. A lower-case or four-letter code is refused. A negative amount is refused. A snapshot without its currency, or a currency without its snapshot, is refused on each of the three tables that hold one. An amount of 0 with a snapshot that is not 0 is refused on each of the three. **M1:** changing the reference currency changes no stored row. A drive bought in one currency with a snapshot in a second, replaced under warranty after the reference currency became a third: the replacement's cost is the original's share in the first currency, a total in the second converts it at the original line's snapshot, a total in the third lists it as not converted, and no amount is stored under the replacement's acquisition. Driven with the snapshot present and absent. Three items on one line whose snapshot does not divide evenly: together they convert to exactly the line's snapshot, and one alone converts rounded down. A line's snapshot corrected, cleared and re-entered in another currency: every total that reads it follows, with no other row written. After an acquisition's currency is corrected, the audit image of an earlier write to one of its lines still shows the old currency beside the amount. A total then lists the old amounts as not converted. An amount is rendered in the currency stored with it. **003 (#58):** a first claim stores the chosen code trimmed and upper-cased, and refuses one that is not three of the letters A to Z, through each path, with one fixture read by the service's suite and the browser's. No revision after 001 rewrites a stored reference currency, up or down, on two tenants' rows, one of them null. Revision 003 on a database an earlier 001 built drops the `NOT NULL` and leaves the stored code. |
 | **8. Nothing is counted twice** | **Structure:** inventory spending reads `acquisition_lines` and system cost reads `installations`, `acquisition_line_items` and `lineage`, and the two sum different amount columns: `acquisition_lines.amount_minor` and `acquisition_line_items.allocated_minor` ([Two totals that share nothing](#two-totals-that-share-nothing-rule-8)). A share is a part of one line and of no other share, so no figure is reached by subtraction. **Constraints:** `uq_acquisition_line_items_item` (an item is funded once). `uq_lineage_item_type` and `uq_lineage_one_replacement` (a cost is carried by one chain, and a part is harvested from one device). `uq_acquisition_lines_one_untracked`. `uq_links_one_open_attachment` (an expansion has one host). `ck_links_ends_by_type` and `ck_installations_only_a_part_is_installed`: nothing at either end of an attachment is installed and nothing is an expansion and a host at once, which is what makes an expansion count towards one system and leaves none out (S4 and S5 in revision 001's document). **Service, invariants S8, S9 and S10:** the explicit shares a line funds add up to no more than the line. A loop in lineage is refused. A warranty replacement's item lines are 0, a harvest's have no amount, and a harvested part is on no purchase line. Bought coverage is on a `coverage` line, so a correction cannot move it into inventory spending. A system total sums distinct origin rows. The second figure, "with expansions and accessories", is labelled, shows what it is made of, is never returned as the system's cost and is never added across systems ([Expansions, shared equipment and builds](#expansions-shared-equipment-and-builds)). | **001:** a second funding row for one item, a second replacement for one predecessor, a second *harvested from* row for one item, a second untracked line and a second open attachment are each refused. **M1:** the pve02 fixture: AUD 1,767.00 before and after the replacement, with inventory spending counting AUD 379.00 once. A replacement of a replacement still carries the original share. A part harvested from a device has an unknown cost that names the device, and the device's total is unchanged and marked, also when the device is itself a warranty replacement. A harvested part put on a purchase line is refused, and so is an amount on a harvest's line. Correcting a replacement's predecessor changes whose share the replacement reads and rewrites no share. A bundle whose shares would exceed its line is refused. **002:** an expansion cannot be installed, and nothing can be attached to an expansion, so an enclosure's cost cannot be in one system's own hardware and another's expansion subtotal, and no chain leaves an expansion off its system's page. **M1:** a dock moved between two systems moves its subtotal and is never in both, and detached it is in neither. An accessory is in no system's cost. A monitor used with two systems is in the second figure of each, the working of each says it is shared, and no read returns the two second figures added together. A system's cost is the same with and without its expansions and accessories. A `coverage` line that a coverage was bought on cannot be corrected to an `item` line, and a coverage cannot be pointed at one. |
 | **9. Derived values show their basis** | **Constraints:** `coverages.end_basis`, with `ck_coverages_basis_when_end_known`, `ck_coverages_calculated_matches_inputs` and `ck_coverages_confirmed_has_note`. **Structure:** a system's specification and every total are computed on read, never stored. **Service:** a total returns its working: the items it counted and where each amount came from, the items it could not price, and the amounts it could not convert. A derived specification names the parts. The second cost figure names the expansions and accessories in it. | **001:** a calculated end that is not the start plus the term is refused. A start between 30 and 31 January with a one-month term is stored with an exact end of 29 February, and is refused when stored as approximate. An end date with no basis is refused. A provider-confirmed date with no note is refused. **M1:** a total over a tree with an unknown share, a device with a removed part with no allocation and an unconvertible amount names all three. A derived specification lists the parts it came from, and changes when a part is replaced. |
 | **10. Archived is hidden, never gone** | **Structure:** archived means `stage` is `retired` or `disposed`, and the predicate is written once, in the visibility rule. An archived item keeps every row that points at it, because nothing is deleted (rule 4). **Constraint:** `ck_items_disposition_matches_stage`, so an archived result can say why. | **001:** the disposition check, in each stage. **M1:** a disposed item is absent from the default list and the attention view, and present with the archive toggle, in history and in an export. Its installations, acquisition and owner are intact. The result says "disposed: sold to" and the new owner. |
@@ -4383,7 +4508,7 @@ and a service part, both are listed, and both are tested.
 | **13. One thing, one record** | **Structure:** there is no systems table. A device, an assembly, a part, an accessory and an expansion are rows of `items` and of nothing else. **Constraints:** `ck_items_assembly_has_no_identity`. `ck_installations_only_a_part_is_installed`, so a system is always a root and is never also a part of another. **Service:** an assembly is never funded by an acquisition line. | **001:** the database's tables are exactly the literal list, so a second table for systems fails the test. An assembly with a serial, or with a product, is refused. **M1:** a complete device with parts installed appears once in the list, in search, in the API and in MCP. An assembly's case is an item installed in it. After an item's form is corrected it is the same record, listed once, under its new form. |
 | **14. Every record knows where it came from** | **Constraints:** `uq_external_references_pair`. `ck_external_references_one_target`. The five composite foreign keys. | **001:** the same pair twice in one tenant is refused. The same pair in two tenants is accepted. A row with two targets, or none, is refused. **Service:** an import finds a record by its pair, or by its id for a Serialbox archive, and creates one only when neither finds it ([External references](#external-references)). **M1:** importing the same archive twice creates nothing the second time, on the instance that wrote it and on another. Confirming the same converted sheet twice creates nothing the second time. A serial match proposed and confirmed is saved as a reference, and the next run finds the record by it. |
 | **15. Every record belongs to a tenant** | **Constraints:** `tenant_id` not null on every tenant-owned table. `uq_<table>_tenant_id_id`. Every foreign key between tenant-owned tables includes the tenant key ([Appendix B](#foreign-keys-between-tenant-owned-tables)). Per-tenant uniqueness: `uq_asset_tags_tag`, `uq_external_references_pair`, `uq_places_path`. `uq_tenant_one_default`. `uq_membership_principal_id`, so a principal resolves to one tenant. **Structure:** a role is a row of `membership`. A session and a token name a principal, and its membership names the tenant. | **001:** the tenant-owned tables are exactly the literal list, and each has a not-null tenant key. The foreign keys between them are exactly the literal list, and each starts with the tenant key. With the second-tenant fixture: the same asset tag, external reference and place path are each accepted in two tenants and refused twice in one. A foreign key that crosses tenants is refused. **M1:** the isolation suite of rule 11. Scheduled work runs once per tenant. A tag resolves in the caller's tenant. |
-| **17. Every write is audit-logged with its source** | **Structure:** `audit_log`, separate from `events`. **Constraints:** `ck_audit_log_source` (the four sources). `ck_audit_log_entity_type` (the audited tables). `ck_audit_log_credential_kind`. `ck_audit_log_who_is_whole` (a principal with its credential, or scheduled work with neither). `ck_audit_log_update_has_both_images`, with the two that hold a create and a delete. `ck_audit_log_changeset_actions`. `ck_audit_log_no_draft_images`. The deferred three-column key to a confirmed changeset. **Service:** one audit row per row written, in the write's transaction. Audit rows are append-only: nothing updates or deletes one. Writes to instance-scoped tables go to `security_event`, and the named exceptions get no row ([The audit log](#the-audit-log-rule-17)). | **001:** a source outside the four is refused. An update with one image, a principal with no credential named, and a confirm of anything but a changeset are each refused. **M1:** one matrix over every service function that writes: each row it writes has an audit row with the right source and principal, through each writer. Rows a confirmed changeset created name the changeset. A correction has audit rows and no event. No service function issues `UPDATE` or `DELETE` against `audit_log` or `corrections`. The matrix's list of functions is a literal, not derived from the code under test, and every function in it is either audited, recorded in the security-event log, or one of the named exceptions. |
+| **17. Every write is audit-logged with its source** | **Structure:** `audit_log`, separate from `events`. **Constraints:** `ck_audit_log_source` (the five sources). `ck_audit_log_host_has_no_principal`. `ck_audit_log_entity_type` (the audited tables). `ck_audit_log_credential_kind`. `ck_audit_log_who_is_whole` (a principal with its credential, or scheduled work with neither). `ck_audit_log_update_has_both_images`, with the two that hold a create and a delete. `ck_audit_log_changeset_actions`. `ck_audit_log_no_draft_images`. The deferred three-column key to a confirmed changeset. **Service:** one audit row per row written, in the write's transaction. Audit rows are append-only: nothing updates or deletes one. Writes to instance-scoped tables go to `security_event`, and the named exceptions get no row ([The audit log](#the-audit-log-rule-17)). | **001:** a source outside the four is refused. An update with one image, a principal with no credential named, and a confirm of anything but a changeset are each refused. **M1:** one matrix over every service function that writes: each row it writes has an audit row with the right source and principal, through each writer. Rows a confirmed changeset created name the changeset. A correction has audit rows and no event. No service function issues `UPDATE` or `DELETE` against `audit_log` or `corrections`. The matrix's list of functions is a literal, not derived from the code under test, and every function in it is either audited, recorded in the security-event log, or one of the named exceptions. **003 (#58):** `host` is accepted as an audit source and refused as a changeset's. A `host` row that names a principal is refused. Each first-claim path writes exactly one `audit_log` row, an update of the claimed tenant's settings with both images, in the claim's transaction: `ui` with the new principal and the session the claim opens, or `host` with neither. A rebind, a reset on a claimed instance, a sign-in and a refused claim write none. |
 | **18. Read-decide-write operations take the write gate first** | **No schema object:** the gate is an advisory lock taken by the service. **What the schema relies on it for:** the loop checks, the share sums, "installed or placed, never both", port occupancy across tables, tag allocation and reservation, and confirm. The tag counter is a row, so a rolled-back preview returns its numbers. | **M1:** concurrency tests, coordinated on database state and not on sleep: two installs of one item. Two installs that close a loop. A confirm racing a move of an item the draft observed. Two confirms allocating tags. In each, one writer waits and then decides from what the other committed. An export reads one snapshot. |
 | **19. Enums are text with a check** | **Constraints:** one `ck_<table>_<column>` per vocabulary column ([Appendix A](#appendix-a-vocabularies)), including `ck_personal_access_token_scopes` on the stored list of scopes, `ck_credential_algorithm`, `ck_audit_log_credential_kind` and `ck_security_event_principal_kind`. No native enum type exists. | **001:** for each vocabulary column, every value in the literal list is accepted and a value outside it is refused. The database has no enum types. **002:** `item_form` takes `accessory` and `expansion`, and `system_role` takes `smartphone`, by the same matrix. For every check that compares a nullable column, the null case is in the matrix with the outcome [Conventions → Nulls](#nulls) gives its kind: accepted where unknown is on purpose, refused where the check is made total. |
 
@@ -4863,16 +4988,17 @@ Each is a place where this document disagrees with the brief, found the brief sa
 two things, or had to choose where the brief is silent and the owner may want
 otherwise. None is designed around: the schema follows the brief's own wording where it
 has one, until the owner says otherwise. Numbers are stable, so an answered question
-keeps its number. Twenty-four of the twenty-five are answered: fourteen on 2026-11-21,
-and ten on 2026-11-30 for #38.
+keeps its number. Twenty-nine of the thirty are answered: fourteen on 2026-11-21,
+ten on 2026-11-30 for #38, and five on 2026-12-02 for #58.
 
 ### Open
 
 **Q1a. What source does scheduled work write as?** The part of Q1 the owner did not
 rule on. Scheduled work that writes a tenant-owned record (a collector opening a draft
-in M4) has no principal and fits none of rule 17's four sources exactly. This document
+in M4) has no principal and fits none of rule 17's sources exactly. This document
 records it as `import` with a null principal. It is M4's to settle, since M4 builds
-the first such writer.
+the first such writer. `host`, the fifth source (Q28), is a command a person runs on
+the host, and is not scheduled work's.
 
 ### Answered by the owner, 2026-11-21
 
@@ -5061,11 +5187,64 @@ administrator switches tags on for that kind and runs the import again. The brie
 "imported tags are kept exactly as they are" still holds for every kind whose tags are
 on. *In the schema:* the same section, beside the refusal.
 
+### Answered by the owner, 2026-12-02 (#58)
+
+The owner decided on 2026-12-01 that an installation's reference currency is one
+somebody chose, never a default, and that it is chosen on the setup screen, at claim.
+A database that already holds a currency is left alone, and changing the currency
+later is a later issue. #58 asked five questions about what follows. Each answer is
+recorded on the issue. Here is where each one is in this document.
+
+**Q25. How is "unknown until the claim" stored? As a null.** **Decision:**
+`tenant_settings.reference_currency` is nullable, the seeded row holds none, and the
+first claim fills it. *In the schema:* the column, and invariant S17, which no
+constraint can hold because it spans two tables. *Rejected: no settings row until the
+claim.* The column would stay `NOT NULL`, but "one row per tenant, created with the
+tenant" and the seed rows would both change, and every reader would have a missing
+row to handle where it now has a null.
+
+**Q26. Is revision 001 edited in place? Yes.** **Decision:** revision 001 creates the
+column nullable and seeds no currency, and revision 003 only drops the `NOT NULL` on a
+database an earlier 001 built. No revision rewrites a stored currency. *In the
+schema:* [What revision 003 changes](#what-revision-003-changes). *Rejected: a
+revision that clears the currency of an unclaimed tenant.* It would rewrite a stored
+currency, and a migration that changes existing records is a write with no audit row.
+
+**Q27. Where is the claim's currency write recorded? In `audit_log`.** Rule 17 said
+two things: a tenant-owned record is in `audit_log`, and "claims" are in the
+security-event log. **Decision:** the claim itself stays a security event, and the
+currency it writes is an `audit_log` row, an `update` of the tenant's settings row.
+This is the first write to `audit_log`. *In the schema:*
+[`tenant_settings`](#tenant_settings) and [The audit log](#the-audit-log-rule-17).
+*Rejected: the code on the claim's security event.* That log is pruned, so who chose
+the currency would be lost.
+
+**Q28. What does the recovery command do when it claims? It takes the currency, and
+writes as `host`.** **Decision:** `recovery reset-password` takes
+`--reference-currency`, required exactly when it claims an unclaimed instance, and its
+audit row carries a fifth source, `host`, with no principal. A changeset's source
+stays one of four. *In the schema:* `audit_source`, `ck_audit_log_source` and
+`ck_audit_log_host_has_no_principal`. *In the brief and in `AGENTS.md`:* the line in
+*Architecture carried over* and rule 17 each named four sources, and are edited in the
+same PR as this section.
+
+**Q29. What does the form offer, and what does the service accept? The browser's list,
+and the three-letter shape.** **Decision:** the setup form picks from the browser's own
+list of currencies and starts empty, with no suggestion from the locale. The service
+trims, accepts three of the letters A to Z in either case and stores them upper-cased,
+for every writer. *In the schema:*
+[`tenant_settings`](#tenant_settings), as a rule about one write.
+
+Settled with those, with no objection from the owner: only a first claim asks and
+writes; a first claim's choice replaces a currency an earlier revision 001 seeded on a
+database nobody has claimed, and a claimed database is never asked; the OIDC choice
+rides on `oidc_login`; and no read of the stored currency is added by #58.
+
 ## Appendix A: vocabularies
 
 Every vocabulary, as a literal list. Each column in "Used by" has a check constraint
 named `ck_<table>_<column>` that allows exactly these values. There are
-49.
+50.
 
 | Vocabulary | Values | Used by |
 | --- | --- | --- |
@@ -5108,7 +5287,8 @@ named `ck_<table>_<column>` that allows exactly these values. There are
 | `case_entry_kind` | `note`, `action`, `diagnostic`, `correspondence` | `case_entries.kind` |
 | `correction_kind` | `amended`, `removed` | `corrections.kind` |
 | `changeset_status` | `draft`, `confirmed` | `changesets.status` |
-| `write_source` | `ui`, `api`, `mcp`, `import` | `changesets.source`, `audit_log.source` |
+| `write_source` | `ui`, `api`, `mcp`, `import` | `changesets.source` |
+| `audit_source` | `ui`, `api`, `mcp`, `import`, `host` | `audit_log.source` |
 | `audit_action` | `create`, `update`, `delete`, `confirm`, `discard` | `audit_log.action` |
 | `credential_kind` | `session`, `pat`, `mcp` | `audit_log.credential_kind` |
 | `principal_kind` | `anon`, `session`, `internal`, `pat:read`, `pat:write`, `mcp:read`, `mcp:write` | `security_event.principal_kind` |
