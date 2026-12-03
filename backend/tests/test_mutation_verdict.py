@@ -29,6 +29,7 @@ red (the target file holds `original` unmutated):
 
 import functools
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -301,13 +302,32 @@ def test_an_unnamed_kill_fails_the_run(harness, monkeypatch):
     assert "  - unnamed-kill" in out
 
 
+def ended(pid):
+    """Whether the process has ended: it is gone, or it is a zombie, which has ended and
+    is only waiting to be reaped. Under a PID 1 that never reaps an orphan (a container's
+    shell, say) a stopped run's processes stay zombies, and `kill(pid, 0)` still finds
+    them."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    try:
+        # Linux: the state is the field after the command's closing parenthesis.
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z"
+    except FileNotFoundError:
+        if Path("/proc/self/stat").exists():
+            return True  # gone between the two looks
+    state = subprocess.run(
+        ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True
+    ).stdout.strip()
+    return not state or state.startswith("Z")
+
+
 def gone(pid, wait=5.0):
-    """Whether the process has ended, given a moment to be reaped."""
+    """Whether the process has ended, given a moment to be stopped."""
     deadline = time.monotonic() + wait
     while time.monotonic() < deadline:
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
+        if ended(pid):
             return True
         time.sleep(0.05)
     return False
