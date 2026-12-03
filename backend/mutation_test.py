@@ -1431,6 +1431,8 @@ CASES += [
 # and each writer of `security_event.target`.
 _TRANSPORT = ROOT / "app/mcp_transport.py"
 _HYGIENE = ROOT / "app/log_hygiene.py"
+#: The tests #79 wrote for what the process writes outside the logging module.
+_OUTSIDE = "tests/test_outside_logging.py::"
 _AUDIT = ROOT / "app/services/audit.py"
 CASES += [
     # A kept parameter is no longer checked against what the caller sent.
@@ -2256,6 +2258,194 @@ CASES += [
         "        expires_at.astimezone(UTC)\n    except OverflowError:",
         "        pass\n    except OverflowError:",
         "expiry",
+    ),
+    # What the api process writes outside the logging module (#79), held by
+    # `tests/test_outside_logging.py`. Each hook left uninstalled.
+    (
+        "log79-hook-excepthook",
+        _HYGIENE,
+        "    sys.excepthook = _uncaught\n",
+        "",
+        "channel_keeps_frames or installed_by_the_app",
+        (_OUTSIDE + "test_a_channel_keeps_frames_and_type_and_never_the_message[main thread]",),
+    ),
+    (
+        "log79-hook-threading",
+        _HYGIENE,
+        "    threading.excepthook = _thread_died\n",
+        "",
+        "channel_keeps_frames or installed_by_the_app or real_server",
+        (_OUTSIDE + "test_a_channel_keeps_frames_and_type_and_never_the_message[thread]",),
+    ),
+    (
+        "log79-hook-unraisable",
+        _HYGIENE,
+        "    sys.unraisablehook = _unraisable\n",
+        "",
+        "channel_keeps_frames or installed_by_the_app or real_server",
+        (_OUTSIDE + "test_a_channel_keeps_frames_and_type_and_never_the_message",),
+    ),
+    (
+        "log79-hook-warnings",
+        _HYGIENE,
+        "    warnings.showwarning = _show_warning\n",
+        "",
+        "channel_keeps_frames or installed_by_the_app or real_server",
+        (_OUTSIDE + "test_a_channel_keeps_frames_and_type_and_never_the_message[warning]",),
+    ),
+    (
+        "log79-hook-handle-error",
+        _HYGIENE,
+        "    logging.Handler.handleError = _handle_error\n",
+        "",
+        "channel_keeps_frames or installed_by_the_app",
+        (_OUTSIDE + "test_a_channel_keeps_frames_and_type_and_never_the_message[handler failure]",),
+    ),
+    # The app installs none of them.
+    (
+        "log79-install",
+        _HYGIENE,
+        "        logging.setLogRecordFactory(PrivateLogRecords(previous))\n"
+        "    _install_process_hooks()",
+        "        logging.setLogRecordFactory(PrivateLogRecords(previous))",
+        "channel_keeps_frames or installed_by_the_app or real_server",
+        (_OUTSIDE + "test_the_hooks_are_installed_by_the_app_alone",),
+    ),
+    # The channels write through a logger the factory does not frame.
+    (
+        "log79-process-logger",
+        _HYGIENE,
+        'PROCESS_LOGGER = "serialbox.process"',
+        'PROCESS_LOGGER = "process"',
+        "channel_keeps_frames or real_server",
+        (_OUTSIDE + "test_a_channel_keeps_frames_and_type_and_never_the_message",),
+    ),
+    # An unraisable exception keeps a sentence CPython's source does not write.
+    (
+        "log79-unraisable-sentence",
+        _HYGIENE,
+        "hook_args.err_msg if hook_args.err_msg in UNRAISABLE_SENTENCES else None",
+        "hook_args.err_msg",
+        "unregistered_sentence",
+        (_OUTSIDE + "test_an_unregistered_sentence_and_an_object_s_repr_are_not_kept",),
+    ),
+    # An unraisable exception names its object by its repr.
+    (
+        "log79-unraisable-repr",
+        _HYGIENE,
+        '    return f"{kind} {name}" if isinstance(name, str) else kind',
+        "    return repr(obj)",
+        "unregistered_sentence or channel_keeps_frames",
+        (
+            _OUTSIDE
+            + "test_a_channel_keeps_frames_and_type_and_never_the_message[weak reference callback]",
+            _OUTSIDE + "test_an_unregistered_sentence_and_an_object_s_repr_are_not_kept",
+        ),
+    ),
+    # A thread that exits writes a record.
+    (
+        "log79-thread-exit",
+        _HYGIENE,
+        "        if hook_args.exc_type is SystemExit:\n            return\n",
+        "",
+        "thread_that_exits",
+        (_OUTSIDE + "test_a_thread_that_exits_writes_nothing",),
+    ),
+    # A hook handed no exception object says nothing of its type.
+    (
+        "log79-no-exception",
+        _HYGIENE,
+        '        msg, args = f"{msg} (%s: {OMITTED})", (*args, _type_name(kind))',
+        "        pass",
+        "handed_no_exception",
+        (_OUTSIDE + "test_a_hook_handed_no_exception_names_its_type",),
+    ),
+    # A hook whose record fails writes nothing.
+    (
+        "log79-fallback",
+        _HYGIENE,
+        "            _sys.stderr.write(_sentence)",
+        "            pass",
+        "record_fails_writes_a_fixed_sentence",
+        (_OUTSIDE + "test_a_hook_whose_record_fails_writes_a_fixed_sentence",),
+    ),
+    # A warning's record keeps its words.
+    (
+        "log79-warning-words",
+        _HYGIENE,
+        "            WARNING_RECORD, str(filename), lineno, _type_name(kind)",
+        '            "%s", str(message)',
+        "channel_keeps_frames or real_server",
+        (_OUTSIDE + "test_a_channel_keeps_frames_and_type_and_never_the_message[warning]",),
+    ),
+    # `py.warnings` is left as written.
+    (
+        "log79-warning-policy",
+        _HYGIENE,
+        '        elif record.name == "py.warnings":\n            _warning_record(record)\n',
+        "",
+        "channel_keeps_frames or other_warning_record",
+        (
+            _OUTSIDE
+            + "test_a_channel_keeps_frames_and_type_and_never_the_message[captured warning]",
+            _OUTSIDE + "test_any_other_warning_record_keeps_its_place_and_not_its_words",
+        ),
+    ),
+    # The server's warning template is kept with a line that is not a number.
+    (
+        "log79-warning-line",
+        _HYGIENE,
+        "        and type(args[1]) is int\n",
+        "",
+        "other_warning_record",
+        (_OUTSIDE + "test_any_other_warning_record_keeps_its_place_and_not_its_words",),
+    ),
+    # The server's warning template is kept with a category that is not text.
+    (
+        "log79-warning-category",
+        _HYGIENE,
+        "        and all(isinstance(arg, str) for arg in (args[0], args[2]))\n",
+        "",
+        "other_warning_record",
+        (_OUTSIDE + "test_any_other_warning_record_keeps_its_place_and_not_its_words",),
+    ),
+    # A handler's failure names the record's arguments.
+    (
+        "log79-handle-error-args",
+        _HYGIENE,
+        "LOGGING_ERROR % _location(record)",
+        "LOGGING_ERROR % repr(record.args)",
+        "channel_keeps_frames",
+        (_OUTSIDE + "test_a_channel_keeps_frames_and_type_and_never_the_message[handler failure]",),
+    ),
+    # A handler's failure keeps its exception's message.
+    (
+        "log79-handle-error-frames",
+        _HYGIENE,
+        "_frames(sys.exc_info()) + ",
+        '"".join(traceback.format_exception(*sys.exc_info())) + ',
+        "channel_keeps_frames",
+        (_OUTSIDE + "test_a_channel_keeps_frames_and_type_and_never_the_message[handler failure]",),
+    ),
+    # Any `py.warnings` record with the server's argument shape is kept, whatever its
+    # template (the orchestrator's mutant on PR #81).
+    (
+        "log79-warning-template",
+        _HYGIENE,
+        "        record.msg == WARNING_RECORD\n        and ",
+        "        ",
+        "other_warning_record",
+        (_OUTSIDE + "test_any_other_warning_record_keeps_its_place_and_not_its_words",),
+    ),
+    # The hooks go in on every call, over one installed later (the orchestrator's mutant
+    # on PR #81).
+    (
+        "log79-hooks-once",
+        _HYGIENE,
+        "        return\n    _process_hooks_installed = True\n",
+        "        pass\n",
+        "later_stays_in_charge",
+        (_OUTSIDE + "test_a_hook_installed_later_stays_in_charge",),
     ),
 ]
 

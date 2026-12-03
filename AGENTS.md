@@ -332,15 +332,36 @@ mechanism.
     and their parameters only when its logger is set to INFO, which nothing here does.
     The engine leaves SQLAlchemy's parameter list out of its errors (`hide_parameters`),
     but a driver's own message can still quote a value it could not encode: one reason an
-    exception keeps no message. **A known limit, not an exception:** what is written
-    outside the logging module, such as the traceback Python prints for an exception
-    nothing caught, is not held.
+    exception keeps no message.
+
+    **What the api process writes outside the logging module** is held the same way
+    (#79, `app/log_hygiene.py`). It is installed with the record factory, by the app
+    alone, so the `migrate` service and the recovery CLI keep the interpreter's own output
+    whole. An exception nothing caught, in the main thread (`sys.excepthook`) or ending a
+    thread (`threading.excepthook`, which names the thread), and one Python ignores
+    (`sys.unraisablehook`: a finaliser's, a generator's or an async generator's closed
+    without a caller, at exit too, a weak reference's or an `atexit` callback's) is a
+    record on `serialbox.process` and keeps its frames and type. The object an exception
+    was ignored in is named by its type and its code's name, never its repr, and the
+    sentence is CPython's only when registered. A warning (`warnings.showwarning`, and
+    `logging.captureWarnings`' record) keeps where it was raised and its category, never
+    its words. A handler that fails to write a record (`logging.Handler.handleError`)
+    names the record's code location and keeps the failure's frames and type, never the
+    record's message or arguments. A hook that fails writes one fixed sentence. No
+    library writes with `print` or to a standard stream in a path the server runs: the
+    ones that can do so only in command-line entry points and debug helpers the server
+    never calls. **A known limit, not an exception:** what the process writes before the app is
+    built (uvicorn's command-line errors and an import that fails, which hold the
+    operator's configuration and no request), and what native code writes to the stream
+    itself (`faulthandler`, a fatal interpreter error, an extension's own output), is not
+    held.
 
     (brief → *Architecture carried over*.)
     *Prevents:* a service that only works behind HTTP; an MCP client getting a 500
     for bad input; a 422 that hands back a password sent in the wrong field, under a
     name no list holds, or inside an object or a list; a parameter trusted for its
-    name; a log or a table that keeps a path or a key as a caller spelled it.
+    name; a log or a table that keeps a path or a key as a caller spelled it; a thread
+    that dies with an imported row's text and prints it to the operator's log.
 21. **The import/export shape is declared once.** That declaration *is* the
     Serialbox CSV format: documented, versioned, and the only import path. Export,
     import and the templates all read it. Never hand-write a header or a parser
