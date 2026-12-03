@@ -683,6 +683,38 @@ MCP_TOOL_SCOPES: dict[str, Scope] = {
 }
 
 
+# --- request methods (#65) -------------------------------------------------------
+#
+# A request's method is text the caller chooses, and what the server keeps (a
+# `security_event` row, uvicorn's access record, nginx's access line) holds only text
+# the server owns (rule 20). So a kept record names a method only when it is one of
+# these, spelled as the server spells it, and says `UNDECLARED_METHOD` for anything
+# else. Methods are case-sensitive (RFC 9110 §9.1): `get` is not `GET`, and no route
+# answers it.
+
+#: Every verb the server declares anywhere: the app's routes, the MCP transport, the
+#: protocol routes under the mount and the discovery documents (whose `HEAD` and
+#: `OPTIONS` the server answers). Declared statically so the ingress render needs no
+#: live app; `tests/test_request_methods.py` holds it equal to the live route table
+#: and the declarations above, in both directions. In render order.
+DECLARED_METHODS: tuple[str, ...] = ("GET", "HEAD", "POST", "PATCH", "DELETE", "OPTIONS")
+
+#: What a kept record says in place of a method outside `DECLARED_METHODS`, the empty
+#: one included. Lower-case, so it is never one of them.
+UNDECLARED_METHOD = "undeclared"
+
+_KEPT_METHODS: dict[str, str] = {method: method for method in DECLARED_METHODS}
+
+
+def kept_method(method: object) -> str:
+    """The method as a kept record may name it: the server's own spelling of a declared
+    verb, or `UNDECLARED_METHOD`. Never the caller's text, whatever it holds or however
+    long it is, so a record that names it always fits where it is kept."""
+    if not isinstance(method, str):
+        return UNDECLARED_METHOD
+    return _KEPT_METHODS.get(method, UNDECLARED_METHOD)
+
+
 # --- the index -------------------------------------------------------------------
 
 
@@ -898,6 +930,15 @@ NGINX_BODY_LIMITS_BEGIN = (
 )
 NGINX_BODY_LIMITS_END = "# <<< end generated body budgets"
 
+#: The third generated region: the request methods the access line may name, as the
+#: entries of the `map` that turns `$request_method` into `$serialbox_log_method` (#65).
+#: Each declared verb maps to itself, matched case-sensitively; anything else, nginx's
+#: own `-` for a request line it could not parse included, maps to `UNDECLARED_METHOD`.
+NGINX_METHODS_BEGIN = (
+    "# >>> generated: request methods (app/auth/registry.py, DECLARED_METHODS) — do not edit"
+)
+NGINX_METHODS_END = "# <<< end generated request methods"
+
 _BODY_LIMITS_PREAMBLE = (
     "Body budgets (upstream §5.6, resource exhaustion; upstream #221 item 1).\n"
     "Each anonymous route\n"
@@ -966,6 +1007,16 @@ def render_body_limits(indent: str = "    ") -> str:
         lines.append(f"{indent}    client_max_body_size {nginx_size(limit)};")
         lines.extend(f"{indent}    {directive}" for directive in directives)
         lines.append(f"{indent}}}")
+    return "\n".join(lines)
+
+
+def render_log_methods(indent: str = "    ") -> str:
+    """The `map` entries for `DECLARED_METHODS`, as they appear between the
+    request-method markers in `frontend/nginx/default.conf.template`. A regex entry,
+    because nginx matches a map's plain strings ignoring case and `get` is not `GET`.
+    The value is the server's literal, never `$request_method`."""
+    lines = [f"{indent}default {UNDECLARED_METHOD};"]
+    lines.extend(f"{indent}~^{method}$ {method};" for method in DECLARED_METHODS)
     return "\n".join(lines)
 
 

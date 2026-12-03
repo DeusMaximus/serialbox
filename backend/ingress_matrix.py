@@ -43,8 +43,9 @@ After sign-out, the matrix rapidly reads one safe endpoint in each bounded
 family (2, 3, 8 and 9) and requires every nginx zone to answer 429. It does not
 pin the exact admitted count because elapsed time may replenish a request.
 `--log-secrets-out PATH` writes the run's password, PAT and session value (when
-signed in), plus synthetic OAuth code/state/Referer probes, to a mode-0600 JSON
-file for T10. The probes also drive a 429 so nginx's error logging is covered;
+signed in), plus synthetic OAuth code/state/Referer probes and a request method no
+route declares (#65), to a mode-0600 JSON file for T10. The probes also drive a 429
+so nginx's error logging is covered;
 none of their values is printed. This option also works without a browser login
 in the OIDC-mode run.
 
@@ -98,6 +99,7 @@ import pathlib
 import secrets
 import socket
 import ssl
+import string
 import sys
 import time
 from dataclasses import dataclass, field, replace
@@ -1690,6 +1692,16 @@ def query_log_probes(
             200,
         )
         problems.extend(check(row, send(base, row)))
+        # A method no route declares (#65): nginx's line says `undeclared`, and the
+        # API's parser (httptools) refuses the request line before uvicorn writes an
+        # access record, so neither log may hold the text sent.
+        row = Row(
+            "undeclared method log probe",
+            markers["method"],
+            "/api/meta",
+            400,
+        )
+        problems.extend(check(row, send(base, row)))
     return problems
 
 
@@ -1895,7 +1907,15 @@ def main(argv: list[str]) -> int:
         TLS_CONTEXT = ssl.create_default_context(cafile=args.ca_cert)
 
     log_secrets = (
-        {key: secrets.token_urlsafe(24) for key in ("oauth_code", "oauth_state", "referer_code")}
+        {
+            **{
+                key: secrets.token_urlsafe(24)
+                for key in ("oauth_code", "oauth_state", "referer_code")
+            },
+            # A method is a token, and nginx parses only upper-case letters and `_`
+            # in one, so this probe's marker is spelled from those alone (#65).
+            "method": "".join(secrets.choice(string.ascii_uppercase) for _ in range(24)),
+        }
         if args.log_secrets_out
         else None
     )

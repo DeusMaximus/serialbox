@@ -322,6 +322,14 @@ the column's default: `items.condition`, `acquisitions.seller_type`,
   rows change. A table whose rows change only by correction (`events`, the interval
   tables) has neither: `events.recorded_at` is when the row was written, and the
   audit log has the rest.
+- **A request field is no wider than its column.** Every integer, decimal, date and
+  timestamp a request takes states its column's bounds in its request schema, and
+  where a schema cannot state one, its service refuses a value outside it with a domain
+  error naming the field. A value the driver cannot encode is never a 500. A
+  timestamp's bound is what it can be read back as: a UTC instant from year 1 to year
+  9999, narrower than `timestamptz`'s own range. M0 has one such field,
+  `personal_access_token.expires_at`, which the token service bounds (#69). In M1,
+  money in minor units, counts, dates and measurements follow.
 
 ### Intervals and the events that bound them
 
@@ -741,7 +749,7 @@ Indexes: `idx_mcp_oauth_state_expires_at` (`expires_at`) where `expires_at IS NO
 | `principal_subject` | text | yes | The credential's id (a session id, a token id). Never the secret. Null: none. |
 | `client_address` | text | yes | The client address, believed from a forwarded header only behind a configured trusted proxy (rule 22). Null: not known. |
 | `target` | text | yes | The template of the route the request matched (`/auth/tokens/{token_id}`), or `unrouted` when none did; for work no request started, the operation's own name (`startup`, `maintenance prune-audit`, a recovery command). Never a path as a caller sent it (rule 20). Null: none. |
-| `detail` | varchar(500) | yes | A short structured note. Null: none. |
+| `detail` | varchar(500) | yes | A short structured note. An ingress refusal's names the request's method only when the server declares it, and `undeclared` otherwise, never the text sent (rule 20), so it always fits. Null: none. |
 
 Standard columns: `id`.
 

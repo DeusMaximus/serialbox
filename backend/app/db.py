@@ -30,6 +30,11 @@ def get_engine() -> AsyncEngine:
             # pooled connection severed by one of those restarts is otherwise
             # handed to the next request, which 500s on a dead socket.
             pool_pre_ping=True,
+            # A statement's parameters can be request text: SQLAlchemy's parameter
+            # list stays out of its errors. A backstop only: the driver's own message
+            # can still quote a value it could not encode, so the log policy keeps an
+            # exception's frames and type, never its message (rule 20, #69).
+            hide_parameters=True,
             **kwargs,
         )
     return _engine

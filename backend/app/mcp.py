@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import __version__
 from app.db import session_scope
 from app.exceptions import DomainError
-from app.refusals import schema_names, sentence
+from app.refusals import Declared, declared, schema_names, sentence
 from app.schemas.base import RequestModel
 from app.services.meta import instance_meta
 
@@ -65,7 +65,9 @@ class ArgumentRefusals(Middleware):
             if not isinstance(cause, ValidationError):
                 raise ArgumentsRefused("invalid arguments", log_level=logging.WARNING) from None
             sent = context.message.arguments
-            raise ArgumentsRefused(sentence(cause, sent=sent), log_level=logging.WARNING) from None
+            stated = declared(*tool_argument_schemas(context.message.name))
+            refusal = sentence(cause, sent=sent, stated=stated)
+            raise ArgumentsRefused(refusal, log_level=logging.WARNING) from None
 
 
 mcp.add_middleware(ArgumentRefusals())
@@ -85,6 +87,28 @@ mcp.add_middleware(ToolScopeMiddleware(mcp))
 from app.mcp_hold_probe import hold_probe_seconds, install_hold_probe  # noqa: E402
 
 install_hold_probe(mcp, hold_probe_seconds(os.environ))
+
+
+def tool_argument_schemas(name: str | None = None) -> list[Any]:
+    """The core schema each declared tool's arguments are validated against, as
+    FastMCP builds it (the function's parameters with their annotations' metadata);
+    only the tool named `name` when one is. What a refusal's parameters are trusted
+    from (rule 20)."""
+    from fastmcp.server.dependencies import without_injected_parameters
+    from fastmcp.tools.function_tool import FunctionTool
+    from fastmcp.utilities.types import get_cached_typeadapter
+
+    return [
+        get_cached_typeadapter(without_injected_parameters(component.fn)).core_schema
+        for component in mcp.local_provider._components.values()
+        if isinstance(component, FunctionTool) and (name is None or component.name == name)
+    ]
+
+
+def declared_tool_parameters() -> Declared:
+    """What every declared tool's arguments state: the parameters a kept record may
+    show (rule 20; `app.log_hygiene`), which sees no request to check against."""
+    return declared(*tool_argument_schemas())
 
 
 def declared_parameter_names() -> set[str]:
@@ -128,7 +152,8 @@ def _build[M: RequestModel](schema: type[M], argument: str | None, /, **fields: 
     try:
         return schema(**fields)
     except ValidationError as exc:
-        raise ToolError(sentence(exc, argument, sent=fields)) from None
+        stated = declared(schema.__pydantic_core_schema__)
+        raise ToolError(sentence(exc, argument, sent=fields, stated=stated)) from None
 
 
 @mcp.tool

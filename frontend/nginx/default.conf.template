@@ -18,7 +18,20 @@
 map $request_uri $serialbox_log_path {
     ~^([^?]*) $1;
 }
-log_format serialbox '$remote_addr [$time_local] "$request_method $serialbox_log_path $server_protocol" '
+# A request's method is the caller's text, so the line names one only when the
+# server declares it, and says `undeclared` for any other (rule 20; #65).
+map $request_method $serialbox_log_method {
+    # >>> generated: request methods (app/auth/registry.py, DECLARED_METHODS) — do not edit
+    default undeclared;
+    ~^GET$ GET;
+    ~^HEAD$ HEAD;
+    ~^POST$ POST;
+    ~^PATCH$ PATCH;
+    ~^DELETE$ DELETE;
+    ~^OPTIONS$ OPTIONS;
+    # <<< end generated request methods
+}
+log_format serialbox '$remote_addr [$time_local] "$serialbox_log_method $serialbox_log_path $server_protocol" '
                       '$status $body_bytes_sent upstream=$upstream_status request_time=$request_time upstream_time=$upstream_response_time';
 error_log /dev/null;
 

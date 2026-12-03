@@ -26,22 +26,26 @@ file holds what #34 added, driven with the shared fixture
 import json
 import logging
 import re
-import typing
+import sys
 import uuid
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import pytest
+from fastapi import Body, Depends, Query
+from fastapi.dependencies.utils import get_dependant
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
+from fastmcp.server.dependencies import without_injected_parameters
+from fastmcp.utilities.types import get_cached_typeadapter
 from httpx import ASGITransport, AsyncClient
-from pydantic import AfterValidator, BaseModel, TypeAdapter, model_validator
+from pydantic import AfterValidator, BaseModel, Field, TypeAdapter, model_validator
 from pydantic_core import PydanticCustomError, PydanticKnownError
 from sqlalchemy import select, text
 from starlette.requests import Request
 
 from app.auth.principal import Scope
-from app.auth.registry import MCP_TOOL_SCOPES
+from app.auth.registry import MCP_TOOL_SCOPES, iter_effective_routes
 from app.db import get_sessionmaker
 from app.log_hygiene import PrivateLogRecords
 from app.main import app, create_app
@@ -70,7 +74,7 @@ from tests.test_refusal_redaction import (
     _every_log_line,
     _place,
 )
-from tests.test_unstorable_text import _dependants, _mcp_tools, _models_in, _request_models
+from tests.test_unstorable_text import _mcp_tools, _request_models
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -79,6 +83,7 @@ REPO = Path(__file__).resolve().parents[2]
 UNRECOGNISED_KEY = "<unrecognised key>"
 UNRECOGNISED_VERSION = "unrecognised"
 UNREGISTERED = "Invalid value"
+UNREGISTERED_TYPE = "unregistered"
 UNROUTED = "unrouted"
 WITHHELD = "MCP library diagnostic at %s; its words are withheld (rule 20)"
 
@@ -319,6 +324,19 @@ class _DerivedNumbers(BaseModel):
         return self
 
 
+class _DerivedKeys(BaseModel):
+    """The same, its members the keys of a mapping the caller sent: only a search of the
+    request's keys, at depth, finds them."""
+
+    allowed: dict[str, int]
+    choice: str
+
+    @model_validator(mode="after")
+    def _choice_is_allowed(self):
+        TypeAdapter(Literal[tuple(self.allowed)]).validate_python(self.choice)  # type: ignore[misc]
+        return self
+
+
 async def _takes_a_derived(data: _Derived) -> dict:
     return {}
 
@@ -396,6 +414,11 @@ def _bounded(value: str) -> str:
     raise PydanticCustomError("probe_bound", "at most {limit} of these", {"limit": 4})
 
 
+def _custom_type(value: str) -> str:
+    # A custom error whose type is the input itself (the round's finding 2, second half).
+    raise PydanticCustomError(value, "Invalid value")
+
+
 #: A rule with a registered parameter, for the probe below: the error is built as
 #: `Rule.error` builds it, so the file imports on a tree without the registry.
 _EVEN = ("probe_even", "must be even and at most {most}")
@@ -414,6 +437,8 @@ class _Provenance(BaseModel):
     even: Annotated[int, AfterValidator(_even)] | None = None
     derived: _Derived | None = None
     numbers: _DerivedNumbers | None = None
+    keyed: _DerivedKeys | None = None
+    typed: Annotated[str, AfterValidator(_custom_type)] | None = None
     values: dict[str, int] | None = None
     style: Literal["short", "long"] | None = None
 
@@ -476,9 +501,22 @@ async def test_a_literal_built_from_another_field_s_numbers_echoes_nothing(probe
     }
 
 
+@pytest.mark.parametrize("value", [pytest.param("q", id="short"), pytest.param(SECRET, id="long")])
+async def test_a_literal_built_from_a_mapping_s_keys_echoes_nothing(probe, value):
+    """The backstop searches the request's keys at every depth: here a key nested two
+    levels down is the only place the parameter's text came from (#64: the discriminator,
+    which used to hold this, is now the declared schema's)."""
+    finding = await _refused(probe, {"keyed": {"allowed": {value: 1}, "choice": "other"}})
+    assert finding == {
+        "type": "literal_error",
+        "loc": ["body", "keyed"],
+        "msg": "Input should be …",
+    }
+
+
 async def test_a_custom_type_shows_no_parameter_and_no_words_of_its_own(probe):
     assert await _refused(probe, {"bounded": "x"}) == {
-        "type": "probe_bound",
+        "type": UNREGISTERED_TYPE,
         "loc": ["body", "bounded"],
         "msg": UNREGISTERED,
     }
@@ -547,28 +585,70 @@ def _validators(schema: Any) -> set[str]:
     return found
 
 
-def _request_schemas() -> list[Any]:
-    """Every schema a request is validated against: the REST bodies and every other
-    parameter FastAPI reads, every `RequestModel`, and every MCP tool's arguments."""
+def _route_dependants(application) -> Any:
+    """Each route's parameters as FastAPI reads them, dependencies included."""
+
+    def flatten(dependant):
+        yield dependant
+        for child in dependant.dependencies:
+            yield from flatten(child)
+
+    for route in iter_effective_routes(application):
+        yield from flatten(get_dependant(path=route.path, call=route.endpoint))
+
+
+def _route_schemas(application) -> list[Any]:
+    """The schema each REST input is validated against: every body, path, query, header
+    and cookie parameter, as FastAPI validates it, the field with its metadata (#64: the
+    bare annotation drops an `Annotated` validator)."""
+    return [
+        param._type_adapter.core_schema
+        for dependant in _route_dependants(application)
+        for param in (
+            *dependant.path_params,
+            *dependant.query_params,
+            *dependant.header_params,
+            *dependant.cookie_params,
+            *dependant.body_params,
+        )
+    ]
+
+
+def _tool_schemas(tools) -> list[Any]:
+    """The schema each MCP tool's arguments are validated against, as FastMCP builds it
+    (`FunctionTool.run`): the whole call, every argument with its metadata (#64: the
+    models found in the type hints miss a primitive's or an item's validator)."""
+    return [
+        get_cached_typeadapter(without_injected_parameters(tool.fn)).core_schema for tool in tools
+    ]
+
+
+def _request_schemas(application, tools) -> list[Any]:
+    """Every schema a request is validated against: every REST input, every
+    `RequestModel`, and every MCP tool's arguments."""
     from app.schemas.base import RequestModel
 
-    schemas: list[Any] = []
     models = set(_request_models())
     pending = [RequestModel]
     while pending:
         model = pending.pop()
         models.add(model)
         pending.extend(model.__subclasses__())
-    schemas += [model.__pydantic_core_schema__ for model in models]
-    for _route, dependant in _dependants():
-        for param in (
-            *dependant.path_params,
-            *dependant.query_params,
-            *dependant.header_params,
-            *dependant.cookie_params,
-        ):
-            schemas.append(TypeAdapter(param.field_info.annotation).core_schema)
-    return schemas
+    return [
+        *(model.__pydantic_core_schema__ for model in models),
+        *_route_schemas(application),
+        *_tool_schemas(tools),
+    ]
+
+
+def _unregistered(application, tools) -> tuple[set[str], set[str]]:
+    """Every validator the walk finds, and those the registry doesn't name."""
+    from app.refusals import VALIDATORS
+
+    found: set[str] = set()
+    for schema in _request_schemas(application, tools):
+        found |= _validators(schema)
+    return found, found - set(VALIDATORS)
 
 
 async def test_every_validator_a_request_runs_is_registered():
@@ -576,18 +656,9 @@ async def test_every_validator_a_request_runs_is_registered():
     words only because the rule they belong to is registered. Read from the schemas,
     not from the registry, so an empty walk cannot pass: it must find the one the
     base class runs."""
-    found: set[str] = set()
-    for schema in _request_schemas():
-        if isinstance(schema, dict):
-            found |= _validators(schema)
-    for tool in (await _mcp_tools()).values():
-        for hint in typing.get_type_hints(tool.fn).values():
-            for model in _models_in(hint):
-                found |= _validators(model.__pydantic_core_schema__)
-    from app.refusals import VALIDATORS
-
+    found, unregistered = _unregistered(app, (await _mcp_tools()).values())
     assert "app.schemas.base.RequestModel._text_is_storable" in found
-    assert found <= set(VALIDATORS), found - set(VALIDATORS)
+    assert unregistered == set()
 
 
 def test_every_registered_rule_is_one_the_browser_has_words_for():
@@ -609,6 +680,116 @@ def test_the_walk_sees_an_unregistered_validator():
     found = _validators(_Provenance.__pydantic_core_schema__)
     assert f"{__name__}._collides" in found
     assert not found <= set(VALIDATORS)
+
+
+# Each shape a validator can sit in, each its own function so a control proves the walk
+# reached that shape and no other (#64, finding 2).
+def _in_a_model(value: str) -> str:
+    return value
+
+
+def _in_a_primitive(value: str) -> str:
+    return value
+
+
+def _in_an_item(value: str) -> str:
+    return value
+
+
+def _in_a_query(value: str) -> str:
+    return value
+
+
+def _in_a_path(value: str) -> str:
+    return value
+
+
+def _in_a_body(value: str) -> str:
+    return value
+
+
+class _WalkBody(BaseModel):
+    note: Annotated[str, AfterValidator(_in_a_model)]
+
+
+async def _walk_primitive(value: Annotated[str, AfterValidator(_in_a_primitive)]) -> dict:
+    return {}
+
+
+async def _walk_items(values: list[Annotated[str, AfterValidator(_in_an_item)]]) -> dict:
+    return {}
+
+
+async def _walk_model(data: _WalkBody) -> dict:
+    return {}
+
+
+def _named(*functions) -> set[str]:
+    return {f"{__name__}.{function.__name__}" for function in functions}
+
+
+@pytest.mark.parametrize(
+    ("tool", "validator"),
+    [
+        pytest.param(_walk_model, _in_a_model, id="a model field"),
+        pytest.param(_walk_primitive, _in_a_primitive, id="a primitive argument"),
+        pytest.param(_walk_items, _in_an_item, id="a container's item"),
+    ],
+)
+async def test_the_check_fails_for_a_tool_s_unregistered_validator(monkeypatch, tool, validator):
+    """The check's negative control on the MCP side: a tool with a validator nobody
+    registered, wherever in its arguments it sits, fails the check. Read through the
+    tools FastMCP holds, as the check reads them."""
+    monkeypatch.setitem(MCP_TOOL_SCOPES, tool.__name__, Scope.READ)
+    mcp.tool(tool)
+    try:
+        _found, unregistered = _unregistered(app, (await _mcp_tools()).values())
+    finally:
+        mcp.local_provider.remove_tool(tool.__name__)
+    assert unregistered == _named(validator)
+
+
+@pytest.mark.parametrize(
+    ("where", "validator"),
+    [
+        pytest.param("model", _in_a_model, id="a model field"),
+        pytest.param("query", _in_a_query, id="a query parameter"),
+        pytest.param("path", _in_a_path, id="a path parameter"),
+        pytest.param("body", _in_a_body, id="a primitive body"),
+    ],
+)
+async def test_the_check_fails_for_a_route_s_unregistered_validator(where, validator):
+    """The same on the REST side: a route that reads an input through a validator nobody
+    registered fails the check, whichever kind of input it is."""
+    probe_app = create_app()
+    if where == "model":
+
+        @probe_app.post("/walk")
+        async def walk_model(body: _WalkBody) -> dict:
+            return {}
+
+    elif where == "query":
+
+        @probe_app.get("/walk")
+        async def walk_query(q: Annotated[str, AfterValidator(_in_a_query)]) -> dict:
+            return {}
+
+    elif where == "path":
+
+        @probe_app.get("/walk/{key}")
+        async def walk_path(key: Annotated[str, AfterValidator(_in_a_path)]) -> dict:
+            return {}
+
+    else:
+
+        @probe_app.post("/walk")
+        async def walk_body(
+            value: Annotated[str, AfterValidator(_in_a_body), Body(embed=True)],
+        ) -> dict:
+            return {}
+
+    _found, unregistered = _unregistered(probe_app, (await _mcp_tools()).values())
+    assert unregistered == _named(validator)
 
 
 # --- path components: loc, the access log, security_event.target -----------------------
@@ -787,3 +968,668 @@ def test_a_library_record_s_exception_keeps_its_frames_and_types_only():
     assert "builtins.KeyError: <omitted>" in line and "builtins.ValueError: <omitted>" in line
     assert "test_a_library_record_s_exception_keeps_its_frames_and_types_only" in line
     assert not _echoes(line), line
+
+
+# --- #64: a bound the declared schema states, what a kept record keeps, the type ----------
+#
+# The backstop searched the whole request for a kept parameter's text, so a short valid
+# value withheld a bound the schema declares: the name `1` hid `scopes`' `min_length`
+# (the round's finding 4). A parameter the declared schema states is trusted before the
+# backstop runs; one built from the request still goes to it, and a kept record, which
+# never sees the request, keeps only what the declared schema states (finding 1).
+
+#: `TokenCreate.scopes`' refusal for an empty list, every parameter shown.
+SCOPES_TOO_SHORT = {
+    "type": "too_short",
+    "loc": ["body", "scopes"],
+    "msg": "List should have at least 1 item after validation",
+    "ctx": {"field_type": "List", "min_length": 1},
+}
+
+#: Values beside `TokenCreate.name`'s `max_length` (200): a substring of the bound's
+#: text, the bound itself, and one that contains it (the control: never withheld).
+BESIDE_THE_BOUND = [
+    pytest.param("20", id="a substring of the bound"),
+    pytest.param("200", id="the bound"),
+    pytest.param("2001", id="contains the bound"),
+]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param("1", id="equal to min_length"),
+        pytest.param("s", id="a substring of field_type"),
+        pytest.param("List", id="equal to field_type"),
+        pytest.param("probe", id="the control"),
+        pytest.param("10", id="contains min_length"),
+    ],
+)
+async def test_a_short_valid_value_does_not_hide_a_declared_bound(client, name):
+    """The round's reproduction: an empty `scopes` beside a valid name."""
+    resp = await client.post("/auth/tokens", json={"name": name, "scopes": []})
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"] == [SCOPES_TOO_SHORT]
+
+
+@pytest.mark.parametrize("value", BESIDE_THE_BOUND)
+async def test_a_value_beside_a_declared_bound_does_not_hide_it(client, value):
+    """A bound with more than one character, with the colliding value in another field
+    (an unknown scope, whose own refusal names the members the enum declares)."""
+    resp = await client.post("/auth/tokens", json={"name": "x" * 201, "scopes": [value]})
+    assert resp.status_code == 422, resp.text
+    by_field = {tuple(finding["loc"]): finding for finding in resp.json()["detail"]}
+    assert by_field[("body", "name")] == {
+        "type": "string_too_long",
+        "loc": ["body", "name"],
+        "msg": "String should have at most 200 characters",
+        "ctx": {"max_length": 200},
+    }
+    assert by_field[("body", "scopes", 0)]["ctx"] == {
+        "expected": "'read', 'write', 'admin' or 'sensitive'"
+    }
+
+
+def _paged(limit: Annotated[int, Query(le=50)] = 10) -> int:
+    return limit
+
+
+@pytest.mark.parametrize("note", ["5", "50", "500"])
+async def test_a_bound_declared_on_a_dependency_s_query_parameter_is_shown(note):
+    """A route's inputs include its dependencies': a query parameter's bound, beside a
+    value that collides with it."""
+    probe_app = create_app()
+
+    @probe_app.get("/bounded")
+    async def bounded(limit: Annotated[int, Depends(_paged)], note: str = "") -> dict:
+        return {}
+
+    async with AsyncClient(
+        transport=ASGITransport(app=probe_app, raise_app_exceptions=False),
+        base_url="http://test",
+    ) as probe_client:
+        resp = await probe_client.get("/bounded", params={"limit": 51, "note": note})
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"] == [
+        {
+            "type": "less_than_equal",
+            "loc": ["query", "limit"],
+            "msg": "Input should be less than or equal to 50",
+            "ctx": {"le": 50},
+        }
+    ]
+
+
+async def _bounded(
+    name: Annotated[str, Field(max_length=200)],
+    scopes: Annotated[list[str], Field(min_length=1)],
+    note: str = "",
+) -> dict:
+    return {}
+
+
+async def _runtime_literal(allowed: str, choice: str) -> dict:
+    """A schema built in a tool body from one argument, refusing another: FastMCP logs
+    its findings beside the refused call (the round's finding 1)."""
+    TypeAdapter(Literal[allowed]).validate_python(choice)  # type: ignore[valid-type]
+    return {}
+
+
+async def _runtime_bound(limit: int, text: str) -> dict:
+    """The same with a numeric bound."""
+    TypeAdapter(Annotated[str, Field(max_length=limit)]).validate_python(text)
+    return {}
+
+
+async def _typed_by_input(value: Annotated[str, AfterValidator(_custom_type)]) -> dict:
+    return {}
+
+
+@pytest.fixture
+def bound_tools(monkeypatch):
+    tools = (_bounded, _runtime_literal, _runtime_bound, _takes_a_derived, _typed_by_input)
+    for fn in tools:
+        monkeypatch.setitem(MCP_TOOL_SCOPES, fn.__name__, Scope.READ)
+        mcp.tool(fn)
+    yield
+    for fn in tools:
+        mcp.local_provider.remove_tool(fn.__name__)
+
+
+def _kept_line(lines: list[str], tool: str) -> str:
+    [line] = [line for line in lines if line.startswith(f"Invalid arguments for tool '{tool}'")]
+    return line
+
+
+@pytest.mark.parametrize(
+    ("arguments", "refusal", "kept"),
+    [
+        pytest.param(
+            {"name": "1", "scopes": []},
+            "invalid scopes: List should have at least 1 item after validation",
+            "'ctx': {'field_type': 'List', 'min_length': 1}",
+            id="equal to min_length",
+        ),
+        *(
+            pytest.param(
+                {"name": "x" * 201, "scopes": ["a"], "note": value},
+                "invalid name: String should have at most 200 characters",
+                "'ctx': {'max_length': 200}",
+                id=param.id,
+            )
+            for value, param in ((param.values[0], param) for param in BESIDE_THE_BOUND)
+        ),
+    ],
+)
+async def test_a_tool_argument_s_declared_bound_is_shown_and_kept(
+    bound_tools, arguments, refusal, kept
+):
+    """Over MCP, in the refusal and in the record FastMCP keeps beside it: the bound is
+    the tool's own declaration."""
+    with _every_log_line() as lines:
+        async with Client(mcp) as client:
+            assert await _tool_refusal(client, "_bounded", arguments) == refusal
+    assert kept in _kept_line(lines, "_bounded")
+
+
+def test_a_schema_built_in_a_tool_body_shows_its_declared_bound():
+    with pytest.raises(ToolError) as caught:
+        _build(TokenCreate, "data", name="1", scopes=[])
+    assert str(caught.value) == (
+        "invalid data.scopes: List should have at least 1 item after validation"
+    )
+
+
+@pytest.mark.parametrize("request_id", [2, "2.0", "x2.0x"])
+async def test_an_envelope_refusal_shows_what_the_envelope_declares(anon_client, request_id):
+    """The JSON-RPC envelope's schema is the SDK's declaration: an `id` that collides
+    with `'2.0'` does not hide it."""
+    bearer = await _bearer()
+    async with _enforced_mcp() as client:
+        resp = await client.post(
+            "/mcp/",
+            json={"jsonrpc": "1.0", "id": request_id, "method": "ping"},
+            headers={**MCP_HEADERS, **bearer},
+        )
+    assert resp.json()["error"]["message"].startswith(
+        "Validation error: invalid JSONRPCRequest.jsonrpc: Input should be '2.0'; "
+    )
+
+
+#: A bound built from the request: short (so only the backstop or the declared-only
+#: rule can catch it) and long.
+RUNTIME_VALUES = [pytest.param("q", id="short"), pytest.param(SECRET, id="long")]
+
+
+@pytest.mark.parametrize("value", RUNTIME_VALUES)
+async def test_a_bound_the_request_supplied_is_withheld_over_rest(probe, value):
+    resp = await probe.post("/probe", json={"derived": {"allowed": [value], "choice": "other"}})
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == [
+        {"type": "literal_error", "loc": ["body", "derived"], "msg": "Input should be …"}
+    ]
+
+
+@pytest.mark.parametrize("value", RUNTIME_VALUES)
+async def test_a_bound_the_request_supplied_is_withheld_from_a_tool_s_refusal_and_record(
+    bound_tools, value
+):
+    """A tool argument whose schema is built from another field: the refusal and the
+    kept record both withhold `expected`."""
+    arguments = {"data": {"allowed": [value], "choice": "other"}}
+    with _every_log_line() as lines:
+        async with Client(mcp) as client:
+            refusal = await _tool_refusal(client, "_takes_a_derived", arguments)
+    assert refusal == "invalid data: Input should be …"
+    assert _kept_line(lines, "_takes_a_derived") == (
+        "Invalid arguments for tool '_takes_a_derived': "
+        "[{'type': 'literal_error', 'loc': ('data',), 'msg': 'Input should be …'}]"
+    )
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments", "kept"),
+    [
+        *(
+            pytest.param(
+                "_runtime_literal",
+                {"allowed": value, "choice": "other"},
+                "[{'type': 'literal_error', 'loc': (), 'msg': 'Input should be …'}]",
+                id=f"a literal, {param.id}",
+            )
+            for value, param in ((param.values[0], param) for param in RUNTIME_VALUES)
+        ),
+        *(
+            pytest.param(
+                "_runtime_bound",
+                {"limit": limit, "text": "x" * (limit + 1)},
+                "[{'type': 'string_too_long', 'loc': (), "
+                "'msg': 'String should have at most … characters'}]",
+                id=f"a length, {name}",
+            )
+            for limit, name in ((3, "short"), (SECRET_NUMBER % 1000 + 1000, "long"))
+        ),
+    ],
+)
+async def test_a_bound_a_tool_body_built_from_the_request_is_not_kept(
+    bound_tools, tool, arguments, kept
+):
+    """The round's finding 1: the record FastMCP keeps beside a refused call never saw
+    the call, so it keeps only what a declared tool states. The caller's own refusal is
+    the transport's fixed sentence."""
+    with _every_log_line() as lines:
+        async with Client(mcp) as client:
+            with pytest.raises(Exception) as caught:
+                await client.call_tool(tool, arguments)
+    assert str(caught.value) == "Invalid request parameters"
+    assert _kept_line(lines, tool) == f"Invalid arguments for tool '{tool}': {kept}"
+
+
+async def test_a_type_built_from_the_input_reaches_no_422(probe):
+    """The round's finding 2, second half: whoever raised the error chose its type."""
+    resp = await probe.post("/probe", json={"typed": SECRET})
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == [
+        {"type": UNREGISTERED_TYPE, "loc": ["body", "typed"], "msg": UNREGISTERED}
+    ]
+    assert resp.json()["params"]["errors"] == [{"field": "typed", "type": UNREGISTERED_TYPE}]
+
+
+async def test_a_type_built_from_the_input_reaches_no_kept_record(bound_tools):
+    with _every_log_line() as lines:
+        async with Client(mcp) as client:
+            refusal = await _tool_refusal(client, "_typed_by_input", {"value": SECRET})
+    assert refusal == f"invalid value: {UNREGISTERED}"
+    assert _kept_line(lines, "_typed_by_input") == (
+        "Invalid arguments for tool '_typed_by_input': "
+        f"[{{'type': '{UNREGISTERED_TYPE}', 'loc': ('value',), 'msg': '{UNREGISTERED}'}}]"
+    )
+    _no_line_echoes(lines)
+
+
+def _policy_lines(size: int, transformed: bool) -> int:
+    """How many lines of `app/refusals.py` one refusal runs, for a request of `size`
+    fields with a finding on each, every finding carrying a parameter of its own that
+    the declared schema does not state (so each meets the backstop, searched afresh).
+    Each finding's input is the field's value, or one the request never carried (a
+    value a validator transformed). A count, not a time."""
+    from app import refusals
+
+    request = {f"field{index}": f"value{index}" for index in range(size)}
+    raw = [
+        {
+            "type": "string_too_short",
+            "loc": (key,),
+            "input": value.upper() if transformed else value,
+            "ctx": {"min_length": 1000 + index},
+        }
+        for index, (key, value) in enumerate(request.items())
+    ]
+    # Absent on a tree before #64, which takes no `stated`.
+    stated = {"stated": frozenset()} if hasattr(refusals, "declared") else {}
+    count = 0
+
+    def tracer(frame, event, _arg):
+        nonlocal count
+        if frame.f_code.co_filename != refusals.__file__:
+            return None
+        if event == "line":
+            count += 1
+        return tracer
+
+    previous = sys.gettrace()
+    sys.settrace(tracer)
+    try:
+        rendered = refusals.findings(raw, sent=request, **stated)
+    finally:
+        sys.settrace(previous)
+    assert [finding["ctx"] for finding in rendered] == [
+        {"min_length": 1000 + index} for index in range(size)
+    ]
+    return count
+
+
+@pytest.mark.parametrize("transformed", [False, True], ids=["the field's value", "transformed"])
+def test_a_refusal_s_cost_follows_the_request_not_the_request_times_its_findings(transformed):
+    """The round's measured limit: 10,000 findings took about 4 seconds, because each
+    finding copied the request's strings and searched every one of them. Four times the
+    request (and so four times the findings) must cost about four times the lines, not
+    sixteen."""
+    small, large = _policy_lines(100, transformed), _policy_lines(400, transformed)
+    assert large <= 5 * small, (small, large)
+
+
+# --- #64: the transport rebuilds an error over several lines and under any type ----------
+#
+# The round measured two shapes `JsonRpcRefusals` passed as they came: an event whose
+# `data:` spans several lines, and an error under a content type other than JSON or an
+# event stream. No installed library sends either; each is driven here through a stand-in
+# for the transport, so a library upgrade that starts to cannot reach a caller.
+
+#: An error carrying the secret in its message and its data, as a library might send it.
+_LEAKY = {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "error": {"code": -32601, "message": f"Unknown tool: {SECRET}", "data": SECRET},
+}
+_REBUILT = {"jsonrpc": "2.0", "id": 7, "error": {"code": -32601, "message": "Unknown tool"}}
+
+
+def _stand_in(content_type: bytes | None, chunks: list[bytes], status: int = 200, headers=()):
+    """An ASGI app that answers every request with `chunks` under `content_type`, with
+    `headers` beside it, once it has read the request as any producer does."""
+
+    async def app_(scope, receive, send):
+        while (await receive()).get("more_body", False):
+            pass
+        sent = [(b"content-type", content_type)] if content_type is not None else []
+        sent += list(headers)
+        await send({"type": "http.response.start", "status": status, "headers": sent})
+        for index, chunk in enumerate(chunks):
+            more = index < len(chunks) - 1
+            await send({"type": "http.response.body", "body": chunk, "more_body": more})
+
+    return app_
+
+
+#: The request every stand-in answers.
+_CALL = {"jsonrpc": "2.0", "id": 7, "method": "tools/call"}
+
+
+async def _through_the_wrapper(content_type, chunks, status=200, headers=(), content=None):
+    from app.mcp_transport import JsonRpcRefusals
+
+    wrapped = JsonRpcRefusals(_stand_in(content_type, chunks, status, headers))
+    sent = json.dumps(_CALL).encode() if content is None else content
+    async with AsyncClient(transport=ASGITransport(app=wrapped), base_url="http://test") as c:
+        return await c.post("/", content=sent, headers={"content-type": "application/json"})
+
+
+#: The event, its data spread over three lines at token boundaries.
+_MULTILINE = (
+    b"event: message\r\n"
+    b'data: {"jsonrpc": "2.0", "id": 7,\r\n'
+    b'data:  "error": {"code": -32601,\r\n'
+    b'data: "message": '
+    + json.dumps(f"Unknown tool: {SECRET}").encode()
+    + b', "data": '
+    + json.dumps(SECRET).encode()
+    + b"}}\r\n\r\n"
+)
+
+
+def test_the_multiline_event_is_one_error_spread_over_lines():
+    """The fixture's own check: a client joining the data lines reads the error."""
+    data = [line[5:] for line in _MULTILINE.decode().split("\r\n") if line.startswith("data:")]
+    assert len(data) == 3
+    assert json.loads("\n".join(part[1:] if part.startswith(" ") else part for part in data)) == (
+        _LEAKY
+    )
+
+
+async def test_an_error_spread_over_an_event_s_lines_is_rebuilt():
+    """Whole, and split into two chunks at every byte."""
+    for split in range(len(_MULTILINE)):
+        chunks = [_MULTILINE[:split], _MULTILINE[split:]] if split else [_MULTILINE]
+        resp = await _through_the_wrapper(b"text/event-stream", chunks)
+        assert not _echoes(resp.text), (split, resp.text)
+        assert _sse_json(resp.text) == [_REBUILT], split
+        assert resp.text.startswith("event: message\r\n"), split
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    [
+        pytest.param(None, id="none"),
+        pytest.param(b"text/plain", id="plain text"),
+        pytest.param(b"application/problem+json", id="problem+json"),
+        pytest.param(b"application/json", id="JSON"),
+    ],
+)
+@pytest.mark.parametrize("status", [200, 400])
+async def test_an_error_under_any_content_type_is_rebuilt(content_type, status):
+    body = json.dumps(_LEAKY).encode()
+    resp = await _through_the_wrapper(content_type, [body[:10], body[10:]], status)
+    assert not _echoes(resp.text), resp.text
+    assert resp.json() == _REBUILT
+    assert resp.status_code == status
+    assert resp.headers["content-length"] == str(len(resp.content))
+
+
+@pytest.mark.parametrize(
+    ("content_type", "body"),
+    [
+        pytest.param(b"text/plain", b"Not Found", id="a body that is not JSON"),
+        pytest.param(b"application/json", b'{"jsonrpc":"2.0","id":1,"result":{}}', id="a result"),
+        pytest.param(None, b"", id="no body"),
+    ],
+)
+async def test_a_body_with_no_error_leaves_as_it_came(content_type, body):
+    """The control: what holds no JSON-RPC error is not touched, its headers included."""
+    resp = await _through_the_wrapper(content_type, [body])
+    assert resp.content == body
+    assert resp.headers.get("content-type") == (content_type.decode() if content_type else None)
+    assert "content-length" not in resp.headers or resp.headers["content-length"] == str(len(body))
+
+
+# --- #68: the framings the transport reads, as a client reads them ----------------------
+#
+# Round 1 on #66 and its author measured four shapes `JsonRpcRefusals` passed as they
+# came: a byte-order mark before the stream's first `data:` line, a finite event stream's
+# stale `content-length`, a body under `content-encoding: gzip`, and a byte-order mark
+# before a later `data:` line. No installed producer sends any of them; each is driven
+# through the stand-in, whole and in two chunks cut at every byte.
+
+#: Literals, not the fix's constants (step 10).
+_BOM = b"\xef\xbb\xbf"
+_REFUSED = {"jsonrpc": "2.0", "id": 7, "error": {"code": -32603, "message": "Internal error"}}
+_LEAKY_BYTES = json.dumps(_LEAKY).encode()
+
+
+def _splits(stream: bytes):
+    """`stream` whole, then in two chunks cut at every byte."""
+    yield [stream]
+    for split in range(1, len(stream)):
+        yield [stream[:split], stream[split:]]
+
+
+async def test_a_stream_that_opens_with_a_byte_order_mark_is_read_past_it():
+    """Item 1. The event-stream format ignores one byte-order mark at the start of the
+    stream; the wrapper read the first line's field as `BOM + data` and passed the error
+    as it came. The mark is read past, also when a chunk ends inside it, and not sent on."""
+    stream = _BOM + b"data: " + _LEAKY_BYTES + b"\r\n\r\n"
+    for chunks in _splits(stream):
+        resp = await _through_the_wrapper(b"text/event-stream", chunks)
+        assert not _echoes(resp.text), (len(chunks[0]), resp.text)
+        assert _sse_json(resp.text) == [_REBUILT], len(chunks[0])
+        assert resp.content.startswith(b"data: {"), len(chunks[0])
+
+
+async def test_a_byte_order_mark_before_a_later_line_is_not_read_past():
+    """Item 4. Past the stream's start, a byte-order mark is part of the line: its field
+    is `\\ufeffdata`, which no client reads as data, so the line is not sent on (not
+    rebuilt, which would read past a mark the format does not). The event's blank line
+    and the event before it leave byte for byte."""
+    first = b": ping\r\n\r\n"
+    stream = first + _BOM + b"data: " + _LEAKY_BYTES + b"\r\n\r\n"
+    for chunks in _splits(stream):
+        resp = await _through_the_wrapper(b"text/event-stream", chunks)
+        assert not _echoes(resp.text), (len(chunks[0]), resp.text)
+        assert resp.content == first + b"\r\n", len(chunks[0])
+
+
+async def test_a_line_whose_field_the_format_does_not_define_is_not_sent_on():
+    """The same class as item 4: any field the format does not define is one every
+    client ignores, whatever it carries."""
+    stream = b"x-note: " + _LEAKY_BYTES + b"\ndata: " + _LEAKY_BYTES + b"\n\n"
+    for chunks in _splits(stream):
+        resp = await _through_the_wrapper(b"text/event-stream", chunks)
+        assert not _echoes(resp.text), (len(chunks[0]), resp.text)
+        assert _sse_json(resp.text) == [_REBUILT], len(chunks[0])
+        assert resp.content.startswith(b"data: {"), len(chunks[0])
+
+
+#: Every field the format defines, a comment, and a mark inside a value, with no error:
+#: what the wrapper passes byte for byte.
+_DEFINED = (
+    b": ping - 2026-12-02 00:00:00\r\n\r\n"
+    b"id: 1\r\nretry: 1000\r\nevent: message\r\n"
+    b'data: {"jsonrpc":"2.0","id":7,"result":{"text":"\xef\xbb\xbf"}}\r\n'
+    b"data\r\n\r\n"
+)
+
+
+async def test_the_fields_the_format_defines_leave_as_they_came():
+    """The control for the two above: nothing the format defines is dropped, and a
+    byte-order mark anywhere but the stream's start is left where it is."""
+    for chunks in _splits(_DEFINED):
+        resp = await _through_the_wrapper(b"text/event-stream", chunks)
+        assert resp.content == _DEFINED, len(chunks[0])
+
+
+#: Headers that describe a body's bytes, as a producer might send them.
+_DIGESTS = [
+    (b"content-md5", b"Q2hlY2sgSW50ZWdyaXR5IQ=="),
+    (b"digest", b"sha-256=X48E9qOokqqrvdts8nOJRJN3OWDUoyWxBf7kbu9DBPE="),
+    (b"content-digest", b"sha-256=:X48E9qOokqqrvdts8nOJRJN3OWDUoyWxBf7kbu9DBPE=:"),
+    (b"repr-digest", b"sha-256=:X48E9qOokqqrvdts8nOJRJN3OWDUoyWxBf7kbu9DBPE=:"),
+]
+
+
+@pytest.mark.parametrize(
+    "described",
+    [pytest.param([], id="length"), pytest.param(_DIGESTS, id="length and digests")],
+)
+async def test_an_event_stream_leaves_without_headers_its_rewrite_would_make_stale(described):
+    """Item 2. An event stream's start goes out before its events are read, so it leaves
+    without a length, and streams chunked; and without any other header that describes
+    the bytes. Before, a finite stream sent with its length kept that length over a
+    shorter body."""
+    stream = b"event: message\r\ndata: " + _LEAKY_BYTES + b"\r\n\r\n"
+    length = [(b"content-length", str(len(stream)).encode())]
+    for chunks in _splits(stream):
+        resp = await _through_the_wrapper(b"text/event-stream", chunks, headers=length + described)
+        assert not _echoes(resp.text), (len(chunks[0]), resp.text)
+        assert _sse_json(resp.text) == [_REBUILT], len(chunks[0])
+        assert "content-length" not in resp.headers, len(chunks[0])
+        assert not {key.encode() for key in resp.headers} & {key for key, _ in _DIGESTS}
+
+
+async def test_a_rebuilt_body_leaves_without_a_digest_of_the_body_it_replaced():
+    """The whole-body side of item 2: the length is recomputed, the digests dropped."""
+    body = _LEAKY_BYTES
+    resp = await _through_the_wrapper(
+        b"application/json", [body], headers=[(b"content-length", b"999"), *_DIGESTS]
+    )
+    assert resp.json() == _REBUILT
+    assert resp.headers["content-length"] == str(len(resp.content))
+    assert not {key.encode() for key in resp.headers} & {key for key, _ in _DIGESTS}
+
+
+async def test_a_finite_event_stream_s_body_and_headers_agree_on_the_wire():
+    """Item 2 through a real uvicorn socket, where a stale length is a broken response
+    rather than a header: the stream leaves chunked, and the client reads all of it."""
+    import httpx
+
+    from app.mcp_transport import JsonRpcRefusals
+    from tests.test_mcp_modern_hold import _RunningServer
+
+    stream = b"event: message\r\ndata: " + _LEAKY_BYTES + b"\r\n\r\n"
+    for chunks in ([stream], [stream[:40], stream[40:]]):
+        stand_in = _stand_in(
+            b"text/event-stream", chunks, headers=[(b"content-length", str(len(stream)).encode())]
+        )
+        async with _RunningServer(JsonRpcRefusals(stand_in)) as server:
+            async with httpx.AsyncClient(base_url=server.base) as client:
+                resp = await client.post("/", json=_CALL)
+        assert not _echoes(resp.text), resp.text
+        assert _sse_json(resp.text) == [_REBUILT]
+        assert "content-length" not in resp.headers
+        assert resp.headers["transfer-encoding"] == "chunked"
+
+
+def _gzip(data: bytes) -> bytes:
+    import gzip
+
+    return gzip.compress(data, mtime=0)
+
+
+def _deflate(data: bytes) -> bytes:
+    import zlib
+
+    return zlib.compress(data)
+
+
+@pytest.mark.parametrize(
+    ("content_type", "payload"),
+    [
+        pytest.param(b"application/json", _LEAKY_BYTES, id="JSON"),
+        pytest.param(b"text/event-stream", b"data: " + _LEAKY_BYTES + b"\n\n", id="event stream"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("coding", "compress"),
+    [
+        pytest.param(b"gzip", _gzip, id="gzip"),
+        pytest.param(b"deflate", _deflate, id="deflate"),
+        pytest.param(b"Identity, GZIP", _gzip, id="identity then gzip"),
+    ],
+)
+async def test_a_compressed_body_is_refused_unread(content_type, payload, coding, compress):
+    """Item 3. A body under an encoding other than identity was passed unread; the
+    client decompressed the error as the library wrote it. The wrapper does not learn to
+    decompress: it answers with the code's own sentence and the request's id, as a 502,
+    and sends none of the producer's bytes."""
+    compressed = compress(payload)
+    for chunks in _splits(compressed):
+        resp = await _through_the_wrapper(
+            content_type, chunks, headers=[(b"content-encoding", coding)]
+        )
+        assert not _echoes(resp.text), (len(chunks[0]), resp.text)
+        assert resp.status_code == 502, len(chunks[0])
+        assert resp.json() == _REFUSED, len(chunks[0])
+        assert "content-encoding" not in resp.headers
+        assert resp.headers["content-length"] == str(len(resp.content))
+
+
+@pytest.mark.parametrize(
+    ("content_type", "payload"),
+    [
+        pytest.param(b"application/json", _LEAKY_BYTES, id="JSON"),
+        pytest.param(b"text/event-stream", b"data: " + _LEAKY_BYTES + b"\n\n", id="event stream"),
+    ],
+)
+async def test_an_identity_encoding_is_read_as_any_body(content_type, payload):
+    """The control for the refusal: identity is no encoding, and the body is rebuilt."""
+    resp = await _through_the_wrapper(
+        content_type, [payload], headers=[(b"content-encoding", b"identity")]
+    )
+    assert not _echoes(resp.text), resp.text
+    assert resp.status_code == 200
+    assert _messages(resp) == [_REBUILT]
+
+
+@pytest.mark.parametrize(
+    ("sent", "answered"),
+    [
+        pytest.param(json.dumps(_CALL).encode(), 7, id="a number"),
+        pytest.param(json.dumps({**_CALL, "id": "call-1"}).encode(), "call-1", id="a string"),
+        pytest.param(json.dumps({**_CALL, "id": True}).encode(), None, id="a boolean"),
+        pytest.param(json.dumps({**_CALL, "id": {"a": 1}}).encode(), None, id="an object"),
+        pytest.param(json.dumps({"jsonrpc": "2.0", "method": "x"}).encode(), None, id="none"),
+        pytest.param(json.dumps([_CALL]).encode(), None, id="a batch"),
+        pytest.param(b"not json", None, id="not JSON"),
+        pytest.param(b"", None, id="empty"),
+    ],
+)
+async def test_a_refusal_answers_the_request_s_id_only_when_it_held_one(sent, answered):
+    """The refusal's `id` is the request's, as the protocol has it, and null when the
+    request held no id a JSON-RPC request may carry."""
+    resp = await _through_the_wrapper(
+        b"application/json",
+        [_gzip(_LEAKY_BYTES)],
+        headers=[(b"content-encoding", b"gzip")],
+        content=sent,
+    )
+    assert resp.status_code == 502
+    assert resp.json() == {**_REFUSED, "id": answered}

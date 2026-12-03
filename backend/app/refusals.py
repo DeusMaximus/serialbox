@@ -17,15 +17,22 @@ parts, and what makes each one the server's:
   `PydanticCustomError`'s message, FastAPI's) are never shown, because nothing about
   them says where their text came from.
 - **The parameters** are pydantic's own (`SCHEMA_CONTEXT`, for pydantic's own types),
-  or a registered rule's registered ones. A schema declares them when its class is
-  defined. **A schema or an error context built from a request cannot use that
-  trust**: a `Literal` made from another field's value, or a validator that raises
-  pydantic's own error type with a submitted value in its context, is indistinguishable
-  from the declared schema at runtime. So every validator a request schema runs is a
-  registered rule (`VALIDATORS`), which `tests/test_refusal_provenance.py` holds for
-  every request schema and every MCP tool, and every kept parameter is also checked
-  against every string the caller sent in the request (`kept`): a backstop for code
-  that walk cannot see, never the reason a parameter is trusted.
+  or a registered rule's registered ones. **A parameter is trusted when the declared
+  schema states it** (`declared`): the schema of the route's body and parameters, of
+  the tool's arguments, of the model a tool body builds, or of the JSON-RPC envelope
+  states a length or numeric bound, a pattern, a container's kind, or a literal's or
+  an enum's members, fixed when its class was defined. **A schema or an error context
+  built from a request cannot use that trust**: a `Literal` made from another field's
+  value, or a validator that raises pydantic's own error type with a submitted value in
+  its context, is indistinguishable from the declared schema at runtime. So every
+  validator a request schema runs is a registered rule (`VALIDATORS`), which
+  `tests/test_refusal_provenance.py` holds for every request schema, every REST
+  parameter and every MCP tool's arguments, and a parameter no declared schema states
+  is also checked against every string the caller sent in the request (`Sent`): a
+  backstop for code that walk cannot see. Where the request is not known (a kept
+  record), only what the declared schema states is kept.
+- **The type** is pydantic's own or a registered rule's, and `UNREGISTERED_TYPE`
+  otherwise: a type's name has no better provenance than its words.
 - **Where** is the path to the field. In a response it spells the caller's own keys
   (an undeclared key, a key inside a mapping-typed field), because that is the only
   way to say which field was wrong, and it goes back only to the caller who sent it.
@@ -47,6 +54,7 @@ written beside them (`app.log_hygiene`). The MCP OAuth protocol routes answer in
 protocol's own error bodies and are not rendered here (rule 20 declares them).
 """
 
+import bisect
 import re
 from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass
@@ -57,9 +65,9 @@ from pydantic_core import PydanticCustomError, PydanticKnownError
 
 from app.services.text import UNSTORABLE_MESSAGE
 
-#: The keys a finding keeps as they are: where (`loc`) and which rule (`type`). Its
-#: `msg` and `ctx` are rebuilt by `finding`; every other key is dropped.
-FINDING_KEYS = ("type", "loc")
+#: The keys a finding keeps as they are: where (`loc`). Its `type`, `msg` and `ctx` are
+#: rebuilt by `finding`; every other key is dropped.
+FINDING_KEYS = ("loc",)
 
 #: The parameters a pydantic error takes from the schema rather than the input: every
 #: context key `pydantic_core` defines whose value the field's declaration fixes, for
@@ -94,6 +102,11 @@ SCHEMA_CONTEXT = frozenset(
 
 #: What a refusal says for an error type that is neither pydantic's nor registered.
 UNREGISTERED = "Invalid value"
+
+#: The type a finding carries in place of one that is neither pydantic's nor registered:
+#: whoever raised the error chose its type, and could have built it from the input. The
+#: browser has no words for it and shows the finding's `msg`, `UNREGISTERED`.
+UNREGISTERED_TYPE = "unregistered"
 
 #: What a kept record says in place of a key the server does not recognise.
 UNRECOGNISED_KEY = "<unrecognised key>"
@@ -142,14 +155,116 @@ VALIDATORS: dict[str, tuple[Rule, ...]] = {
 }
 
 
+# --- what the declared schema states ----------------------------------------------
+
+#: The context keys a schema's own constraint is reported under, read off the same key
+#: in the core schema: a length or numeric bound, a pattern, a decimal's digits.
+_STATED = (
+    "decimal_places",
+    "ge",
+    "gt",
+    "le",
+    "lt",
+    "max_digits",
+    "max_length",
+    "min_length",
+    "multiple_of",
+    "pattern",
+)
+
+#: The container a length bound is on, as pydantic names it in `field_type`.
+_FIELD_TYPES = {
+    "dict": "Dictionary",
+    "frozenset": "Frozenset",
+    "list": "List",
+    "set": "Set",
+    "tuple": "Tuple",
+}
+
+#: What a declared schema states: (context key, the parameter as text) pairs.
+Declared = frozenset[tuple[str, str]]
+
+
+def _spelled(value: Any) -> str:
+    return str(value)
+
+
+def _expected(node: dict) -> str | None:
+    """A literal's or an enum's members as pydantic names them in `expected`: the
+    node's own validator refusing an object no member equals."""
+    from pydantic_core import SchemaValidator
+
+    standalone = {key: item for key, item in node.items() if key not in ("ref", "metadata")}
+    try:
+        SchemaValidator(standalone).validate_python(_NoMember())  # type: ignore[arg-type]
+    except ValidationError as exc:
+        for error in exc.errors(include_url=False):
+            expected = (error.get("ctx") or {}).get("expected")
+            if expected is not None:
+                return _spelled(expected)
+    except Exception:  # a node that cannot stand alone states nothing
+        return None
+    return None
+
+
+class _NoMember:
+    """Equal to no literal's or enum's member."""
+
+
+def _tags(node: dict) -> set[tuple[str, str]]:
+    """A tagged union's discriminator and its tags as pydantic names them, when both
+    are text; a discriminator path or function, or a tag of another kind, states
+    nothing here."""
+    name = node.get("discriminator")
+    tags = list(node.get("choices") or ())
+    if not isinstance(name, str) or not all(isinstance(tag, str) for tag in tags):
+        return set()
+    return {
+        ("discriminator", f"'{name}'"),
+        ("expected_tags", ", ".join(f"'{tag}'" for tag in tags)),
+    }
+
+
+def declared(*schemas: Any) -> Declared:
+    """Every parameter the declared `schemas` state (pydantic core schemas, read at any
+    depth, their definitions included): each node's own bounds (`_STATED`), the kind of
+    container a length bound is on (`field_type`), each literal's or enum's members
+    (`expected`), and a tagged union's discriminator and tags. A parameter a refusal
+    carries that equals one of these is the schema's by construction, whatever the
+    caller sent."""
+    stated: set[tuple[str, str]] = set()
+    stack: list[Any] = list(schemas)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            kind = node.get("type")
+            for key in _STATED:
+                if key in node and node[key] is not None:
+                    stated.add((key, _spelled(node[key])))
+            if kind in _FIELD_TYPES and ("min_length" in node or "max_length" in node):
+                stated.add(("field_type", _FIELD_TYPES[kind]))
+            if kind in ("literal", "enum"):
+                expected = _expected(node)
+                if expected is not None:
+                    stated.add(("expected", expected))
+            if kind == "tagged-union":
+                stated |= _tags(node)
+            stack.extend(item for key, item in node.items() if key != "serialization")
+        elif isinstance(node, list | tuple):
+            stack.extend(node)
+    return frozenset(stated)
+
+
 # --- what the caller sent -----------------------------------------------------------
 
 
-def _leaves(value: Any) -> Iterator[str]:
+def _leaves(value: Any, seen: set[int] | None = None) -> Iterator[str]:
     """Every string in a submitted value, at any depth: each string, each mapping key,
     and each number spelled as text (a PIN is a number). Booleans and null are not
     things a parameter could have copied. Iterative, so a deeply nested body is not a
-    recursion error inside a refusal."""
+    recursion error inside a refusal. A container already in `seen` (by identity) is
+    not walked again, so a finding's input that is part of the request costs nothing."""
+    seen = set() if seen is None else seen
     stack = [value]
     while stack:
         item = stack.pop()
@@ -160,17 +275,70 @@ def _leaves(value: Any) -> Iterator[str]:
             continue
         elif isinstance(item, int | float):
             yield str(item)
-        elif isinstance(item, dict):
-            for key, inner in item.items():
-                stack.append(key)
-                stack.append(inner)
-        elif isinstance(item, list | tuple | set | frozenset):
-            stack.extend(item)
+        elif isinstance(item, dict | list | tuple | set | frozenset):
+            if id(item) in seen:
+                continue
+            seen.add(id(item))
+            if isinstance(item, dict):
+                for key, inner in item.items():
+                    stack.append(key)
+                    stack.append(inner)
+            else:
+                stack.extend(item)
 
 
 def carries_value(text: str, value: Any) -> bool:
     """Whether `text` contains any string from `value`, looked for at every depth."""
     return any(leaf in text for leaf in _leaves(value))
+
+
+class Sent:
+    """Every string one request carried (`_leaves`), collected once per refusal. Found
+    in a parameter's text by looking up the text's own substrings, one length the
+    request's strings have at a time, so the cost follows the parameter, not the
+    request; a text long enough that this costs more than the request has strings is
+    searched for each string instead. Each distinct text is searched once."""
+
+    def __init__(self, *values: Any) -> None:
+        self._seen: set[int] = set()
+        self.leaves: set[str] = set()
+        self._lengths: list[int] = []
+        self._found: dict[str, bool] = {}
+        for value in values:
+            self.add(value)
+
+    def add(self, value: Any) -> None:
+        for leaf in _leaves(value, self._seen):
+            if leaf in self.leaves:
+                continue
+            self.leaves.add(leaf)
+            self._found.clear()
+            at = bisect.bisect_left(self._lengths, len(leaf))
+            if at == len(self._lengths) or self._lengths[at] != len(leaf):
+                self._lengths.insert(at, len(leaf))
+
+    def found_in(self, text: str) -> bool:
+        """Whether any string the request carried is in `text`."""
+        found = self._found.get(text)
+        if found is None:
+            found = self._found[text] = self._search(text)
+        return found
+
+    def _search(self, text: str) -> bool:
+        size = len(text)
+        lengths = self._lengths[: bisect.bisect_right(self._lengths, size)]
+        if size * len(lengths) > len(self.leaves):
+            return any(leaf in text for leaf in self.leaves)
+        return any(
+            text[start : start + length] in self.leaves
+            for length in lengths
+            for start in range(size - length + 1)
+        )
+
+
+#: Stands for a request the policy is not handed: a kept record sees only findings, so
+#: it keeps only the parameters the declared schema states.
+UNSEEN = Sent()
 
 
 # --- one finding --------------------------------------------------------------------
@@ -186,11 +354,12 @@ def _templates() -> dict[str, str]:
 _TEMPLATES = _templates()
 
 
-def kept(error_type: str, ctx: dict | None, sent: Collection[str]) -> dict:
+def kept(error_type: str, ctx: dict | None, sent: Sent, stated: Declared) -> dict:
     """The parameters a refusal may show. A registered rule's are its registered
-    ones; pydantic's own types' are `SCHEMA_CONTEXT`; anything else shows none. Then
-    the backstop: a parameter that carries any string the caller sent (`sent`, every
-    leaf of the request) is withheld too."""
+    ones; pydantic's own types' are `SCHEMA_CONTEXT`; anything else shows none. Of
+    those, a parameter the declared schema states (`stated`) is kept; any other goes to
+    the backstop, which withholds it when it carries any string the caller sent
+    (`sent`), and always when the request is `UNSEEN`."""
     if not ctx:
         return {}
     rule = RULES.get(error_type)
@@ -201,10 +370,14 @@ def kept(error_type: str, ctx: dict | None, sent: Collection[str]) -> dict:
     else:
         return {}
     return {
-        key: item
-        for key, item in ctx.items()
-        if key in names and not any(leaf in str(item) for leaf in sent)
+        key: item for key, item in ctx.items() if key in names and _trusted(key, item, sent, stated)
     }
+
+
+def _trusted(key: str, item: Any, sent: Sent, stated: Declared) -> bool:
+    if (key, _spelled(item)) in stated:
+        return True
+    return sent is not UNSEEN and not sent.found_in(str(item))
 
 
 def message(error_type: str, params: dict) -> str:
@@ -254,37 +427,44 @@ def _strip(text: str) -> str:
     return text.replace(f"'{_WITHHELD}'", "…").replace(_WITHHELD, "…")
 
 
-def finding(raw: dict, sent: Collection[str] = ()) -> dict:
-    """One validation finding as a refusal may show it: where (`FINDING_KEYS`), and
-    its parameters and words decided by `kept` and `message`. `sent` is every leaf of
-    the request the finding came from; the finding's own `input` is added to it."""
+def finding(raw: dict, sent: Sent, stated: Declared) -> dict:
+    """One validation finding as a refusal may show it: where (`FINDING_KEYS`), its
+    type, and its parameters and words decided by `kept` and `message`. `sent` is
+    every string of the request the finding came from, its own `input` included."""
     error_type = str(raw.get("type", ""))
-    leaves = {*sent, *_leaves(raw.get("input"))}
-    params = kept(error_type, raw.get("ctx"), leaves)
-    out = {key: raw[key] for key in FINDING_KEYS if key in raw}
+    params = kept(error_type, raw.get("ctx"), sent, stated)
+    known = error_type in RULES or error_type in _TEMPLATES
+    out = {"type": error_type if known else UNREGISTERED_TYPE}
+    out.update((key, raw[key]) for key in FINDING_KEYS if key in raw)
     out["msg"] = message(error_type, params)
     if params:
         out["ctx"] = params
     return out
 
 
-def findings(raw: Iterable[dict], sent: Any = None) -> list[dict]:
+def findings(raw: Iterable[dict], *, sent: Any, stated: Declared) -> list[dict]:
     """Every finding of one refusal. `sent` is what the caller sent (a body, a tool's
     arguments), searched at every depth; each finding's `input` joins it, so a
-    parameter that carries another field's value is withheld too."""
+    parameter that carries another field's value is withheld too. `UNSEEN` where the
+    request is not known. `stated` is what the declared schema states (`declared`).
+    The request's strings are collected once, however many findings there are."""
     entries = list(raw)
-    leaves = set(_leaves(sent))
+    if sent is UNSEEN:
+        return [finding(entry, UNSEEN, stated) for entry in entries]
+    collected = Sent(sent)
     for entry in entries:
-        leaves.update(_leaves(entry.get("input")))
-    return [finding(entry, leaves) for entry in entries]
+        collected.add(entry.get("input"))
+    return [finding(entry, collected, stated) for entry in entries]
 
 
-def sentence(exc: ValidationError, argument: str | None = None, sent: Any = None) -> str:
+def sentence(
+    exc: ValidationError, argument: str | None = None, *, sent: Any, stated: Declared
+) -> str:
     """A validation failure as one line for a tool error (MCP): each finding as
     `invalid <path>: <rule>`, the path prefixed by the tool argument the fields came
     from when there is one. The REST 422's `detail`, said as text."""
     parts = []
-    for entry in findings(exc.errors(include_url=False), sent):
+    for entry in findings(exc.errors(include_url=False), sent=sent, stated=stated):
         path = ".".join(str(part) for part in (argument, *entry.get("loc", ())) if part is not None)
         rule = entry["msg"]
         parts.append(f"invalid {path}: {rule}" if path else rule)
@@ -391,18 +571,23 @@ JSONRPC_REFUSED = "Request refused"
 
 
 def jsonrpc_message(
-    code: Any, library: Any, envelope: ValidationError | None = None, sent: Any = None
+    code: Any,
+    library: Any,
+    envelope: ValidationError | None = None,
+    sent: Any = None,
+    stated: Declared = frozenset(),
 ) -> str:
     """The message the transport sends for one JSON-RPC error: the library's own when
     it is a fixed sentence (`JSONRPC_FIXED`); the envelope refusal rendered by this
     policy when the SDK refused the envelope and `envelope` is that refusal again;
     otherwise the sentence the message's prefix or the code stands for. `sent` is the
-    body the envelope came in, for `findings`' backstop."""
+    body the envelope came in, for `findings`' backstop, and `stated` what the
+    envelope's declared schema states."""
     if isinstance(library, str):
         if library in JSONRPC_FIXED:
             return library
         if library.startswith(ENVELOPE_REFUSAL) and envelope is not None:
-            return ENVELOPE_REFUSAL + sentence(envelope, sent=sent)
+            return ENVELOPE_REFUSAL + sentence(envelope, sent=sent, stated=stated)
         for prefix, replacement in JSONRPC_PREFIXED.items():
             if library.startswith(prefix):
                 return replacement

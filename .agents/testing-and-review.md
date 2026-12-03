@@ -28,14 +28,14 @@ a large jump either way is worth a look.
 
 | What | Command | Notes |
 | --- | --- | --- |
-| Backend (~3,200) | `uv run pytest` | Creates `<POSTGRES_DB>_test` (or the database `TEST_DATABASE_URL` names), runs `alembic downgrade base` + `upgrade head` at session start, truncates the auth tables and drops every tenant but the default between tests. Needs the dev `db` container up. The MCP OAuth suites are most of the run time. |
+| Backend (~3,300) | `uv run pytest` | Creates `<POSTGRES_DB>_test` (or the database `TEST_DATABASE_URL` names), runs `alembic downgrade base` + `upgrade head` at session start, truncates the auth tables and drops every tenant but the default between tests. Needs the dev `db` container up. The MCP OAuth suites are most of the run time. |
 | Lint + format | `uv run ruff check --fix . && uv run ruff format .` | Before every commit. CI checks both. |
 | Ingress template | `uv run python scripts/render_ingress.py --check` | The suite holds it too (`test_ingress_generation.py`); run the script without `--check` after a registry change. |
 | Frontend unit (~266) | `npm test` (in `frontend/`) | vitest, including the i18n catalogue checks against the shared error-code fixture, and the browser's sign-in name, password and token-name checks against their shared fixtures. |
 | Frontend build | `npm run build` | `tsc -b` then Vite; also the compile-time check on every static `t("…")` key. |
 | Frontend lint | `npm run lint` | oxlint, then `scripts/check-palette.mjs`: colours come from the tokens in `src/index.css`, never a stock Tailwind palette utility. |
 | E2E (~17) | `npm run test:e2e` | Playwright; reuses an API on `DEV_API_PORT` (8000) and Vite on `DEV_WEB_PORT` (5173), else starts both. The `setup` project claims an **unclaimed** instance through `recovery reset-password --login-name` (`E2E_LOGIN_NAME`, `E2E_PASSWORD`; see `e2e/api.ts`) and only signs into a claimed one. `e2e/setup.spec.ts` drives the setup form with every row of the sign-in name and password fixtures; the page is told the instance is unclaimed and its setup request is answered in the page, so it never claims. `npx playwright install chromium` once. |
-| Mutation harness | `uv run python mutation_test.py` | 582 cases: the CI classifier's 73 (#5; `-k ci-`, about 12 minutes), the sign-in name rule's 6 (#10; `-k login-`), the password and token-name rules' 12 (#21; `-k pw-`, `-k tokname-`), the MCP grant tenant's 7 (#8; `-k grant-`, about 3 minutes), the revisions' 362 (#4, #38 for revision 002's, and #41 for its four stops, `-k db-stop`; `-k db-`, about an hour), the refusal-redaction policy's and its route walk's 24 (#9, #35; `-k redact-`), the refusal provenance and output contract's 29 (#34; `-k prov34-`), the refused token's description 7 (#32; `-k token-refused`), the reference currency's 13 (#19; `-k env19-`), the templates' warnings' 12 (#57; `-k env57-`) and the schema document's comparisons' 37 (#20; `-k 20-`); see "Mutation testing". |
+| Mutation harness | `uv run python mutation_test.py` | 681 cases: the CI classifier's 73 (#5; `-k ci-`, about 12 minutes), the sign-in name rule's 6 (#10; `-k login-`), the password and token-name rules' 12 (#21; `-k pw-`, `-k tokname-`), the MCP grant tenant's 7 (#8; `-k grant-`, about 3 minutes), the revisions' 362 (#4, #38 for revision 002's, and #41 for its four stops, `-k db-stop`; `-k db-`, about an hour), the refusal-redaction policy's and its route walk's 24 (#9, #35; `-k redact-`), the refusal provenance and output contract's 29 (#34; `-k prov34-`) and its declared bounds, kept records, walk, cost and transport shapes' 23 (#64; `-k prov64-`) and the transport's framings' 12 (#68; `-k prov68-`), the request method a kept record names, 10 (#65; `-k method65-`), what the process's other loggers keep and the token expiry's bound, 22 (#69; `-k log69-`), what the process writes outside the logging module, 20 (#79; `-k log79-`), the refused token's description 7 (#32; `-k token-refused`), the reference currency's 13 (#19; `-k env19-`), the templates' warnings' 12 (#57; `-k env57-`), the schema document's comparisons' 37 (#20; `-k 20-`) and the harness's own verdict's 12 (#78; `-k mut78-`); see "Mutation testing". |
 
 **One pytest session per database.** Two runs against one database interfere: the
 conftest truncates between tests and migrates at session start, and the failure mode
@@ -261,8 +261,39 @@ feeds it, a registered rule's words and parameters, the validator registry, the 
 transport's wrapper and each of its parts (an event stream held back included, held by
 `tests/test_mcp_modern_hold.py`), the scope check's unknown tool, FastMCP's
 masking, each part of the libraries' log policy, and each writer of
-`security_event.target`; it re-anchored #9's cases on the policy as rewritten. #32 added the refused token's (`token-refused-*`): each field
-of a use-after-revoke row broken on its own in `resolve_bearer`, and the row described
+`security_event.target`; it re-anchored #9's cases on the policy as rewritten. #64 added
+the declared schema's (`prov64-*`, held by the same file): the trust in what a declared
+schema states and each writer that hands the policy its schema (REST's route and its
+dependencies, a tool's arguments, `_build`, the envelope, the kept record), each part of
+reading a schema, the kept record's declared-only rule, the type's label, each reading of
+the validator walk (in the test file itself, since the walk is the check), the backstop's
+two costs, and each shape the transport rebuilds; it re-anchored twelve #9 and #34 cases. #68 added the transport's framings (`prov68-*`, held by the same file): the byte-order mark at a stream's start read past, held across chunks and read past nowhere else, the lines whose field the event-stream format does not define dropped and the ones it does kept, the headers that describe a body's bytes dropped from an event stream's start and from a rebuilt body, and a body under an encoding refused, with the request's id. #65 added the
+request method's (`method65-*`): each writer that names a method (the ingress refusal's
+row, uvicorn's access record, nginx's access line) given the text sent again, nginx's map
+passing an undeclared method through, the render matching a map's case-blind plain string,
+the comparison ignoring case, passing a value that is not text or keeping a short
+upper-case token as sent, and the list of verbs dropping one the server serves or keeping
+one nothing serves. #69 added what the process's other loggers keep (`log69-*`, held by
+`tests/test_library_records.py`, and the expiry's by `tests/test_auth_tokens.py`): the HTTP
+clients' record naming any URL, or one for its origin, or keeping the method, version or
+phrase as sent, or left as written; their other records and their transports' keeping
+their words; the provider not naming its discovery document or its endpoints; each logger
+whose exception keeps frames and type keeping its message (the HTTP clients and their
+transports included), and the shared helper; asyncio keeping its context or an
+unregistered record; concurrent.futures keeping the future; the engine putting its
+parameter list back in its errors; and an expiry UTC can't hold reaching the database. It
+re-anchored two #34 cases on the shared helper. #79 added what the process writes outside
+the logging module (`log79-*`, held by `tests/test_outside_logging.py`): each hook left
+uninstalled, and the app installing none; the channels writing through a logger the
+factory does not frame; an unraisable exception keeping an unregistered sentence or its
+object's repr; a thread that exits writing a record; a hook handed no exception saying
+nothing of its type, or one whose record fails writing nothing; a warning keeping its
+words, `py.warnings` left as written, or the server's template kept with a line that is
+not a number or a category that is not text, or any template with the server's argument
+shape kept; a handler's failure naming the record's arguments or keeping its exception's
+message; and the hooks going in on every call, over one installed later. #32 added the refused token's
+(`token-refused-*`): each field of a use-after-revoke row broken on its own in
+`resolve_bearer`, and the row described
 through the authorisation resolver again. #19 added the reference currency's
 (`env19-*`): the release template's setting, its default and its read-once warning
 broken on their own, `.env.example`'s warning reworded, a setting added to either
@@ -278,8 +309,30 @@ implements. `uv run python mutation_test.py` runs every case, `-k <label part>` 
 it refuses to start on a dirty tree (`app/`, `tests/`, `alembic/` and the paths in
 `EXTRA_TARGETS`), runs each selection unmutated first (SICK if that fails, NONE if it
 selects nothing), restores from a backup in a `finally`, and counts a kill only as a
-test failure with no errors. `tests/test_mutation_anchors.py` counts every anchor on
+test failure with no errors. A kill's line names the test that went red, read from
+pytest's short test summary (`-rf`) as the first `FAILED` node id; that is the entry
+for a PR's mutation table, so its "killed by" column is copied from the run, never
+filled in by hand. The run stops at the first failure (`-x`), so another test the
+mutant would also fail is not named, and a kill whose summary names no test is an
+ERROR (#74). `tests/test_mutation_anchors.py` counts every anchor on
 every suite run, so a change that moves an anchored line fails in its own PR.
+
+A case may name the tests it was written for, as a sixth element: a tuple of node ids,
+each a test file under `tests/`, a test in it, or one parametrization of a test
+(`tests/test_auth_tokens.py::test_use_after_revoke_describes_the_token_from_its_row`). A
+kill whose first failure is a named test, or a parametrization of one, reads RED. A kill
+that `-x` stopped at another test runs the named tests alone against the same mutant,
+under the case's own `-k`: RED if one goes red, naming it as the kill and the test that
+stopped the run on a line of its own, and **WRONG** if they all pass, which fails the
+run like GREEN, since the test the case was written for does not see its mutant. A named
+test the `-k` doesn't select is an ERROR. The extra run happens only on a mismatch, so a
+full run's length barely moves. A case naming no test reads as before. Name the test
+whenever the `-k` selects more than the one test a case is about: a file, a group of
+tests, or a word several share. `tests/test_mutation_anchors.py` checks on every suite
+run that each named test exists, so renaming a test fails the PR that renames it (#78).
+The cases that name their tests so far are #78's own (`mut78-*`), the refused token's
+(`token-refused-*`), the MCP grant tenant's (`grant-*`) and what the process writes
+outside the logging module (`log79-*`).
 
 Two rules hold from the first case:
 

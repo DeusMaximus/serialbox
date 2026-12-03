@@ -266,29 +266,47 @@ mechanism.
     the server's because of how it was made, never because of the name it travels
     under** (`app/refusals.py`):
     - **its words and parameters** are pydantic's template for its own error type,
-      rendered from the parameters the schema declares, or a registered rule's
-      (`RULES`), or a fixed sentence. Every validator a request schema runs is a
+      rendered from the parameters it keeps, or a registered rule's (`RULES`), or a fixed
+      sentence. A parameter is kept when the declared schema states it: the route's
+      inputs, the tool's arguments, the model a tool body builds, the JSON-RPC envelope.
+      Any other is withheld when it holds anything the request carried, as a backstop,
+      and always in a kept record, which never sees the request. Every validator a
+      request model, a REST parameter or a tool argument runs, at any depth, is a
       registered rule (`VALIDATORS`); a schema or an error context built from a request
-      is never trusted, and a kept parameter holding anything the request carried is
-      withheld as a backstop. A service never formats a submitted value into a
-      `DomainError`;
+      is never trusted. A service never formats a submitted value into a `DomainError`;
+    - **its type** is pydantic's own or a registered rule's, and the fixed label
+      `unregistered` otherwise: whoever raised an error chose its type;
     - **its field path** (`detail[].loc`, `params.errors[].field`, an MCP refusal's
       path) names the caller's keys in the response only. Anything the server keeps
       spells a path with the schema's names, indices and a fixed marker;
     - **the MCP transport's JSON-RPC errors** keep their code and envelope, carry a
       message the server registered and no `data` but what it rebuilds from its own
-      constants (`app/mcp_transport.py`). A tool body's unexpected exception is masked;
+      constants (`app/mcp_transport.py`). It reads them in these framings, as a client
+      does: a whole body under any content type, a leading byte-order mark included;
+      and an event stream's events, ended by LF, CRLF or CR and cut across chunks
+      anywhere, with their `data:` lines joined and one byte-order mark at the stream's
+      start read past. An event-stream line whose field the format does not define is
+      not sent on, and an event stream leaves without the headers that describe its
+      bytes. A body under any `content-encoding` but identity is not read and not sent:
+      it is answered with the code's own sentence. A tool body's unexpected exception
+      is masked;
     - **the MCP libraries' log records** keep their words only when registered, with a
       policy for each argument; any other keeps its code location, and an exception
       its frames and type, never its message (`app/log_hygiene.py`);
     - **`security_event.target`** is the route template the request matched, `unrouted`,
-      or a host-side operation's name, never a path as it was sent.
+      or a host-side operation's name, never a path as it was sent;
+    - **a request's method**, wherever a kept record names it (an ingress refusal's
+      `security_event.detail`, uvicorn's access record, nginx's access line), is a verb
+      the server declares, in the server's spelling (`DECLARED_METHODS` in
+      `app/auth/registry.py`, which renders nginx's map), or the fixed word
+      `undeclared`, never the text sent (#65).
 
     The CSV importer and changeset preview and confirm (M1) render their refusals
     through the same policy, and their logs and audit rows are kept records under this
     rule. Declared exceptions, each no wider than the protocol or the operator needs:
     - **the access log** keeps the request's path and never its query: it is the
-      operator's log, and every proxy in front of the instance keeps the same path;
+      operator's log, and every proxy in front of the instance keeps the same path. The
+      exception is the path's alone: the line's method is a kept record's, as above;
     - **the MCP OAuth routes** answer in the protocol's error bodies, which name back
       what the protocol defines as public: a `client_id`, a `redirect_uri`, a requested
       `scope`, a client's registered `grant_types`, the `state` an authorization
@@ -297,11 +315,56 @@ mechanism.
       text is safe. Never a credential parameter;
     - **a JSON-RPC response's `id`** is the request's, as the protocol has it.
 
+    **The process's other loggers** (swept by #64, held by #69 in `app/log_hygiene.py`).
+    The app's own (`serialbox.*`) and FastAPI's write server sentences, counts, claim
+    names and configured URLs. `uvicorn.error` writes fixed sentences. `httpx` and
+    `httpx2` write an outgoing request's method as a declared verb, its status with the
+    status's standard phrase, its protocol version, and its URL only when the server
+    named it: the configured issuer's discovery document and the endpoints that
+    document names. Any other URL (a CIMD client's document, the key set that document
+    names) is `<omitted>`. Any other record of theirs, and every record of their
+    transports (`httpcore`, `httpcore2`), keeps only its code location. `asyncio` keeps
+    a sentence registered for it and none of the context it appends, and
+    `concurrent.futures` its registered sentences with the future withheld. Any other
+    record of either keeps its code location. **An exception** on any of these loggers
+    (a route's "Exception in ASGI application", a task's, a callback's, a service's
+    `log.exception`) keeps its frames and type, never its message. authlib (of which
+    only an error class and a token generator run), `asyncpg`'s pool, `griffe`,
+    `key_value`, `dotenv`, `watchfiles` and OpenTelemetry write nothing of a request,
+    and the SDK's `client` logger runs in no server path. SQLAlchemy writes statements
+    and their parameters only when its logger is set to INFO, which nothing here does.
+    The engine leaves SQLAlchemy's parameter list out of its errors (`hide_parameters`),
+    but a driver's own message can still quote a value it could not encode: one reason an
+    exception keeps no message.
+
+    **What the api process writes outside the logging module** is held the same way
+    (#79, `app/log_hygiene.py`). It is installed with the record factory, by the app
+    alone, so the `migrate` service and the recovery CLI keep the interpreter's own output
+    whole. An exception nothing caught, in the main thread (`sys.excepthook`) or ending a
+    thread (`threading.excepthook`, which names the thread), and one Python ignores
+    (`sys.unraisablehook`: a finaliser's, a generator's or an async generator's closed
+    without a caller, at exit too, a weak reference's or an `atexit` callback's) is a
+    record on `serialbox.process` and keeps its frames and type. The object an exception
+    was ignored in is named by its type and its code's name, never its repr, and the
+    sentence is CPython's only when registered. A warning (`warnings.showwarning`, and
+    `logging.captureWarnings`' record) keeps where it was raised and its category, never
+    its words. A handler that fails to write a record (`logging.Handler.handleError`)
+    names the record's code location and keeps the failure's frames and type, never the
+    record's message or arguments. A hook that fails writes one fixed sentence. No
+    library writes with `print` or to a standard stream in a path the server runs: the
+    ones that can do so only in command-line entry points and debug helpers the server
+    never calls. **A known limit, not an exception:** what the process writes before the app is
+    built (uvicorn's command-line errors and an import that fails, which hold the
+    operator's configuration and no request), and what native code writes to the stream
+    itself (`faulthandler`, a fatal interpreter error, an extension's own output), is not
+    held.
+
     (brief → *Architecture carried over*.)
     *Prevents:* a service that only works behind HTTP; an MCP client getting a 500
     for bad input; a 422 that hands back a password sent in the wrong field, under a
     name no list holds, or inside an object or a list; a parameter trusted for its
-    name; a log or a table that keeps a path or a key as a caller spelled it.
+    name; a log or a table that keeps a path or a key as a caller spelled it; a thread
+    that dies with an imported row's text and prints it to the operator's log.
 21. **The import/export shape is declared once.** That declaration *is* the
     Serialbox CSV format: documented, versioned, and the only import path. Export,
     import and the templates all read it. Never hand-write a header or a parser
