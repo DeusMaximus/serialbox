@@ -1,4 +1,4 @@
-"""The mutation harness's verdict, and the tests a case names (#78).
+"""The mutation harness's verdict, the tests a case names (#78), and its limit (#87).
 
 `mutation_test.judge` runs one case: its selection unmutated, then against its
 mutant, and, when the case names the tests it was written for and another test
@@ -8,6 +8,10 @@ suite, so each verdict is read from what pytest wrote rather than from an
 outcome made up to fit. `main()` is driven too: the verdict it counts as a
 finding decides whether a run fails.
 
+Every run has a limit, and a run that reaches it is stopped whole, its child
+processes with it (#87). A case may set its own limit, and say that it expects its
+mutant never to end: only then is a run the limit stopped a kill.
+
 The probe's tests, in the order pytest runs them, and the mutant that turns each
 red (the target file holds `original` unmutated):
 
@@ -15,19 +19,30 @@ red (the target file holds `original` unmutated):
 - `test_b`, red on a mutant holding `named`;
 - `test_bc`, red on a mutant holding `prefix` (its name starts with `test_b`);
 - `test_c[1]`, `test_c[2]`, red on a mutant holding `param`;
-- `test_d`, never red.
+- `test_d`, never red;
+- `test_hangs`, which never ends on a mutant holding `hang`: it starts a child of its
+  own, as a test that starts a server does, writes both process ids to `pids`, and
+  waits for as long as the run that started it lives. A harness that never stops it
+  leaves nothing behind once the run of these tests is itself stopped, and the child
+  ends on its own after a minute.
 """
 
 import functools
+import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
 import mutation_test
-from mutation_test import Outcome
+from mutation_test import Limit, Outcome
 
 PROBE = """
+import os
+import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -58,12 +73,27 @@ def test_c(n):
 
 def test_d():
     pass
+
+
+def test_hangs():
+    if "hang" not in mutant():
+        return
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    (TARGET.parent / "pids").write_text(f"{os.getpid()} {child.pid}")
+    started_by = os.getppid()
+    while os.getppid() == started_by:
+        time.sleep(0.01)
 """
 
 A = "tests/test_probe.py::test_a"
 B = "tests/test_probe.py::test_b"
 BC = "tests/test_probe.py::test_bc"
 C = "tests/test_probe.py::test_c"
+HANGS = "tests/test_probe.py::test_hangs"
+
+#: The limit a probe case sets: far above a probe run that ends, which takes well
+#: under a second, and short enough to wait for.
+LIMIT = 3
 
 
 class Probe:
@@ -82,14 +112,16 @@ class Probe:
             pytest=[sys.executable, "-m", "pytest", "-p", "no:cacheprovider", f"--rootdir={root}"],
         )
 
-    def __call__(self, expr, paths=mutation_test.TEST_FILES):
+    def __call__(self, expr, paths=mutation_test.TEST_FILES, *, limit):
         self.runs.append((expr, tuple(paths)))
-        return self._run(expr, paths)
+        return self._run(expr, paths, limit=limit)
 
-    def judge(self, mutant, *, expr="probe", named=None, anchor="original"):
+    def judge(self, mutant, *, expr="probe", named=None, anchor="original", limit=None):
         case = ("probe-case", self.target, anchor, mutant, expr)
         if named is not None:
             case = (*case, named)
+        if limit is not None:
+            case = (*case, limit)
         before = self.target.read_text()
         verdict = mutation_test.judge(case, self)
         assert self.target.read_text() == before, "the target was not restored"
@@ -193,7 +225,7 @@ def test_the_other_verdicts_read_as_after_74(probe, named):
 def fake(*outcomes):
     """A runner that answers each run with the next outcome in turn."""
     queue = list(outcomes)
-    return lambda expr, paths=mutation_test.TEST_FILES: queue.pop(0)
+    return lambda expr, paths=mutation_test.TEST_FILES, *, limit: queue.pop(0)
 
 
 PASS = Outcome(0, "6 passed in 0.10s", None)
@@ -267,3 +299,92 @@ def test_an_unnamed_kill_fails_the_run(harness, monkeypatch):
     code, out = harness(("unnamed-kill", "mutant", "probe"))
     assert code == 1, out
     assert "  - unnamed-kill" in out
+
+
+def gone(pid, wait=5.0):
+    """Whether the process has ended, given a moment to be reaped."""
+    deadline = time.monotonic() + wait
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_a_mutant_that_never_ends_is_stopped_whole_and_is_a_kill_for_a_case_expecting_it(probe):
+    started = time.monotonic()
+    verdict = probe.judge("hang", expr="hangs", named=(HANGS,), limit=Limit(LIMIT, hangs=True))
+    took = time.monotonic() - started
+    assert verdict.name == "RED", verdict.report
+    assert lines(verdict)[1:] == [
+        f"-> stopped at the limit of {LIMIT}s",
+        f"-> killed by a hang in the tests it names: {HANGS}",
+    ]
+    # The limit ended it, and nothing after the limit kept the harness waiting.
+    assert LIMIT <= took < LIMIT + 10, took
+    # The test that hung, and the child it started, are both gone.
+    pids = [int(pid) for pid in (probe.root / "pids").read_text().split()]
+    assert len(pids) == 2
+    assert all(gone(pid) for pid in pids), pids
+    # Both runs are the named test alone.
+    assert probe.runs == [("hangs", (HANGS,)), ("hangs", (HANGS,))]
+
+
+def test_a_mutant_that_never_ends_in_a_case_expecting_no_hang_is_a_finding(probe):
+    verdict = probe.judge("hang", expr="probe and not test_a", named=(B,), limit=Limit(LIMIT))
+    assert verdict.name == "HANG", verdict.report
+    assert (
+        lines(verdict)[-1] == f"-> stopped at the limit of {LIMIT}s, and the case expects no hang"
+    )
+    pids = [int(pid) for pid in (probe.root / "pids").read_text().split()]
+    assert all(gone(pid) for pid in pids), pids
+
+
+@pytest.mark.parametrize("hangs", [False, True], ids=["expecting-none", "expecting-a-hang"])
+def test_an_unmutated_selection_that_never_ends_is_never_a_kill(probe, hangs):
+    probe.target.write_text("original hang")
+    verdict = probe.judge(
+        "x", expr="hangs", named=(HANGS,), anchor="hang", limit=Limit(LIMIT, hangs)
+    )
+    probe.target.write_text("original")
+    assert verdict.name == "SICK", verdict.report
+    assert lines(verdict)[-1] == (
+        f"-> unmutated selection did not finish: stopped at the limit of {LIMIT}s"
+    )
+    # The mutant never ran.
+    assert len(probe.runs) == 1
+
+
+def test_a_case_expecting_a_hang_runs_only_the_tests_it_names(probe):
+    # `test_hangs` would never end on this mutant, but the case names `test_b`, which
+    # passes: a hang somewhere else in the selection is not its kill.
+    verdict = probe.judge(
+        "hang", expr="probe and not test_a", named=(B,), limit=Limit(LIMIT, hangs=True)
+    )
+    assert verdict.name == "GREEN", verdict.report
+    assert probe.runs == [("probe and not test_a", (B,))] * 2
+
+
+def test_named_tests_that_never_end_alone_after_another_test_s_kill_are_a_finding(tmp_path):
+    target = tmp_path / "target.txt"
+    target.write_text("original")
+    case = ("probe-case", target, "original", "mutant", "probe", (B,))
+    stopped = Outcome(-9, f"stopped at the limit of {LIMIT}s", None, True)
+    verdict = mutation_test.judge(case, fake(PASS, Outcome(1, "1 failed in 0.10s", A), stopped))
+    assert verdict.name == "HANG", verdict.report
+    assert (
+        lines(verdict)[-1] == f"-> the tests it names, run alone: stopped at the limit of {LIMIT}s"
+    )
+
+
+def test_a_hang_no_case_expects_fails_the_run_and_one_expected_does_not(harness):
+    code, out = harness(
+        ("unexpected-hang", "hang", "hangs", (HANGS,), Limit(LIMIT)),
+        ("expected-hang", "hang", "hangs", (HANGS,), Limit(LIMIT, hangs=True)),
+    )
+    assert code == 1, out
+    assert out.startswith("HANG  unexpected-hang\n")
+    assert "\nRED   expected-hang\n" in out
+    assert out.split("FAILURES")[1].splitlines()[1:] == ["  - unexpected-hang"]
