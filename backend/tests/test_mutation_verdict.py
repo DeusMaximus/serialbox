@@ -36,7 +36,7 @@ from pathlib import Path
 import pytest
 
 import mutation_test
-from mutation_test import Limit, Outcome
+from mutation_test import Outcome
 
 PROBE = """
 import os
@@ -112,9 +112,9 @@ class Probe:
             pytest=[sys.executable, "-m", "pytest", "-p", "no:cacheprovider", f"--rootdir={root}"],
         )
 
-    def __call__(self, expr, paths=mutation_test.TEST_FILES, *, limit):
+    def __call__(self, expr, paths=mutation_test.TEST_FILES, **limit):
         self.runs.append((expr, tuple(paths)))
-        return self._run(expr, paths, limit=limit)
+        return self._run(expr, paths, **limit)
 
     def judge(self, mutant, *, expr="probe", named=None, anchor="original", limit=None):
         case = ("probe-case", self.target, anchor, mutant, expr)
@@ -225,7 +225,7 @@ def test_the_other_verdicts_read_as_after_74(probe, named):
 def fake(*outcomes):
     """A runner that answers each run with the next outcome in turn."""
     queue = list(outcomes)
-    return lambda expr, paths=mutation_test.TEST_FILES, *, limit: queue.pop(0)
+    return lambda expr, paths=mutation_test.TEST_FILES, **limit: queue.pop(0)
 
 
 PASS = Outcome(0, "6 passed in 0.10s", None)
@@ -315,7 +315,9 @@ def gone(pid, wait=5.0):
 
 def test_a_mutant_that_never_ends_is_stopped_whole_and_is_a_kill_for_a_case_expecting_it(probe):
     started = time.monotonic()
-    verdict = probe.judge("hang", expr="hangs", named=(HANGS,), limit=Limit(LIMIT, hangs=True))
+    verdict = probe.judge(
+        "hang", expr="hangs", named=(HANGS,), limit=mutation_test.Limit(LIMIT, hangs=True)
+    )
     took = time.monotonic() - started
     assert verdict.name == "RED", verdict.report
     assert lines(verdict)[1:] == [
@@ -333,7 +335,9 @@ def test_a_mutant_that_never_ends_is_stopped_whole_and_is_a_kill_for_a_case_expe
 
 
 def test_a_mutant_that_never_ends_in_a_case_expecting_no_hang_is_a_finding(probe):
-    verdict = probe.judge("hang", expr="probe and not test_a", named=(B,), limit=Limit(LIMIT))
+    verdict = probe.judge(
+        "hang", expr="probe and not test_a", named=(B,), limit=mutation_test.Limit(LIMIT)
+    )
     assert verdict.name == "HANG", verdict.report
     assert (
         lines(verdict)[-1] == f"-> stopped at the limit of {LIMIT}s, and the case expects no hang"
@@ -346,7 +350,7 @@ def test_a_mutant_that_never_ends_in_a_case_expecting_no_hang_is_a_finding(probe
 def test_an_unmutated_selection_that_never_ends_is_never_a_kill(probe, hangs):
     probe.target.write_text("original hang")
     verdict = probe.judge(
-        "x", expr="hangs", named=(HANGS,), anchor="hang", limit=Limit(LIMIT, hangs)
+        "x", expr="hangs", named=(HANGS,), anchor="hang", limit=mutation_test.Limit(LIMIT, hangs)
     )
     probe.target.write_text("original")
     assert verdict.name == "SICK", verdict.report
@@ -361,7 +365,10 @@ def test_a_case_expecting_a_hang_runs_only_the_tests_it_names(probe):
     # `test_hangs` would never end on this mutant, but the case names `test_b`, which
     # passes: a hang somewhere else in the selection is not its kill.
     verdict = probe.judge(
-        "hang", expr="probe and not test_a", named=(B,), limit=Limit(LIMIT, hangs=True)
+        "hang",
+        expr="probe and not test_a",
+        named=(B,),
+        limit=mutation_test.Limit(LIMIT, hangs=True),
     )
     assert verdict.name == "GREEN", verdict.report
     assert probe.runs == [("probe and not test_a", (B,))] * 2
@@ -381,8 +388,8 @@ def test_named_tests_that_never_end_alone_after_another_test_s_kill_are_a_findin
 
 def test_a_hang_no_case_expects_fails_the_run_and_one_expected_does_not(harness):
     code, out = harness(
-        ("unexpected-hang", "hang", "hangs", (HANGS,), Limit(LIMIT)),
-        ("expected-hang", "hang", "hangs", (HANGS,), Limit(LIMIT, hangs=True)),
+        ("unexpected-hang", "hang", "hangs", (HANGS,), mutation_test.Limit(LIMIT)),
+        ("expected-hang", "hang", "hangs", (HANGS,), mutation_test.Limit(LIMIT, hangs=True)),
     )
     assert code == 1, out
     assert out.startswith("HANG  unexpected-hang\n")

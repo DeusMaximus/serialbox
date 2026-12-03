@@ -2759,7 +2759,8 @@ _STOPPED_WHOLE = (
     f"{_LIMIT_TESTS}test_a_mutant_that_never_ends_is_stopped_whole_and_is_a_kill_for_a_case"
     "_expecting_it",
 )
-_HARNESS_HANG = Limit(120, hangs=True)
+#: The named test alone takes about 8 seconds, its own wait for the probe included.
+_HARNESS_HANG = Limit(30, hangs=True)
 _LIMIT_CHECK = "tests/test_mutation_anchors.py::test_a_limit_that_is_not_one_is_reported"
 CASES += [
     # A run with no limit.
