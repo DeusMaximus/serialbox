@@ -42,7 +42,7 @@ Template:
 
 ---
 
-## 2026-12-03 — Claude Code (Opus 5.5, orchestrator) — #74 and #69 merged; #78 and #79 filed; #58 resumes after the Fable reset
+## 2026-12-03 — Claude Code (Opus 5.5, orchestrator) — #74 and #69 merged; #78 and #79 filed and started; #58 resumes after the Fable reset
 - **Done:**
   - Both workers handed back on 2026-12-02: PR #76 (#74) at `2ace753` and PR #77 (#69) at `522a5c1`, each with CI green and the Codex connector's first pass clean. Greptile posted on neither.
   - Filed at the owner's direction, from #69's worker: #79 (M0), text the api process writes outside the logging module (`sys.excepthook`, `threading.excepthook`, `sys.unraisablehook`, warnings) is held like a log record or named as a limit, before M1's first background job.
@@ -51,11 +51,12 @@ Template:
   - Orchestrator's check of #76: re-ran `-k method65-` (10/10 RED, each naming its test); own mutants 4/5 killed. The survivor, an unnamed kill counted as RED, sits in `main()`, which no test drives; it only fires if pytest's summary changes shape, so it was reported as a nit. PR #76 merged as `7e0372f` on the owner's word, at `2ace753`. The worker's entry is below. Lane 1 closed out: worktree, branch, `serialbox_test_74`, and the orchestrator's `v76` and `serialbox_test_v76` removed.
   - Orchestrator's check of #77: deleting `_keep_frames` from the HTTP-client branch of `PrivateLogRecords` left the **whole** suite green (3447), and from the transport branch it survived the three test files; `test_an_exception_keeps_its_frames_and_types_only` covers five loggers, not `httpx`/`httpx2`/`httpcore`/`httpcore2`. None of those libraries logs with `exc_info` today, so the gap is latent. Rule 20's new sentence that "the engine leaves a statement's parameters out of its errors" overstates `hide_parameters`: the driver's own message still quotes the value it couldn't encode. Sent back on the owner's word for four test rows and two `log69-*` cases, the sentence reworded, and `main` merged in (merge commit). No `@codex review` is owed: the first pass was clean.
   - PR #77 came back at `889fae9` (four test rows, `log69-frames-http-client` and `-http-transport`, the sentence reworded, `main` merged in by merge commit `84b18c4`; CI green). The orchestrator's two mutants now each fail 2 tests. PR #77 (#69) merged as `8cd2ce9` on the owner's word, at `889fae9`. The worker's entry is below. Lane 2 closed out: worktree, branch, `serialbox_test_69`, `serialbox_test_69nc`, the worker's negative-control worktree, and the orchestrator's `v77` and `serialbox_test_v77` removed.
+  - Started on the owner's word, both from `26f71fa`, both owing the automatic reviews only: #78 on lane 1 (implementer, branch `78-mutation-expected-test`, `N=78`; lent until 14:00, when #58 takes lane 1 back; needs no server) and #79 on lane 2 (implementer, branch `79-outside-logging`, `N=79`). Both may append harness cases and change the counts row: the second to merge takes `main` in. Both briefs tell the worker to wait with `watch_pull_request`, since `gh event listen` returns 403 on this account.
 - **Decisions (the owner's, 2026-12-03):** #77's call 5 as written, no opt-in setting; #78 and #79 filed; #76 merged; #77 sent back, then merged.
 - **State:**
   - `main` is `8cd2ce9` plus this entry: two migrations, one head (`002`); #58's unpushed branch adds `003`. Backend 3468 passed, 1 xfailed (PR #77's count); the harness has 649 cases, and a RED line names the test that killed it.
   - Rule 20's "other loggers" paragraph is now true as written: the false `httpx` sentence is gone, and the known limit is narrowed to text written outside the logging module (#79).
-  - Lanes 1 and 2: no worker. Only `serialbox_test_58` and `serialbox_test` remain.
+  - Lane 1: #78's worker, until 14:00 at the latest. Lane 2: #79's worker.
   - **#58 is paused** until the Fable allowance resets, 2026-12-03 14:00 local. Lane 1 is free for it. Its branch state is as in the entry of 2026-12-02 (two local commits, `fe6be69` and `6558fa3`; `serialbox_test_58` at revision 003). It takes `main` in with a merge commit; #77 added one bullet to `docs/schema.md` → Text and timestamps, which #58 owns.
   - Greptile posted on none of PRs #51 to #77. Whether it is still enabled is unchecked.
   - Merged remote branches not deleted: eighteen, now with `74-harness-names-red-test` and `69-kept-logger-text`.
@@ -64,7 +65,7 @@ Template:
   - `docs/design.md` → Open, and the items carried from the entry of 2026-11-23 (in `.agents/handoff/2026-12.md`).
 - **Next:**
   - After 14:00: resume #58 in its thread on lane 1 (the design seat, Fable).
-  - #70 and #75 go after #58, as do #60 and #61. #67 waits for its diagnosis brief. #78 and #79 can go once a lane is free . In M1, #49, #50, #53 and #56 are ready; #53 before #56.
+  - #70 and #75 go after #58, as do #60 and #61. #67 waits for its diagnosis brief. Verify #78's and #79's PRs as they open. In M1, #49, #50, #53 and #56 are ready; #53 before #56.
 
 ## 2026-12-03 — Claude Code (Opus 5.5, worker, lane 2) — #69: the kept loggers keep no caller text; PR #77 ready for the owner
 - **Merged:** as `8cd2ce9` on 2026-12-03, on the owner's word, at `889fae9` (`main` merged in by merge commit `84b18c4`; CI green; the Codex connector's one pass, at `522a5c1`, clean; Greptile did not post; the orchestrator's two surviving mutants from the first round now each fail 2 tests). Lane 2 closed out: worktree, branch, `serialbox_test_69`, `serialbox_test_69nc`, the negative-control worktree, and the orchestrator's `v77` and `serialbox_test_v77` removed.
