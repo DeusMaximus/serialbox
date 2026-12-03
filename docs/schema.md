@@ -208,9 +208,10 @@ Rule 7, as columns:
   recalculated, and because its code is on its own row it cannot be read under any
   other. A share of a line has no snapshot of its own: it reads its line's
   ([Reference currency](#reference-currency)). "The reference currency of the day"
-  always names one: an amount is entered by a principal, a principal's tenant has an
-  administrator, and a tenant with an administrator has a reference currency
-  (invariant S17).
+  always names one: an amount is entered by an administrator, because users never
+  see costs, and a tenant with an administrator has a reference currency (invariant
+  S17). A tenant that holds only users may have none, and nobody there enters an
+  amount.
 - **A snapshot is of its amount.** Correcting an amount re-enters its snapshot or
   clears it, in the same write. A snapshot left beside a corrected amount would
   convert at a rate nobody entered.
@@ -888,9 +889,12 @@ installation cannot hold one by accident.
   ISO 4217 lists is not checked anywhere in this schema, for any currency column. The
   setup form offers the browser's own list of currencies, so the ordinary path cannot
   mistype one. The browser restates the predicate, and one fixture holds both sides
-  to it.
-- **It is an audited write.** One `audit_log` row: an `update` of `tenant_settings`,
-  with the row before and after ([The audit log](#the-audit-log-rule-17)). The form
+  to it. The same predicate speaks for a claim that names none: left out, null, empty
+  and blank are one refusal, the service's, through every path. No request schema
+  holds a presence rule of its own for the field.
+- **It is an audited write.** One `audit_log` row about the settings: an `update` of
+  `tenant_settings`, with the row before and after
+  ([The audit log](#the-audit-log-rule-17)). The form
   and the provider sign-in write it as `ui`, by the new principal, under the session
   the claim opens. The recovery command writes it as `host`, with no principal.
 - **A database an earlier revision 001 built** holds the currency that revision
@@ -3883,9 +3887,18 @@ Indexes: `ix_audit_log_recorded` (`tenant_id`, `recorded_at`); `ix_audit_log_ent
   credential, and `ck_audit_log_host_has_no_principal` holds that. It is the fifth
   source since #58 (the owner's decision, 2026-12-02), because the recovery command
   writes a tenant-owned record when it claims an unclaimed instance, and none of the
-  four says what wrote it. A browser claim is `ui`, under the session the claim itself
-  opens: the principal and its first credential are created by the write they are
-  named on.
+  four says what wrote it.
+- **One operation has one actor.** Every audit row one operation writes carries the
+  same source, principal and credential, as it carries the same `operation_id`. So
+  whatever else a claim comes to record (its membership: #70), each row of it names
+  what this one names.
+- **A claim made through a request is `ui`:** the setup form's route, and the
+  provider's callback in OIDC mode. Its credential is the browser session the claim
+  itself opens, so the principal and its first credential are created by the write
+  they are named on. That is so whichever client sent the request. The server is
+  sent the same request by a browser and by anything else, and the session it opens
+  is a browser session either way: the source follows the credential the row names,
+  not a guess at the client. A claim made by the recovery command is `host`.
 - **From which changeset:** `changeset_id`, on every row a confirmed changeset
   created.
 - **Never a secret:** secret field values (M2) and target URLs are left out of
@@ -3965,7 +3978,7 @@ the backup run.
 
 | Write that gets no audit row | Why | In rule 17 |
 | --- | --- | --- |
-| In-flight OIDC sign-in transactions (`oidc_login`) | Protocol bookkeeping no person decides | Declared |
+| In-flight OIDC sign-in transactions (`oidc_login`) | Protocol bookkeeping no person decides. On a first claim the row also carries the reference currency chosen on the setup screen to the callback: a person decided that, and it is recorded where it takes effect, as the callback's audited write to `tenant_settings`, never as a row about the sign-in (#58) | Declared |
 | The MCP OAuth state store (`mcp_oauth_state`) | The same. Grants issued and ended are in the security-event log | Declared |
 | `last_used_at` on sessions and tokens | A clock, not a decision | Declared |
 | The migration's seed rows: the default tenant and the instance-settings row | Written by the migration, before anyone can act | Declared |
@@ -4516,7 +4529,7 @@ and a service part, both are listed, and both are tested.
 | **13. One thing, one record** | **Structure:** there is no systems table. A device, an assembly, a part, an accessory and an expansion are rows of `items` and of nothing else. **Constraints:** `ck_items_assembly_has_no_identity`. `ck_installations_only_a_part_is_installed`, so a system is always a root and is never also a part of another. **Service:** an assembly is never funded by an acquisition line. | **001:** the database's tables are exactly the literal list, so a second table for systems fails the test. An assembly with a serial, or with a product, is refused. **M1:** a complete device with parts installed appears once in the list, in search, in the API and in MCP. An assembly's case is an item installed in it. After an item's form is corrected it is the same record, listed once, under its new form. |
 | **14. Every record knows where it came from** | **Constraints:** `uq_external_references_pair`. `ck_external_references_one_target`. The five composite foreign keys. | **001:** the same pair twice in one tenant is refused. The same pair in two tenants is accepted. A row with two targets, or none, is refused. **Service:** an import finds a record by its pair, or by its id for a Serialbox archive, and creates one only when neither finds it ([External references](#external-references)). **M1:** importing the same archive twice creates nothing the second time, on the instance that wrote it and on another. Confirming the same converted sheet twice creates nothing the second time. A serial match proposed and confirmed is saved as a reference, and the next run finds the record by it. |
 | **15. Every record belongs to a tenant** | **Constraints:** `tenant_id` not null on every tenant-owned table. `uq_<table>_tenant_id_id`. Every foreign key between tenant-owned tables includes the tenant key ([Appendix B](#foreign-keys-between-tenant-owned-tables)). Per-tenant uniqueness: `uq_asset_tags_tag`, `uq_external_references_pair`, `uq_places_path`. `uq_tenant_one_default`. `uq_membership_principal_id`, so a principal resolves to one tenant. **Structure:** a role is a row of `membership`. A session and a token name a principal, and its membership names the tenant. | **001:** the tenant-owned tables are exactly the literal list, and each has a not-null tenant key. The foreign keys between them are exactly the literal list, and each starts with the tenant key. With the second-tenant fixture: the same asset tag, external reference and place path are each accepted in two tenants and refused twice in one. A foreign key that crosses tenants is refused. **M1:** the isolation suite of rule 11. Scheduled work runs once per tenant. A tag resolves in the caller's tenant. |
-| **17. Every write is audit-logged with its source** | **Structure:** `audit_log`, separate from `events`. **Constraints:** `ck_audit_log_source` (the five sources). `ck_audit_log_host_has_no_principal`. `ck_audit_log_entity_type` (the audited tables). `ck_audit_log_credential_kind`. `ck_audit_log_who_is_whole` (a principal with its credential, or scheduled work with neither). `ck_audit_log_update_has_both_images`, with the two that hold a create and a delete. `ck_audit_log_changeset_actions`. `ck_audit_log_no_draft_images`. The deferred three-column key to a confirmed changeset. **Service:** one audit row per row written, in the write's transaction. Audit rows are append-only: nothing updates or deletes one. Writes to instance-scoped tables go to `security_event`, and the named exceptions get no row ([The audit log](#the-audit-log-rule-17)). | **001:** a source outside the four is refused. An update with one image, a principal with no credential named, and a confirm of anything but a changeset are each refused. **M1:** one matrix over every service function that writes: each row it writes has an audit row with the right source and principal, through each writer. Rows a confirmed changeset created name the changeset. A correction has audit rows and no event. No service function issues `UPDATE` or `DELETE` against `audit_log` or `corrections`. The matrix's list of functions is a literal, not derived from the code under test, and every function in it is either audited, recorded in the security-event log, or one of the named exceptions. **003 (#58):** `host` is accepted as an audit source and refused as a changeset's. A `host` row that names a principal is refused. Each first-claim path writes exactly one `audit_log` row, an update of the claimed tenant's settings with both images, in the claim's transaction: `ui` with the new principal and the session the claim opens, or `host` with neither. A rebind, a reset on a claimed instance, a sign-in and a refused claim write none. |
+| **17. Every write is audit-logged with its source** | **Structure:** `audit_log`, separate from `events`. **Constraints:** `ck_audit_log_source` (the five sources). `ck_audit_log_host_has_no_principal`. `ck_audit_log_entity_type` (the audited tables). `ck_audit_log_credential_kind`. `ck_audit_log_who_is_whole` (a principal with its credential, or scheduled work or a host-side command with neither). `ck_audit_log_update_has_both_images`, with the two that hold a create and a delete. `ck_audit_log_changeset_actions`. `ck_audit_log_no_draft_images`. The deferred three-column key to a confirmed changeset. **Service:** one audit row per row written, in the write's transaction. Audit rows are append-only: nothing updates or deletes one. Writes to instance-scoped tables go to `security_event`, and the named exceptions get no row ([The audit log](#the-audit-log-rule-17)). | **001:** a source outside the five is refused. An update with one image, a principal with no credential named, and a confirm of anything but a changeset are each refused. **M1:** one matrix over every service function that writes: each row it writes has an audit row with the right source and principal, through each writer. Rows a confirmed changeset created name the changeset. A correction has audit rows and no event. No service function issues `UPDATE` or `DELETE` against `audit_log` or `corrections`. The matrix's list of functions is a literal, not derived from the code under test, and every function in it is either audited, recorded in the security-event log, or one of the named exceptions. **003 (#58):** `host` is accepted as an audit source and refused as a changeset's. A `host` row that names a principal is refused. Each first-claim path writes exactly one `audit_log` row about the claimed tenant's settings, an update with both images, in the claim's transaction: `ui` with the new principal and the session the claim opens, or `host` with neither. The count is of rows about `tenant_settings`: what a claim records about the other rows it writes is counted with them (its membership: #70). A rebind, a reset on a claimed instance, a sign-in and a refused claim write no such row. |
 | **18. Read-decide-write operations take the write gate first** | **No schema object:** the gate is an advisory lock taken by the service. **What the schema relies on it for:** the loop checks, the share sums, "installed or placed, never both", port occupancy across tables, tag allocation and reservation, and confirm. The tag counter is a row, so a rolled-back preview returns its numbers. | **M1:** concurrency tests, coordinated on database state and not on sleep: two installs of one item. Two installs that close a loop. A confirm racing a move of an item the draft observed. Two confirms allocating tags. In each, one writer waits and then decides from what the other committed. An export reads one snapshot. |
 | **19. Enums are text with a check** | **Constraints:** one `ck_<table>_<column>` per vocabulary column ([Appendix A](#appendix-a-vocabularies)), including `ck_personal_access_token_scopes` on the stored list of scopes, `ck_credential_algorithm`, `ck_audit_log_credential_kind` and `ck_security_event_principal_kind`. No native enum type exists. | **001:** for each vocabulary column, every value in the literal list is accepted and a value outside it is refused. The database has no enum types. **002:** `item_form` takes `accessory` and `expansion`, and `system_role` takes `smartphone`, by the same matrix. For every check that compares a nullable column, the null case is in the matrix with the outcome [Conventions → Nulls](#nulls) gives its kind: accepted where unknown is on purpose, refused where the check is made total. |
 

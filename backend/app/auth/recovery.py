@@ -105,6 +105,19 @@ def _read_password(from_stdin: bool) -> str:
     return first
 
 
+#: The flag that carries each field a service refusal can name here, so the
+#: command says where to put the value the service asked for.
+_FLAGS = {"reference_currency": "--reference-currency"}
+
+
+def _with_its_flag(refusal: InvalidInputError) -> str:
+    """The service's refusal, in its own words, with the flag its field is passed
+    by. The service judges the value (one predicate for every writer); this
+    command only says which flag it meant."""
+    flag = _FLAGS.get((refusal.params or {}).get("field", ""))
+    return f"{refusal} Pass it with {flag}." if flag else str(refusal)
+
+
 def _principal_argument(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--principal",
@@ -175,8 +188,10 @@ def main(argv: list[str] | None = None) -> int:
             revoked = asyncio.run(
                 _reset_password(password, args.login_name, args.principal, args.reference_currency)
             )
-        except (InvalidInputError, auth_service.RecoveryError) as exc:
+        except auth_service.RecoveryError as exc:
             raise SystemExit(str(exc)) from exc
+        except InvalidInputError as exc:
+            raise SystemExit(_with_its_flag(exc)) from exc
         print(f"Password reset. {revoked} session(s) revoked. Sign in with the new password.")
         return 0
 

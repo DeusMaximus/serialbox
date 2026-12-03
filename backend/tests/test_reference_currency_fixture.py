@@ -114,22 +114,23 @@ async def test_setup_gives_the_same_verdict(anon_client, row):
         ).scalars()
         stored = list(stored)
         principals = (await session.execute(select(PrincipalRecord.id))).scalars().all()
-        audited = (await session.execute(select(AuditLog.id))).scalars().all()
+        every = (await session.execute(select(AuditLog.entity_type))).scalars().all()
+        audited = [entity for entity in every if entity == "tenant_settings"]
     if row["canonical"] is not None:
         assert resp.status_code == 200, resp.text
         assert stored == [row["canonical"]]
         assert len(principals) == len(audited) == 1
         return
     assert resp.status_code == 422, resp.text
-    # An empty code never reaches the service: the request schema's `min_length`
-    # refuses it first, in FastAPI's list shape.
-    if row["code"] == "":
-        assert resp.json()["code"] == error_codes.REQUEST_VALIDATION
-    elif _blank(row["code"]):
-        assert resp.json()["code"] == error_codes.SETTINGS_REFERENCE_CURRENCY_REQUIRED, row["why"]
-    else:
-        assert resp.json()["code"] == error_codes.SETTINGS_REFERENCE_CURRENCY_INVALID, row["why"]
-        assert resp.json()["params"] == {"field": "reference_currency"}
+    # The service speaks for every row, the empty one included: the request schema
+    # holds no presence rule of its own, so one predicate gives one verdict.
+    expected = (
+        error_codes.SETTINGS_REFERENCE_CURRENCY_REQUIRED
+        if _blank(row["code"])
+        else error_codes.SETTINGS_REFERENCE_CURRENCY_INVALID
+    )
+    assert resp.json()["code"] == expected, row["why"]
+    assert resp.json()["params"] == {"field": "reference_currency"}
     # A refused claim leaves the instance as it was: nobody's currency, nobody at all.
     assert stored == [None]
-    assert principals == [] and audited == []
+    assert principals == [] and every == []

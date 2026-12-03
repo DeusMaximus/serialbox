@@ -106,6 +106,17 @@ async def _currencies() -> dict[uuid.UUID, str | None]:
 
 
 async def _audit_rows() -> list[AuditLog]:
+    """The audit rows about a tenant's settings. A claim writes exactly one. What it
+    records about the other rows it writes (its membership: #70) is not counted
+    here, so that this file says how many rows the currency has, not the claim."""
+    async with get_sessionmaker()() as session:
+        rows = await session.execute(
+            select(AuditLog).where(AuditLog.entity_type == "tenant_settings")
+        )
+        return list(rows.scalars())
+
+
+async def _every_audit_row() -> list[AuditLog]:
     async with get_sessionmaker()() as session:
         return list((await session.execute(select(AuditLog))).scalars())
 
@@ -125,7 +136,7 @@ async def _nothing_was_written(default: uuid.UUID, other: uuid.UUID, found: str 
     no membership, no audit row."""
     assert await _currencies() == {default: found, other: OTHER}
     assert await _principals() == []
-    assert await _audit_rows() == []
+    assert await _every_audit_row() == []
     async with get_sessionmaker()() as session:
         assert (await session.execute(select(Membership))).scalars().all() == []
 
@@ -246,24 +257,24 @@ async def test_the_setup_form_claims_with_the_chosen_currency(
 
 @pytest.mark.parametrize("found", FOUND)
 @pytest.mark.parametrize(
-    ("currency", "code", "location"),
+    ("currency", "code"),
     [
-        (..., error_codes.REQUEST_VALIDATION, ["body", "reference_currency"]),
-        (None, error_codes.REQUEST_VALIDATION, ["body", "reference_currency"]),
-        ("", error_codes.REQUEST_VALIDATION, ["body", "reference_currency"]),
-        ("   ", error_codes.SETTINGS_REFERENCE_CURRENCY_REQUIRED, None),
-        ("EURO", error_codes.SETTINGS_REFERENCE_CURRENCY_INVALID, None),
-        ("Qx7", error_codes.SETTINGS_REFERENCE_CURRENCY_INVALID, None),
-        ("Zq9Kd", error_codes.SETTINGS_REFERENCE_CURRENCY_INVALID, None),
+        (..., error_codes.SETTINGS_REFERENCE_CURRENCY_REQUIRED),
+        (None, error_codes.SETTINGS_REFERENCE_CURRENCY_REQUIRED),
+        ("", error_codes.SETTINGS_REFERENCE_CURRENCY_REQUIRED),
+        ("   ", error_codes.SETTINGS_REFERENCE_CURRENCY_REQUIRED),
+        ("EURO", error_codes.SETTINGS_REFERENCE_CURRENCY_INVALID),
+        ("Qx7", error_codes.SETTINGS_REFERENCE_CURRENCY_INVALID),
+        ("Zq9Kd", error_codes.SETTINGS_REFERENCE_CURRENCY_INVALID),
     ],
     ids=["left-out", "null", "empty", "blank", "four-letters", "a-digit", "five"],
 )
 async def test_the_setup_form_refuses_a_claim_with_no_currency_and_keeps_nothing(
-    anon_client, found, currency, code, location
+    anon_client, found, currency, code
 ):
-    """The claim is refused by the layer the case names (the request schema for a
-    field that is not there, the service for one that is not a code), and the
-    setup token is still good afterwards: the refusal claimed nothing."""
+    """Every way of naming no currency (left out, null, empty, blank) is refused by
+    one layer, the service's predicate, with one code, and so is a value that is not
+    a code. The setup token is still good afterwards: the refusal claimed nothing."""
     default, other = await _two_tenants(found)
     token = _issue_setup_token()
     resp = await anon_client.post(
@@ -271,14 +282,13 @@ async def test_the_setup_form_refuses_a_claim_with_no_currency_and_keeps_nothing
     )
     assert resp.status_code == 422, resp.text
     body = resp.json()
+    # The service spoke, not the request schema: a domain error's envelope, whose
+    # `detail` is one sentence and whose `params` name the field.
     assert body["code"] == code
-    if location is not None:
-        assert [finding["loc"] for finding in body["detail"]] == [location]
-        assert all("input" not in finding for finding in body["detail"])
-    else:
-        assert body["params"] == {"field": "reference_currency"}
-        # The rule, never the value (rule 20).
-        assert currency.strip() == "" or currency not in resp.text
+    assert isinstance(body["detail"], str)
+    assert body["params"] == {"field": "reference_currency"}
+    # The rule, never the value (rule 20).
+    assert not isinstance(currency, str) or currency.strip() == "" or currency not in resp.text
     await _nothing_was_written(default, other, found)
     assert await _audit_count(audit.SETUP_CLAIMED) == 0
 
@@ -388,11 +398,11 @@ async def test_recovery_claims_with_the_chosen_currency_as_the_host(found, submi
 @pytest.mark.parametrize("found", FOUND)
 async def test_recovery_refuses_to_claim_with_no_currency_and_keeps_nothing(found):
     default, other = await _two_tenants(found)
-    async with get_sessionmaker()() as session:
-        with pytest.raises(RecoveryError, match="--reference-currency"):
-            await recovery_reset_password(session, password=PASSWORD, login_name="admin")
-    await _nothing_was_written(default, other, found)
+    # The same predicate as the form's and the provider start's: naming none is the
+    # service's refusal, with the same code, whichever way none was named.
     for code, expected in [
+        (None, error_codes.SETTINGS_REFERENCE_CURRENCY_REQUIRED),
+        ("", error_codes.SETTINGS_REFERENCE_CURRENCY_REQUIRED),
         ("   ", error_codes.SETTINGS_REFERENCE_CURRENCY_REQUIRED),
         ("EURO", error_codes.SETTINGS_REFERENCE_CURRENCY_INVALID),
     ]:
@@ -402,6 +412,7 @@ async def test_recovery_refuses_to_claim_with_no_currency_and_keeps_nothing(foun
                     session, password=PASSWORD, login_name="admin", reference_currency=code
                 )
         assert refused.value.code == expected
+        assert refused.value.params == {"field": "reference_currency"}
         await _nothing_was_written(default, other, found)
     assert await _audit_count(audit.RECOVERY_RUN) == 0
 
@@ -443,10 +454,16 @@ async def test_the_recovery_command_line_takes_the_currency(monkeypatch, capsys)
     monkeypatch.setattr("sys.stdin", __import__("io").StringIO(PASSWORD + "\n"))
     argv = ["reset-password", "--login-name", "admin", "--password-stdin"]
 
-    with pytest.raises(SystemExit) as stopped:
-        await asyncio.to_thread(recovery.main, argv)
-    assert "--reference-currency" in str(stopped.value)
-    await _nothing_was_written(default, other, None)
+    # The service's own sentence, and the flag the command passes that field by.
+    for extra in ([], ["--reference-currency", "EURO"]):
+        monkeypatch.setattr("sys.stdin", __import__("io").StringIO(PASSWORD + "\n"))
+        with pytest.raises(SystemExit) as stopped:
+            await asyncio.to_thread(recovery.main, [*argv, *extra])
+        said = str(stopped.value)
+        assert said.endswith(" Pass it with --reference-currency."), said
+        assert said.startswith("A reference currency is" if extra else "Choose a reference")
+        assert "EURO" not in said
+        await _nothing_was_written(default, other, None)
 
     monkeypatch.setattr("sys.stdin", __import__("io").StringIO(PASSWORD + "\n"))
     assert await asyncio.to_thread(recovery.main, [*argv, "--reference-currency", "eur"]) == 0
@@ -498,11 +515,12 @@ async def test_the_first_provider_sign_in_claims_with_the_chosen_currency(found,
     ("currency", "code"),
     [
         (None, error_codes.SETTINGS_REFERENCE_CURRENCY_REQUIRED),
+        ("", error_codes.SETTINGS_REFERENCE_CURRENCY_REQUIRED),
         ("   ", error_codes.SETTINGS_REFERENCE_CURRENCY_REQUIRED),
         ("EURO", error_codes.SETTINGS_REFERENCE_CURRENCY_INVALID),
         ("Zq9Kd", error_codes.SETTINGS_REFERENCE_CURRENCY_INVALID),
     ],
-    ids=["left-out", "blank", "four-letters", "five"],
+    ids=["left-out", "empty", "blank", "four-letters", "five"],
 )
 async def test_a_first_claim_at_the_provider_is_refused_at_the_start_with_no_currency(
     found, currency, code

@@ -700,6 +700,18 @@ CASES += [
         f"{_CLAIM_K} or {_FIXTURE_K}",
         _T_FORM,
     ),
+    (
+        # One layer speaks for a claim that names no currency: the request schema
+        # holds no presence rule of its own, so an empty code is the service's.
+        "cur58-form-schema-refuses-the-empty-code-itself",
+        ROOT / "app/schemas/auth.py",
+        "    password: str = Field(min_length=1, max_length=4096)\n"
+        "    reference_currency: str | None = Field(default=None, max_length=64)\n",
+        "    password: str = Field(min_length=1, max_length=4096)\n"
+        "    reference_currency: str | None = Field(default=None, min_length=1, max_length=64)\n",
+        f"{_CLAIM_K} or {_FIXTURE_K}",
+        (f"{_CLAIM}::test_the_setup_form_refuses_a_claim_with_no_currency_and_keeps_nothing",),
+    ),
     ("cur58-form-audit-row-dropped", _AUTH58, _FORM_AUDIT, "", _CLAIM_K, _T_FORM),
     (
         "cur58-form-audit-row-is-the-hosts",
@@ -728,12 +740,13 @@ CASES += [
         _T_RECOVERY,
     ),
     (
-        "cur58-recovery-claims-with-no-currency-asked",
-        _AUTH58,
-        "        if reference_currency is None:\n",
-        "        if False:\n",
+        # The command says which flag carries the field the service refused.
+        "cur58-recovery-command-names-no-flag",
+        ROOT / "app/auth/recovery.py",
+        '    return f"{refusal} Pass it with {flag}." if flag else str(refusal)\n',
+        "    return str(refusal)\n",
         _CLAIM_K,
-        (f"{_CLAIM}::test_recovery_refuses_to_claim_with_no_currency_and_keeps_nothing",),
+        (f"{_CLAIM}::test_the_recovery_command_line_takes_the_currency",),
     ),
     (
         "cur58-recovery-takes-a-currency-on-a-claimed-instance",

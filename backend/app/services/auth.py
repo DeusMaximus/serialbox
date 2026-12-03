@@ -277,7 +277,7 @@ async def claim_instance(
     *,
     login_name: str,
     password: str,
-    reference_currency: str,
+    reference_currency: str | None,
     request: Request | None = None,
 ) -> str:
     """`POST /auth/setup` after the token matched: write the reference currency
@@ -535,12 +535,13 @@ async def recovery_reset_password(
     password and revoke every one of its sessions. On an unclaimed instance this
     claims it — the first administrator, in the default tenant, signing in as
     `login_name` (required then), with the `reference_currency` whoever runs it
-    chose (required then, and refused at any other time: this command never
-    changes a claimed instance's currency). On a claimed one it acts on the
-    principal `recovery_principal` picks, giving it `login_name` when one is named
-    and the principal has none (a principal first bound in OIDC mode). Never an
-    HTTP endpoint. Returns the number of sessions revoked. The currency's audit
-    row is the host's, with no principal (rule 17)."""
+    chose (required then, by the one predicate every claim uses, and refused at
+    any other time: this command never changes a claimed instance's currency).
+    On a claimed one it acts on the principal `recovery_principal` picks, giving
+    it `login_name` when one is named and the principal has none (a principal
+    first bound in OIDC mode). Never an HTTP endpoint. Returns the number of
+    sessions revoked. The currency's audit row is the host's, with no principal
+    (rule 17)."""
     validate_password(password)
     await acquire_write_gate(session)
     principal = await recovery_principal(session, principal_id=principal_id, login_name=login_name)
@@ -549,11 +550,6 @@ async def recovery_reset_password(
         if login_name is None:
             raise RecoveryError(
                 "the instance is unclaimed: name its first administrator with --login-name"
-            )
-        if reference_currency is None:
-            raise RecoveryError(
-                "the instance is unclaimed: choose its reference currency with "
-                "--reference-currency (an ISO 4217 code, such as EUR)"
             )
         name = tenancy.canonical_login_name(login_name)
         currency = tenant_settings.canonical_reference_currency(reference_currency)

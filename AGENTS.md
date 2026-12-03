@@ -225,7 +225,9 @@ mechanism.
     (built by the starter template as `audit_event`, renamed by revision 001 (#4)). A
     deliberate exception is declared in this rule, by name, with its reason.
     Declared (#2): protocol bookkeeping no person decides, which records no row of
-    its own — the in-flight OIDC login transactions (`oidc_login`), the MCP OAuth
+    its own — the in-flight OIDC login transactions (`oidc_login`; on a first claim
+    the row also carries the chosen reference currency to the callback, whose write
+    to `tenant_settings` is the audited one: #58), the MCP OAuth
     proxy's state store (client registrations, consent transactions, authorization
     codes, token mappings: registration is anonymous by protocol, so a row per
     registration would let anyone fill the table; the grants issued and ended are

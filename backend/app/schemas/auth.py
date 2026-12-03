@@ -53,12 +53,17 @@ class SetupRequest(BaseModel):
     required, never defaulted). The name's shape and the currency's are the
     service's to judge (`tenancy.canonical_login_name`,
     `tenant_settings.canonical_reference_currency`), so the 422 names the rule
-    rather than a length."""
+    rather than a length.
+
+    `reference_currency` is declared optional so that one predicate, the
+    service's, speaks for every way of naming none (left out, null, empty,
+    blank), here as at `POST /auth/oidc/start` and in the recovery command: the
+    claim is refused all the same."""
 
     token: str = Field(min_length=1, max_length=256)
     login_name: str = Field(min_length=1, max_length=256)
     password: str = Field(min_length=1, max_length=4096)
-    reference_currency: str = Field(min_length=1, max_length=64)
+    reference_currency: str | None = Field(default=None, max_length=64)
 
 
 class LoginRequest(BaseModel):
@@ -78,7 +83,7 @@ class OidcStartRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     setup_token: str | None = Field(default=None, min_length=1, max_length=256)
-    reference_currency: str | None = Field(default=None, min_length=1, max_length=64)
+    reference_currency: str | None = Field(default=None, max_length=64)
 
 
 class OidcStartRead(BaseModel):
