@@ -43,14 +43,26 @@ another test runs the named tests alone against the same mutant, still under the
 case's `-k`: RED, naming the one that went red, if one does, and **WRONG** if
 they all pass, because the case's own test does not see its mutant (#78).
 
+Every run has a time limit, `DEFAULT_LIMIT` unless the case sets its own as a
+seventh element, a `Limit`, after the tests it names. A run that reaches it is
+stopped whole, with everything it started, and says nothing of a test. An
+unmutated selection stopped that way is SICK, never a kill. A mutant stopped that
+way is a kill only for a case whose `Limit` says it `hangs`, and **HANG**, a
+finding, for any other. A case that expects a hang runs the tests it names alone,
+unmutated and mutated, since a stopped run cannot say which test hung (#87).
+
 Restores from a backup in a `finally`, and refuses to start unless the tree is
 clean, so an interrupted run is obvious in `git status`.
 """
 
 import argparse
+import contextlib
+import dataclasses
+import os
 import pathlib
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -78,11 +90,32 @@ EXTRA_TARGETS: list[pathlib.Path] = [
     ROOT / "mutation_test.py",
 ]
 
-#: A case: `(label, file, exact source to replace, replacement, -k expression)`, and
-#: optionally a sixth element, the node ids of the tests it expects to go red (#78).
+
+@dataclasses.dataclass(frozen=True)
+class Limit:
+    """How long each of a case's runs may take before it is stopped, and whether the
+    case expects its mutant never to end (#87)."""
+
+    #: Wall-clock seconds for one run: `uv run`, collection, migrations and the tests.
+    seconds: float
+    #: The mutant is expected never to end, so a mutant run stopped at the limit is a
+    #: kill. Such a case runs only the tests it names, unmutated and mutated: a run the
+    #: limit stops names no test, so its own tests are the whole run.
+    hangs: bool = False
+
+
+#: The limit of every run whose case sets none: about fifteen times the slowest run any
+#: case made when #87 measured them (`-k 'refusal_redaction or refusal_provenance'`, 41
+#: seconds, the whole suite's 3,544 tests taking ten minutes), and short of for ever.
+DEFAULT_LIMIT = Limit(600)
+
+#: A case: `(label, file, exact source to replace, replacement, -k expression)`,
+#: optionally a sixth element, the node ids of the tests it expects to go red (#78),
+#: and after those, optionally, a seventh: its own `Limit` (#87).
 Case = (
     tuple[str, pathlib.Path, str, str, str]
     | tuple[str, pathlib.Path, str, str, str, tuple[str, ...]]
+    | tuple[str, pathlib.Path, str, str, str, tuple[str, ...], Limit]
 )
 
 #: The cases. Each rule's PR adds its own.
@@ -2915,7 +2948,7 @@ _VERDICT = "mutation_verdict"
 _VERDICT_TESTS = "tests/test_mutation_verdict.py::"
 _NAMED_CHECK = "tests/test_mutation_anchors.py::test_a_named_test_that_is_not_one_is_reported"
 _RERUN_IF = "            and not is_named(outcome.first_failed, expected)\n        ):"
-_RERUN = "        ):\n            rerun = runner(expr, expected)"
+_RERUN = "        ):\n            rerun = runner(expr, expected,"
 _BOUNDARY = (
     '    under one."""\n    return any(node_id == e or node_id.startswith((f"{e}::", f"{e}["))'
 )
@@ -2943,7 +2976,7 @@ CASES += [
         "mut78-rerun-the-selection",
         _HARNESS,
         _RERUN,
-        "        ):\n            rerun = runner(expr, TEST_FILES)",
+        "        ):\n            rerun = runner(expr, TEST_FILES,",
         _VERDICT,
         (
             f"{_VERDICT_TESTS}"
@@ -2955,7 +2988,7 @@ CASES += [
         "mut78-rerun-without-k",
         _HARNESS,
         _RERUN,
-        '        ):\n            rerun = runner("", expected)',
+        '        ):\n            rerun = runner("", expected,',
         _VERDICT,
         (
             f"{_VERDICT_TESTS}"
@@ -3039,6 +3072,182 @@ CASES += [
     ),
 ]
 
+# --- #87: the guards that end a cycle of exceptions in a kept record, and the harness's
+# limit. Each mutant of a guard never ends, so its case expects a hang, names the row of
+# `tests/test_kept_exceptions.py` that loops, and runs that row alone under a limit a
+# few times the row's own run (about 4 seconds). The loop also grows a list, about 270 MB
+# a second, so the limit is kept short. A group's members are fixed when it is built, so
+# a cycle always passes through a cause or a context: the check at the top of
+# `_KeptTraceback.exception`, which keeps a shared member from being walked twice, ends
+# no cycle on its own, and its case is `log83-shared`.
+_CYCLE_ROW = _KEPT + "test_a_kept_exception_is_python_s_traceback_with_the_server_s_type_lines"
+_CYCLE = Limit(10, hangs=True)
+CASES += [
+    # Each other's cause, followed for ever.
+    (
+        "log87-cycle-cause",
+        _HYGIENE,
+        "            if exc.__cause__ is not None and id(exc.__cause__) not in self.seen:\n",
+        "            if exc.__cause__ is not None:\n",
+        "python_s_traceback",
+        (f"{_CYCLE_ROW}[causes that loop]",),
+        _CYCLE,
+    ),
+    # Each other's context, followed for ever.
+    (
+        "log87-cycle-context",
+        _HYGIENE,
+        "                and id(exc.__context__) not in self.seen\n",
+        "",
+        "python_s_traceback",
+        (f"{_CYCLE_ROW}[chain that loops]",),
+        _CYCLE,
+    ),
+    # A link followed but not marked as written: a loop that does not come back to the
+    # newest link goes round for ever.
+    (
+        "log87-cycle-followed",
+        _HYGIENE,
+        "            self.seen.add(id(earlier))\n",
+        "",
+        "python_s_traceback",
+        (f"{_CYCLE_ROW}[chain that loops further down]",),
+        _CYCLE,
+    ),
+]
+
+# The harness's limit, held by tests/test_mutation_verdict.py, and a case's own limit by
+# tests/test_mutation_anchors.py. Every anchor spans a line break, as #78's do. A mutant
+# that takes the limit away makes the probe's test wait for ever, so those cases expect a
+# hang; the probe's own test then ends once the run of these tests is stopped.
+_LIMIT_TESTS = "tests/test_mutation_verdict.py::"
+_STOPPED_WHOLE = (
+    f"{_LIMIT_TESTS}test_a_mutant_that_never_ends_is_stopped_whole_and_is_a_kill_for_a_case"
+    "_expecting_it",
+)
+#: The named test alone takes about 8 seconds, its own wait for the probe included.
+_HARNESS_HANG = Limit(30, hangs=True)
+_LIMIT_CHECK = "tests/test_mutation_anchors.py::test_a_limit_that_is_not_one_is_reported"
+CASES += [
+    # A run with no limit.
+    (
+        "mut87-no-limit",
+        _HARNESS,
+        "            proc.wait(timeout=limit)\n        except subprocess.TimeoutExpired:",
+        "            proc.wait()\n        except subprocess.TimeoutExpired:",
+        _VERDICT,
+        _STOPPED_WHOLE,
+        _HARNESS_HANG,
+    ),
+    # The unmutated run, or the mutant's, given the default limit rather than the case's.
+    (
+        "mut87-baseline-default-limit",
+        _HARNESS,
+        "    base = runner(expr, paths, limit=limit.seconds)\n    if base.code",
+        "    base = runner(expr, paths, limit=DEFAULT_LIMIT.seconds)\n    if base.code",
+        _VERDICT,
+        (f"{_LIMIT_TESTS}test_an_unmutated_selection_that_never_ends_is_never_a_kill",),
+        _HARNESS_HANG,
+    ),
+    (
+        "mut87-mutant-default-limit",
+        _HARNESS,
+        "original.replace(old, new))\n        outcome = runner(expr, paths, limit=limit.seconds)",
+        "original.replace(old, new))\n"
+        "        outcome = runner(expr, paths, limit=DEFAULT_LIMIT.seconds)",
+        _VERDICT,
+        _STOPPED_WHOLE,
+        _HARNESS_HANG,
+    ),
+    # The run not a session of its own: the stop finds no group, and the wait for the
+    # run that never ends goes on.
+    (
+        "mut87-no-session",
+        _HARNESS,
+        "            text=True,\n            start_new_session=True,\n",
+        "            text=True,\n",
+        _VERDICT,
+        _STOPPED_WHOLE,
+        _HARNESS_HANG,
+    ),
+    # Only the run's first process stopped: what it started lives on.
+    (
+        "mut87-first-process-only",
+        _HARNESS,
+        "            with contextlib.suppress(ProcessLookupError):\n"
+        "                os.killpg(proc.pid, signal.SIGKILL)\n",
+        "            proc.kill()\n",
+        _VERDICT,
+        _STOPPED_WHOLE,
+    ),
+    # A stopped run read as one that ended.
+    (
+        "mut87-stop-unflagged",
+        _HARNESS,
+        "        if stopped:\n            return Outcome(proc.returncode, "
+        'f"stopped at the limit of {limit:g}s", None, True)',
+        "        if stopped:\n            return Outcome(proc.returncode, "
+        'f"stopped at the limit of {limit:g}s", None, False)',
+        _VERDICT,
+        _STOPPED_WHOLE,
+    ),
+    # A hang read as a kill for every case, and for none.
+    (
+        "mut87-hang-always-a-kill",
+        _HARNESS,
+        "    if outcome.stopped:\n        if limit.hangs:",
+        "    if outcome.stopped:\n        if True:",
+        _VERDICT,
+        (f"{_LIMIT_TESTS}test_a_mutant_that_never_ends_in_a_case_expecting_no_hang_is_a_finding",),
+    ),
+    (
+        "mut87-hang-never-a-kill",
+        _HARNESS,
+        "    if outcome.stopped:\n        if limit.hangs:",
+        "    if outcome.stopped:\n        if False:",
+        _VERDICT,
+        _STOPPED_WHOLE,
+    ),
+    # A case expecting a hang runs the whole selection, so another test's hang is its kill.
+    (
+        "mut87-hang-runs-the-selection",
+        _HARNESS,
+        "    limit = limit_of(case)\n    paths = expected if limit.hangs else TEST_FILES",
+        "    limit = limit_of(case)\n    paths = TEST_FILES",
+        _VERDICT,
+        (f"{_LIMIT_TESTS}test_a_case_expecting_a_hang_runs_only_the_tests_it_names",),
+    ),
+    # The named tests stopped alone, after another test's kill, read as something else.
+    (
+        "mut87-rerun-hang-unread",
+        _HARNESS,
+        "    if rerun.stopped:\n        return Verdict(",
+        "    if False:\n        return Verdict(",
+        _VERDICT,
+        (
+            f"{_LIMIT_TESTS}"
+            "test_named_tests_that_never_end_alone_after_another_test_s_kill_are_a_finding",
+        ),
+    ),
+    # A case's limit not checked: anything after the named tests, and any seconds.
+    (
+        "mut87-limit-shape-unchecked",
+        _HARNESS,
+        "    if len(rest) > 1 or not isinstance(rest[0], Limit):\n        return",
+        "    if False:\n        return",
+        "mutation_anchors",
+        (_LIMIT_CHECK,),
+    ),
+    (
+        "mut87-limit-seconds-unchecked",
+        _HARNESS,
+        "    if not (isinstance(rest[0].seconds, int | float) and rest[0].seconds > 0):\n",
+        "    if False:\n",
+        "mutation_anchors",
+        (_LIMIT_CHECK,),
+    ),
+]
+
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.
 TEST_FILES = ["tests"]
@@ -3047,6 +3256,11 @@ TEST_FILES = ["tests"]
 def expected_tests(case: Case) -> tuple[str, ...]:
     """The node ids a case names as the tests it expects to go red, or () (#78)."""
     return case[5] if len(case) > 5 else ()
+
+
+def limit_of(case: Case) -> Limit:
+    """The case's own limit, or the default (#87)."""
+    return case[6] if len(case) > 6 else DEFAULT_LIMIT
 
 
 def anchor_problems(cases: Iterable[Case]) -> list[str]:
@@ -3090,7 +3304,22 @@ def expectation_problems(cases: Iterable[Case], root: pathlib.Path = ROOT) -> li
             why = _named_test_problem(entry, root)
             if why:
                 problems.append(f"{label} — names {entry!r}: {why}")
+        why = _limit_problem(case[6:])
+        if why:
+            problems.append(f"{label} — {why}")
     return problems
+
+
+def _limit_problem(rest: tuple) -> str | None:
+    """What is wrong with what follows a case's named tests: nothing, or one `Limit` of
+    some seconds (#87)."""
+    if not rest:
+        return None
+    if len(rest) > 1 or not isinstance(rest[0], Limit):
+        return f"ends {rest!r}: after the named tests, only a Limit"
+    if not (isinstance(rest[0].seconds, int | float) and rest[0].seconds > 0):
+        return f"limit {rest[0].seconds!r}: not a positive number of seconds"
+    return None
 
 
 def _named_test_problem(entry: object, root: pathlib.Path) -> str | None:
@@ -3141,6 +3370,8 @@ class Outcome(NamedTuple):
     summary: str
     #: The node id of the first test the short summary lists as FAILED, or None.
     first_failed: str | None
+    #: The run reached its limit and was stopped, so it says nothing of a test (#87).
+    stopped: bool = False
 
 
 def failed_node_id(line: str) -> str:
@@ -3176,18 +3407,44 @@ def run(
     expr: str,
     paths: Sequence[str] = TEST_FILES,
     *,
+    limit: float = DEFAULT_LIMIT.seconds,
     cwd: pathlib.Path = ROOT,
     pytest: Sequence[str] = PYTEST,
 ) -> Outcome:
-    """The tests under `paths` that `expr` selects, run once. `cwd` and `pytest`
-    are for the harness's own tests, which run it against a probe."""
-    proc = subprocess.run(
-        [*pytest, *paths, "-k", expr, *PYTEST_OPTIONS],
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-    )
-    lines = proc.stdout.strip().splitlines()
+    """The tests under `paths` that `expr` selects, run once, for at most `limit`
+    seconds. `cwd` and `pytest` are for the harness's own tests, which run it
+    against a probe.
+
+    The run is a session of its own, so a run that reaches its limit is stopped
+    whole: `uv`, the pytest it starts, and whatever a test started, none of which
+    may go on using the test database once the next run has begun (#87). Its
+    output goes to a file, not a pipe, which a process left holding it could keep
+    open."""
+    with tempfile.TemporaryFile("w+") as out:
+        proc = subprocess.Popen(
+            [*pytest, *paths, "-k", expr, *PYTEST_OPTIONS],
+            cwd=cwd,
+            stdout=out,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            start_new_session=True,
+        )
+        stopped = False
+        try:
+            proc.wait(timeout=limit)
+        except subprocess.TimeoutExpired:
+            stopped = True
+        finally:
+            # The whole session goes before the harness moves on: on the limit, on
+            # anything else that ends the wait (^C), and after a run that ended, in
+            # case a test left a process behind.
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+        if stopped:
+            return Outcome(proc.returncode, f"stopped at the limit of {limit:g}s", None, True)
+        out.seek(0)
+        lines = out.read().strip().splitlines()
     return Outcome(proc.returncode, lines[-1] if lines else "", first_failed(lines))
 
 
@@ -3201,8 +3458,9 @@ def is_kill(outcome: Outcome) -> bool:
 
 
 class Verdict(NamedTuple):
-    #: RED (killed, by a named test when the case names any), or a finding: GREEN,
-    #: WRONG, SICK, NONE, SKIP or ERROR.
+    #: RED (killed, by a named test when the case names any, or stopped at the limit
+    #: when the case expects a hang), or a finding: GREEN, WRONG, HANG, SICK, NONE,
+    #: SKIP or ERROR.
     name: str
     #: What the harness prints for the case, the verdict's name first.
     report: str
@@ -3212,10 +3470,15 @@ def judge(case: Case, runner: Callable[..., Outcome] | None = None) -> Verdict:
     """Run one case: its selection unmutated, then against its mutant, and, when
     the case names its tests and another test stopped that run, the named tests
     alone against the same mutant. The file is restored before this returns.
-    `runner` is `run` unless a test gives its own."""
+    `runner` is `run` unless a test gives its own.
+
+    Every run has the case's limit. A case that expects a hang runs the tests it
+    names alone, both times, since a run the limit stops names no test (#87)."""
     runner = runner or run
     label, path, old, new, expr = case[:5]
     expected = expected_tests(case)
+    limit = limit_of(case)
+    paths = expected if limit.hangs else TEST_FILES
     original = path.read_text()
     if original.count(old) != 1:
         return Verdict("SKIP", f"SKIP  {label}: anchor matched {original.count(old)} times")
@@ -3225,11 +3488,18 @@ def judge(case: Case, runner: Callable[..., Outcome] | None = None) -> Verdict:
     # before the named assertion runs, and "any non-zero exit is a kill"
     # counted exactly that as 63 kills once. This also subsumes the NONE
     # check: exit 5 on a clean tree means the expression selects nothing.
-    base = runner(expr, TEST_FILES)
+    base = runner(expr, paths, limit=limit.seconds)
     if base.code == NO_TESTS_SELECTED:
         return Verdict(
             "NONE",
-            f"NONE  {label}\n        -> -k {expr!r} selected no test in {', '.join(TEST_FILES)}",
+            f"NONE  {label}\n        -> -k {expr!r} selected no test in {', '.join(paths)}",
+        )
+    if base.stopped:
+        # Never a kill, whatever the case expects: the mutant's run would be stopped
+        # whether it hangs or not.
+        return Verdict(
+            "SICK",
+            f"SICK  {label}\n        -> unmutated selection did not finish: {base.summary}",
         )
     if base.code != 0:
         return Verdict(
@@ -3240,7 +3510,7 @@ def judge(case: Case, runner: Callable[..., Outcome] | None = None) -> Verdict:
     rerun = None
     try:
         path.write_text(original.replace(old, new))
-        outcome = runner(expr, TEST_FILES)
+        outcome = runner(expr, paths, limit=limit.seconds)
         # `-x` stopped the run at its first failure. When that is not a test the
         # case names, the named ones may never have run, so they run alone against
         # the same mutant, under the same `-k`: a mismatch costs one more run, and a
@@ -3251,10 +3521,10 @@ def judge(case: Case, runner: Callable[..., Outcome] | None = None) -> Verdict:
             and outcome.first_failed
             and not is_named(outcome.first_failed, expected)
         ):
-            rerun = runner(expr, expected)
+            rerun = runner(expr, expected, limit=limit.seconds)
     finally:
         shutil.copy(backup, path)
-    return _verdict(label, expr, expected, outcome, rerun)
+    return _verdict(label, expr, expected, outcome, rerun, limit)
 
 
 def _verdict(
@@ -3263,8 +3533,19 @@ def _verdict(
     expected: tuple[str, ...],
     outcome: Outcome,
     rerun: Outcome | None,
+    limit: Limit,
 ) -> Verdict:
-    code, summary, red = outcome
+    code, summary, red, _ = outcome
+    if outcome.stopped:
+        if limit.hangs:
+            return Verdict(
+                "RED",
+                f"RED   {label}\n        -> {summary}\n        -> killed by a hang in the"
+                f" tests it names: {', '.join(expected)}",
+            )
+        # A mutant that never ends, in a case that does not say it expects one: the
+        # limit, not a test, ended it.
+        return Verdict("HANG", f"HANG  {label}\n        -> {summary}, and the case expects no hang")
     if code == 0:
         return Verdict("GREEN", f"GREEN {label}\n        -> {summary}")
     if not is_kill(outcome):
@@ -3279,6 +3560,12 @@ def _verdict(
     if rerun is None:
         return Verdict("RED", f"RED   {label}\n        -> {summary}\n        -> killed by {red}")
     named = ", ".join(expected)
+    if rerun.stopped:
+        return Verdict(
+            "HANG",
+            f"HANG  {label}\n        -> {summary}\n        -> killed by {red}, which it does"
+            f" not name\n        -> the tests it names, run alone: {rerun.summary}",
+        )
     if rerun.code == 0:
         return Verdict(
             "WRONG",
@@ -3343,7 +3630,10 @@ def main() -> int:
         print("\nWARNING: the tree is dirty after the run — a restore failed. `git diff`.")
         return 2
     if failures:
-        print("\nFAILURES (surviving, wrong, sick, none, skipped or error — each one a finding):")
+        print(
+            "\nFAILURES (surviving, wrong, hung, sick, none, skipped or error — each one a"
+            " finding):"
+        )
         print(*(f"  - {label}" for label in failures), sep="\n")
         return 1
     print(f"\nall {len(selected)} mutants were killed")

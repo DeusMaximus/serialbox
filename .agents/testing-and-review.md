@@ -35,7 +35,7 @@ a large jump either way is worth a look.
 | Frontend build | `npm run build` | `tsc -b` then Vite; also the compile-time check on every static `t("…")` key. |
 | Frontend lint | `npm run lint` | oxlint, then `scripts/check-palette.mjs`: colours come from the tokens in `src/index.css`, never a stock Tailwind palette utility. |
 | E2E (~23) | `npm run test:e2e` | Playwright; reuses an API on `DEV_API_PORT` (8000) and Vite on `DEV_WEB_PORT` (5173), else starts both. The `setup` project claims an **unclaimed** instance through `recovery reset-password --login-name … --reference-currency …` (`E2E_LOGIN_NAME`, `E2E_PASSWORD`, `E2E_REFERENCE_CURRENCY`, default `AUD`; see `e2e/api.ts`) and only signs into a claimed one. `e2e/setup.spec.ts` drives the setup form with every row of the sign-in name and password fixtures, the currency field in three browser locales, and every row of the currency fixture through the text field a browser with no currency list shows; the page is told the instance is unclaimed and its setup request is answered in the page, so it never claims. `npx playwright install chromium` once. |
-| Mutation harness | `uv run python mutation_test.py` | 726 cases: the CI classifier's 73 (#5; `-k ci-`, about 12 minutes), the sign-in name rule's 6 (#10; `-k login-`), the password and token-name rules' 12 (#21; `-k pw-`, `-k tokname-`), the MCP grant tenant's 7 (#8; `-k grant-`, about 3 minutes), the revisions' 365 (#4, #38 for revision 002's, #41 for its four stops and #58 for revision 003's two checks and its one stop, `-k db-stop`; `-k db-`, about an hour), the refusal-redaction policy's and its route walk's 24 (#9, #35; `-k redact-`), the refusal provenance and output contract's 29 (#34; `-k prov34-`) and its declared bounds, kept records, walk, cost and transport shapes' 23 (#64; `-k prov64-`) and the transport's framings' 12 (#68; `-k prov68-`), the request method a kept record names, 10 (#65; `-k method65-`), what the process's other loggers keep and the token expiry's bound, 22 (#69; `-k log69-`), what the process writes outside the logging module, 20 (#79; `-k log79-`), what a kept exception holds of a group and a chain, 10 (#83, #88; `-k log83-`), the refused token's description 7 (#32; `-k token-refused`), the templates' settings and the stored currency no revision writes, 17 (#19, re-anchored and extended by #58; `-k env19-`, `-k env58-`), the reference currency a first claim chooses, 28 (#58; `-k cur58-`), the templates' warnings' 12 (#57; `-k env57-`), the schema document's comparisons' 37 (#20; `-k 20-`) and the harness's own verdict's 12 (#78; `-k mut78-`); see "Mutation testing". |
+| Mutation harness | `uv run python mutation_test.py` | 741 cases: the CI classifier's 73 (#5; `-k ci-`, about 12 minutes), the sign-in name rule's 6 (#10; `-k login-`), the password and token-name rules' 12 (#21; `-k pw-`, `-k tokname-`), the MCP grant tenant's 7 (#8; `-k grant-`, about 3 minutes), the revisions' 365 (#4, #38 for revision 002's, #41 for its four stops and #58 for revision 003's two checks and its one stop, `-k db-stop`; `-k db-`, about an hour), the refusal-redaction policy's and its route walk's 24 (#9, #35; `-k redact-`), the refusal provenance and output contract's 29 (#34; `-k prov34-`) and its declared bounds, kept records, walk, cost and transport shapes' 23 (#64; `-k prov64-`) and the transport's framings' 12 (#68; `-k prov68-`), the request method a kept record names, 10 (#65; `-k method65-`), what the process's other loggers keep and the token expiry's bound, 22 (#69; `-k log69-`), what the process writes outside the logging module, 20 (#79; `-k log79-`), what a kept exception holds of a group and a chain, 10 (#83, #88; `-k log83-`), the guards that end a cycle of exceptions, 3 (#87; `-k log87-`), the refused token's description 7 (#32; `-k token-refused`), the templates' settings and the stored currency no revision writes, 17 (#19, re-anchored and extended by #58; `-k env19-`, `-k env58-`), the reference currency a first claim chooses, 28 (#58; `-k cur58-`), the templates' warnings' 12 (#57; `-k env57-`), the schema document's comparisons' 37 (#20; `-k 20-`) and the harness's own verdict's 12 (#78; `-k mut78-`) and its limit's 12 (#87; `-k mut87-`); see "Mutation testing". |
 
 **One pytest session per database.** Two runs against one database interfere: the
 conftest truncates between tests and migrates at session start, and the failure mode
@@ -299,8 +299,12 @@ written as its frames and type alone; a group's message kept; the cause's and th
 sentences swapped; a suppressed context written; a member already written walked again; and
 Python's bounds on a group's width and depth moved. #88 added a group's members read
 through `exc.exceptions`, which a subclass can replace, rather than from the group's own
-tuple (`log83-own-members`). A cycle's guard has no case: its mutant never ends, and the
-harness has no timeout. #32 added the refused token's
+tuple (`log83-own-members`). #87 added the guards that end a cycle of exceptions in a kept
+record (`log87-*`, each expecting a hang, below): a cause or a context already written
+followed again, and a link followed but not marked as written. A group's members are fixed
+when it is built, so every cycle passes through a cause or a context; the check that keeps
+a shared member from being walked twice ends none on its own, and is `log83-shared`. #32
+added the refused token's
 (`token-refused-*`): each field of a use-after-revoke row broken on its own in
 `resolve_bearer`, and the row described
 through the authorisation resolver again. #19 added the reference currency's
@@ -351,9 +355,40 @@ whenever the `-k` selects more than the one test a case is about: a file, a grou
 tests, or a word several share. `tests/test_mutation_anchors.py` checks on every suite
 run that each named test exists, so renaming a test fails the PR that renames it (#78).
 The cases that name their tests so far are #78's own (`mut78-*`), the refused token's
-(`token-refused-*`), the MCP grant tenant's (`grant-*`) and what the process writes
-outside the logging module (`log79-*`) and what a kept exception holds of a group and a
-chain (`log83-*`).
+(`token-refused-*`), the MCP grant tenant's (`grant-*`), what the process writes outside
+the logging module (`log79-*`), what a kept exception holds of a group and a chain
+(`log83-*`), and #87's (`log87-*`, `mut87-*`).
+
+**Every run has a time limit** (#87): `DEFAULT_LIMIT`, 600 seconds, for a case that sets
+none. That is about fifteen times the slowest run any case made when #87 measured them
+(41 seconds, `-k 'refusal_redaction or refusal_provenance'`, `uv` and collection
+included), so a mutant that never ends costs ten minutes rather than the whole run. A case sets its own limit as
+a seventh element, a `Limit(seconds)`, after the tests it names. A run that reaches its
+limit is stopped whole: each run is a session of its own, and the whole session is
+killed (`uv`, the pytest it started and anything a test started), then waited for, so
+nothing from it is still using the test database when the next run starts. The mutated
+file is restored as after any other verdict. A stopped run names no test, so what it
+reads as depends on which run it was and on the case:
+
+- an **unmutated selection** that reaches the limit is **SICK**, whatever the case
+  expects: the mutant's run would be stopped whether it hung or not. Raise the case's
+  limit, or look at the environment;
+- a **mutant** that reaches the limit is **HANG**, a finding that fails the run like
+  GREEN, unless the case says it expects a hang;
+- a case expects a hang with `Limit(seconds, hangs=True)`, and then a mutant stopped at
+  the limit is RED. Such a case runs only the tests it names, unmutated and mutated: a
+  stopped run cannot say which test hung, so the named tests are the whole run. A named
+  test that ends instead (passes, or goes red) reads as for any other case.
+
+Keep a hang case's limit a few times its named tests' own run and no more: a mutant that
+loops may also grow memory until it is stopped (the cycle guards' grow a list by about
+270 MB a second, so theirs is 10 seconds against a run of about 4).
+`tests/test_mutation_verdict.py` drives each of these against a
+probe whose test never ends on its mutant and starts a child of its own, and
+`tests/test_mutation_anchors.py` checks that a case's seventh element is a `Limit` of
+some seconds. The cases expecting a hang so far are the cycle guards' (`log87-*`) and the
+harness's own (`mut87-no-limit`, `mut87-no-session` and the two that give a run the
+default limit rather than the case's).
 
 Two rules hold from the first case:
 

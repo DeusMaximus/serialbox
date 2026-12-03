@@ -91,3 +91,30 @@ def test_a_named_test_that_is_not_one_is_reported(tmp_path: Path):
     assert [p.split(" — ")[0] for p in problems] == list(bad)
     for problem, (_, why) in zip(problems, bad.values(), strict=True):
         assert problem.endswith(why), problem
+
+
+def test_a_limit_that_is_not_one_is_reported(tmp_path: Path):
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "test_probe.py").write_text("def test_plain(): ...\n")
+    target = tmp_path / "target.txt"
+    named = ("tests/test_probe.py::test_plain",)
+    good = [
+        ("a limit", target, "a", "b", "k", named, mutation_test.Limit(60)),
+        ("a hang", target, "a", "b", "k", named, mutation_test.Limit(2.5, hangs=True)),
+    ]
+    limit = mutation_test.Limit
+    # Each wrong ending after the `-k` expression, and the reason it is reported for (#87).
+    bad = {
+        "seconds alone": ((named, 60), "only a Limit"),
+        "a limit with no names": ((limit(60),), "not a tuple of node ids"),
+        "two limits": ((named, limit(60), limit(60)), "only a Limit"),
+        "no time": ((named, limit(0)), "not a positive number of seconds"),
+        "less than none": ((named, limit(-1)), "not a positive number of seconds"),
+        "not a number": ((named, limit("60")), "not a positive number of seconds"),
+    }
+    cases = good + [(label, target, "a", "b", "k", *rest) for label, (rest, _) in bad.items()]
+    problems = mutation_test.expectation_problems(cases, root=tmp_path)
+    assert [p.split(" — ")[0] for p in problems] == list(bad)
+    for problem, (_, why) in zip(problems, bad.values(), strict=True):
+        assert why in problem, problem
