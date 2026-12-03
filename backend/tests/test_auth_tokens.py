@@ -125,7 +125,12 @@ async def _claim(client) -> str:
     token = setup_token_state(app).issue()
     resp = await client.post(
         "/auth/setup",
-        json={"login_name": "admin", "token": token, "password": PASSWORD},
+        json={
+            "login_name": "admin",
+            "token": token,
+            "password": PASSWORD,
+            "reference_currency": "AUD",
+        },
         headers=ORIGIN,
     )
     assert resp.status_code == 200, resp.text
@@ -540,7 +545,12 @@ async def test_every_401_carries_a_challenge_and_the_form_failures_are_403(anon_
     setup_token_state(app).issue()
     wrong_token = await anon_client.post(
         "/auth/setup",
-        json={"login_name": "admin", "token": "not-it", "password": PASSWORD},
+        json={
+            "login_name": "admin",
+            "token": "not-it",
+            "password": PASSWORD,
+            "reference_currency": "AUD",
+        },
         headers=ORIGIN,
     )
     assert wrong_token.status_code == 403

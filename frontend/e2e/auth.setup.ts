@@ -19,6 +19,7 @@ import { expect, test as setup } from "@playwright/test";
 import {
   ADMIN_LOGIN_NAME,
   ADMIN_PASSWORD,
+  ADMIN_REFERENCE_CURRENCY,
   API,
   API_CREDENTIALS,
   APP,
@@ -44,6 +45,8 @@ setup("claim the instance (if unclaimed) and sign in", async ({ request }) => {
         "reset-password",
         "--login-name",
         ADMIN_LOGIN_NAME,
+        "--reference-currency",
+        ADMIN_REFERENCE_CURRENCY,
         "--password-stdin",
       ],
       { cwd: BACKEND, input: `${ADMIN_PASSWORD}\n`, stdio: ["pipe", "inherit", "inherit"] },

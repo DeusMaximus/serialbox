@@ -76,8 +76,17 @@ def _issue_setup_token(live) -> str:
     return setup_token_state(live).issue()
 
 
-async def _start(browser, *, setup_token: str | None = None) -> httpx.Response:
-    body = {"setup_token": setup_token} if setup_token is not None else {}
+async def _start(
+    browser, *, setup_token: str | None = None, reference_currency: str | None = "AUD"
+) -> httpx.Response:
+    """Begin a sign-in. A start with the setup token also names a reference currency,
+    as the setup screen does for a first claim (#58); a start that is not a first
+    claim stores none, whatever is sent (`tests/test_reference_currency_claim.py`)."""
+    body = {}
+    if setup_token is not None:
+        body["setup_token"] = setup_token
+        if reference_currency is not None:
+            body["reference_currency"] = reference_currency
     return await browser.post("/auth/oidc/start", json=body, headers=ORIGIN)
 
 
@@ -106,9 +115,17 @@ def _set_cookies(response: httpx.Response) -> list[str]:
     return response.headers.get_list("set-cookie")
 
 
-async def _sign_in(fake: FakeIdp, browser, *, sub: str = OWNER_SUB, setup_token=None, **claims):
+async def _sign_in(
+    fake: FakeIdp,
+    browser,
+    *,
+    sub: str = OWNER_SUB,
+    setup_token=None,
+    reference_currency: str | None = "AUD",
+    **claims,
+):
     """The whole round trip for one identity; returns the callback response."""
-    started = await _start(browser, setup_token=setup_token)
+    started = await _start(browser, setup_token=setup_token, reference_currency=reference_currency)
     assert started.status_code == 200, started.text
     params = _params(started.json()["authorization_url"])
     fake.next_token = {
@@ -190,7 +207,12 @@ async def test_the_shipped_local_app_reports_local_mode(anon_client):
         (
             "POST",
             "/auth/setup",
-            {"login_name": "admin", "token": "x", "password": "twelve-characters"},
+            {
+                "login_name": "admin",
+                "token": "x",
+                "password": "twelve-characters",
+                "reference_currency": "AUD",
+            },
         ),
     ],
 )
@@ -321,7 +343,7 @@ async def test_a_hostile_origin_cannot_start_a_login():
         token = _issue_setup_token(live)
         response = await browser.post(
             "/auth/oidc/start",
-            json={"setup_token": token},
+            json={"setup_token": token, "reference_currency": "AUD"},
             headers={"Origin": "https://evil.test"},
         )
     assert response.status_code == 403
@@ -338,7 +360,7 @@ async def test_start_ignores_a_forwarded_host_for_the_callback():
         token = _issue_setup_token(live)
         started = await browser.post(
             "/auth/oidc/start",
-            json={"setup_token": token},
+            json={"setup_token": token, "reference_currency": "AUD"},
             headers={
                 "Origin": "http://localhost",
                 "Host": "127.0.0.1",
@@ -962,7 +984,12 @@ async def _claim_locally(anon_client) -> str:
     token = setup_token_state(local_app).issue()
     claimed = await anon_client.post(
         "/auth/setup",
-        json={"login_name": "admin", "token": token, "password": "correct-horse-battery-staple"},
+        json={
+            "login_name": "admin",
+            "token": token,
+            "password": "correct-horse-battery-staple",
+            "reference_currency": "AUD",
+        },
         headers={"Origin": "http://test"},
     )
     assert claimed.status_code == 200, claimed.text

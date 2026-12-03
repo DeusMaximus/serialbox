@@ -70,7 +70,12 @@ async def test_setup_gives_the_same_verdict(anon_client, row):
     """The round trip the setup screen makes, with the password as typed."""
     resp = await anon_client.post(
         "/auth/setup",
-        json={"login_name": "admin", "token": _issue_setup_token(), "password": row["password"]},
+        json={
+            "login_name": "admin",
+            "token": _issue_setup_token(),
+            "password": row["password"],
+            "reference_currency": "AUD",
+        },
         headers=ORIGIN,
     )
     async with get_sessionmaker()() as session:

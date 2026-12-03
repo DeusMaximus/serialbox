@@ -155,6 +155,7 @@ async def _bind_administrator(sub: str = OWNER_SUB) -> None:
     `recovery rebind-oidc` and the next first login do together."""
     from app.models import Role
     from app.services import tenancy
+    from tests.conftest import give_reference_currency
 
     async with get_sessionmaker()() as session:
         admins = await tenancy.administrators(session)
@@ -162,9 +163,12 @@ async def _bind_administrator(sub: str = OWNER_SUB) -> None:
             admins[0].oidc_issuer = ISSUER
             admins[0].oidc_subject = sub
         else:
+            tenant = await tenancy.default_tenant(session)
+            # A claim chooses the tenant's reference currency first (S17; #58).
+            await give_reference_currency(session, tenant.id)
             await tenancy.create_principal(
                 session,
-                tenant=await tenancy.default_tenant(session),
+                tenant=tenant,
                 role=Role.ADMINISTRATOR,
                 oidc_issuer=ISSUER,
                 oidc_subject=sub,

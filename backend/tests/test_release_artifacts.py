@@ -247,20 +247,16 @@ def explanation_of(path: Path, name: str) -> list[str]:
     return above + [lines[at[0]]]
 
 
-def test_the_release_template_carries_the_reference_currency_and_its_read_once_warning():
-    """Revision 001 seeds the default tenant's reference currency from this setting at the
-    first migration, and never reads it again (`docs/schema.md` → `tenant_settings`).
-    The bundle's operator gets the choice, and the warning, as `.env.example` gives them."""
-    release = explanation_of(RELEASE_TEMPLATE, "REFERENCE_CURRENCY")
-    assert release[-1] == "# REFERENCE_CURRENCY=AUD"
-    text = " ".join(line.removeprefix("#").strip() for line in release)
-    for warning in (
-        "Read once, by the first migration",
-        "from then on the database is the setting",
-        "editing this does nothing to an existing installation",
-    ):
-        assert warning in text
-    assert release == explanation_of(SOURCE_TEMPLATE, "REFERENCE_CURRENCY")
+@pytest.mark.parametrize("template", [SOURCE_TEMPLATE, RELEASE_TEMPLATE], ids=["source", "bundle"])
+def test_no_template_names_a_currency_or_a_setting_for_one(template):
+    """#58: an installation's reference currency is one somebody chose, at the first
+    claim. Neither template carries a setting for it, a default for it, or a line about
+    it, so no operator reads past a currency and gets it. Until #58 both carried
+    `# REFERENCE_CURRENCY=AUD` and its read-once warning (#19)."""
+    # Guards against a parse that saw nothing: the template is the one with settings.
+    assert "POSTGRES_PASSWORD" in template_settings(template)
+    assert [name for name in template_settings(template) if "CURRENCY" in name.upper()] == []
+    assert [line for line in template.read_text().splitlines() if "currency" in line.lower()] == []
 
 
 def test_every_setting_the_source_template_documents_is_released_or_left_out_for_a_reason():
@@ -320,7 +316,6 @@ NOT_WARNED_IN_BOTH_TEMPLATES = {
     "(#57 proposes an issue)",
     "OIDC_CLIENT_ID": "a wrong value fails the next sign-in; nothing is stored",
     "OIDC_CLIENT_SECRET": "a wrong value fails the next sign-in; nothing is stored",
-    "REFERENCE_CURRENCY": "the whole block is held word for word above (#19), and #58 owns it",
 }
 
 
@@ -364,19 +359,20 @@ def test_each_template_gives_the_settings_warning_directly_above_it(name, warnin
     assert [phrase for phrase in warning if phrase not in said] == []
 
 
-@pytest.mark.parametrize("currency", [None, "EUR"])
-def test_a_bundles_reference_currency_reaches_the_first_migration(packaged, currency):
-    """The setting is only a choice if it reaches `migrate`, the service that runs revision
-    001. Left commented out as shipped, nothing is passed and the application's default
-    applies; set, it is passed as written."""
+def test_a_bundles_env_file_reaches_the_first_migration(packaged):
+    """What the operator writes in `.env` is only a choice if it reaches `migrate`, the
+    service that runs the revisions, as well as the api: the database password is the
+    one both need. (#19 held this through the reference currency's setting, which #58
+    removed.)"""
     env = (packaged / "env.example").read_text()
-    assert env.count("# REFERENCE_CURRENCY=AUD\n") == 1
-    if currency is not None:
-        env = env.replace("# REFERENCE_CURRENCY=AUD\n", f"REFERENCE_CURRENCY={currency}\n")
+    assert env.count("POSTGRES_PASSWORD=change-me\n") == 1
+    env = env.replace("POSTGRES_PASSWORD=change-me\n", "POSTGRES_PASSWORD=a-bundle-password\n")
     (packaged / ".env").write_text(env)
     services = compose_config(packaged, packaged / "docker-compose.yml")["services"]
     for service in ("migrate", "api"):
-        assert services[service].get("environment", {}).get("REFERENCE_CURRENCY") == currency
+        environment = services[service].get("environment", {})
+        assert environment.get("POSTGRES_PASSWORD") == "a-bundle-password"
+        assert [name for name in environment if "CURRENCY" in name] == []
 
 
 def candidate():

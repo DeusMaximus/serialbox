@@ -758,3 +758,30 @@ def test_host_psql_refuses_to_read_a_sql_error_as_empty(monkeypatch):
     # A genuine no-rows result is exit 0 with empty stdout → [].
     outcome.update(returncode=0, stdout="", stderr="")
     assert host.psql("select pid from pg_stat_activity where false") == []
+
+
+# --- #58: the gate's OIDC claim names a currency exactly when it is a first claim --------
+@pytest.mark.parametrize(
+    ("setup_token", "session", "expected"),
+    [
+        # `--phase oidc` alone on a fresh host: no administrator, so the start chooses.
+        (
+            "the-token",
+            {"state": "unclaimed", "first_claim": True},
+            {"setup_token": "the-token", "reference_currency": "AUD"},
+        ),
+        # After the local phase claimed it: unbound, a rebind, and nothing to choose.
+        ("the-token", {"state": "unclaimed", "first_claim": False}, {"setup_token": "the-token"}),
+        # A session read from before #58 has no such field: never a currency.
+        ("the-token", {"state": "unclaimed"}, {"setup_token": "the-token"}),
+        ("the-token", {"state": "unclaimed", "first_claim": "yes"}, {"setup_token": "the-token"}),
+        # Bound already: a plain sign-in, with no token and no currency.
+        (None, {"state": "anonymous", "first_claim": False}, {}),
+        (None, {"state": "unclaimed", "first_claim": True}, {}),
+    ],
+)
+def test_the_gates_oidc_start_names_a_currency_only_on_a_first_claim(
+    setup_token, session, expected
+):
+    assert gate.oidc_start_payload(setup_token, session) == expected
+    assert gate.CLAIM_REFERENCE_CURRENCY == "AUD"

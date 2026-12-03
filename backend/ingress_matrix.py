@@ -15,7 +15,8 @@ at the ingress layer; CI sets `ci.serialbox.test`.
 
 The scoped routes want a signed-in administrator, so the matrix signs in first
 when told how: `--setup-token` with `--password` (and `--login-name`, default
-`admin`) **claims** an unclaimed stack through `/api/auth/setup` — the token
+`admin`, and `--reference-currency`, default `AUD`: a claim names the currency it
+chooses, #58) **claims** an unclaimed stack through `/api/auth/setup` — the token
 is the one the API printed to its log, which is what CI reads out of
 `docker compose logs api`, so the first-run path is exercised through the
 packaged ingress; `--password` alone signs into a claimed instance through
@@ -338,8 +339,18 @@ def unauthenticated(label: str, method: str, path: str, **kw) -> Row:
     )
 
 
+#: A well-formed claim for the body-budget rows: it reaches the app's own answer (410
+#: on a claimed instance) only if every field the route requires is there.
+_SETUP_BODY = b'{"token": "x", "login_name": "admin", "password": "y", "reference_currency": "AUD"}'
+
+
 def sign_in(
-    base: str, *, setup_token: str | None, password: str, login_name: str = "admin"
+    base: str,
+    *,
+    setup_token: str | None,
+    password: str,
+    login_name: str = "admin",
+    reference_currency: str = "AUD",
 ) -> Credential:
     """Claim (setup token given) or log in, through the ingress, and keep the
     session the API set. Exits with the response when the stack refuses."""
@@ -347,7 +358,12 @@ def sign_in(
     origin = f"{parts.scheme}://{parts.netloc}"
     if setup_token is not None:
         path = "/api/auth/setup"
-        payload = {"token": setup_token, "login_name": login_name, "password": password}
+        payload = {
+            "token": setup_token,
+            "login_name": login_name,
+            "password": password,
+            "reference_currency": reference_currency,
+        }
     else:
         path, payload = "/api/auth/login", {"login_name": login_name, "password": password}
     row = Row(
@@ -669,9 +685,7 @@ def body_budget_rows(mode: str, *, claimed: bool) -> list[Row]:
             "/api/auth/setup",
             413,
             headers=json_type,
-            body=_padded(
-                b'{"token": "x", "login_name": "admin", "password": "y"}', AUTH_BODY_LIMIT + 1
-            ),
+            body=_padded(_SETUP_BODY, AUTH_BODY_LIMIT + 1),
             **too_large,
         ),
         Row(
@@ -712,9 +726,7 @@ def body_budget_rows(mode: str, *, claimed: bool) -> list[Row]:
         ),
     ]
     at_budget_json = _padded(b'{"redirect_uris": []}', PROTOCOL_BODY_LIMIT)
-    at_budget_setup = _padded(
-        b'{"token": "x", "login_name": "admin", "password": "y"}', AUTH_BODY_LIMIT
-    )
+    at_budget_setup = _padded(_SETUP_BODY, AUTH_BODY_LIMIT)
     if mode == "local":
         rows.append(
             Row(
@@ -1840,6 +1852,12 @@ def main(argv: list[str]) -> int:
         help="the administrator's sign-in name: set with --setup-token, else signed in as",
     )
     parser.add_argument(
+        "--reference-currency",
+        default="AUD",
+        help="the reference currency a claim chooses (--setup-token): an ISO 4217 code. "
+        "The instance has no default; this harness names one so the claim is whole",
+    )
+    parser.add_argument(
         "--token-out",
         default=None,
         help="write the minted write token to this file (mode 0600) and leave it live",
@@ -1933,6 +1951,7 @@ def main(argv: list[str]) -> int:
             setup_token=args.setup_token,
             password=args.password,
             login_name=args.login_name,
+            reference_currency=args.reference_currency,
         )
         if args.setup_token is not None:
             # A fresh-stack run proves both credential-bearing actions: claim,

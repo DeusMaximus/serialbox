@@ -28,14 +28,14 @@ a large jump either way is worth a look.
 
 | What | Command | Notes |
 | --- | --- | --- |
-| Backend (~3,300) | `uv run pytest` | Creates `<POSTGRES_DB>_test` (or the database `TEST_DATABASE_URL` names), runs `alembic downgrade base` + `upgrade head` at session start, truncates the auth tables and drops every tenant but the default between tests. Needs the dev `db` container up. The MCP OAuth suites are most of the run time. |
+| Backend (~3,700) | `uv run pytest` | Creates `<POSTGRES_DB>_test` (or the database `TEST_DATABASE_URL` names), runs `alembic downgrade base` + `upgrade head` at session start, truncates the auth tables and drops every tenant but the default between tests. Needs the dev `db` container up. The MCP OAuth suites are most of the run time. |
 | Lint + format | `uv run ruff check --fix . && uv run ruff format .` | Before every commit. CI checks both. |
 | Ingress template | `uv run python scripts/render_ingress.py --check` | The suite holds it too (`test_ingress_generation.py`); run the script without `--check` after a registry change. |
-| Frontend unit (~266) | `npm test` (in `frontend/`) | vitest, including the i18n catalogue checks against the shared error-code fixture, and the browser's sign-in name, password and token-name checks against their shared fixtures. |
+| Frontend unit (~325) | `npm test` (in `frontend/`) | vitest, including the i18n catalogue checks against the shared error-code fixture, and the browser's sign-in name, password, token-name and reference-currency checks against their shared fixtures. |
 | Frontend build | `npm run build` | `tsc -b` then Vite; also the compile-time check on every static `t("…")` key. |
 | Frontend lint | `npm run lint` | oxlint, then `scripts/check-palette.mjs`: colours come from the tokens in `src/index.css`, never a stock Tailwind palette utility. |
-| E2E (~17) | `npm run test:e2e` | Playwright; reuses an API on `DEV_API_PORT` (8000) and Vite on `DEV_WEB_PORT` (5173), else starts both. The `setup` project claims an **unclaimed** instance through `recovery reset-password --login-name` (`E2E_LOGIN_NAME`, `E2E_PASSWORD`; see `e2e/api.ts`) and only signs into a claimed one. `e2e/setup.spec.ts` drives the setup form with every row of the sign-in name and password fixtures; the page is told the instance is unclaimed and its setup request is answered in the page, so it never claims. `npx playwright install chromium` once. |
-| Mutation harness | `uv run python mutation_test.py` | 690 cases: the CI classifier's 73 (#5; `-k ci-`, about 12 minutes), the sign-in name rule's 6 (#10; `-k login-`), the password and token-name rules' 12 (#21; `-k pw-`, `-k tokname-`), the MCP grant tenant's 7 (#8; `-k grant-`, about 3 minutes), the revisions' 362 (#4, #38 for revision 002's, and #41 for its four stops, `-k db-stop`; `-k db-`, about an hour), the refusal-redaction policy's and its route walk's 24 (#9, #35; `-k redact-`), the refusal provenance and output contract's 29 (#34; `-k prov34-`) and its declared bounds, kept records, walk, cost and transport shapes' 23 (#64; `-k prov64-`) and the transport's framings' 12 (#68; `-k prov68-`), the request method a kept record names, 10 (#65; `-k method65-`), what the process's other loggers keep and the token expiry's bound, 22 (#69; `-k log69-`), what the process writes outside the logging module, 20 (#79; `-k log79-`), what a kept exception holds of a group and a chain, 9 (#83; `-k log83-`), the refused token's description 7 (#32; `-k token-refused`), the reference currency's 13 (#19; `-k env19-`), the templates' warnings' 12 (#57; `-k env57-`), the schema document's comparisons' 37 (#20; `-k 20-`) and the harness's own verdict's 12 (#78; `-k mut78-`); see "Mutation testing". |
+| E2E (~23) | `npm run test:e2e` | Playwright; reuses an API on `DEV_API_PORT` (8000) and Vite on `DEV_WEB_PORT` (5173), else starts both. The `setup` project claims an **unclaimed** instance through `recovery reset-password --login-name … --reference-currency …` (`E2E_LOGIN_NAME`, `E2E_PASSWORD`, `E2E_REFERENCE_CURRENCY`, default `AUD`; see `e2e/api.ts`) and only signs into a claimed one. `e2e/setup.spec.ts` drives the setup form with every row of the sign-in name and password fixtures, the currency field in three browser locales, and every row of the currency fixture through the text field a browser with no currency list shows; the page is told the instance is unclaimed and its setup request is answered in the page, so it never claims. `npx playwright install chromium` once. |
+| Mutation harness | `uv run python mutation_test.py` | 725 cases: the CI classifier's 73 (#5; `-k ci-`, about 12 minutes), the sign-in name rule's 6 (#10; `-k login-`), the password and token-name rules' 12 (#21; `-k pw-`, `-k tokname-`), the MCP grant tenant's 7 (#8; `-k grant-`, about 3 minutes), the revisions' 365 (#4, #38 for revision 002's, #41 for its four stops and #58 for revision 003's two checks and its one stop, `-k db-stop`; `-k db-`, about an hour), the refusal-redaction policy's and its route walk's 24 (#9, #35; `-k redact-`), the refusal provenance and output contract's 29 (#34; `-k prov34-`) and its declared bounds, kept records, walk, cost and transport shapes' 23 (#64; `-k prov64-`) and the transport's framings' 12 (#68; `-k prov68-`), the request method a kept record names, 10 (#65; `-k method65-`), what the process's other loggers keep and the token expiry's bound, 22 (#69; `-k log69-`), what the process writes outside the logging module, 20 (#79; `-k log79-`), what a kept exception holds of a group and a chain, 9 (#83; `-k log83-`), the refused token's description 7 (#32; `-k token-refused`), the templates' settings and the stored currency no revision writes, 17 (#19, re-anchored and extended by #58; `-k env19-`, `-k env58-`), the reference currency a first claim chooses, 28 (#58; `-k cur58-`), the templates' warnings' 12 (#57; `-k env57-`), the schema document's comparisons' 37 (#20; `-k 20-`) and the harness's own verdict's 12 (#78; `-k mut78-`); see "Mutation testing". |
 
 **One pytest session per database.** Two runs against one database interfere: the
 conftest truncates between tests and migrates at session start, and the failure mode
@@ -64,8 +64,9 @@ psqlc postgres "DROP DATABASE $DB;"
 ```
 
 Afterwards the database holds the one administrator the setup project claimed, its
-sessions, and only revoked tokens (history is never deleted, rule 4); the settings
-row is back at its defaults. Anything else a spec left behind will collide with the
+sessions, and only revoked tokens (history is never deleted, rule 4); the instance
+settings row is back at its defaults, and the tenant's holds the reference currency
+the claim chose, with the one `audit_log` row that says so (#58). Anything else a spec left behind will collide with the
 next one.
 
 **In a Claude Code cloud session** `.claude/hooks/session-start.sh` starts the
@@ -301,11 +302,22 @@ never ends, and the harness has no timeout. #32 added the refused token's
 (`token-refused-*`): each field of a use-after-revoke row broken on its own in
 `resolve_bearer`, and the row described
 through the authorisation resolver again. #19 added the reference currency's
-(`env19-*`): the release template's setting, its default and its read-once warning
-broken on their own, `.env.example`'s warning reworded, a setting added to either
-template, `migrate` left without `.env`, and revision 002 rewriting stored currencies
-four ways and on its way down, so `.env.example`, `release.env.example` and
-`docker-compose.yml` are `EXTRA_TARGETS` too. #57 added the templates' warnings'
+(`env19-*`): a setting added to either template, `migrate` left without `.env`, and
+revision 002 rewriting stored currencies four ways and on its way down, so
+`.env.example`, `release.env.example` and `docker-compose.yml` are `EXTRA_TARGETS` too.
+#58 removed the setting, and with it #19's four cases on the templates' block. It added
+`env58-*`: a currency named in either template again, revision 001 seeding one (a
+literal, and the environment's), revision 003 seeding one where there is none, clearing
+an unclaimed tenant's, keeping the `NOT NULL` an earlier 001 created, and rewriting on
+its way down. And `cur58-*`: each first-claim path (the setup form, the recovery
+command, the first provider sign-in) broken at each thing it owes, the predicate, the
+audit row and whose it is; the request schema refusing an empty code itself, and the
+recovery command naming no flag; a currency carried on a rebind or on any start, a claim from a
+sign-in row that carries none, a recovery reset that takes one on a claimed instance; the
+write reaching every tenant's row and the after-image being the before; invariant S17
+unchecked, reading any tenant's currency, and holding users too; the session read's
+`first_claim` always and never; and the predicate against the fixture the browser's
+suite reads too (`reference-currencies.json`, an `EXTRA_TARGETS` path). #57 added the templates' warnings'
 (`env57-*`): the Postgres settings' read-once note dropped from either template or parted
 from the settings by a blank line, its consequence dropped, each of the release template's
 four carried warnings dropped or moved off its setting, `.env.example`'s firewall warning

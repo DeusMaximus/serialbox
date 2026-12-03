@@ -19,7 +19,7 @@
   },
   "auth": {
     "setupTitle": "Set up Serialbox",
-    "setupIntro": "This instance has no administrator yet. Paste the setup token from the API log, then choose a sign-in name and a password.",
+    "setupIntro": "This instance has no administrator yet. Paste the setup token from the API log, then choose a sign-in name, a password and your reference currency.",
     "setupTokenLabel": "Setup token",
     "setupTokenHint": "Printed in the API log at startup — `docker compose logs api`.",
     "loginNameLabel": "Sign-in name",
@@ -29,6 +29,9 @@
     "passwordLabel": "Password",
     "passwordHint": "At least 12 characters.",
     "confirmPasswordLabel": "Confirm password",
+    "referenceCurrencyLabel": "Reference currency",
+    "referenceCurrencyHint": "Your own currency: the default for new entries, and the one foreign amounts are converted into. Nothing is chosen for you.",
+    "referenceCurrencyChoose": "Choose a currency…",
     "passwordMismatch": "The passwords don't match.",
     "createButton": "Create administrator",
     "signInButton": "Sign in",
@@ -146,6 +149,8 @@
     },
     "settings": {
       "field_required": "{{field}} always has a value — leave it out to keep the current one.",
+      "reference_currency_invalid": "A reference currency is a three-letter ISO 4217 code, such as EUR.",
+      "reference_currency_required": "Choose a reference currency.",
       "value_invalid": "That's not a valid value for {{field}}."
     },
     "value": {

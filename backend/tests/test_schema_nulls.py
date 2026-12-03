@@ -173,6 +173,11 @@ async def _who(rows: Rows) -> dict:
     }
 
 
+async def _host_who(rows: Rows) -> dict:
+    """A host-side write that names a principal: the row the check exists to refuse."""
+    return {**await _who(rows), "source": "host"}
+
+
 async def _secondary_place(rows: Rows) -> dict:
     return {"place_id": await _id(rows, "places")}
 
@@ -273,6 +278,7 @@ BASES: dict[str, list[Overrides]] = {
     "ck_audit_log_changeset_status_pair": [IN_A_CHANGESET],
     "ck_audit_log_create_has_no_before": [UPDATE],
     "ck_audit_log_delete_has_no_after": [{"action": "delete", "before": {"name": "old"}}],
+    "ck_audit_log_host_has_no_principal": [_who, _host_who],
     "ck_audit_log_no_draft_images": [UPDATE, IN_A_CHANGESET],
     "ck_audit_log_update_has_both_images": [UPDATE],
     "ck_audit_log_who_is_whole": [_who],
@@ -358,6 +364,7 @@ BASES: dict[str, list[Overrides]] = {
     "ck_items_disposition_matches_stage": [{"stage": "disposed", "disposition": "sold"}],
     "ck_links_closed_by_another_event": [closed("links")],
     "ck_links_ports_by_type": [_ports],
+    "ck_oidc_login_reference_currency_code": [{"reference_currency": "EUR"}],
     "ck_ownerships_closed_by_another_event": [closed("ownerships")],
     "ck_placements_closed_by_another_event": [closed("placements")],
     "ck_places_not_own_parent": [_place_parent],
@@ -378,6 +385,8 @@ BASES: dict[str, list[Overrides]] = {
     ],
     "ck_role_periods_closed_by_another_event": [closed("role_periods")],
     "ck_support_periods_closed_by_another_event": [closed("support_periods")],
+    # The default valid row holds a currency; its null is an unclaimed tenant's (#58).
+    "ck_tenant_settings_reference_currency_code": [{"reference_currency": "EUR"}],
 }
 
 
@@ -423,7 +432,17 @@ PARTNERS = _pairs()
 #: a secondary user with no person is still someone's, so it has a place.
 EXTRA: dict[tuple[str, str], Overrides] = {
     ("ck_assignments_secondary_is_a_person", "person_id"): _secondary_place,
+    # A write with no principal names no credential either (`ck_audit_log_who_is_whole`).
+    ("ck_audit_log_host_has_no_principal", "principal_id"): {
+        "credential_kind": None,
+        "credential_id": None,
+    },
 }
+
+#: Run before a table's probes, inside the test's rolled-back transaction. The default
+#: tenant's settings row is seeded, and its tenant is its key, so a probe's row for
+#: that tenant needs the seeded one out of the way.
+PREPARE = {"tenant_settings": "DELETE FROM tenant_settings"}
 
 
 # --- what the document says --------------------------------------------------------
@@ -522,6 +541,8 @@ async def test_the_null_case_has_the_outcome_the_documents_expression_gives(chec
             text(f"CREATE TEMP TABLE null_probe (LIKE {table} INCLUDING DEFAULTS) ON COMMIT DROP")
         )
         rows = await Rows.default(conn)
+        if table in PREPARE:
+            await conn.execute(text(PREPARE[table]))
         for base_overrides in [{}, *BASES[check]]:
             base = await rows.values(table, **await _resolve(rows, base_overrides))
             probes: list[tuple[str, dict[str, Any]]] = [("base", base)]
