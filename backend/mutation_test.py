@@ -1433,6 +1433,8 @@ _TRANSPORT = ROOT / "app/mcp_transport.py"
 _HYGIENE = ROOT / "app/log_hygiene.py"
 #: The tests #79 wrote for what the process writes outside the logging module.
 _OUTSIDE = "tests/test_outside_logging.py::"
+#: The tests #83 wrote for what a kept record holds of an exception group and a chain.
+_KEPT = "tests/test_kept_exceptions.py::"
 _AUDIT = ROOT / "app/services/audit.py"
 CASES += [
     # A kept parameter is no longer checked against what the caller sent.
@@ -2446,6 +2448,93 @@ CASES += [
         "        pass\n",
         "later_stays_in_charge",
         (_OUTSIDE + "test_a_hook_installed_later_stays_in_charge",),
+    ),
+    # A kept exception names a group's members and says whether a link is a cause or a
+    # context (#83), held by `tests/test_kept_exceptions.py`. A group's members not
+    # walked: the old `builtins.ExceptionGroup: <omitted>` and nothing after it.
+    (
+        "log83-members",
+        _HYGIENE,
+        "                self.exception(members[i])\n",
+        "                pass\n",
+        "group_names_every_member",
+        (_KEPT + "test_a_group_names_every_member_with_its_frames_and_its_own_chain",),
+    ),
+    # A member written without its own chain.
+    (
+        "log83-member-chain",
+        _HYGIENE,
+        "                self.exception(members[i])\n",
+        "                self.link(members[i], walk=True)\n",
+        "group_names_every_member",
+        (_KEPT + "test_a_group_names_every_member_with_its_frames_and_its_own_chain",),
+    ),
+    # A group inside a group written as its frames and type alone.
+    (
+        "log83-nested",
+        _HYGIENE,
+        "        if not (walk and isinstance(exc, BaseExceptionGroup)):\n",
+        "        if not (walk and isinstance(exc, BaseExceptionGroup) and self.depth == 0):\n",
+        "nested_group_names",
+        (_KEPT + "test_a_nested_group_names_the_members_at_every_depth",),
+    ),
+    # A group's own message kept.
+    (
+        "log83-group-message",
+        _HYGIENE,
+        "        self.emit(kept_type)\n        # The group's own tuple",
+        '        self.emit(f"{_type_name(type(exc))}: {exc}\\n")\n        # The group\'s own tuple',
+        "group_names_every_member",
+        (_KEPT + "test_a_group_names_every_member_with_its_frames_and_its_own_chain",),
+    ),
+    # The cause's sentence and the context's swapped.
+    (
+        "log83-sentences",
+        _HYGIENE,
+        'CAUSE_SENTENCE = "\\nThe above exception was the direct cause of the following '
+        'exception:\\n\\n"\nCONTEXT_SENTENCE = "\\nDuring handling of the above exception, '
+        'another exception occurred:\\n\\n"',
+        'CAUSE_SENTENCE = "\\nDuring handling of the above exception, another exception '
+        'occurred:\\n\\n"\nCONTEXT_SENTENCE = "\\nThe above exception was the direct cause '
+        'of the following exception:\\n\\n"',
+        "cause_and_a_context",
+        (_KEPT + "test_a_cause_and_a_context_each_get_python_s_sentence_in_their_place",),
+    ),
+    # A suppressed context written (`raise … from None`).
+    (
+        "log83-suppressed",
+        _HYGIENE,
+        "                and not exc.__suppress_context__\n",
+        "",
+        "suppressed_context",
+        (_KEPT + "test_a_suppressed_context_is_not_written",),
+    ),
+    # A member already written walked again: a group shared at every level multiplies.
+    (
+        "log83-shared",
+        _HYGIENE,
+        "        if id(exc) in self.seen:\n"
+        "            self.link(exc, walk=False)\n            return\n",
+        "",
+        "walked_once",
+        (_KEPT + "test_a_member_a_group_holds_more_than_once_is_walked_once",),
+    ),
+    # Python's bounds on a group's width and depth moved by one.
+    (
+        "log83-width",
+        _HYGIENE,
+        "GROUP_WIDTH = 15\n",
+        "GROUP_WIDTH = 16\n",
+        "python_s_traceback",
+        (_KEPT + "test_a_kept_exception_is_python_s_traceback_with_the_server_s_type_lines",),
+    ),
+    (
+        "log83-depth",
+        _HYGIENE,
+        "GROUP_DEPTH = 10\n",
+        "GROUP_DEPTH = 11\n",
+        "python_s_traceback",
+        (_KEPT + "test_a_kept_exception_is_python_s_traceback_with_the_server_s_type_lines",),
     ),
 ]
 

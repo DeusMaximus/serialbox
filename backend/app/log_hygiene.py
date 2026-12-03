@@ -43,7 +43,9 @@ The process's other libraries are held the same way (#69):
 - **An exception** on any of those, on `uvicorn.error` (a route's "Exception in ASGI
   application" included) and on the app's own loggers (`serialbox.*`) keeps its frames
   and type, never its message (`_frames`): a database error quotes its statement's
-  parameters, and a parser's error the bytes it was sent.
+  parameters, and a parser's error the bytes it was sent. The layout is Python's own:
+  each link of the chain after Python's sentence for a cause or a context, and an
+  exception group's members, each with its own chain, at any depth (#83).
 
 What the process writes outside the logging module is held the same way (#79), by hooks
 `install_log_hygiene` installs once, in the api process only:
@@ -274,27 +276,133 @@ FUTURES_RECORDS: dict[str, tuple[Callable[[Any], Any], ...]] = {
 FRAMED_LOGGERS = ("uvicorn.error", "serialbox")
 
 
+def _type_name(kind: type) -> str:
+    return f"{kind.__module__}.{kind.__qualname__}"
+
+
+#: The sentences Python writes between two links of a chain (`traceback`'s own): one for
+#: `raise … from …` (`__cause__`), one for an exception raised while another was being
+#: handled (`__context__`).
+CAUSE_SENTENCE = "\nThe above exception was the direct cause of the following exception:\n\n"
+CONTEXT_SENTENCE = "\nDuring handling of the above exception, another exception occurred:\n\n"
+
+#: How many members of a group, and how many groups deep, a kept exception writes: Python's
+#: own bounds (`traceback.TracebackException`'s `max_group_width` and `max_group_depth`).
+GROUP_WIDTH = 15
+GROUP_DEPTH = 10
+
+#: The rule either side of a member's number in Python's layout.
+RULE = "-" * 16
+
+
+class _KeptTraceback:
+    """The lines of a kept exception, and where they are in a group's layout: Python's
+    own (`traceback._ExceptionPrintContext`), a member's lines indented and margined."""
+
+    def __init__(self) -> None:
+        self.lines: list[str] = []
+        self.seen: set[int] = set()
+        self.depth = 0
+        self.need_close = False
+
+    def indent(self) -> str:
+        return " " * (2 * self.depth)
+
+    def emit(self, text: str, margin: str = "|") -> None:
+        prefix = self.indent() + (f"{margin} " if self.depth else "")
+        self.lines.extend(prefix + line for line in text.splitlines(keepends=True))
+
+    def exception(self, exc: BaseException) -> None:
+        """`exc` and its chain, oldest first, each link after the sentence Python writes
+        for it. A link already written is not followed, so a cycle ends. A group member
+        already written (a group can hold one exception twice, or a member a link
+        already wrote) is written as its own block alone, so shared members cannot
+        multiply the record; Python writes each copy whole."""
+        if id(exc) in self.seen:
+            self.link(exc, walk=False)
+            return
+        self.seen.add(id(exc))
+        chain: list[tuple[str | None, BaseException]] = []
+        while True:
+            if exc.__cause__ is not None and id(exc.__cause__) not in self.seen:
+                sentence, earlier = CAUSE_SENTENCE, exc.__cause__
+            elif (
+                exc.__context__ is not None
+                and not exc.__suppress_context__
+                and id(exc.__context__) not in self.seen
+            ):
+                sentence, earlier = CONTEXT_SENTENCE, exc.__context__
+            else:
+                chain.append((None, exc))
+                break
+            chain.append((sentence, exc))
+            self.seen.add(id(earlier))
+            exc = earlier
+        for sentence, link in reversed(chain):
+            if sentence is not None:
+                self.emit(sentence)
+            self.link(link, walk=True)
+
+    def link(self, exc: BaseException, *, walk: bool) -> None:
+        """One link: its frames and its type, and a group's members after them."""
+        tb = traceback.format_tb(exc.__traceback__)
+        kept_type = f"{_type_name(type(exc))}: {OMITTED}\n"
+        if not (walk and isinstance(exc, BaseExceptionGroup)):
+            if tb:
+                self.emit("Traceback (most recent call last):\n")
+                self.emit("".join(tb))
+            self.emit(kept_type)
+            return
+        if self.depth > GROUP_DEPTH:
+            self.emit(f"... (max_group_depth is {GROUP_DEPTH})\n")
+            return
+        top = self.depth == 0
+        if top:
+            self.depth += 1
+        if tb:
+            self.emit("Exception Group Traceback (most recent call last):\n", "+" if top else "|")
+            self.emit("".join(tb))
+        self.emit(kept_type)
+        # The group's own tuple, as the interpreter holds it: a subclass can't replace it.
+        members = BaseExceptionGroup.exceptions.__get__(exc)
+        written = min(len(members), GROUP_WIDTH + 1)
+        self.need_close = False
+        for i in range(written):
+            last = i == written - 1
+            if last:
+                # A member that is a group may close the frame itself.
+                self.need_close = True
+            truncated = i >= GROUP_WIDTH
+            title = "..." if truncated else str(i + 1)
+            opening = "+-" if i == 0 else "  "
+            self.lines.append(f"{self.indent()}{opening}+{RULE} {title} {RULE}\n")
+            self.depth += 1
+            if not truncated:
+                self.exception(members[i])
+            else:
+                remaining = len(members) - GROUP_WIDTH
+                self.emit(f"and {remaining} more exception{'s' if remaining > 1 else ''}\n")
+            if last and self.need_close:
+                self.lines.append(f"{self.indent()}+{'-' * 36}\n")
+                self.need_close = False
+            self.depth -= 1
+        if top:
+            self.depth = 0
+
+
 def _frames(exc_info: Any) -> str:
-    """An exception as a kept record may hold it: each frame of the traceback (the
-    code's own file, line and source) and the exception's type, for the exception and
-    everything it was raised from; never its message."""
+    """An exception as a kept record may hold it: the traceback Python would write, with
+    each exception's frames (the code's own file, line and source) and its type, and never
+    its message. That holds for everything it was raised from or while handling, each
+    link after Python's sentence for a cause or a context, and for an exception group's
+    members, each with its own chain, at any depth; a group's message is withheld like
+    any other (#83)."""
     exc = exc_info[1] if isinstance(exc_info, tuple) else exc_info
-    parts: list[str] = []
-    seen: set[int] = set()
-    while isinstance(exc, BaseException) and id(exc) not in seen:
-        seen.add(id(exc))
-        block = ["Traceback (most recent call last):\n"] if exc.__traceback__ else []
-        block += traceback.format_tb(exc.__traceback__)
-        kind = type(exc)
-        block.append(f"{kind.__module__}.{kind.__qualname__}: {OMITTED}\n")
-        parts.insert(0, "".join(block))
-        if exc.__cause__ is not None:
-            exc = exc.__cause__
-        elif exc.__context__ is not None and not exc.__suppress_context__:
-            exc = exc.__context__
-        else:
-            break
-    return "\nThe above exception was the cause of the following one:\n\n".join(parts).rstrip("\n")
+    if not isinstance(exc, BaseException):
+        return ""
+    kept = _KeptTraceback()
+    kept.exception(exc)
+    return "".join(kept.lines).rstrip("\n")
 
 
 class PrivateLogRecords:
@@ -404,10 +512,6 @@ _CODE_TYPES = (
     types.CoroutineType,
     types.AsyncGeneratorType,
 )
-
-
-def _type_name(kind: type) -> str:
-    return f"{kind.__module__}.{kind.__qualname__}"
 
 
 def _described(obj: Any) -> str:
