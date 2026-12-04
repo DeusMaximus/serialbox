@@ -36,11 +36,18 @@ export default defineConfig({
   // in a project of its own, after `app`. A project dependency is the only
   // cross-file ordering Playwright offers; the trade is that a failure in
   // `app` skips `settings` for that run.
+  //
+  // `first-claim` claims an empty instance through the real setup form (#90).
+  // It brings its own database, API and Vite (e2e/first-claim.spec.ts) and
+  // never touches the instance `setup` claimed, so it depends on nothing and
+  // nothing depends on it: it may run before, after or beside every other
+  // project.
   projects: [
     { name: "setup", testMatch: /auth\.setup\.ts/ },
+    { name: "first-claim", testMatch: /first-claim\.spec\.ts/ },
     {
       name: "app",
-      testIgnore: /settings\.spec\.ts/,
+      testIgnore: /(settings|first-claim)\.spec\.ts/,
       dependencies: ["setup"],
       use: { storageState: STORAGE_STATE },
     },
