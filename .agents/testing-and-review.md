@@ -324,12 +324,12 @@ write reaching every tenant's row and the after-image being the before; invarian
 unchecked, reading any tenant's currency, and holding users too; the session read's
 `first_claim` always and never; and the predicate against the fixture the browser's
 suite reads too (`reference-currencies.json`, an `EXTRA_TARGETS` path). #70 re-anchored
-four of them on the claim's one call to the audit writer, and added `mem70-*`, held by
+six of them on the claim's one call to the audit writer, its actor and the image's line, and added `mem70-*`, held by
 `tests/test_membership_audit.py`: each claim (the setup form, the recovery command, the
 first provider sign-in) leaving its membership's row out, recording it as an operation of
 its own, and (the form) under another actor; the writer giving each row its own
-operation or recording the first row only; and the membership's image not read back, or
-naming the principal for the membership. #57 added the templates' warnings'
+operation or recording the first row only; and the membership's row given the
+principal's image or the principal's id. #57 added the templates' warnings'
 (`env57-*`): the Postgres settings' read-once note dropped from either template or parted
 from the settings by a blank line, its consequence dropped, each of the release template's
 four carried warnings dropped or moved off its setting, `.env.example`'s firewall warning

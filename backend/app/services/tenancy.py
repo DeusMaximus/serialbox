@@ -212,8 +212,9 @@ async def create_principal(
     await session.flush()
     membership = Membership(principal_id=principal.id, tenant_id=tenant.id, role=role)
     session.add(membership)
+    # The flush reads back what the database fills in (`id`, the timestamps), so the
+    # image is the row as stored.
     await session.flush()
-    await session.refresh(membership)
     return NewPrincipal(
         principal=principal,
         membership=audit_log.created(

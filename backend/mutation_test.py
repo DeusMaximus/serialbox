@@ -3253,8 +3253,8 @@ CASES += [
 # on its own: the membership's row left out of the claim's record, recorded as an
 # operation of its own, and (the form's) under another actor. Then the writer giving
 # each row its own operation or recording the first write only, and the membership's
-# image: the row the database has not read back, or the principal's id named for the
-# membership's. Held by tests/test_membership_audit.py.
+# row: the principal's image, or the principal's id, named for the membership's.
+# Held by tests/test_membership_audit.py.
 _AUDIT70 = ROOT / "app/services/audit_log.py"
 _MEMBERS = "tests/test_membership_audit.py"
 _MEMBERS_K = "membership_audit"
@@ -3345,10 +3345,10 @@ CASES += [
     ),
     # --- the membership's image
     (
-        "mem70-image-not-read-back",
+        "mem70-image-is-the-principals",
         _TENANCY58,
-        "    await session.refresh(membership)\n",
-        "",
+        "            after=audit_log.image(membership),\n",
+        "            after=audit_log.image(principal),\n",
         _MEMBERS_K,
         _T70_FORM,
     ),
