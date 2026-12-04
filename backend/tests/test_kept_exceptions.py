@@ -1241,3 +1241,29 @@ def test_through_python_s_logger_an_exception_being_handled_is_the_record_s():
     location = re.match(r"Exception at uvicorn\.error\.<lambda>:\d+\n", written)
     assert location, written
     assert written[location.end() :] == _python_s_own(caught), written
+
+
+def test_an_exception_written_as_a_message_with_exc_info_false_keeps_its_frames():
+    """`logger.error(exc, exc_info=False)`: logging leaves `False` on the record, which is no
+    tuple to read a handed exception from, so the one written as the message is the
+    record's, frames and type."""
+    saved = _caught(second_member)
+    written = _through_uvicorn_error(lambda logger: logger.error(saved, exc_info=False))
+    assert PLACEHOLDER not in written, written
+    location = re.match(r"Exception at uvicorn\.error\.<lambda>:\d+\n", written)
+    assert location, written
+    assert written[location.end() :] == _python_s_own(saved), written
+
+
+def test_a_handed_exception_that_is_no_exception_subclass_is_the_record_s():
+    """`logger.error(exc, exc_info=SystemExit(...))`: a handed `BaseException` that is not an
+    `Exception` is still the record's, frames and type; the one written as the message is
+    withheld."""
+    saved = _caught(second_member)
+    handed = _caught(lambda: _raise(SystemExit(PLACEHOLDER)))
+    assert not isinstance(handed, Exception)
+    written = _through_uvicorn_error(lambda logger: logger.error(saved, exc_info=handed))
+    assert PLACEHOLDER not in written, written
+    location = re.match(r"Exception at uvicorn\.error\.<lambda>:\d+\n", written)
+    assert location, written
+    assert written[location.end() :] == _python_s_own(handed), written

@@ -3458,6 +3458,10 @@ _T_NOTHING_HANDED = (
     _KEPT
     + "test_an_exception_written_as_a_message_with_exc_info_and_nothing_handled_keeps_its_frames",
 )
+_T_HANDED_FALSE = (
+    _KEPT + "test_an_exception_written_as_a_message_with_exc_info_false_keeps_its_frames",
+)
+_T_HANDED_BASE = (_KEPT + "test_a_handed_exception_that_is_no_exception_subclass_is_the_record_s",)
 CASES += [
     # The records of `uvicorn.error` not looked at.
     (
@@ -3524,6 +3528,25 @@ CASES += [
         "        if not record.exc_info:\n",
         "nothing_handled_keeps",
         _T_NOTHING_HANDED,
+    ),
+    # `exc_info=False`, which logging leaves on the record, read as a tuple; and a handed
+    # exception that is no `Exception` subclass (`SystemExit`) taken for nothing handed
+    # (the briefed round's second pass on PR #108).
+    (
+        "life98-as-message-handed-false",
+        _HYGIENE,
+        "        handed = record.exc_info[1] if isinstance(record.exc_info, tuple) else None\n",
+        "        handed = record.exc_info[1] if record.exc_info is not None else None\n",
+        "exc_info_false",
+        _T_HANDED_FALSE,
+    ),
+    (
+        "life98-as-message-handed-base",
+        _HYGIENE,
+        "        if not isinstance(handed, BaseException):\n",
+        "        if not isinstance(handed, Exception):\n",
+        "no_exception_subclass",
+        _T_HANDED_BASE,
     ),
     # The lifespan's failure message written as it was sent.
     (

@@ -320,9 +320,9 @@ mechanism.
     **The process's other loggers** (swept by #64, held by #69 in `app/log_hygiene.py`).
     The app's own (`serialbox.*`) and FastAPI's write server sentences, counts, claim
     names and configured URLs. `uvicorn.error` writes fixed sentences. Under the shipped
-    command (`uvicorn app.main:app`), two of its records are made from an exception's
-    text rather than handed the exception, and each is one of the server's sentences with
-    the exception's frames and type (#98): a lifespan's failure at startup or shutdown
+    command (`uvicorn app.main:app`), two kinds of its records are made from an
+    exception's text rather than handed the exception, and each is one of the server's
+    sentences with the exception's frames and type (#98): a lifespan's failure at startup or shutdown
     (Starlette sends the whole traceback as text, and it is written from the exception
     being handled when the text is exactly that exception's traceback; any other text
     keeps its code location only), and an exception written as a record's message (a
@@ -371,10 +371,10 @@ mechanism.
     and an import that fails, which hold the operator's configuration and no request), and
     what native code writes to the stream itself (`faulthandler`, a fatal interpreter
     error, an extension's own output), is not held. A lifespan's failure is not in it: the
-    app is built, and the record factory installed, before the lifespan runs (#98). Nor is
-    a record uvicorn writes only under an option the shipped command never passes:
-    `--factory` imports `app.main`, which builds the app, and then writes the factory's
-    failure with the exception's text, unheld (#98).
+    app is built, and the record factory installed, before the lifespan runs (#98). A
+    failure under `--factory`, which the shipped command never passes, is also a known
+    limit: importing `app.main` builds the app and installs the record factory, after
+    which uvicorn writes the factory's failure with the exception's text, unheld (#98).
 
     (brief → *Architecture carried over*.)
     *Prevents:* a service that only works behind HTTP; an MCP client getting a 500
