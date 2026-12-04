@@ -22,7 +22,8 @@
  * is answered in the page with the service's refusal for a claimed instance, so
  * the request is read and never reaches the API. The real setup token is only
  * ever in the API's log, and the rest of the suite needs the instance the
- * `setup` project claimed (`auth.setup.ts`).
+ * `setup` project claimed (`auth.setup.ts`). The real claim through this form
+ * is `first-claim.spec.ts`'s, on an API and a database of its own.
  */
 import fs from "node:fs";
 import path from "node:path";
