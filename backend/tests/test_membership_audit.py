@@ -20,6 +20,9 @@ an unclaimed instance.
 - **Nothing else writes one:** a refused claim, a claim on a claimed instance, an
   OIDC rebind of the existing administrator, a recovery reset on a claimed instance
   and a sign-in.
+- **Nothing of it outlives a claim that fails after it was written:** a fault once
+  both audit rows are flushed leaves no membership, no audit row, no session and the
+  currency as it was, on each path.
 
 Every test has a second tenant holding a membership of its own, written before the
 claim, so a row about the wrong membership, or one row per membership, shows.
@@ -28,6 +31,7 @@ claim, so a row about the wrong membership, or one row per membership, shows.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import uuid
 
 import pytest
@@ -37,7 +41,7 @@ from app.auth import recovery
 from app.db import get_sessionmaker
 from app.models import AuditLog, Membership, PrincipalRecord, Role, Tenant
 from app.models import Session as SessionRow
-from app.services import tenancy
+from app.services import audit, tenancy
 from app.services.auth import RecoveryError, recovery_reset_password
 from tests.oidc_fake import FakeIdp, oidc_app
 from tests.test_auth_local import (
@@ -49,7 +53,7 @@ from tests.test_auth_local import (
 )
 from tests.test_auth_oidc import _auth_error, _callback, _params, _sign_in, _start, fresh_browser
 from tests.test_auth_oidc import _issue_setup_token as _issue_oidc_setup_token
-from tests.test_reference_currency_claim import _setup_body, _two_tenants
+from tests.test_reference_currency_claim import _currencies, _setup_body, _two_tenants
 
 pytestmark = pytest.mark.anyio
 
@@ -125,7 +129,9 @@ def _the_membership_create(row: AuditLog, membership: Membership) -> None:
     # Columns the database filled in are read back, not left out or null.
     assert row.after["created_at"] == membership.created_at.isoformat()
     assert row.after["updated_at"] == membership.updated_at.isoformat()
-    assert row.summary
+    # The server's own sentence for the role, as written here and not read from the
+    # code: never the user's, and never built from what the claimer sent.
+    assert row.summary == "Administrator membership created"
 
 
 def _one_operation(rows: list[AuditLog]) -> tuple[AuditLog, AuditLog]:
@@ -276,6 +282,7 @@ async def test_a_rebind_and_a_sign_in_record_no_membership():
 
 
 async def test_a_recovery_reset_on_a_claimed_instance_records_no_membership(anon_client):
+    await _two_tenants_with_a_member()
     claimed = await anon_client.post(
         "/auth/setup", json=_setup_body(_issue_setup_token()), headers=ORIGIN
     )
@@ -292,3 +299,74 @@ async def test_a_recovery_reset_on_a_claimed_instance_records_no_membership(anon
         assert signed_in.status_code == 200, signed_in.text
     assert [row.id for row in await _membership_rows()] == [first.id]
     assert len(await _every_audit_row()) == 2
+
+
+# --- a claim that fails after its rows are written -------------------------------------
+
+
+class _Fault(Exception):
+    """Raised by the probe below, and by nothing else."""
+
+
+@pytest.fixture
+def fault_after_both_rows(monkeypatch) -> list[int]:
+    """The claim's next security event, once its session holds both audit rows,
+    raises instead of writing. Every claim path writes one after recording them
+    (`auth.setup_claimed`, `auth.recovery_run`, or a revocation on the way to it), so
+    the fault lands after the two rows are flushed and before the commit. Returns
+    the counts seen when it fired: a probe that never fired proves nothing."""
+    fired: list[int] = []
+    original = audit.record_event
+
+    async def record_event(session, *args, **kwargs):
+        rows = (await session.execute(select(AuditLog))).scalars().all()
+        if len(rows) == 2:
+            fired.append(len(rows))
+            raise _Fault
+        return await original(session, *args, **kwargs)
+
+    monkeypatch.setattr(audit, "record_event", record_event)
+    return fired
+
+
+async def _nothing_was_kept(default: uuid.UUID, other: uuid.UUID) -> None:
+    assert await _every_audit_row() == []
+    assert await _currencies() == {default: None, other: "CHF"}
+    async with get_sessionmaker()() as session:
+        kept = await session.execute(select(Membership).where(Membership.tenant_id == default))
+        assert kept.scalars().all() == []
+        assert (await session.execute(select(SessionRow))).scalars().all() == []
+
+
+async def test_a_setup_claim_that_fails_after_its_rows_keeps_none(
+    anon_client, fault_after_both_rows
+):
+    default, other = await _two_tenants_with_a_member()
+    resp = await anon_client.post(
+        "/auth/setup", json=_setup_body(_issue_setup_token()), headers=ORIGIN
+    )
+    assert resp.status_code == 500, resp.text
+    assert fault_after_both_rows == [2]
+    await _nothing_was_kept(default, other)
+
+
+async def test_a_recovery_claim_that_fails_after_its_rows_keeps_none(fault_after_both_rows):
+    default, other = await _two_tenants_with_a_member()
+    async with get_sessionmaker()() as session:
+        with pytest.raises(_Fault):
+            await recovery_reset_password(
+                session, password=PASSWORD, login_name="admin", reference_currency="EUR"
+            )
+    assert fault_after_both_rows == [2]
+    await _nothing_was_kept(default, other)
+
+
+async def test_a_provider_claim_that_fails_after_its_rows_keeps_none(fault_after_both_rows):
+    default, other = await _two_tenants_with_a_member()
+    fake = FakeIdp()
+    async with oidc_app(fake) as (live, browser):
+        token = _issue_oidc_setup_token(live)
+        with contextlib.suppress(_Fault):
+            await _sign_in(fake, browser, setup_token=token)
+    assert fault_after_both_rows == [2]
+    await _nothing_was_kept(default, other)

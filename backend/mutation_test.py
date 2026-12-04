@@ -3253,8 +3253,9 @@ CASES += [
 # on its own: the membership's row left out of the claim's record, recorded as an
 # operation of its own, and (the form's) under another actor. Then the writer giving
 # each row its own operation or recording the first write only, and the membership's
-# row: the principal's image, or the principal's id, named for the membership's.
-# Held by tests/test_membership_audit.py.
+# row: the principal's image, or the principal's id, named for the membership's. Then
+# the summary the user's sentence (#97's briefed round), and the writer committing
+# the claim's rows before the claim does. Held by tests/test_membership_audit.py.
 _AUDIT70 = ROOT / "app/services/audit_log.py"
 _MEMBERS = "tests/test_membership_audit.py"
 _MEMBERS_K = "membership_audit"
@@ -3262,6 +3263,10 @@ _T70_FORM = (f"{_MEMBERS}::test_the_setup_form_records_the_membership_it_creates
 _T70_RECOVERY = (f"{_MEMBERS}::test_recovery_records_the_membership_it_creates_as_the_host",)
 _T70_PROVIDER = (f"{_MEMBERS}::test_the_first_provider_sign_in_records_the_membership_it_creates",)
 _CLAIMED70 = "        claimed = (chosen, created.membership)\n"
+_T70_ROLLBACK = tuple(
+    f"{_MEMBERS}::test_a_{path}_claim_that_fails_after_its_rows_keeps_none"
+    for path in ("setup", "recovery", "provider")
+)
 CASES += [
     # --- the setup form
     (
@@ -3359,6 +3364,23 @@ CASES += [
         "            entity_id=principal.id,\n",
         _MEMBERS_K,
         _T70_FORM,
+    ),
+    # --- the summary, and the claim's one transaction
+    (
+        "mem70-summary-is-the-users",
+        _TENANCY58,
+        '    Role.ADMINISTRATOR: "Administrator membership created",\n',
+        '    Role.ADMINISTRATOR: "User membership created",\n',
+        _MEMBERS_K,
+        _T70_FORM,
+    ),
+    (
+        "mem70-writer-commits",
+        _AUDIT70,
+        "    session.add_all(rows)\n    await session.flush()\n",
+        "    session.add_all(rows)\n    await session.commit()\n",
+        _MEMBERS_K,
+        _T70_ROLLBACK,
     ),
 ]
 
