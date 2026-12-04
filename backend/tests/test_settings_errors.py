@@ -410,6 +410,7 @@ def test_a_url_setting_with_credentials_is_refused(monkeypatch, setting, value):
         (f"https://u:{WORD}#{WORD}@id.example.com", "has an invalid port"),
         (f"https:/u:{WORD}@id.example.com", "must be an absolute"),
     ],
+    ids=["slash", "question-mark", "hash", "one-slash"],
 )
 def test_an_issuer_with_a_malformed_password_is_refused_by_a_rule_of_its_own(
     monkeypatch, value, rule
@@ -473,6 +474,7 @@ def test_a_startup_refusal_quotes_nothing_of_the_value(monkeypatch, label):
             "MCP_OAUTH_ALLOWED_REDIRECT_URIS entry 2 is not",
         ),
     ],
+    ids=["trusted-proxies", "allowed-hosts", "allowed-origins", "origin-host", "redirect-uris"],
 )
 def test_a_list_setting_names_the_entry_by_its_position(monkeypatch, setting, value, named):
     """With the value withheld, the operator still learns which entry to fix."""
