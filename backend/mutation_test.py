@@ -529,6 +529,12 @@ _RELEASE_ARTIFACTS = "tests/test_release_artifacts.py"
 _SEEDS = "tests/test_schema_seeds.py"
 _T_NO_CURRENCY = (f"{_RELEASE_ARTIFACTS}::test_no_template_names_a_currency_or_a_setting_for_one",)
 _T_KEPT = (f"{_SEEDS}::test_no_later_revision_rewrites_a_stored_reference_currency",)
+#: The sweep #19 wrote: every setting `.env.example` documents is in the release
+#: template or named as left out, and the release template has none of its own (#82).
+_T_SWEEP = (
+    f"{_RELEASE_ARTIFACTS}::"
+    "test_every_setting_the_source_template_documents_is_released_or_left_out_for_a_reason",
+)
 _T_FROM_EMPTY = (
     f"{_SEEDS}::test_a_database_migrated_from_empty_holds_no_reference_currency_at_any_revision",
 )
@@ -566,6 +572,7 @@ CASES += [
         "# DATABASE_URL=postgresql",
         "# BACKUP_TARGET=\n# DATABASE_URL=postgresql",
         _SWEEP,
+        _T_SWEEP,
     ),
     (
         "env19-release-gains-a-left-out-setting",
@@ -573,6 +580,7 @@ CASES += [
         "# MCP_OAUTH_SIGNING_KEY=\n",
         "# MCP_OAUTH_SIGNING_KEY=\n# AUDIT_RETENTION_DAYS=180\n",
         _SWEEP,
+        _T_SWEEP,
     ),
     (
         "env19-release-gains-its-own-setting",
@@ -580,6 +588,7 @@ CASES += [
         "# MCP_OAUTH_SIGNING_KEY=\n",
         "# MCP_OAUTH_SIGNING_KEY=\n# RELEASE_ONLY=1\n",
         _SWEEP,
+        _T_SWEEP,
     ),
     (
         "env19-migrate-reads-no-env-file",
@@ -714,6 +723,9 @@ _T_RECOVERY = (f"{_CLAIM}::test_recovery_claims_with_the_chosen_currency_as_the_
 _T_PROVIDER = (f"{_CLAIM}::test_the_first_provider_sign_in_claims_with_the_chosen_currency",)
 _T_REBIND = (f"{_CLAIM}::test_a_rebind_and_a_sign_in_carry_and_write_no_currency",)
 _T_S17 = (f"{_CLAIM}::test_a_tenant_is_given_no_administrator_while_it_has_no_reference_currency",)
+#: The three claims, each of which reads back both tenants' rows and the settings row's
+#: audit images (#82).
+_T_CLAIMS = _T_FORM + _T_RECOVERY + _T_PROVIDER
 _T_FIXTURE_REFUSED = (f"{_CUR_FIXTURE}::test_the_service_refuses_the_code_and_names_the_field",)
 _T_FIXTURE_STORED = (f"{_CUR_FIXTURE}::test_the_service_stores_the_canonical_form",)
 _PREDICATE_CALL = "currency = tenant_settings.canonical_reference_currency(reference_currency)"
@@ -847,6 +859,7 @@ CASES += [
         '    await session.execute(__import__("sqlalchemy").update(TenantSettings)'
         ".values(reference_currency=code))\n",
         _CLAIM_K,
+        _T_CLAIMS,
     ),
     (
         "cur58-audit-after-image-is-the-before",
@@ -854,6 +867,7 @@ CASES += [
         "        after=audit_log.image(row),\n",
         "        after=before,\n",
         _CLAIM_K,
+        _T_CLAIMS,
     ),
     # --- invariant S17, where a membership is written
     (
@@ -971,6 +985,15 @@ CASES += [
 # tests/test_release_artifacts.py.
 _WARNED = "warning_directly_above_it"
 _SWEEP57 = "warned_in_both_or_exempt"
+#: The tests #57 wrote: each template's warning in the comment directly above its
+#: setting, and every setting both carry warned in both or exempt for a reason (#82).
+_T_WARNED = (
+    f"{_RELEASE_ARTIFACTS}::test_each_template_gives_the_settings_warning_directly_above_it",
+)
+_T_SWEEP57 = (
+    f"{_RELEASE_ARTIFACTS}::"
+    "test_every_setting_both_templates_carry_is_warned_in_both_or_exempt_for_a_reason",
+)
 _PG_NOTE = (
     "# Read once, when the db service first initialises its empty volume: the\n"
     "# postgres image creates this user, password and database then, and never reads\n"
@@ -986,6 +1009,7 @@ CASES += [
         _PG_NOTE,
         "",
         f"{_WARNED} and POSTGRES_PASSWORD and bundle",
+        _T_WARNED,
     ),
     (
         "env57-source-postgres-note-dropped",
@@ -993,6 +1017,7 @@ CASES += [
         _PG_NOTE,
         "",
         f"{_WARNED} and POSTGRES_DB and source",
+        _T_WARNED,
     ),
     (
         "env57-source-postgres-note-parted-from-the-settings",
@@ -1000,6 +1025,7 @@ CASES += [
         "will say how.\nPOSTGRES_USER=",
         "will say how.\n\nPOSTGRES_USER=",
         f"{_WARNED} and POSTGRES_USER and source",
+        _T_WARNED,
     ),
     (
         "env57-release-postgres-note-parted-from-the-settings",
@@ -1007,6 +1033,7 @@ CASES += [
         "will say how.\nPOSTGRES_USER=",
         "will say how.\n\nPOSTGRES_USER=",
         f"{_WARNED} and POSTGRES_USER and bundle",
+        _T_WARNED,
     ),
     (
         "env57-release-postgres-consequence-dropped",
@@ -1015,6 +1042,7 @@ CASES += [
         "# migrate service and the API connect with the new value and are refused.",
         "",
         f"{_WARNED} and POSTGRES_USER and bundle",
+        _T_WARNED,
     ),
     (
         "env57-release-firewall-dropped",
@@ -1023,6 +1051,7 @@ CASES += [
         "choose this value as if nothing else stood in front\n# of it.",
         "",
         f"{_WARNED} and WEB_BIND and bundle",
+        _T_WARNED,
     ),
     (
         "env57-source-firewall-softened",
@@ -1030,6 +1059,7 @@ CASES += [
         "a host firewall does NOT block",
         "a host firewall may not block",
         f"{_WARNED} and WEB_BIND and source",
+        _T_WARNED,
     ),
     (
         "env57-release-lockout-dropped",
@@ -1037,6 +1067,7 @@ CASES += [
         ",\n# so a wrong value can lock you out of your own install.",
         ".",
         f"{_WARNED} and ALLOWED_HOSTS and bundle",
+        _T_WARNED,
     ),
     (
         "env57-release-lockout-recovery-dropped",
@@ -1045,6 +1076,7 @@ CASES += [
         "`docker compose up -d`.",
         "",
         f"{_WARNED} and ALLOWED_HOSTS and bundle",
+        _T_WARNED,
     ),
     (
         "env57-release-public-url-identity-dropped",
@@ -1052,6 +1084,7 @@ CASES += [
         ": change it later\n# and every linked MCP client re-authorises.",
         ".",
         f"{_WARNED} and PUBLIC_BASE_URL and bundle",
+        _T_WARNED,
     ),
     (
         "env57-release-signing-key-warning-joins-the-oidc-lines",
@@ -1061,6 +1094,7 @@ CASES += [
         "# and every linked MCP client re-authorises (nothing else is lost).\n",
         "",
         f"{_WARNED} and MCP_OAUTH_SIGNING_KEY and bundle",
+        _T_WARNED,
     ),
     (
         "env57-release-drops-a-shared-setting",
@@ -1068,6 +1102,7 @@ CASES += [
         "# TRUSTED_PROXIES=127.0.0.1\n",
         "",
         _SWEEP57,
+        _T_SWEEP57,
     ),
 ]
 
@@ -1661,6 +1696,29 @@ _REFUSALS = ROOT / "app/refusals.py"
 _REDACT = "refusal_redaction"
 #: #34's file, which holds the provenance rule, the transport and the kept records.
 _PROVENANCE = "refusal_provenance"
+#: The two files' tests, for the cases that name theirs (#82).
+_REDACTION_TESTS = "tests/test_refusal_redaction.py::"
+_PROV = "tests/test_refusal_provenance.py::"
+_T_REST_BODIES = (
+    f"{_REDACTION_TESTS}test_the_review_s_four_bodies_echo_nothing",
+    f"{_REDACTION_TESTS}test_no_shape_in_any_field_is_echoed",
+)
+_T_PARSER = (f"{_REDACTION_TESTS}test_a_parser_s_reading_of_the_input_is_withheld",)
+_T_PATH = (f"{_REDACTION_TESTS}test_a_path_parameter_echoes_nothing",)
+_T_CUSTOM_TYPE = (f"{_PROV}test_a_custom_type_shows_no_parameter_and_no_words_of_its_own",)
+_T_MAPPING_KEYS = (f"{_PROV}test_a_literal_built_from_a_mapping_s_keys_echoes_nothing",)
+_T_TOOL_ARGUMENTS = (f"{_REDACTION_TESTS}test_no_shape_in_any_tool_argument_is_echoed",)
+_T_SERVICE = (
+    f"{_REDACTION_TESTS}test_a_service_refusal_names_its_field_and_rule_and_not_the_value",
+)
+_T_READS = (
+    f"{_REDACTION_TESTS}test_no_route_reads_a_body_it_does_not_declare",
+    f"{_REDACTION_TESTS}test_no_route_reads_a_body_it_does_not_declare_in_oidc_mode",
+)
+_T_INVENTORY = (
+    f"{_REDACTION_TESTS}test_the_inventory_is_the_route_table",
+    f"{_REDACTION_TESTS}test_the_inventory_is_the_route_table_in_oidc_mode",
+)
 CASES += [
     # The finding keeps the caller's value.
     (
@@ -1669,6 +1727,7 @@ CASES += [
         'FINDING_KEYS = ("loc",)',
         'FINDING_KEYS = ("loc", "input")',
         _REDACT,
+        _T_REST_BODIES,
     ),
     # The parameters pydantic read from the input survive (a UUID's wrong character, a tag).
     (
@@ -1677,6 +1736,7 @@ CASES += [
         "        names = SCHEMA_CONTEXT",
         "        names = ctx.keys()",
         _REDACT,
+        _T_PARSER + _T_PATH,
     ),
     # A custom error type's parameters pass by name, as if pydantic had chosen them.
     (
@@ -1685,6 +1745,7 @@ CASES += [
         "    else:\n        return {}\n    return {",
         "    else:\n        names = ctx.keys()\n    return {",
         _PROVENANCE,
+        _T_CUSTOM_TYPE,
     ),
     # The words an error arrived with stand, for a type that is neither pydantic's nor
     # registered (#34: a custom type's words are never shown).
@@ -1698,14 +1759,17 @@ CASES += [
         '        else str(raw.get("msg", ""))\n'
         "    )",
         _PROVENANCE,
+        _T_CUSTOM_TYPE,
     ),
-    # A validator's own words travel in pydantic's `value_error` as its `error` parameter.
+    # A validator's own words travel in pydantic's `value_error` as its `error` parameter,
+    # and a parser's reading of the input in its own type's.
     (
         "redact-context-custom-words",
         _REFUSALS,
         '        "class",\n',
         '        "class",\n        "error",\n',
         _REDACT,
+        (f"{_REDACTION_TESTS}test_an_unregistered_validator_s_own_words_are_withheld", *_T_PARSER),
     ),
     # Pydantic's own sentence is passed on instead of rendered from the kept parameters.
     (
@@ -1714,6 +1778,7 @@ CASES += [
         '    out["msg"] = message(error_type, params)',
         '    out["msg"] = str(raw.get("msg", ""))',
         _REDACT,
+        _T_PARSER,
     ),
     # The value is searched one level deep, not at every depth.
     (
@@ -1724,6 +1789,7 @@ CASES += [
         "                    stack.append(inner)",
         "                continue",
         f"{_REDACT} or mapping_s_keys",
+        _T_MAPPING_KEYS,
     ),
     # A mapping key in the value is not looked for.
     (
@@ -1732,6 +1798,7 @@ CASES += [
         "                stack.append(key)\n",
         "",
         f"{_REDACT} or mapping_s_keys",
+        _T_MAPPING_KEYS,
     ),
     # A number in the value is not looked for.
     (
@@ -1740,6 +1807,7 @@ CASES += [
         "            yield str(item)",
         "            continue",
         f"{_REDACT} or {_PROVENANCE}",
+        (f"{_PROV}test_a_literal_built_from_another_field_s_numbers_echoes_nothing",),
     ),
     # REST's 422 handler bypasses the policy.
     (
@@ -1748,6 +1816,7 @@ CASES += [
         "findings = jsonable_encoder(refusal_findings(exc.errors(), sent=sent, stated=stated))",
         "findings = jsonable_encoder(exc.errors())",
         _REDACT,
+        _T_REST_BODIES,
     ),
     # FastMCP's own refusal of a tool's arguments goes out as pydantic wrote it.
     (
@@ -1756,6 +1825,8 @@ CASES += [
         "            raise ArgumentsRefused(refusal, log_level=logging.WARNING) from None",
         "            raise",
         _REDACT,
+        _T_TOOL_ARGUMENTS
+        + (f"{_REDACTION_TESTS}test_a_tool_s_refusal_names_the_argument_and_the_rule",),
     ),
     # A schema built in a tool body is refused with pydantic's own text.
     (
@@ -1764,6 +1835,7 @@ CASES += [
         "raise ToolError(sentence(exc, argument, sent=fields, stated=stated)) from None",
         "raise ToolError(str(exc)) from None",
         _REDACT,
+        (f"{_REDACTION_TESTS}test_a_schema_built_in_a_tool_body_echoes_nothing",),
     ),
     # The log line FastMCP writes beside a refused call keeps its arguments.
     (
@@ -1772,6 +1844,7 @@ CASES += [
         "record.args = tuple(policy(arg) for policy, arg in zip(policies, args, strict=True))",
         "record.args = args",
         _REDACT,
+        _T_TOOL_ARGUMENTS,
     ),
     # ...or keeps the findings as pydantic made them.
     (
@@ -1780,6 +1853,7 @@ CASES += [
         "        for entry in findings(value, sent=UNSEEN, stated=declared_tool_parameters())",
         "        for entry in value",
         _REDACT,
+        _T_TOOL_ARGUMENTS,
     ),
     # The settings service formats the refused value into its sentence again: the
     # starter template's over-long echo, and its two siblings.
@@ -1789,6 +1863,8 @@ CASES += [
         '            "not a locale tag — use',
         "            f\"'{raw}' is not a locale tag — use",
         _REDACT,
+        _T_SERVICE
+        + (f"{_REDACTION_TESTS}test_a_service_s_refusal_converted_to_a_tool_error_echoes_nothing",),
     ),
     (
         "redact-service-variant",
@@ -1796,6 +1872,7 @@ CASES += [
         'raise ValueError("the tag repeats a variant subtag',
         "raise ValueError(f\"'{raw}' repeats a variant subtag",
         _REDACT,
+        _T_SERVICE,
     ),
     (
         "redact-service-language",
@@ -1803,6 +1880,7 @@ CASES += [
         'f"not an interface language this build ships',
         "f\"'{raw}' is not an interface language this build ships",
         _REDACT,
+        _T_SERVICE,
     ),
 ]
 
@@ -1820,6 +1898,10 @@ CASES += [
         'f"The token name can\'t be longer than {MAX_NAME_LENGTH} characters."',
         'f"The token name {stripped!r} can\'t be longer than {MAX_NAME_LENGTH} characters."',
         _REDACT,
+        (
+            f"{_REDACTION_TESTS}test_no_shape_in_an_otherwise_valid_request_is_echoed",
+            f"{_REDACTION_TESTS}test_the_token_name_at_the_schema_s_bound_is_the_service_s_refusal",
+        ),
     ),
     # A route listed as taking no body reads one itself.
     (
@@ -1831,6 +1913,7 @@ CASES += [
         "    secure = cookie_is_secure(get_settings())\n"
         "    raw_token = getattr(request.state, RAW_SESSION_TOKEN_ATTR, None)\n",
         _REDACT,
+        _T_READS,
     ),
     # ...as a form, which `form()` reads only on a form's content type (the orchestrator's
     # finding on PR #52).
@@ -1843,6 +1926,7 @@ CASES += [
         "    secure = cookie_is_secure(get_settings())\n"
         "    raw_token = getattr(request.state, RAW_SESSION_TOKEN_ATTR, None)\n",
         _REDACT,
+        _T_READS,
     ),
     # ...through the ASGI receive, never touching `Request.stream`.
     (
@@ -1854,6 +1938,7 @@ CASES += [
         "    secure = cookie_is_secure(get_settings())\n"
         "    raw_token = getattr(request.state, RAW_SESSION_TOKEN_ATTR, None)\n",
         _REDACT,
+        _T_READS,
     ),
     # A route takes a body that is a mapping, not a model: FastAPI reads `dict` as a body.
     (
@@ -1862,6 +1947,7 @@ CASES += [
         "token_id: uuid.UUID) -> Response:",
         "token_id: uuid.UUID, note: dict | None = None) -> Response:",
         _REDACT,
+        _T_INVENTORY,
     ),
     # A route reads an input the inventory doesn't list.
     (
@@ -1870,6 +1956,7 @@ CASES += [
         "async def read_settings(session: SessionDep):",
         "async def read_settings(session: SessionDep, verbose: bool = False):",
         _REDACT,
+        _T_INVENTORY,
     ),
     # A route the inventory lists is no longer registered.
     (
@@ -1878,6 +1965,7 @@ CASES += [
         '    app.add_api_route("/healthz", healthz, methods=["GET"], include_in_schema=False)\n',
         "",
         _REDACT,
+        _T_INVENTORY,
     ),
 ]
 
@@ -1893,6 +1981,17 @@ _OUTSIDE = "tests/test_outside_logging.py::"
 #: The tests #83 wrote for what a kept record holds of an exception group and a chain.
 _KEPT = "tests/test_kept_exceptions.py::"
 _AUDIT = ROOT / "app/services/audit.py"
+#: The tests #34 wrote, each for one place the contract is enforced (#82).
+_T_FROM_ANOTHER_FIELD = (f"{_PROV}test_a_literal_built_from_another_field_echoes_nothing",)
+_T_REGISTERED = (f"{_PROV}test_a_registered_rule_shows_its_words_and_its_parameters",)
+_T_MALFORMED = (
+    f"{_PROV}test_a_malformed_envelope_is_refused_with_its_code_and_without_the_secret",
+)
+_T_IDENTIFIER = (f"{_PROV}test_an_identifier_the_server_does_not_hold_is_refused_without_it",)
+_T_VERSION = (f"{_PROV}test_a_protocol_version_the_server_does_not_hold_is_refused_without_it",)
+_T_NAMES_FIELDS = (f"{_PROV}test_an_envelope_refusal_still_names_its_fields",)
+_T_REFUSED_TOKEN_ROW = (f"{_PROV}test_a_refused_token_s_row_names_the_route_template",)
+_T_NO_TARGET = (f"{_PROV}test_an_event_recorded_with_no_target_names_the_request_s_template",)
 CASES += [
     # A kept parameter is no longer checked against what the caller sent.
     (
@@ -1901,6 +2000,7 @@ CASES += [
         "    return sent is not UNSEEN and not sent.found_in(str(item))",
         "    return sent is not UNSEEN",
         _PROVENANCE,
+        _T_FROM_ANOTHER_FIELD,
     ),
     # The backstop sees each finding's own input only, not the whole request.
     (
@@ -1909,6 +2009,7 @@ CASES += [
         "    collected = Sent(sent)\n",
         "    collected = Sent()\n",
         _PROVENANCE,
+        _T_FROM_ANOTHER_FIELD,
     ),
     # REST's handler hands the policy nothing of the request.
     (
@@ -1918,6 +2019,7 @@ CASES += [
         "list(request.path_params.values())]",
         "    sent = None",
         _PROVENANCE,
+        _T_FROM_ANOTHER_FIELD,
     ),
     # MCP's argument refusal hands the policy nothing of the call.
     (
@@ -1926,6 +2028,7 @@ CASES += [
         "            sent = context.message.arguments",
         "            sent = None",
         _PROVENANCE,
+        (f"{_PROV}test_a_tool_argument_s_schema_built_from_the_request_echoes_nothing",),
     ),
     # A schema built in a tool body hands the policy nothing of its fields.
     (
@@ -1934,6 +2037,7 @@ CASES += [
         "sentence(exc, argument, sent=fields, stated=stated)",
         "sentence(exc, argument, sent=None, stated=stated)",
         _PROVENANCE,
+        (f"{_PROV}test_a_schema_built_in_a_tool_body_from_the_request_echoes_nothing",),
     ),
     # A registered rule's words are not shown.
     (
@@ -1942,6 +2046,7 @@ CASES += [
         "        return _format(rule.message, params)",
         "        return UNREGISTERED",
         f"{_PROVENANCE} or unstorable",
+        _T_REGISTERED,
     ),
     # A registered rule's parameters are not shown.
     (
@@ -1950,6 +2055,7 @@ CASES += [
         "        names: Collection[str] = rule.params",
         "        names: Collection[str] = ()",
         _PROVENANCE,
+        _T_REGISTERED,
     ),
     # The base class's validator is no longer registered.
     (
@@ -1958,6 +2064,7 @@ CASES += [
         '    "app.schemas.base.RequestModel._text_is_storable": (TEXT_UNSTORABLE,),\n',
         "",
         _PROVENANCE,
+        (f"{_PROV}test_every_validator_a_request_runs_is_registered",),
     ),
     # The base class's validator raises an unregistered error again.
     (
@@ -1966,6 +2073,11 @@ CASES += [
         "            raise TEXT_UNSTORABLE.error()",
         '            raise ValueError("unstorable")',
         f"{_PROVENANCE} or unstorable",
+        (
+            "tests/test_unstorable_text.py::test_the_settings_refuse_it",
+            "tests/test_unstorable_text.py::test_a_token_name_refuses_it",
+            f"{_PROV}test_a_registered_rule_s_words_reach_an_mcp_refusal",
+        ),
     ),
     # The transport is not wrapped.
     (
@@ -1974,6 +2086,7 @@ CASES += [
         "            route.app = JsonRpcRefusals(route.app)  # type: ignore[attr-defined]",
         "            pass",
         _PROVENANCE,
+        _T_MALFORMED + _T_IDENTIFIER + _T_VERSION,
     ),
     # An error's `data` leaves as the library wrote it.
     (
@@ -1982,6 +2095,7 @@ CASES += [
         '    data = jsonrpc_data(code, error.get("data"))',
         '    data = error.get("data")',
         _PROVENANCE,
+        _T_MALFORMED,
     ),
     # A JSON response's body leaves unread.
     (
@@ -1990,6 +2104,7 @@ CASES += [
         "                body = rewrite(bytes(buffered), request)\n",
         "                body = None\n",
         _PROVENANCE,
+        _T_MALFORMED,
     ),
     # An event stream's chunks leave unread.
     (
@@ -1998,6 +2113,7 @@ CASES += [
         '            await send({**message, "body": _rewrite_events(complete, request)})',
         '            await send({**message, "body": complete})',
         _PROVENANCE,
+        _T_MALFORMED + _T_IDENTIFIER,
     ),
     # An event stream is held back until it ends: a held call's keepalives never arrive.
     (
@@ -2006,6 +2122,10 @@ CASES += [
         "                complete, carry = pending[:end], pending[end:]",
         '                complete, carry = b"", pending',
         "modern_hold and pings_and_cancels",
+        (
+            "tests/test_mcp_modern_hold.py::"
+            "test_a_modern_call_held_past_the_window_streams_pings_and_cancels",
+        ),
     ),
     # Any library message stands, not only a fixed one.
     (
@@ -2014,6 +2134,7 @@ CASES += [
         "        if library in JSONRPC_FIXED:",
         "        if True:",
         _PROVENANCE,
+        _T_MALFORMED + _T_IDENTIFIER,
     ),
     # The envelope refusal is the SDK's text again.
     (
@@ -2022,6 +2143,7 @@ CASES += [
         "            return ENVELOPE_REFUSAL + sentence(envelope, sent=sent, stated=stated)",
         "            return library",
         _PROVENANCE,
+        _T_MALFORMED + _T_NAMES_FIELDS,
     ),
     # The envelope refusal is replaced, not rendered: it names no field.
     (
@@ -2030,6 +2152,7 @@ CASES += [
         "        envelope, sent = request.envelope()",
         "        envelope, sent = (None, None)",
         _PROVENANCE,
+        _T_NAMES_FIELDS,
     ),
     # The requested protocol version is named back whatever it is.
     (
@@ -2039,6 +2162,7 @@ CASES += [
         "            else UNRECOGNISED_VERSION,",
         "            if True\n            else UNRECOGNISED_VERSION,",
         _PROVENANCE,
+        _T_VERSION,
     ),
     # The scope check names an undeclared tool.
     (
@@ -2047,6 +2171,7 @@ CASES += [
         "            raise ToolError(UNKNOWN_TOOL)",
         '            raise ToolError(f"tool {name!r} has no declared scope")',
         _PROVENANCE,
+        _T_IDENTIFIER,
     ),
     # A tool body's exception text reaches the caller.
     (
@@ -2055,6 +2180,7 @@ CASES += [
         "    mask_error_details=True,",
         "    mask_error_details=False,",
         _PROVENANCE,
+        (f"{_PROV}test_a_tool_body_s_exception_is_masked",),
     ),
     # An unregistered library record keeps its words.
     (
@@ -2063,6 +2189,10 @@ CASES += [
         "        record.msg = withheld\n",
         "        pass\n",
         _PROVENANCE,
+        (
+            f"{_PROV}test_an_unregistered_library_record_keeps_its_place_and_not_its_words",
+            f"{_PROV}test_a_session_id_the_server_does_not_hold_is_refused_without_it",
+        ),
     ),
     # A library record's exception keeps its message.
     (
@@ -2072,6 +2202,7 @@ CASES += [
         "            _keep_frames(record)",
         "            _registered(record, LIBRARY_RECORDS, WITHHELD)",
         _PROVENANCE,
+        (f"{_PROV}test_a_library_record_s_exception_keeps_its_frames_and_types_only",),
     ),
     # A kept finding spells the caller's key.
     (
@@ -2080,6 +2211,7 @@ CASES += [
         '        {**entry, "loc": recorded_location(entry.get("loc", ()), recognised)}',
         "        entry",
         _PROVENANCE,
+        (f"{_PROV}test_a_tool_argument_s_key_is_named_to_the_caller_and_kept_as_a_marker",),
     ),
     # A kept record names a tool the server does not declare.
     (
@@ -2089,6 +2221,7 @@ CASES += [
         "else UNRECOGNISED_KEY",
         "    return value",
         _PROVENANCE,
+        (f"{_PROV}test_a_registered_library_record_keeps_its_words_and_withholds_its_arguments",),
     ),
     # The event-stream library's chunk log is not one of the transport's.
     (
@@ -2097,6 +2230,7 @@ CASES += [
         '"mcp_types", "sse_starlette")',
         '"mcp_types")',
         _PROVENANCE,
+        _T_MALFORMED + _T_IDENTIFIER,
     ),
     # `record_event`'s default is the path as sent again.
     (
@@ -2105,6 +2239,7 @@ CASES += [
         "else (route_target(request.scope) if request else None),",
         "else (request.url.path if request else None),",
         _PROVENANCE,
+        _T_NO_TARGET,
     ),
     # An ingress refusal's row keeps the path as sent.
     (
@@ -2113,6 +2248,7 @@ CASES += [
         "            target=route_target(scope),",
         '            target=scope.get("path"),',
         _PROVENANCE,
+        (f"{_PROV}test_an_ingress_refusal_s_row_names_the_route_template",),
     ),
     # A refused token's row keeps the path as sent.
     (
@@ -2121,6 +2257,7 @@ CASES += [
         'target=audit.route_target(request.scope) if request is not None else "/mcp/",',
         'target=request.url.path if request is not None else "/mcp/",',
         _PROVENANCE,
+        _T_REFUSED_TOKEN_ROW,
     ),
     # A matched route is named by the path that matched it, not by its template.
     (
@@ -2129,6 +2266,7 @@ CASES += [
         "            target = path\n",
         "            target = route_path\n",
         _PROVENANCE,
+        _T_REFUSED_TOKEN_ROW + _T_NO_TARGET,
     ),
 ]
 
@@ -2140,6 +2278,17 @@ CASES += [
 # the validator walk (the test file's own: the walk is the check), the two costs, and each
 # shape the transport rebuilds.
 _PROVENANCE_TESTS = ROOT / "tests/test_refusal_provenance.py"
+#: The tests #64 wrote, each for one place the declared schema reaches (#82).
+_T_SHORT_VALUE = (f"{_PROV}test_a_short_valid_value_does_not_hide_a_declared_bound",)
+_T_BESIDE = (f"{_PROV}test_a_value_beside_a_declared_bound_does_not_hide_it",)
+_T_TOOL_BOUND = (f"{_PROV}test_a_tool_argument_s_declared_bound_is_shown_and_kept",)
+_T_ENVELOPE = (f"{_PROV}test_an_envelope_refusal_shows_what_the_envelope_declares",)
+_T_UNSEEN = (
+    f"{_PROV}test_a_bound_the_request_supplied_is_withheld_from_a_tool_s_refusal_and_record",
+)
+_T_ROUTE_WALK = (f"{_PROV}test_the_check_fails_for_a_route_s_unregistered_validator",)
+_T_COST = (f"{_PROV}test_a_refusal_s_cost_follows_the_request_not_the_request_times_its_findings",)
+_T_SPREAD = (f"{_PROV}test_an_error_spread_over_an_event_s_lines_is_rebuilt",)
 CASES += [
     # A parameter the declared schema states is no longer trusted: the backstop decides.
     (
@@ -2148,6 +2297,7 @@ CASES += [
         "    if (key, _spelled(item)) in stated:\n        return True\n",
         "",
         "short_valid_value or beside_a_declared_bound or declared_bound_is_shown",
+        _T_SHORT_VALUE + _T_BESIDE + _T_TOOL_BOUND,
     ),
     # REST's handler hands the policy no declared schema.
     (
@@ -2156,6 +2306,7 @@ CASES += [
         '    stated = declared(*route_schemas(request.scope.get("route")))',
         "    stated = frozenset()",
         "short_valid_value or beside_a_declared_bound",
+        _T_SHORT_VALUE + _T_BESIDE,
     ),
     # A route's body is not read for what it declares.
     (
@@ -2164,6 +2315,7 @@ CASES += [
         "            *current.cookie_params,\n            *current.body_params,\n",
         "            *current.cookie_params,\n",
         "short_valid_value or beside_a_declared_bound",
+        _T_SHORT_VALUE + _T_BESIDE,
     ),
     # A route's dependencies are not read for what they declare.
     (
@@ -2172,6 +2324,7 @@ CASES += [
         "        pending.extend(current.dependencies)\n",
         "",
         "dependency_s_query",
+        (f"{_PROV}test_a_bound_declared_on_a_dependency_s_query_parameter_is_shown",),
     ),
     # MCP's argument refusal hands the policy no declared schema.
     (
@@ -2180,6 +2333,7 @@ CASES += [
         "            stated = declared(*tool_argument_schemas(context.message.name))",
         "            stated = frozenset()",
         "tool_argument_s_declared_bound",
+        _T_TOOL_BOUND,
     ),
     # A schema built in a tool body hands the policy no declared schema.
     (
@@ -2188,6 +2342,7 @@ CASES += [
         "        stated = declared(schema.__pydantic_core_schema__)",
         "        stated = frozenset()",
         "tool_body_shows_its_declared_bound",
+        (f"{_PROV}test_a_schema_built_in_a_tool_body_shows_its_declared_bound",),
     ),
     # The envelope refusal is rendered with nothing the envelope declares.
     (
@@ -2196,6 +2351,7 @@ CASES += [
         '"message": jsonrpc_message(code, library, envelope, sent, ENVELOPE_STATED),',
         '"message": jsonrpc_message(code, library, envelope, sent),',
         "envelope_refusal_shows_what",
+        _T_ENVELOPE,
     ),
     # A kept record keeps no parameter a declared tool states.
     (
@@ -2204,6 +2360,7 @@ CASES += [
         "        for entry in findings(value, sent=UNSEEN, stated=declared_tool_parameters())",
         "        for entry in findings(value, sent=UNSEEN, stated=frozenset())",
         "tool_argument_s_declared_bound",
+        _T_TOOL_BOUND,
     ),
     # A kept record checks its findings against their own inputs again (finding 1).
     (
@@ -2212,6 +2369,7 @@ CASES += [
         "        for entry in findings(value, sent=UNSEEN, stated=declared_tool_parameters())",
         "        for entry in findings(value, sent=None, stated=declared_tool_parameters())",
         "bound_the_request_supplied or tool_body_built_from_the_request",
+        _T_UNSEEN,
     ),
     # A request nobody handed the policy is treated as one that carried nothing.
     (
@@ -2220,6 +2378,7 @@ CASES += [
         "    return sent is not UNSEEN and not sent.found_in(str(item))",
         "    return not sent.found_in(str(item))",
         "bound_the_request_supplied or tool_body_built_from_the_request",
+        _T_UNSEEN,
     ),
     # A schema's own bounds are not read.
     (
@@ -2228,6 +2387,7 @@ CASES += [
         "                    stated.add((key, _spelled(node[key])))",
         "                    pass",
         "short_valid_value or beside_a_declared_bound",
+        _T_SHORT_VALUE + _T_BESIDE,
     ),
     # The kind of container a length bound is on is not read.
     (
@@ -2236,6 +2396,7 @@ CASES += [
         '                stated.add(("field_type", _FIELD_TYPES[kind]))',
         "                pass",
         "short_valid_value",
+        _T_SHORT_VALUE,
     ),
     # A literal's or an enum's members are not read.
     (
@@ -2244,6 +2405,7 @@ CASES += [
         '                    stated.add(("expected", expected))',
         "                    pass",
         "envelope_refusal_shows_what",
+        _T_ENVELOPE,
     ),
     # A tagged union's discriminator is not read.
     (
@@ -2252,6 +2414,7 @@ CASES += [
         "                stated |= _tags(node)",
         "                pass",
         "discriminator_s_tag",
+        (f"{_REDACTION_TESTS}test_a_discriminator_s_tag_is_the_caller_s_value",),
     ),
     # A type nobody registered is kept as it came (finding 2, second half).
     (
@@ -2260,6 +2423,10 @@ CASES += [
         '    out = {"type": error_type if known else UNREGISTERED_TYPE}',
         '    out = {"type": error_type}',
         "type_built_from_the_input or custom_type or custom_error_type",
+        (
+            f"{_PROV}test_a_type_built_from_the_input_reaches_no_422",
+            f"{_PROV}test_a_type_built_from_the_input_reaches_no_kept_record",
+        ),
     ),
     # The walk reads a tool's arguments through the models in its type hints again: a
     # primitive's and an item's validators go unseen (finding 2).
@@ -2274,6 +2441,7 @@ CASES += [
         '        for model in __import__("tests.test_unstorable_text", fromlist=["x"])'
         "._models_in(hint)\n",
         "check_fails_for_a_tool_s_unregistered_validator and (primitive or item)",
+        (f"{_PROV}test_the_check_fails_for_a_tool_s_unregistered_validator",),
     ),
     # The walk reads a REST parameter's bare annotation again, dropping its metadata.
     (
@@ -2283,6 +2451,7 @@ CASES += [
         "        TypeAdapter(param.field_info.annotation).core_schema\n"
         "        for dependant in _route_dependants",
         "check_fails_for_a_route_s_unregistered_validator and (query or path or body)",
+        _T_ROUTE_WALK,
     ),
     # The walk skips a route's body parameters.
     (
@@ -2291,6 +2460,7 @@ CASES += [
         "            *dependant.cookie_params,\n            *dependant.body_params,\n",
         "            *dependant.cookie_params,\n",
         "check_fails_for_a_route_s_unregistered_validator and body",
+        _T_ROUTE_WALK,
     ),
     # Each finding collects the request's strings again.
     (
@@ -2299,6 +2469,7 @@ CASES += [
         "    return [finding(entry, collected, stated) for entry in entries]",
         '    return [finding(entry, Sent(sent, entry.get("input")), stated) for entry in entries]',
         "cost_follows",
+        _T_COST,
     ),
     # Each parameter is searched for every string the request carried.
     (
@@ -2307,6 +2478,7 @@ CASES += [
         "        if size * len(lengths) > len(self.leaves):",
         "        if True:",
         "cost_follows",
+        _T_COST,
     ),
     # Only a body labelled JSON is read whole: an error under another type passes.
     (
@@ -2315,6 +2487,7 @@ CASES += [
         '                if _header(message, b"content-type").startswith("text/event-stream"):',
         '                if not _header(message, b"content-type").startswith("application/json"):',
         "under_any_content_type",
+        (f"{_PROV}test_an_error_under_any_content_type_is_rebuilt",),
     ),
     # An event's data lines are read one at a time, not joined.
     (
@@ -2323,6 +2496,7 @@ CASES += [
         '    rewritten = rewrite(b"\\n".join(_field(lines[index])[1] for index in data), request)',
         "    rewritten = rewrite(_field(lines[data[0]])[1], request)",
         "spread_over_an_event",
+        _T_SPREAD,
     ),
     # A chunk is cut at a line, not at an event: an event split across chunks goes out
     # in pieces.
@@ -2332,6 +2506,7 @@ CASES += [
         "                end = _events_end(pending)",
         '                end = max(pending.rfind(b"\\n"), pending.rfind(b"\\r")) + 1',
         "spread_over_an_event",
+        _T_SPREAD,
     ),
     # #68: the framings the transport reads, as a client reads them.
     # A byte-order mark at the stream's start is not read past.
@@ -2341,6 +2516,7 @@ CASES += [
         "                pending = pending.removeprefix(BOM)",
         "                pending = pending",
         "opens_with_a_byte_order_mark",
+        (f"{_PROV}test_a_stream_that_opens_with_a_byte_order_mark_is_read_past_it",),
     ),
     # A chunk that ends inside the mark is not held for the rest of it.
     (
@@ -2349,6 +2525,7 @@ CASES += [
         "                if more and len(pending) < len(BOM) and BOM.startswith(pending):",
         "                if False:",
         "opens_with_a_byte_order_mark",
+        (f"{_PROV}test_a_stream_that_opens_with_a_byte_order_mark_is_read_past_it",),
     ),
     # A mark at the start of every chunk is read past, not only the stream's.
     (
@@ -2357,6 +2534,7 @@ CASES += [
         "                fresh = False\n                pending = pending.removeprefix(BOM)",
         "                pending = pending.removeprefix(BOM)",
         "later_line_is_not_read_past",
+        (f"{_PROV}test_a_byte_order_mark_before_a_later_line_is_not_read_past",),
     ),
     # A line whose field the format does not define is sent on.
     (
@@ -2365,6 +2543,7 @@ CASES += [
         "    lines = [line for line in lines if _blank(line) or _field(line)[0] in SSE_FIELDS]",
         "    lines = list(lines)",
         "later_line_is_not_read_past or format_does_not_define",
+        (f"{_PROV}test_a_line_whose_field_the_format_does_not_define_is_not_sent_on",),
     ),
     # A field the format defines is dropped with the undefined ones.
     (
@@ -2373,6 +2552,7 @@ CASES += [
         'SSE_FIELDS = frozenset({b"", b"data", b"event", b"id", b"retry"})',
         'SSE_FIELDS = frozenset({b"", b"data", b"event"})',
         "format_defines_leave",
+        (f"{_PROV}test_the_fields_the_format_defines_leave_as_they_came",),
     ),
     # An event stream's start keeps its length.
     (
@@ -2381,6 +2561,10 @@ CASES += [
         "                    await send(_without_body_headers(message))",
         "                    await send(message)",
         "rewrite_would_make_stale or agree_on_the_wire",
+        (
+            f"{_PROV}test_an_event_stream_leaves_without_headers_its_rewrite_would_make_stale",
+            f"{_PROV}test_a_finite_event_stream_s_body_and_headers_agree_on_the_wire",
+        ),
     ),
     # Only the length describes a body: a digest of the body replaced stays.
     (
@@ -2389,6 +2573,10 @@ CASES += [
         '    {b"content-length", b"content-md5", b"digest", b"content-digest", b"repr-digest"}',
         '    {b"content-length"}',
         "rewrite_would_make_stale or digest_of_the_body",
+        (
+            f"{_PROV}test_an_event_stream_leaves_without_headers_its_rewrite_would_make_stale",
+            f"{_PROV}test_a_rebuilt_body_leaves_without_a_digest_of_the_body_it_replaced",
+        ),
     ),
     # A compressed body is read as any other, and passes unread.
     (
@@ -2397,6 +2585,7 @@ CASES += [
         "                if _encoded(message):",
         "                if False:",
         "compressed_body_is_refused",
+        (f"{_PROV}test_a_compressed_body_is_refused_unread",),
     ),
     # Identity is taken for an encoding, and a plain body refused.
     (
@@ -2405,6 +2594,7 @@ CASES += [
         '        coding.strip() not in (b"", b"identity")',
         '        coding.strip() != b""',
         "identity_encoding",
+        (f"{_PROV}test_an_identity_encoding_is_read_as_any_body",),
     ),
     # Only the first encoding named is checked.
     (
@@ -2413,6 +2603,7 @@ CASES += [
         '        for coding in value.lower().split(b",")',
         '        for coding in value.lower().split(b",")[:1]',
         "compressed_body_is_refused",
+        (f"{_PROV}test_a_compressed_body_is_refused_unread",),
     ),
     # The refusal answers no request's id.
     (
@@ -2421,6 +2612,7 @@ CASES += [
         '            "id": request.request_id(),',
         '            "id": None,',
         "request_s_id",
+        (f"{_PROV}test_a_refusal_answers_the_request_s_id_only_when_it_held_one",),
     ),
     # The refusal answers whatever the request's id was.
     (
@@ -2429,6 +2621,7 @@ CASES += [
         "isinstance(sent, str | int) and not isinstance(sent, bool) else None",
         "True else None",
         "request_s_id",
+        (f"{_PROV}test_a_refusal_answers_the_request_s_id_only_when_it_held_one",),
     ),
 ]
 
@@ -2439,6 +2632,17 @@ CASES += [
 # they share: the list of verbs, the comparison, and the template's generated map.
 _REGISTRY = ROOT / "app/auth/registry.py"
 _TEMPLATE = ROOT.parent / "frontend/nginx/default.conf.template"
+#: The tests #65 wrote for each writer and for what they share (#82).
+_METHODS = "tests/test_request_methods.py::"
+_T_REFUSAL_ROW = (f"{_METHODS}test_the_ingress_refusal_row_names_only_a_declared_method",)
+_T_ACCESS_RECORD = (f"{_METHODS}test_the_access_record_names_only_a_declared_method",)
+_T_ACCESS_LINE = (
+    "tests/test_ingress_generation.py::test_the_access_line_names_only_a_declared_method",
+)
+_T_METHOD_REGION = (
+    "tests/test_ingress_generation.py::test_the_request_method_region_equals_the_registry_render",
+)
+_T_EVERY_VERB = (f"{_METHODS}test_the_declared_methods_are_every_verb_the_server_declares",)
 CASES += [
     # The ingress refusal's row keeps the method as sent.
     (
@@ -2447,6 +2651,7 @@ CASES += [
         "            detail=f\"method={kept_method(scope.get('method'))} setting={setting}\",",
         "            detail=f\"method={scope.get('method', '')} setting={setting}\",",
         "ingress_refusal_row_names_only_a_declared_method",
+        _T_REFUSAL_ROW,
     ),
     # uvicorn's access record keeps the method as sent.
     (
@@ -2455,6 +2660,8 @@ CASES += [
         "                record.args = (peer, kept_method(method), target, version, status)",
         "                record.args = (peer, method, target, version, status)",
         "access_record_names_only_a_declared_method or access_records_name_only",
+        _T_ACCESS_RECORD
+        + ("tests/test_access_logging.py::test_access_records_name_only_a_declared_method",),
     ),
     # nginx's access line logs `$request_method` again.
     (
@@ -2463,6 +2670,7 @@ CASES += [
         '"$serialbox_log_method $serialbox_log_path $server_protocol"',
         '"$request_method $serialbox_log_path $server_protocol"',
         "access_line_names_only_a_declared_method",
+        _T_ACCESS_LINE,
     ),
     # nginx's map passes an undeclared method through.
     (
@@ -2471,6 +2679,7 @@ CASES += [
         "    default undeclared;\n",
         "    default $request_method;\n",
         "request_method_region_equals or access_line_names_only_a_declared_method",
+        _T_METHOD_REGION,
     ),
     # The render matches a map's plain string, which nginx compares ignoring case.
     (
@@ -2479,6 +2688,7 @@ CASES += [
         '    lines.extend(f"{indent}~^{method}$ {method};" for method in DECLARED_METHODS)',
         '    lines.extend(f"{indent}{method} {method};" for method in DECLARED_METHODS)',
         "request_method_region_equals",
+        _T_METHOD_REGION,
     ),
     # The comparison ignores case: `get` is kept as `GET`.
     (
@@ -2487,6 +2697,7 @@ CASES += [
         "    return _KEPT_METHODS.get(method, UNDECLARED_METHOD)",
         "    return _KEPT_METHODS.get(method.upper(), UNDECLARED_METHOD)",
         "names_only_a_declared_method",
+        _T_REFUSAL_ROW + _T_ACCESS_RECORD,
     ),
     # A value that is not text is kept as it came.
     (
@@ -2495,6 +2706,7 @@ CASES += [
         "    if not isinstance(method, str):\n        return UNDECLARED_METHOD",
         "    if not isinstance(method, str):\n        return method",
         "method_that_is_not_text",
+        (f"{_METHODS}test_an_access_record_method_that_is_not_text_is_undeclared",),
     ),
     # A short upper-case token is kept as sent: `PUT`, `TRACE`, `BREW` (the orchestrator's
     # mutant on PR #73).
@@ -2506,6 +2718,7 @@ CASES += [
         "        return method\n"
         "    return _KEPT_METHODS.get(method, UNDECLARED_METHOD)",
         "names_only_a_declared_method",
+        _T_REFUSAL_ROW + _T_ACCESS_RECORD,
     ),
     # A verb the server serves is missing from the list, and is logged as undeclared.
     (
@@ -2514,6 +2727,7 @@ CASES += [
         'DECLARED_METHODS: tuple[str, ...] = ("GET", "HEAD", "POST", "PATCH", "DELETE", "OPTIONS")',
         'DECLARED_METHODS: tuple[str, ...] = ("GET", "HEAD", "POST", "DELETE", "OPTIONS")',
         "declared_methods_are_every_verb",
+        _T_EVERY_VERB,
     ),
     # The list keeps a verb nothing serves.
     (
@@ -2523,6 +2737,7 @@ CASES += [
         'DECLARED_METHODS: tuple[str, ...] = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", '
         '"OPTIONS")',
         "declared_methods_are_every_verb",
+        _T_EVERY_VERB,
     ),
 ]
 
@@ -2532,6 +2747,20 @@ CASES += [
 # logger whose exception keeps frames and type only, asyncio's and concurrent.futures'
 # sentences, the engine's backstop, and the expiry's bound.
 _DB = ROOT / "app/db.py"
+#: The tests #69 wrote, each for one part of what a library's record keeps (#82).
+_LIBRARY = "tests/test_library_records.py::"
+_T_URL_NAMED = (f"{_LIBRARY}test_a_request_record_names_only_a_url_the_server_named",)
+_T_SERVER_WORDS = (
+    f"{_LIBRARY}test_a_request_record_keeps_the_server_s_words_for_what_the_other_end_sent",
+)
+_T_OTHER_RECORD = (
+    f"{_LIBRARY}test_any_other_http_client_record_keeps_its_place_and_not_its_words",
+)
+_T_CIMD = (f"{_LIBRARY}test_the_cimd_fetch_keeps_no_url_the_caller_chose",)
+_T_FRAMES = (f"{_LIBRARY}test_an_exception_keeps_its_frames_and_types_only",)
+_T_ASYNCIO = (f"{_LIBRARY}test_asyncio_keeps_its_sentence_and_not_the_context_it_appends",)
+_T_FUTURES = (f"{_LIBRARY}test_concurrent_futures_keeps_its_sentence_and_withholds_the_future",)
+_T_DATABASE_ERROR = (f"{_LIBRARY}test_a_database_error_keeps_no_parameter_in_its_record",)
 CASES += [
     # The HTTP clients' record names any URL it fetched.
     (
@@ -2540,6 +2769,7 @@ CASES += [
         "    return text if text is not None and text in _NAMED_URLS else OMITTED",
         "    return text if text is not None else OMITTED",
         "url_the_caller_chose or names_only_a_url_the_server_named",
+        _T_URL_NAMED,
     ),
     # The issue's first remedy: a URL kept for its origin. The CIMD client ID may sit on
     # the issuer's own host.
@@ -2550,6 +2780,7 @@ CASES += [
         "    named = {httpx.URL(url).netloc for url in _NAMED_URLS}\n"
         "    return text if text is not None and httpx.URL(text).netloc in named else OMITTED",
         "names_only_a_url_the_server_named",
+        _T_URL_NAMED,
     ),
     # The HTTP clients' records are left as the libraries wrote them.
     (
@@ -2558,6 +2789,7 @@ CASES += [
         "        elif _under(record.name, HTTP_CLIENT_LOGGERS):",
         "        elif _under(record.name, ()):",
         "url_the_caller_chose or request_record or http_client_record",
+        _T_URL_NAMED + _T_SERVER_WORDS,
     ),
     # The method is kept as the client sent it.
     (
@@ -2566,6 +2798,7 @@ CASES += [
         "            kept_method(method),\n            _kept_url(url),",
         "            method,\n            _kept_url(url),",
         "server_s_words_for_what_the_other_end_sent",
+        _T_SERVER_WORDS,
     ),
     # The protocol version is kept as the other end wrote it.
     (
@@ -2575,6 +2808,7 @@ CASES += [
         "else OMITTED",
         "        kept_version = version",
         "server_s_words_for_what_the_other_end_sent",
+        _T_SERVER_WORDS,
     ),
     # The reason phrase is kept as the other end wrote it.
     (
@@ -2583,6 +2817,7 @@ CASES += [
         "            _standard_phrase(status),",
         "            _phrase,",
         "server_s_words_for_what_the_other_end_sent",
+        _T_SERVER_WORDS,
     ),
     # Any other record of the HTTP clients keeps its words.
     (
@@ -2592,6 +2827,7 @@ CASES += [
         "        record.args = (_location(record),)\n\n\n# --- asyncio",
         "        )\n    else:\n        pass\n\n\n# --- asyncio",
         "any_other_http_client_record",
+        _T_OTHER_RECORD,
     ),
     # The transports' records keep their words.
     (
@@ -2600,6 +2836,7 @@ CASES += [
         "        elif _under(record.name, HTTP_TRANSPORT_LOGGERS):",
         "        elif _under(record.name, ()):",
         "any_other_http_client_record",
+        _T_OTHER_RECORD,
     ),
     # The provider no longer names its discovery document's URL.
     (
@@ -2608,6 +2845,7 @@ CASES += [
         "        name_outgoing_url(self.discovery_url)\n",
         "",
         "cimd_fetch_keeps_no_url or kept_url_list_is_the_server_s",
+        _T_CIMD + (f"{_LIBRARY}test_the_kept_url_list_is_the_server_s",),
     ),
     # The provider no longer names the endpoints its discovery document names.
     (
@@ -2616,6 +2854,7 @@ CASES += [
         "                if endpoint is not None:\n                    name_outgoing_url(endpoint)",
         "                if endpoint is not None:\n                    pass",
         "cimd_fetch_keeps_no_url",
+        _T_CIMD,
     ),
     # `uvicorn.error` keeps an exception's message.
     (
@@ -2625,6 +2864,9 @@ CASES += [
         'FRAMED_LOGGERS = ("serialbox",)',
         "exception_keeps_its_frames_and_types_only or route_s_unexpected_exception "
         "or database_error_keeps",
+        _T_FRAMES
+        + (f"{_LIBRARY}test_a_route_s_unexpected_exception_keeps_its_frames_and_type",)
+        + _T_DATABASE_ERROR,
     ),
     # The app's own loggers keep an exception's message.
     (
@@ -2633,6 +2875,7 @@ CASES += [
         'FRAMED_LOGGERS = ("uvicorn.error", "serialbox")',
         'FRAMED_LOGGERS = ("uvicorn.error",)',
         "exception_keeps_its_frames_and_types_only or app_s_own_records",
+        _T_FRAMES + (f"{_LIBRARY}test_the_app_s_own_records_keep_their_sentences",),
     ),
     # asyncio keeps an exception's message.
     (
@@ -2641,6 +2884,7 @@ CASES += [
         "            _asyncio(record)\n            _keep_frames(record)",
         "            _asyncio(record)",
         "asyncio_keeps_its_sentence or exception_keeps_its_frames_and_types_only",
+        _T_FRAMES + _T_ASYNCIO,
     ),
     # concurrent.futures keeps an exception's message.
     (
@@ -2650,6 +2894,7 @@ CASES += [
         "            _keep_frames(record)",
         "            _registered(record, FUTURES_RECORDS, DIAGNOSTIC_WITHHELD)",
         "concurrent_futures_keeps or exception_keeps_its_frames_and_types_only",
+        _T_FRAMES + _T_FUTURES,
     ),
     # The HTTP clients keep an exception's message (the orchestrator's mutant on PR #77).
     (
@@ -2658,6 +2903,7 @@ CASES += [
         "            _outgoing_request(record)\n            _keep_frames(record)",
         "            _outgoing_request(record)",
         "exception_keeps_its_frames_and_types_only",
+        _T_FRAMES,
     ),
     # Their transports keep an exception's message.
     (
@@ -2668,6 +2914,7 @@ CASES += [
         "            record.args = (_location(record),)\n"
         '        elif _under(record.name, ("asyncio",)):',
         "exception_keeps_its_frames_and_types_only",
+        _T_FRAMES,
     ),
     # Every logger the policy names keeps an exception's message.
     (
@@ -2676,6 +2923,7 @@ CASES += [
         "        record.exc_text = _frames(record.exc_info)\n        record.exc_info = None",
         "        pass",
         "exception_keeps_its_frames_and_types_only",
+        _T_FRAMES + (f"{_PROV}test_a_library_record_s_exception_keeps_its_frames_and_types_only",),
     ),
     # asyncio keeps the context it appends to its sentence.
     (
@@ -2684,6 +2932,7 @@ CASES += [
         "        record.msg = head\n",
         "        record.msg = message\n",
         "asyncio_keeps_its_sentence",
+        _T_ASYNCIO,
     ),
     # An unregistered asyncio record keeps its words.
     (
@@ -2693,6 +2942,7 @@ CASES += [
         "        record.args = (_location(record),)",
         "        record.args = ()\n    else:\n        pass",
         "asyncio_keeps_its_sentence",
+        _T_ASYNCIO,
     ),
     # concurrent.futures keeps the future it describes.
     (
@@ -2701,6 +2951,7 @@ CASES += [
         '    "exception calling callback for %r": (_omitted,),',
         '    "exception calling callback for %r": (str,),',
         "concurrent_futures_keeps",
+        _T_FUTURES,
     ),
     # The engine puts a statement's parameters in its errors again.
     (
@@ -2709,6 +2960,8 @@ CASES += [
         "            hide_parameters=True,",
         "            hide_parameters=False,",
         "sqlalchemy_writes_no_statement or database_error_keeps",
+        (f"{_LIBRARY}test_sqlalchemy_writes_no_statement_and_hides_parameters",)
+        + _T_DATABASE_ERROR,
     ),
     # An expiry UTC can't hold reaches the database.
     (
@@ -2717,6 +2970,10 @@ CASES += [
         "        expires_at.astimezone(UTC)\n    except OverflowError:",
         "        pass\n    except OverflowError:",
         "expiry",
+        (
+            "tests/test_auth_tokens.py::test_an_expiry_utc_cannot_hold_is_a_422_naming_the_field",
+            "tests/test_auth_tokens.py::test_the_expiry_bound_is_the_services",
+        ),
     ),
     # What the api process writes outside the logging module (#79), held by
     # `tests/test_outside_logging.py`. Each hook left uninstalled.
