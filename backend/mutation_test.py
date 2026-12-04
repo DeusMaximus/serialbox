@@ -3895,6 +3895,79 @@ CASES += [
     ),
 ]
 
+# --- #103: the setup token's banner says which setup the token is for. ---
+# Held by the banner tests in tests/test_sign_in_changes.py: three states in oidc mode
+# (nobody has claimed, unbound after `rebind-oidc`, an administrator from a local
+# claim) and local mode. One mutant for each place the case is decided or said: the
+# service's two answers, the lifespan that passes it on, the banner's branch, and the
+# banner's refusal of a binding with no issuer.
+_SETUP_TOKEN = ROOT / "app/auth/setup_token.py"
+_BIND103 = "test_sign_in_changes and banner"
+_BANNER = "tests/test_sign_in_changes.py::"
+_B_NOBODY = (
+    f"{_BANNER}test_the_banner_of_an_instance_nobody_has_claimed_says_it_has_no_administrator"
+)
+_B_REBIND = (
+    f"{_BANNER}test_after_rebind_oidc_the_banner_says_the_administrator_is_waiting_to_be_bound"
+)
+_B_LOCAL_CLAIM = (
+    f"{_BANNER}test_to_oidc_after_a_local_claim_the_banner_says_the_administrator_is_waiting"
+)
+CASES += [
+    (
+        "bind103-lifespan-says-first-claim",
+        ROOT / "app/main.py",
+        "                    case = await oidc_service.setup_case(session)\n",
+        "                    case = (\n"
+        "                        setup_token.SetupCase.FIRST_CLAIM\n"
+        "                        if await oidc_service.needs_binding(session)\n"
+        "                        else None\n"
+        "                    )\n",
+        _BIND103,
+        (_B_REBIND, _B_LOCAL_CLAIM),
+    ),
+    (
+        "bind103-service-unbound-is-first-claim",
+        ROOT / "app/services/oidc.py",
+        "        return SetupCase.BINDING\n",
+        "        return SetupCase.FIRST_CLAIM\n",
+        _BIND103,
+        (_B_REBIND, _B_LOCAL_CLAIM),
+    ),
+    (
+        "bind103-service-unclaimed-is-binding",
+        ROOT / "app/services/oidc.py",
+        "        return SetupCase.FIRST_CLAIM\n    if await unbound_administrators(session):\n",
+        "        return SetupCase.BINDING\n    if await unbound_administrators(session):\n",
+        _BIND103,
+        (_B_NOBODY,),
+    ),
+    (
+        "bind103-banner-ignores-the-case",
+        _SETUP_TOKEN,
+        "    elif case is SetupCase.BINDING:\n",
+        "    elif False:\n",
+        _BIND103,
+        (_B_REBIND, _B_LOCAL_CLAIM),
+    ),
+    (
+        "bind103-banner-always-binding",
+        _SETUP_TOKEN,
+        "    elif case is SetupCase.BINDING:\n",
+        "    elif True:\n",
+        _BIND103,
+        (_B_NOBODY,),
+    ),
+    (
+        "bind103-local-binding-printed",
+        _SETUP_TOKEN,
+        '        raise ValueError("binding is an OIDC-mode setup: name the issuer")\n',
+        "        pass\n",
+        _BIND103,
+        (f"{_BANNER}test_the_banner_refuses_to_print_a_binding_in_local_mode",),
+    ),
+]
+
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.
 TEST_FILES = ["tests"]

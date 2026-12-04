@@ -85,7 +85,7 @@ from app.auth.mcp_oauth_state import (
     lock_key,
 )
 from app.auth.principal import anonymous, internal
-from app.auth.setup_token import SetupToken
+from app.auth.setup_token import SetupCase, SetupToken
 from app.config import Settings, get_settings
 from app.exceptions import UnavailableError
 from app.log_hygiene import name_outgoing_url
@@ -560,13 +560,22 @@ async def unbound_administrators(session: AsyncSession) -> list[PrincipalRecord]
     return [p for p in await tenancy.administrators(session) if p.oidc_subject is None]
 
 
-async def needs_binding(session: AsyncSession) -> bool:
-    """OIDC mode's setup condition: no administrator yet, or an administrator
-    with no `(issuer, subject)`. Either way the next login needs the setup token
-    and binds."""
+async def setup_case(session: AsyncSession) -> SetupCase | None:
+    """OIDC mode's setup condition, and which of its two it is: no administrator yet
+    (`FIRST_CLAIM`), or an administrator with no `(issuer, subject)` (`BINDING`).
+    None when neither holds. The setup token's banner says the case this returns
+    (#103)."""
     if not await tenancy.is_claimed(session):
-        return True
-    return bool(await unbound_administrators(session))
+        return SetupCase.FIRST_CLAIM
+    if await unbound_administrators(session):
+        return SetupCase.BINDING
+    return None
+
+
+async def needs_binding(session: AsyncSession) -> bool:
+    """OIDC mode's setup condition: either case of `setup_case`. Either way the
+    next login needs the setup token and binds."""
+    return await setup_case(session) is not None
 
 
 # --- the flows ----------------------------------------------------------------------
