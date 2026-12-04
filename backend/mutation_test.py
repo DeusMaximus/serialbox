@@ -3316,7 +3316,64 @@ CASES += [
     ),
 ]
 
-# --- #70: a membership's write has its audit-log row. Each of the three claims that
+# What #87 left held by no test (#93). Each named test drives `run()` against the probe
+# and looks at the processes as it returns, or reads a verdict's words. None of these
+# mutants is expected to hang: the SIGTERM case's test waits for `run()` on a thread of
+# its own and goes red, and its `-k` selects it alone, since the file's other tests that
+# stop a run would wait for ever on its mutant.
+CASES += [
+    # The session killed only after a stopped run: a child a passing test left behind
+    # lives on.
+    (
+        "mut87-kill-only-when-stopped",
+        _HARNESS,
+        "            with contextlib.suppress(ProcessLookupError):\n"
+        "                os.killpg(proc.pid, signal.SIGKILL)\n",
+        "            with contextlib.suppress(ProcessLookupError):\n"
+        "                if stopped:\n"
+        "                    os.killpg(proc.pid, signal.SIGKILL)\n",
+        _VERDICT,
+        (f"{_LIMIT_TESTS}test_a_child_a_passing_test_leaves_behind_is_gone_when_the_run_returns",),
+    ),
+    # The named tests, run alone after another test's kill, given the default limit.
+    (
+        "mut87-rerun-default-limit",
+        _HARNESS,
+        "            rerun = runner(expr, expected, limit=limit.seconds)\n    finally:",
+        "            rerun = runner(expr, expected, limit=DEFAULT_LIMIT.seconds)\n    finally:",
+        _VERDICT,
+        (f"{_LIMIT_TESTS}test_the_named_tests_run_alone_with_the_case_s_limit",),
+    ),
+    # A stopped run not waited for after the kill.
+    (
+        "mut87-no-wait-after-the-kill",
+        _HARNESS,
+        "signal.SIGKILL)\n            proc.wait()\n        if stopped:",
+        "signal.SIGKILL)\n        if stopped:",
+        _VERDICT,
+        (f"{_LIMIT_TESTS}test_a_stopped_run_has_been_waited_for_when_run_returns",),
+    ),
+    # SIGTERM, which a test that hangs can ignore.
+    (
+        "mut87-sigterm",
+        _HARNESS,
+        "                os.killpg(proc.pid, signal.SIGKILL)\n            proc.wait()",
+        "                os.killpg(proc.pid, signal.SIGTERM)\n            proc.wait()",
+        "ignores_sigterm",
+        (f"{_LIMIT_TESTS}test_a_hung_test_that_ignores_sigterm_is_stopped_all_the_same",),
+    ),
+    # A stopped unmutated run read through the generic branch, as one that did not pass.
+    (
+        "mut87-stopped-baseline-unread",
+        _HARNESS,
+        "    if base.stopped:\n        # Never a kill",
+        "    if False:\n        # Never a kill",
+        _VERDICT,
+        (f"{_LIMIT_TESTS}test_an_unmutated_selection_that_never_ends_is_never_a_kill",),
+    ),
+]
+
+# --- #70:a membership's write has its audit-log row. Each of the three claims that
 # create one (the setup form, the recovery command, the first provider sign-in) broken
 # on its own: the membership's row left out of the claim's record, recorded as an
 # operation of its own, and (the form's) under another actor. Then the writer giving

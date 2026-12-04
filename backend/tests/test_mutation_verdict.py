@@ -20,17 +20,27 @@ red (the target file holds `original` unmutated):
 - `test_bc`, red on a mutant holding `prefix` (its name starts with `test_b`);
 - `test_c[1]`, `test_c[2]`, red on a mutant holding `param`;
 - `test_d`, never red;
-- `test_hangs`, which never ends on a mutant holding `hang`: it starts a child of its
-  own, as a test that starts a server does, writes both process ids to `pids`, and
+- `test_hangs`, which never ends on a mutant holding `hang`: it ignores SIGTERM, as a
+  test that hangs can, starts a child of its own, as a test that starts a server does
+  (the child inherits the ignored SIGTERM), writes both process ids to `pids`, and
   waits for as long as the run that started it lives. A harness that never stops it
   leaves nothing behind once the run of these tests is itself stopped, and the child
-  ends on its own after a minute.
+  ends on its own after a minute;
+- `test_leaves`, which passes, and on a mutant holding `leave` first starts a child that
+  outlives it, writing both process ids to `pids` (#93).
+
+The probe's pytest is the run's own process, so the first id in `pids` is the process
+`run()` starts and waits for. Whatever `pids` names is killed when a probe test ends, so
+a harness that leaves a process running fails its test and leaves nothing behind.
 """
 
+import contextlib
 import functools
 import os
+import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -41,6 +51,7 @@ from mutation_test import Outcome
 
 PROBE = """
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -49,6 +60,7 @@ from pathlib import Path
 import pytest
 
 TARGET = Path(__file__).parent.parent / "target.txt"
+LEFT = []
 
 
 def mutant():
@@ -79,11 +91,19 @@ def test_d():
 def test_hangs():
     if "hang" not in mutant():
         return
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     (TARGET.parent / "pids").write_text(f"{os.getpid()} {child.pid}")
     started_by = os.getppid()
     while os.getppid() == started_by:
         time.sleep(0.01)
+
+
+def test_leaves():
+    if "leave" not in mutant():
+        return
+    LEFT.append(subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"]))
+    (TARGET.parent / "pids").write_text(f"{os.getpid()} {LEFT[0].pid}")
 """
 
 A = "tests/test_probe.py::test_a"
@@ -91,6 +111,7 @@ B = "tests/test_probe.py::test_b"
 BC = "tests/test_probe.py::test_bc"
 C = "tests/test_probe.py::test_c"
 HANGS = "tests/test_probe.py::test_hangs"
+LEAVES = "tests/test_probe.py::test_leaves"
 
 #: The limit a probe case sets: far above a probe run that ends, which takes well
 #: under a second, and short enough to wait for.
@@ -117,6 +138,10 @@ class Probe:
         self.runs.append((expr, tuple(paths)))
         return self._run(expr, paths, **limit)
 
+    def pids(self):
+        """The ids `pids` names: the probe test's own process, then its child's."""
+        return [int(pid) for pid in (self.root / "pids").read_text().split()]
+
     def judge(self, mutant, *, expr="probe", named=None, anchor="original", limit=None):
         case = ("probe-case", self.target, anchor, mutant, expr)
         if named is not None:
@@ -134,7 +159,14 @@ def probe(tmp_path, monkeypatch):
     # Whatever the suite's own run set, the probe's runs read as the harness's do.
     for name in ("PYTEST_ADDOPTS", "FORCE_COLOR", "PY_COLORS"):
         monkeypatch.delenv(name, raising=False)
-    return Probe(tmp_path)
+    probe = Probe(tmp_path)
+    yield probe
+    # Whatever a probe test started goes with the test that ran it, even when the
+    # harness under test left it running.
+    if (tmp_path / "pids").exists():
+        for pid in probe.pids():
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
 
 
 def lines(verdict):
@@ -347,7 +379,7 @@ def test_a_mutant_that_never_ends_is_stopped_whole_and_is_a_kill_for_a_case_expe
     # The limit ended it, and nothing after the limit kept the harness waiting.
     assert LIMIT <= took < LIMIT + 10, took
     # The test that hung, and the child it started, are both gone.
-    pids = [int(pid) for pid in (probe.root / "pids").read_text().split()]
+    pids = probe.pids()
     assert len(pids) == 2
     assert all(gone(pid) for pid in pids), pids
     # Both runs are the named test alone.
@@ -362,7 +394,7 @@ def test_a_mutant_that_never_ends_in_a_case_expecting_no_hang_is_a_finding(probe
     assert (
         lines(verdict)[-1] == f"-> stopped at the limit of {LIMIT}s, and the case expects no hang"
     )
-    pids = [int(pid) for pid in (probe.root / "pids").read_text().split()]
+    pids = probe.pids()
     assert all(gone(pid) for pid in pids), pids
 
 
@@ -415,3 +447,88 @@ def test_a_hang_no_case_expects_fails_the_run_and_one_expected_does_not(harness)
     assert out.startswith("HANG  unexpected-hang\n")
     assert "\nRED   expected-hang\n" in out
     assert out.split("FAILURES")[1].splitlines()[1:] == ["  - unexpected-hang"]
+
+
+# What `run()` owes every run, whatever its verdict (#93). Each test here drives `run()`
+# itself and looks at the processes as it returns.
+
+
+def test_a_child_a_passing_test_leaves_behind_is_gone_when_the_run_returns(probe):
+    # A run that ends is no reason to leave its session: what a test left running could
+    # go on using the test database while the next run starts.
+    probe.target.write_text("leave")
+    outcome = probe._run("leaves", (LEAVES,), limit=LIMIT)
+    assert (outcome.code, outcome.stopped) == (0, False), outcome
+    assert outcome.summary.startswith("1 passed"), outcome
+    test, child = probe.pids()
+    # pytest has exited, and `run()` reaped it before the kill. The child was sent
+    # SIGKILL as `run()` returned, which the kernel acts on a moment later: the grace
+    # here is that moment, and a child nothing kills lives for a minute.
+    with pytest.raises(ProcessLookupError):
+        os.kill(test, 0)
+    assert gone(child), child
+
+
+def test_a_stopped_run_has_been_waited_for_when_run_returns(probe):
+    probe.target.write_text("hang")
+    outcome = probe._run("hangs", (HANGS,), limit=LIMIT)
+    # Read as `run()` returns, with no grace: the run's own process has been reaped, so
+    # its status is the kill's and no process of that id is left, not even a zombie.
+    assert outcome.stopped, outcome
+    assert outcome.code == -signal.SIGKILL, outcome
+    test, child = probe.pids()
+    with pytest.raises(ProcessLookupError):
+        os.kill(test, 0)
+    # The child is not the harness's to reap: it was killed with the rest of the session.
+    assert gone(child), child
+
+
+#: The limit of the run that checks, during it, that the probe's test ignores SIGTERM:
+#: room for pytest to start and for the check, before the limit stops it.
+STUBBORN_LIMIT = 8
+
+
+def test_a_hung_test_that_ignores_sigterm_is_stopped_all_the_same(probe):
+    probe.target.write_text("hang")
+    outcomes = []
+    started = time.monotonic()
+    harness = threading.Thread(
+        target=lambda: outcomes.append(probe._run("hangs", (HANGS,), limit=STUBBORN_LIMIT)),
+        daemon=True,
+    )
+    harness.start()
+    pids = probe.root / "pids"
+    while not pids.exists() and time.monotonic() - started < STUBBORN_LIMIT:
+        time.sleep(0.05)
+    test, child = probe.pids()
+    # The control: the probe's test, and the child it started, do ignore SIGTERM. Sent
+    # here, well before the limit, it stops neither.
+    for pid in (test, child):
+        os.kill(pid, signal.SIGTERM)
+    time.sleep(0.5)
+    assert time.monotonic() - started < STUBBORN_LIMIT - 1, "the probe started too late to check"
+    assert not ended(test) and not ended(child), "the probe's test does not ignore SIGTERM"
+    # The harness's own stop is not one a test can ignore. A `run()` that never returns
+    # is waiting for a test that ignored it; the fixture's kill then lets it return.
+    harness.join(STUBBORN_LIMIT + 10)
+    assert not harness.is_alive(), "run() did not return: the stop left the test running"
+    assert outcomes[0].stopped and outcomes[0].code == -signal.SIGKILL, outcomes
+    assert gone(test) and gone(child), (test, child)
+
+
+def test_the_named_tests_run_alone_with_the_case_s_limit(tmp_path):
+    # Each of the case's three runs has the case's limit: the unmutated selection, the
+    # mutant's, and the named tests alone after another test's kill.
+    target = tmp_path / "target.txt"
+    target.write_text("original")
+    case = ("probe-case", target, "original", "mutant", "probe", (B,), mutation_test.Limit(LIMIT))
+    limits = []
+    answers = [PASS, Outcome(1, "1 failed in 0.10s", A), Outcome(1, "1 failed in 0.10s", B)]
+
+    def runner(expr, paths=mutation_test.TEST_FILES, *, limit):
+        limits.append(limit)
+        return answers.pop(0)
+
+    verdict = mutation_test.judge(case, runner)
+    assert verdict.name == "RED", verdict.report
+    assert limits == [LIMIT, LIMIT, LIMIT]
