@@ -46,6 +46,10 @@ The process's other libraries are held the same way (#69):
   parameters, and a parser's error the bytes it was sent. The layout is Python's own:
   each link of the chain after Python's sentence for a cause or a context, and an
   exception group's members, each with its own chain, at any depth (#83).
+- **`uvicorn.error`'s records made from an exception's text** rather than handed one
+  (`_uvicorn_error`, #98): a lifespan's failure, whose text is a whole traceback, and a
+  record whose message is an exception object. Each keeps the exception's frames and type,
+  under a sentence of the server's; the text is never read.
 
 What the process writes outside the logging module is held the same way (#79), by hooks
 `install_log_hygiene` installs once, in the api process only:
@@ -74,6 +78,7 @@ from typing import Any
 
 import httpx
 from pydantic import ValidationError
+from uvicorn.lifespan.on import LifespanOn
 
 from app.auth.registry import kept_method
 from app.refusals import UNRECOGNISED_KEY, UNSEEN, findings, recorded_location
@@ -275,6 +280,56 @@ FUTURES_RECORDS: dict[str, tuple[Callable[[Any], Any], ...]] = {
 #: libraries above: uvicorn's error log and the app's own.
 FRAMED_LOGGERS = ("uvicorn.error", "serialbox")
 
+# --- uvicorn's records made from an exception's text (#98) ----------------------------
+
+#: What `uvicorn.error` says for a lifespan's failure, its exception's frames and type
+#: after it. Starlette catches the failure and sends `traceback.format_exc()` as the
+#: message of `lifespan.startup.failed` or `lifespan.shutdown.failed`, and uvicorn writes
+#: that message as a record's text, with no exception (`LifespanOn.send`).
+LIFESPAN_FAILED = "Exception in the application's lifespan"
+
+#: What `uvicorn.error` says for a record whose message is an exception object (a bind
+#: that failed at startup: `logger.error(exc)`), with the record's code location.
+EXCEPTION_AS_MESSAGE = "Exception at %s"
+
+#: The code that writes a lifespan's failure message, as a record names its caller.
+_LIFESPAN_SEND = LifespanOn.send.__code__
+
+
+def _from_lifespan(record: logging.LogRecord) -> bool:
+    """The record is the lifespan's failure message: written by `LifespanOn.send`."""
+    return (
+        record.pathname == _LIFESPAN_SEND.co_filename and record.funcName == _LIFESPAN_SEND.co_name
+    )
+
+
+def _uvicorn_error(record: logging.LogRecord) -> None:
+    """A `uvicorn.error` record whose text was made from an exception, rather than handed
+    its exception, as a record that keeps frames and type holds it (#98).
+
+    - **A message that is an exception object** says `EXCEPTION_AS_MESSAGE`, and the
+      exception becomes the record's.
+    - **The lifespan's failure message** is never read for its frames: its text is a
+      traceback, messages and all, and a message can hold anything, lines that look like
+      frames included. It says `LIFESPAN_FAILED`, and its exception is the one being
+      handled while the message is written (Starlette sends it from its `except` block),
+      when the text is exactly Python's traceback of that exception. Any other text (no
+      exception being handled, another exception's traceback, or no traceback at all)
+      says `DIAGNOSTIC_WITHHELD` with its code location, and nothing else."""
+    if isinstance(record.msg, BaseException):
+        exc = record.msg
+        record.msg = EXCEPTION_AS_MESSAGE
+        record.args = (_location(record),)
+        record.exc_info = record.exc_info or (type(exc), exc, exc.__traceback__)
+    elif _from_lifespan(record):
+        exc = sys.exception()
+        if exc is not None and record.msg == "".join(traceback.format_exception(exc)):
+            record.msg = LIFESPAN_FAILED
+            record.exc_info = (type(exc), exc, exc.__traceback__)
+        else:
+            record.msg = DIAGNOSTIC_WITHHELD
+            record.args = (_location(record),)
+
 
 def _type_name(kind: type) -> str:
     return f"{kind.__module__}.{kind.__qualname__}"
@@ -448,6 +503,8 @@ class PrivateLogRecords:
             _registered(record, FUTURES_RECORDS, DIAGNOSTIC_WITHHELD)
             _keep_frames(record)
         elif _under(record.name, FRAMED_LOGGERS):
+            if record.name == "uvicorn.error":
+                _uvicorn_error(record)
             _keep_frames(record)
         elif record.name == "py.warnings":
             _warning_record(record)

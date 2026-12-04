@@ -24,6 +24,10 @@ are read from the group itself, not from what the subclass hands back.
 test: Starlette's, for a `BaseHTTPMiddleware` and for a streaming response's body, and
 the MCP mount's, for a tool body. Each test pins the shape of the exception the record was
 made from, so a framework upgrade that changes it fails here first.
+
+#98 holds the records `uvicorn.error` makes from an exception's text rather than from the
+exception: a lifespan's failure at startup or at shutdown, whose text is the whole
+traceback, and a record whose message is an exception object (a bind that fails).
 """
 
 from __future__ import annotations
@@ -44,6 +48,7 @@ from pathlib import Path
 import anyio
 import pytest
 from fastmcp import Client
+from uvicorn.lifespan import on as uvicorn_lifespan
 
 from app.auth.principal import Scope
 from app.log_hygiene import PrivateLogRecords
@@ -438,11 +443,9 @@ uvicorn.Server(uvicorn.Config(app, http="h11", proxy_headers=False, workers=1)).
 """
 
 
-@contextlib.contextmanager
-def _a_real_server(script: str, *args: str, log: Path, env: dict[str, str] | None = None):
-    """A real uvicorn running `script` on a socket the test bound, everything it writes to
-    `log`. Yields the port once the server accepts connections; on the way out the server
-    is stopped and waited for, so `log` then holds all it wrote."""
+def _start(script: str, *args: str, log: Path, env: dict[str, str] | None = None):
+    """Start a real uvicorn running `script` on a socket the test bound, everything it
+    writes to `log`. Returns the process and the port."""
     listener = socket.socket()
     listener.bind(("127.0.0.1", 0))
     port = listener.getsockname()[1]
@@ -456,6 +459,27 @@ def _a_real_server(script: str, *args: str, log: Path, env: dict[str, str] | Non
             cwd=BACKEND,
         )
     listener.close()
+    return process, port
+
+
+def _a_server_that_stops(script: str, *args: str, log: Path) -> int:
+    """A real uvicorn running `script` that stops on its own (its startup fails), waited
+    for. Returns its exit status; `log` then holds all it wrote."""
+    process, _port = _start(script, *args, log=log)
+    try:
+        return process.wait(timeout=30)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+
+
+@contextlib.contextmanager
+def _a_real_server(script: str, *args: str, log: Path, env: dict[str, str] | None = None):
+    """A real uvicorn running `script` on a socket the test bound, everything it writes to
+    `log`. Yields the port once the server accepts connections; on the way out the server
+    is stopped and waited for, so `log` then holds all it wrote."""
+    process, port = _start(script, *args, log=log, env=env)
     try:
         deadline = time.monotonic() + 20
         while True:
@@ -579,22 +603,24 @@ def _every(exc, seen):
         for member in exc.exceptions:
             yield from _every(member, seen)
 
+def _seen(logger, exc, **more):
+    lines = [
+        [traceback.format_exception_only(each)[-1].rstrip("\n"),
+         f"{type(each).__module__}.{type(each).__qualname__}: <omitted>"]
+        for each in _every(exc, [])
+    ]
+    seen = {"logger": logger, "shape": _shape(exc),
+            "python_s_own": "".join(traceback.format_exception(exc)).rstrip("\n"),
+            "type_lines": lines, **more}
+    with open(sys.argv[-1], "a") as out:
+        out.write(json.dumps(seen) + "\n")
+
 _made = logging.getLogRecordFactory()
 
 def _observe(*args, **kwargs):
     exc_info = args[6] if len(args) > 6 else kwargs.get("exc_info")
     if exc_info and isinstance(exc_info, tuple) and exc_info[1] is not None:
-        exc = exc_info[1]
-        lines = [
-            [traceback.format_exception_only(each)[-1].rstrip("\n"),
-             f"{type(each).__module__}.{type(each).__qualname__}: <omitted>"]
-            for each in _every(exc, [])
-        ]
-        seen = {"logger": args[0], "shape": _shape(exc),
-                "python_s_own": "".join(traceback.format_exception(exc)).rstrip("\n"),
-                "type_lines": lines}
-        with open(sys.argv[-1], "a") as out:
-            out.write(json.dumps(seen) + "\n")
+        _seen(args[0], exc_info[1])
     return _made(*args, **kwargs)
 
 logging.setLogRecordFactory(_observe)
@@ -826,3 +852,336 @@ async def test_under_a_real_server_a_tool_s_task_group_failure_keeps_frames_and_
     assert "| builtins.ExceptionGroup: <omitted>" in logged, logged
     assert "| builtins.ValueError: <omitted>" in logged and ", in import_rows\n" in logged
     assert "| builtins.KeyError: <omitted>" in logged and ", in fetch_document\n" in logged
+
+
+# --- a lifespan's failure (#98) --------------------------------------------------------
+#
+# Starlette catches a lifespan's failure and sends `traceback.format_exc()` as the message
+# of `lifespan.startup.failed` or `lifespan.shutdown.failed`; uvicorn writes that message
+# as the text of a `uvicorn.error` record, with no exception (`LifespanOn.send`). The
+# record holds the traceback the exception's message is in, so the record factory writes
+# it from the exception being handled while the message is sent, when the text is exactly
+# Python's traceback of that exception, and withholds any other text whole.
+
+#: Wrapped around `app` by a script, after `OBSERVER`: when the app sends a lifespan's
+#: failure, it writes to the observer's file the message's type, the message, and the
+#: exception being handled as it is sent (`_seen`), then hands the message on untouched.
+LIFESPAN_OBSERVER = r"""
+served = app
+
+async def app(scope, receive, send):
+    if scope["type"] != "lifespan":
+        return await served(scope, receive, send)
+
+    async def observed(message):
+        if message["type"].endswith(".failed"):
+            _seen(message["type"], sys.exception(), message=message.get("message"))
+        await send(message)
+
+    await served(scope, receive, observed)
+"""
+
+#: The script the lifespan rows run: the shipped app's lifespan, wrapped in one that
+#: fails with the caller's text at startup or at shutdown, either around the shipped one
+#: (`outside`) or within it (`inside`, so the failure passes through the app's lifespan and
+#: the MCP session manager's task group): once (`bare`), raised from another (`chained`),
+#: or as an asyncio task group whose two tasks fail (`group`).
+LIFESPAN_SCRIPT = (
+    r"""
+import asyncio, contextlib, socket, sys, uvicorn
+import app.main as main
+
+placeholder, when, where, failure = sys.argv[2:6]
+
+async def import_rows():
+    raise ValueError("row failed for " + placeholder)
+
+async def fetch_document():
+    raise KeyError(placeholder)
+
+async def fail():
+    if failure == "bare":
+        raise ValueError(placeholder)
+    if failure == "chained":
+        try:
+            raise LookupError(placeholder)
+        except LookupError as inner:
+            raise ValueError(placeholder) from inner
+    async with asyncio.TaskGroup() as group:
+        group.create_task(import_rows())
+        group.create_task(fetch_document())
+
+app = main.create_app(authorization=True)
+shipped = app.router.lifespan_context
+
+@contextlib.asynccontextmanager
+async def lifespan(app_):
+    if (when, where) == ("startup", "outside"):
+        await fail()
+    async with shipped(app_) as state:
+        if (when, where) == ("startup", "inside"):
+            await fail()
+        yield state
+        if (when, where) == ("shutdown", "inside"):
+            await fail()
+    if (when, where) == ("shutdown", "outside"):
+        await fail()
+
+app.router.lifespan_context = lifespan
+"""
+    + OBSERVER
+    + LIFESPAN_OBSERVER
+    + SERVE
+)
+
+#: Each row: when the lifespan fails, where, how, and the shape of the exception Starlette
+#: handles as it sends the failure, as Starlette 1.4, FastAPI and the MCP SDK hand it over.
+#: Within the shipped lifespan, the failure passes through the MCP session manager's anyio
+#: task group, which wraps it in a group of its own, with the failure itself as the group's
+#: suppressed context (anyio raises the group `from None` while handling it).
+LIFESPAN_ROWS = [
+    pytest.param("startup", "outside", "bare", "ValueError", id="startup-bare"),
+    pytest.param(
+        "startup", "outside", "chained", "ValueError from LookupError", id="startup-chained"
+    ),
+    pytest.param(
+        "startup", "outside", "group", "ExceptionGroup[ValueError, KeyError]", id="startup-group"
+    ),
+    pytest.param("shutdown", "outside", "bare", "ValueError", id="shutdown-bare"),
+    pytest.param(
+        "shutdown", "outside", "chained", "ValueError from LookupError", id="shutdown-chained"
+    ),
+    pytest.param(
+        "shutdown",
+        "outside",
+        "group",
+        "ExceptionGroup[ValueError, KeyError]",
+        id="shutdown-group",
+    ),
+    pytest.param(
+        "startup",
+        "inside",
+        "chained",
+        "ExceptionGroup[ValueError from LookupError] (suppressing ValueError from LookupError)",
+        id="startup-inside-chained",
+    ),
+    pytest.param(
+        "shutdown",
+        "inside",
+        "group",
+        "ExceptionGroup[ExceptionGroup[ValueError, KeyError]]"
+        " (suppressing ExceptionGroup[ValueError, KeyError])",
+        id="shutdown-inside-group",
+    ),
+]
+
+
+@pytest.mark.parametrize(("when", "where", "failure", "shape"), LIFESPAN_ROWS)
+def test_under_a_real_server_a_lifespan_failure_keeps_frames_and_types(
+    tmp_path, when, where, failure, shape
+):
+    """Under a real uvicorn, the lifespan fails at startup or at shutdown with the
+    caller's text: `uvicorn.error` writes the server's sentence and Python's own traceback
+    of the exception Starlette was handling, every frame and every type, holds none of the
+    caller's text, and still says the startup or the shutdown failed."""
+    log, observed = tmp_path / "uvicorn.log", tmp_path / "observed.jsonl"
+    args = (PLACEHOLDER, when, where, failure, str(observed))
+    if when == "startup":
+        assert _a_server_that_stops(LIFESPAN_SCRIPT, *args, log=log) == 3, log.read_text()
+    else:
+        with _a_real_server(LIFESPAN_SCRIPT, *args, log=log):
+            pass
+    logged = log.read_text()
+    # The app sent one failure, and no record was handed an exception: uvicorn wrote the
+    # message as a record's text.
+    seen = _observed(observed)
+    assert [record["logger"] for record in seen] == [f"lifespan.{when}.failed"], seen
+    assert seen[0]["shape"] == shape, seen[0]["python_s_own"]
+    # What Starlette sent is Python's own traceback of the exception it was handling.
+    assert seen[0]["message"] == seen[0]["python_s_own"] + "\n"
+    assert (
+        "ERROR:    Exception in the application's lifespan\n" + _server_s(seen[0]) + "\n"
+    ) in logged, logged
+    assert PLACEHOLDER not in logged, logged
+    assert f"ERROR:    Application {when} failed. Exiting.\n" in logged, logged
+    # The failing frames and types, named: the script runs from `-c`, so its frames have
+    # no source line.
+    assert ", in fail\n" in logged and ", in lifespan\n" in logged, logged
+    assert "builtins.ValueError: <omitted>" in logged, logged
+    if failure == "chained":
+        assert "builtins.LookupError: <omitted>" in logged, logged
+    if failure == "group":
+        assert "| builtins.ExceptionGroup: <omitted>" in logged, logged
+        assert ", in import_rows\n" in logged and ", in fetch_document\n" in logged, logged
+        assert "| builtins.KeyError: <omitted>" in logged, logged
+    if where == "inside":
+        assert f'{os.path.join("app", "main.py")}", line' in logged, logged
+
+
+#: A real server whose bind fails: the port is held by the test. uvicorn writes the
+#: `OSError` as a record's message (`logger.error(exc)` in `Server.startup`), after the
+#: app is built and its lifespan has started.
+BIND_SCRIPT = r"""
+import sys, uvicorn
+import app.main as main
+
+app = main.create_app(authorization=True)
+uvicorn.Server(
+    uvicorn.Config(app, host="127.0.0.1", port=int(sys.argv[2]), http="h11", proxy_headers=False)
+).run()
+"""
+
+
+def test_under_a_real_server_an_exception_written_as_a_message_keeps_frames_and_type(tmp_path):
+    """A bind that fails: `uvicorn.error` writes the server's sentence with the record's
+    code location, and the `OSError`'s frames and type, never its message (which names the
+    address)."""
+    log = tmp_path / "uvicorn.log"
+    with socket.socket() as held:
+        held.bind(("127.0.0.1", 0))
+        held.listen()
+        port = held.getsockname()[1]
+        status = _a_server_that_stops(BIND_SCRIPT, str(port), log=log)
+    logged = log.read_text()
+    assert status == 3, logged
+    assert re.search(r"ERROR:    Exception at uvicorn\.error\.startup:\d+\n", logged), logged
+    assert "Traceback (most recent call last):\n" in logged, logged
+    assert ", in startup\n" in logged and ", in create_server\n" in logged, logged
+    assert "builtins.OSError: <omitted>\n" in logged, logged
+    assert "attempting to bind" not in logged and str(port) not in logged, logged
+
+
+# The record factory alone, for each kind of text the lifespan's record can hold. A record
+# is made as uvicorn makes it: on `uvicorn.error`, from `LifespanOn.send`'s file and name.
+
+
+def _lifespan_record(text, *, pathname: str | None = None, func: str = "send") -> str:
+    """`text` written as uvicorn writes a lifespan's failure, through the record factory,
+    and formatted as a handler would."""
+    factory = PrivateLogRecords(logging.LogRecord)
+    record = factory(
+        "uvicorn.error",
+        logging.ERROR,
+        pathname or uvicorn_lifespan.__file__,
+        121,
+        text,
+        (),
+        None,
+        func,
+    )
+    return logging.Formatter("%(message)s").format(record)
+
+
+@pytest.mark.parametrize("row", ROWS)
+def test_a_lifespan_failure_is_written_from_the_exception_being_handled(row):
+    """Starlette's text, written while it handles the exception, is that exception's
+    traceback: the record is the server's sentence and Python's own traceback of it, each
+    type line the server's, as any kept exception is. The rows are the kept exceptions'
+    own: groups, chains, cycles."""
+    try:
+        ROWS[row]()
+    except BaseException as exc:  # noqa: BLE001 -- the row's exception, whatever it is
+        written = _lifespan_record(traceback.format_exc())
+        caught = exc
+    assert PLACEHOLDER not in written, written
+    assert written == "Exception in the application's lifespan\n" + _python_s_own(caught)
+
+
+def _another_s_traceback() -> str:
+    try:
+        raise LookupError(PLACEHOLDER)
+    except LookupError:
+        return traceback.format_exc()
+
+
+#: Text the lifespan's record holds that is not the traceback of the exception being
+#: handled, and whether an exception is being handled as it is written.
+NOT_ITS_TRACEBACK = {
+    "plain text, nothing handled": (f"startup failed for {PLACEHOLDER}\n", False),
+    "plain text, while handling": (f"startup failed for {PLACEHOLDER}\n", True),
+    "another's traceback, nothing handled": (_another_s_traceback(), False),
+    "another's traceback, while handling": (_another_s_traceback(), True),
+    "Python's text for no exception": (f"NoneType: None\n{PLACEHOLDER}", False),
+    "Python's text for no exception alone": ("NoneType: None\n", False),
+    "empty": ("", True),
+}
+
+
+@pytest.mark.parametrize("row", NOT_ITS_TRACEBACK)
+def test_a_lifespan_s_other_text_is_withheld_whole(row):
+    """Text that is not the traceback of the exception being handled (none at all,
+    another's, or one with a line added below) is withheld whole: the record says where
+    it was written and nothing else, frames included."""
+    text, handling = NOT_ITS_TRACEBACK[row]
+    if handling:
+        try:
+            raise ValueError(PLACEHOLDER)
+        except ValueError:
+            written = _lifespan_record(text)
+    else:
+        written = _lifespan_record(text)
+    assert re.fullmatch(
+        r"Library diagnostic at uvicorn\.error\.send:121; its words are withheld \(rule 20\)",
+        written,
+    ), written
+
+
+def test_a_traceback_with_a_line_added_is_withheld_whole():
+    """The exception's own traceback with a line after it that looks like a frame: the
+    text is not Python's, so none of it is kept."""
+    try:
+        raise ValueError(PLACEHOLDER)
+    except ValueError:
+        forged = traceback.format_exc() + f'  File "{PLACEHOLDER}", line 1, in run\n'
+        written = _lifespan_record(forged)
+    assert written == (
+        "Library diagnostic at uvicorn.error.send:121; its words are withheld (rule 20)"
+    )
+
+
+@pytest.mark.parametrize(
+    ("pathname", "func"),
+    [
+        pytest.param(str(BACKEND / "uvicorn" / "lifespan" / "on.py"), "send", id="another-file"),
+        pytest.param(None, "startup", id="another-function"),
+    ],
+)
+def test_uvicorn_s_other_records_keep_their_words(pathname, func):
+    """A `uvicorn.error` record written anywhere but the lifespan's `send` keeps its words:
+    uvicorn's own sentences, "Application startup failed. Exiting." among them."""
+    for sentence in ("Application startup failed. Exiting.", "Waiting for application startup."):
+        try:
+            raise ValueError(PLACEHOLDER)
+        except ValueError:
+            assert _lifespan_record(sentence, pathname=pathname, func=func) == sentence
+
+
+def test_an_exception_written_as_a_message_keeps_frames_and_type():
+    """`logger.error(exc)` on `uvicorn.error`: the server's sentence with the record's code
+    location, and the exception's frames and type, never its message."""
+    exc = _caught(second_member)
+    written = _lifespan_record(exc, func="startup")
+    assert PLACEHOLDER not in written, written
+    assert written == "Exception at uvicorn.error.startup:121\n" + _python_s_own(exc)
+
+
+def test_an_exception_handed_beside_one_written_as_a_message_is_the_record_s():
+    """`logger.error(exc, exc_info=other)`: the exception handed to the record is the one
+    it keeps, frames and type; the one written as its message is withheld like any
+    message."""
+    written_as_message = _caught(first_member)
+    handed = _caught(second_member)
+    factory = PrivateLogRecords(logging.LogRecord)
+    record = factory(
+        "uvicorn.error",
+        logging.ERROR,
+        uvicorn_lifespan.__file__,
+        121,
+        written_as_message,
+        (),
+        _info(handed),
+        "startup",
+    )
+    written = logging.Formatter("%(message)s").format(record)
+    assert PLACEHOLDER not in written, written
+    assert written == "Exception at uvicorn.error.startup:121\n" + _python_s_own(handed)
