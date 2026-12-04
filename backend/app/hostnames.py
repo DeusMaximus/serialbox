@@ -78,26 +78,27 @@ def is_unspecified_host(host: str) -> bool:
         return False
 
 
-def validate_host_pattern(entry: str, *, setting: str, allow_wildcard: bool) -> str:
-    """The normalised form of one configured host, or a `ValueError` naming the
-    setting. Accepted: an IP address that names something, or a DNS name;
+def validate_host_pattern(entry: str, *, where: str, allow_wildcard: bool) -> str:
+    """The normalised form of one configured host, or a `ValueError` naming `where`
+    (the setting, and in a list the entry's position) and never the entry (#61).
+    Accepted: an IP address that names something, or a DNS name;
     with `allow_wildcard`, also the one wildcard form `*.domain`. Refused: a
     bare or port-qualified `*`, `**`, `[*]`, a wildcard anywhere but the leading
     label, a leading dot, empty labels — anything whose normalised form would
     admit more than the operator wrote."""
     normalized = normalize_host(entry)
     if not normalized:
-        raise ValueError(f"{setting} entry {entry!r} names no host")
+        raise ValueError(f"{where} names no host")
     if is_ip_literal(normalized):
         if ip_address(normalized).is_unspecified:
-            raise ValueError(f"{setting} entry {entry!r} is an unspecified address, not a name")
+            raise ValueError(f"{where} is an unspecified address, not a name")
         return normalized
     if not _HOSTNAME_RE.fullmatch(normalized):
         raise ValueError(
-            f"{setting} entry {entry!r} is not a host name, an IP address or a "
+            f"{where} is not a host name, an IP address or a "
             "*.domain wildcard (a bare '*', a port-qualified '*', or a wildcard "
             "anywhere but the leading label would admit every host)"
         )
     if normalized.startswith("*.") and not allow_wildcard:
-        raise ValueError(f"{setting} entry {entry!r} may not be a wildcard")
+        raise ValueError(f"{where} may not be a wildcard")
     return normalized
