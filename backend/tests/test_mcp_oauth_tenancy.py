@@ -81,7 +81,7 @@ async def _two_tenants() -> dict[str, tuple[uuid.UUID, uuid.UUID]]:
         assert owner_caller is not None and owner_caller.tenant_id != other
         return {
             OWNER_SUB: (owner.id, owner_caller.tenant_id),
-            SECOND_SUB: (second.id, other),
+            SECOND_SUB: (second.principal.id, other),
         }
 
 

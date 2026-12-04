@@ -10,8 +10,9 @@ writes the code that whoever claims chose, in the same transaction:
 2. `choose_reference_currency` writes it to the tenant's row, **before** the
    administrator is created, because `tenancy.create_principal` refuses to give a
    tenant an administrator while it has no currency (invariant S17);
-3. `ChosenCurrency.record` writes the `audit_log` row once the claim knows who
-   wrote: the new principal under the session the claim opens, or the host.
+3. the claim records the write it returns (`audit_log.record`), with the
+   membership it creates, once it knows who wrote: the new principal under the
+   session the claim opens, or the host.
 
 Nothing here clears a currency, and nothing writes one outside a first claim. A
 screen that shows and changes it is a later issue.
@@ -23,8 +24,6 @@ from __future__ import annotations
 
 import re
 import uuid
-from dataclasses import dataclass
-from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -73,39 +72,15 @@ def canonical_reference_currency(raw: str | None) -> str:
     return code.upper()
 
 
-@dataclass(frozen=True)
-class ChosenCurrency:
-    """A reference currency written to a tenant's row and not yet audited: the row's
-    images either side of the write. The claim that chose it calls `record` once it
-    knows who wrote."""
-
-    tenant_id: uuid.UUID
-    before: dict[str, Any]
-    after: dict[str, Any]
-
-    async def record(self, session: AsyncSession, actor: audit_log.Actor) -> None:
-        """The write's `audit_log` row: an update of the tenant's settings, with
-        both images, in the claim's transaction (rule 17)."""
-        await audit_log.record_update(
-            session,
-            actor=actor,
-            tenant_id=self.tenant_id,
-            entity_type=TenantSettings.__tablename__,
-            entity_id=self.tenant_id,
-            summary=_SUMMARY,
-            before=self.before,
-            after=self.after,
-        )
-
-
 async def choose_reference_currency(
     session: AsyncSession, *, tenant_id: uuid.UUID, code: str
-) -> ChosenCurrency:
+) -> audit_log.Write:
     """Write the reference currency a first claim chose to `tenant_id`'s row, and
     no other. `code` is `canonical_reference_currency`'s. The caller holds the
-    write gate, has found the tenant unclaimed, and records the write
-    (`ChosenCurrency.record`) before it commits. A currency an earlier revision 001
-    seeded on a database nobody claimed is replaced: nothing was recorded under it."""
+    write gate, has found the tenant unclaimed, and records the returned write
+    (`audit_log.record`, with the claim's other rows) before it commits. A currency
+    an earlier revision 001 seeded on a database nobody claimed is replaced: nothing
+    was recorded under it."""
     row = await session.get(TenantSettings, tenant_id, with_for_update=True)
     if row is None:
         raise RuntimeError(_MISSING_SETTINGS)
@@ -114,4 +89,11 @@ async def choose_reference_currency(
     row.reference_currency = code
     await session.flush()
     await session.refresh(row)
-    return ChosenCurrency(tenant_id=tenant_id, before=before, after=audit_log.image(row))
+    return audit_log.updated(
+        tenant_id=tenant_id,
+        entity_type=TenantSettings.__tablename__,
+        entity_id=tenant_id,
+        summary=_SUMMARY,
+        before=before,
+        after=audit_log.image(row),
+    )
