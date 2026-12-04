@@ -40,6 +40,7 @@
     "signOutUnconfirmed": "Couldn't confirm the sign-out: Serialbox didn't answer. Try again.",
     "checking": "Checking…",
     "oidcSetupIntro": "This instance has no administrator yet. Paste the setup token from the API log, then sign in at your identity provider. The account you sign in with becomes the administrator.",
+    "oidcBindIntro": "This instance has an administrator waiting to be bound to an account at your identity provider. Paste the setup token from the API log, then sign in there. The account you sign in with is bound to that administrator.",
     "oidcLoginIntro": "This instance signs in through your identity provider.",
     "continueWithProvider": "Continue with {{provider}}",
     "redirecting": "Taking you to {{provider}}…",
