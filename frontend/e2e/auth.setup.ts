@@ -8,6 +8,11 @@
  * log line. A **claimed** instance is only ever signed into: if the suite's
  * credentials are not its administrator's, the run stops with the two ways
  * out, rather than resetting a credential the suite did not create.
+ *
+ * The recovery command and not the setup form: the API this project speaks to
+ * may be one Playwright reused rather than started, and then its token was
+ * printed to a process this run cannot read. The form's real claim is
+ * `first-claim.spec.ts`'s, against an API it starts itself (#90).
  */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";

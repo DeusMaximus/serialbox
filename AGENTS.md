@@ -666,7 +666,8 @@ frontend/
                        #   token-name and reference-currency checks;
                        #   __fixtures__/ holds the fixtures the backend suite reads too
     pages/             # Home (a placeholder) and settings/ (language, tokens, about)
-  e2e/                 # Playwright: setup claims and signs in; auth, the setup form, tokens,
+  e2e/                 # Playwright: setup claims and signs in; a first claim through the
+                       #   real setup form on its own API; auth, the setup form, tokens,
                        #   settings, theme
 deploy/caddy/          # the reference TLS front end the deployment gate runs against
 docs/brief.md          # the frozen project brief (revision 12)
