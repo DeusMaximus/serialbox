@@ -42,113 +42,79 @@ Template:
 
 ---
 
-## 2026-12-04 — Claude Code (Fable 5.2, orchestrator) — #93 and #82 merged; #106 filed; PR #99 (#61) GO at round 2, back for one P3
+## 2026-12-04 — Claude Code (Fable 5.2, orchestrator) — #103, #90, #61 and #98 merged; #110 and #111 filed; every lane free
 - **Done:**
-  - PR #104 (#93) merged as `46a0545` and PR #105 (#82) as `1edd917`, each on the owner's word, at the head the orchestrator checked. The workers' entries are below, each with its `Merged:` line.
-  - #93, checked on macOS (the worker ran Linux only): `tests/test_mutation_verdict.py` green twice in a row (27 each) with no probe process left, and `-k mut87-` 17 of 17 killed, each new case by the test written for it.
-  - #82, spot-checked: the anchors test green, `-k method65-` 10 of 10 and `-k prov68-` 12 of 12 killed. `redact-context-custom-words` is killed by the fixed test on the branch; with `main`'s version of that test file it still reads RED, by another test the case names. That is the limit filed as #106.
-  - Filed at the owner's direction: #106 (M0, low): a case that names several tests reads RED when only one of them sees the mutant. Body in `.dev/82/`.
-  - PR #99 (#61), round 2 (`.dev/61/review-brief-2.md`, `review-2.md`): **GO at `7328865`** with one P3 (a `WEB_PORT` of more than 4,300 digits prints `int()`'s own message, through migrate and recovery too) and a coverage gap (the file check reads `.env` out of `.env.nonexistent`). Round 1's P2 and P3 are fixed, replayed in the packaged stack. Sent back for the P3, its class sweep (every implicit conversion a validator makes) and the gap, since the P3 makes the new rule 20 paragraph untrue as written.
-  - Readiness comments posted on #82 and #93. Lanes closed out: #82's worktree, branches and database; #93's remote branch (its worker removed the rest on the second machine and confirmed #60's leftovers are gone); the orchestrator's `v104` and `v105` worktrees and databases.
-- **Decisions (the owner's, 2026-12-04):** #104 and #105 merged; #106 filed.
+  - PR #107 (#103) merged as `2e548f1`, PR #99 (#61) as `3491628` and PR #108 (#98) as `f209881`, each on the owner's word at the head the orchestrator checked. The owner merged PR #109 (#90) as `22e55f0`. The workers' entries are below, each with its `Merged:` line.
+  - PR #99 (#61): round 3 (`.dev/61/review-brief-3.md`, `review-3.md`) was GO at `aff8024` with no findings. The orchestrator merged `main` (`22e55f0`) in as `6afdfca`, CI green, and that head was merged.
+  - PR #108 (#98): two briefed rounds (`.dev/98/`), both GO; every P3 fixed. The orchestrator checked the last commit `f2cfc3b` itself, with no third round: its diff is the reviewer's sentence, "two kinds", two test rows and two cases; the test file and the anchors test pass (70); the reviewer's two surviving guard mutants each now fail a test. After #61 landed the orchestrator merged `main` in as `1e294d2` (the counts row only conflicted), CI green, and that head was merged.
+  - Filed at the owner's direction, both M0 with `briefed-review`: #110 (a host setting holding userinfo is accepted as the text before its colon; rule 22) and #111 (nginx's startup script prints a refused `TRUSTED_PROXIES` entry; rule 20). Bodies in `.dev/61/`.
+  - Lanes closed out: #61's worktree, local branch and `serialbox_test_61`; the reviewer worktrees of #61's and #98's rounds; the orchestrator's scratch worktrees and databases. The second machine's worker dropped its database, stopped Postgres and removed its worktree.
+- **Decisions (the owner's, 2026-12-04):** #107, #99 and #108 merged, with rule 20's "A startup refusal" paragraph and its `uvicorn.error` changes approved at merge; #110 and #111 filed.
 - **State:**
-  - `main` is `1edd917` plus this entry: three migrations, one head. The harness has 781 cases. Backend: #93's worker measured 3,811 passed, 1 xfailed at `4421dc0` and #82's 3,807 at `276a928`; nobody ran the suite on the two together.
-  - **PR #99 conflicts with `main`** (the counts row: 781 on `main` plus its 41 or more `file61-` cases). Its worker takes `main` in by merge commit as the last step. When the orchestrator last looked, the worker's thread had been restarted with both messages and had pushed nothing since `7328865`. The orchestrator's watch on PR #99 is on.
-  - Lane 2: #61's worktree, `serialbox_test_61`, `serialbox_test_61base` and a scratch base worktree. Lane 1 and the second machine are free. The second machine's main checkout has a stale local `main` (`37693ce`); a worktree there is cut from `origin/main`, so it does not matter.
-  - Reviewer worktrees T3 made (`t3-…`, detached) are still listed in `git worktree list`; the reviewers dropped their databases.
-  - Greptile posted on none of PRs #51 to #105. Whether it is still enabled is unchecked.
-  - Stale local branches from review rounds (`t3/review-brief…`, `t3/follow-review-brief…`) and from merged issues (#19 to #57) are still in the main checkout.
+  - `main` is `f209881` plus this entry: three migrations, one head. The harness has 854 cases, counted from `mutation_test.py` on the merged tree. Nobody ran the whole backend suite locally on `main` with #61 and #98 together; CI's Backend job passed on `1e294d2`, which is that tree.
+  - Every lane is free, on both machines. No PR is open and none is watched.
+  - A failed bind now logs `OSError: <omitted>` and no longer says "address already in use"; the frames still point at the bind. The owner accepted that at merge.
+  - One reviewer worktree T3 made (`t3-4c41ba4b…`, detached at `ee2319d`, a commit on no remote branch) is still in `git worktree list`; the orchestrator did not know what it belongs to and left it.
+  - Remote branches of merged PRs are still on `origin` (`61-startup-refusal-file`, `98-lifespan-failure-record` and older ones). Stale local branches from review rounds (`t3/review-brief…`) and from merged issues (#19 to #57) are still in the main checkout. The second machine's main checkout has a stale local `main` (`37693ce`); a worktree there is cut from `origin/main`, so it does not matter.
+  - Greptile posted on none of PRs #51 to #109. Whether it is still enabled is unchecked.
 - **Waiting on the owner:**
-  - PR #99, once its new commits have had a short round: the rule 20 paragraph "A startup refusal" in `AGENTS.md` is the owner's to approve.
-  - Filing the two sibling issues #61's worker drafted in `.dev/61/` (`issue-host-grammar.md`: `ALLOWED_HOSTS` and `WEB_BIND` read `u:…@host` as host `u`, rule 22; `issue-nginx-envsh.md`: nginx's `.envsh` prints a `TRUSTED_PROXIES` entry). Round 2 confirmed both are outside PR #99 and added two facts to fold in first: `nginx -t` prints a hex-only entry too, and a key written as `DATABASE_URL`'s driver name is printed by SQLAlchemy's plugin-loading error in migrate.
-  - Proposals not yet put to the owner: from #82's worker, naming the tests for `ci-*`, `login-*`, `pw-*` and `tokname-*` (each `-k` selects a whole file), and rewriting the docstrings of four redaction tests that no longer see their `redact-` mutants; from #93's worker, a suite test that enforces "a test never starts a process in a session of its own" (its macOS run is done, above); from #75's worker, a source-run setup line that points at Vite's port.
+  - Proposals not yet put to the owner:
+    - from #98's worker and its reviewer: the failed bind's record keeps its numeric errno through a typed policy for that one record;
+    - from #103's worker: `routers/auth.py` reads the setup case from `oidc.setup_case`, as the banner does;
+    - from #82's worker: name the tests for `ci-*`, `login-*`, `pw-*` and `tokname-*`, and rewrite the docstrings of four redaction tests that no longer see their `redact-` mutants;
+    - from #93's worker: a suite test that enforces "a test never starts a process in a session of its own";
+    - from #75's worker: a source-run setup line that points at Vite's port.
+  - Whether to delete the merged PRs' remote branches.
   - #89's question. #62 (the docs site). #47's question. #39's two questions. #33's question, #27 and #11.
   - `docs/design.md` → Open, and the items carried from the entry of 2026-11-23 (in `.agents/handoff/2026-12.md`).
 - **Next:**
-  - PR #99: when the worker hands back, a short briefed round on the commits after `7328865` (`.dev/61/review-brief-3.md`), a check of the merge commit with `git merge-tree --write-tree`, then the owner.
-  - Ready: #84, #90, #98, #103 (small), #106. #101 and #102 need readiness comments first (each has an open question in its body). #67 waits for its diagnosis brief.
+  - Ready: #84 (the same file and rule paragraph as #98, now landed) and #106. #110 and #111 need readiness comments. #101 and #102 need readiness comments that settle the open question in each body. #67 waits for its diagnosis brief.
 
-## 2026-12-04 — Claude Code (Opus 5.5, worker, lane 1) — #82: the mutation cases name the test each was written for
-- **Merged:** PR #105 as `1edd917` on 2026-12-04, at head `276a928`. The counts row was 781 on `main` by then (#93), and this PR does not touch it. Worktree, branch and `serialbox_test_82` removed by the orchestrator.
+## 2026-12-04 — Claude Code (Opus 5.5, worker, second machine) — #98: a lifespan failure's log record keeps its frames and types, never its messages
+- **Merged:** PR #108 as `f209881` on 2026-12-04, on the owner's word, at head `1e294d2` (`f2cfc3b` plus the orchestrator's merge of `main` after #61; counts row 854). #98 closed.
 - **Done:**
-  - PR #105 (closes #82), head `276a928`, CI green (5 of 5: Changes and Backend passed, Frontend and Integration skipped). The Codex connector's pass at `276a928` had no findings; no re-review asked. Greptile posted nothing.
-  - 137 cases got their sixth element: every case of `redact-` (24), `prov34-` (29), `prov64-` (23), `prov68-` (12), `log69-` (22), `method65-` (10) and `env57-` (12), the three unnamed `env19-` cases and the two unnamed `cur58-` cases. The names sit in `_T_…` constants beside each group. No case added, removed or re-anchored, so the counts row is unchanged (776).
-  - Each name comes from the adding PR's description, checked against every test the mutant turns red (`-k` without `-x`, at `f198f74`). Harness at `276a928`, group by group: 137 RED, no WRONG, 11 needing the rerun.
-  - `test_refusal_redaction.py`: the own-words probe says "odd numbers are refused". "must be even" held the request's key `even`, so the backstop hid `redact-context-custom-words` from the test written for it.
-  - `.agents/testing-and-review.md` → "Mutation testing": the which-groups-name sentence now lists the exceptions.
-- **Decisions:** names are test functions, not parametrizations. Four `redact-` cases name the provenance tests #34 re-anchored them onto; PR #30's redaction tests no longer see those mutants (PR → Tests). `env60-*` left: each `-k` selects one parametrization.
-- **State:** backend 3,807 passed, 1 xfailed at `276a928`; ruff clean; no migration; frontend untouched. Lane 1's worktree and `serialbox_test_82` are still there.
-- **Waiting on the owner:** the merge of PR #105; whether to file the two proposals.
-- **Next:** proposed, unfiled: (1) name the tests for `ci-*`, `login-*`, `pw-*`, `tokname-*` (each `-k` selects a whole file); (2) rewrite the docstrings of the four redaction tests that no longer see their `redact-` mutants. #93 still owns the harness's limit, `run()`, `judge()` and the counts row.
+  - A lifespan's failure at startup or shutdown, and an exception written as a `uvicorn.error` record's message (a failed bind), each keep their frames and types, never their messages (`app/log_hygiene.py`, `_uvicorn_error`). Rule 20 says so, and names `--factory` as a known limit.
+  - Two briefed rounds (Codex, GPT-6.1 Sol): GO at `da338e7` with two P3s, fixed in `a71b501`; GO at `951a51b` with one wording P3 and two surviving guard mutants, fixed in `f2cfc3b` (tests and prose only).
+  - Codex connector: no findings at `da338e7`. Greptile posted nothing.
+  - At `f2cfc3b`: `-k life98-` killed 19 of 19; focused run 70 passed; CI green.
+  - The second machine is cleared: `serialbox_test_98` dropped, Postgres stopped, the worktree and the local branch removed with nothing unpushed.
+- **Decisions:** none beyond the PR's Deliberate calls, which the owner approved at merge.
+- **State:** the remote branch `98-lifespan-failure-record` (at `1e294d2`) still exists on `origin`.
+- **Waiting on the owner:** whether to file the proposal below.
+- **Next:** proposal, not filed: the failed bind's `uvicorn.error` record could keep its numeric errno through an explicit typed policy for that one record. Today it writes `builtins.OSError: <omitted>` and loses "address already in use".
 
-## 2026-12-04 — Claude Code (Opus 5.5, worker, lane 1, second machine) — #93: the harness's limit held by tests
-- **Merged:** PR #104 as `46a0545` on 2026-12-04, at head `4421dc0`, after the orchestrator's run on macOS. The worker removed its worktree and local branch on the second machine afterwards.
+## 2026-12-04 — Claude Code (Opus 5.5, worker, lane 2) — #61: a startup refusal names `.env` and quotes nothing of the value
+- **Merged:** PR #99 as `3491628` on 2026-12-04, on the owner's word, at head `6afdfca` (the orchestrator's merge of `main` at `22e55f0`, on the worker's `561f13b`). #61 closed.
 - **Done:**
-  - PR #104 (closes #93), head `4421dc0`, CI green (Changes and Backend; Frontend and Integration skipped). The Codex connector's opening pass at `4421dc0` had no findings, so no re-review was asked for. Greptile had posted nothing about 20 minutes after the PR opened.
-  - `tests/test_mutation_verdict.py`:
-    - The probe's `test_hangs` ignores SIGTERM, and its child inherits that.
-    - New `test_leaves`: it passes, and on a mutant holding `leave` it first starts a child that outlives it.
-    - The `probe` fixture kills what `pids` names when the test ends.
-    - Four new tests: the child left by a passing test is gone when the run returns; the rerun of the named tests gets the case's limit (a recording runner); a stopped run is reaped as `run()` returns, status `-SIGKILL`, with no grace; a test that ignores SIGTERM is stopped all the same (on a thread, with a SIGTERM control).
-  - `mutation_test.py`: five new cases, each naming its test, none expecting a hang. `mut87-kill-only-when-stopped`, `mut87-rerun-default-limit`, `mut87-no-wait-after-the-kill`, `mut87-sigterm` (`-k ignores_sigterm`) and `mut87-stopped-baseline-unread`. The harness goes from 776 to 781 cases, and `mut87-` from 12 to 17.
-  - `.agents/testing-and-review.md`: the kill is SIGKILL; a run that ended is killed too; only the run's own process is waited for; item 5's sentence; the counts row.
-  - `-k mut87-`: 17 of 17 RED (20 min 47 s). `-k mut78-`: 12 of 12 RED. Verdict file green twice in a row with nothing left running. Backend: 3,811 passed, 1 xfailed. Linux (aarch64) only.
-- **Decisions:**
-  - Item 5 settled by the sentence, not by finding descendants.
-  - The harness does not wait for the whole process group to empty: a zombie nobody reaps would keep that wait going forever. The document now says only the run's own process is waited for.
-  - Item 6 needed only a case: the existing test already checks the words.
-- **State:**
-  - PR #104 is open and mergeable as far as checked. #99 (`file61-`) and #82 also edit `mutation_test.py` and the counts row. Whichever merges second takes `main` in by merge commit; the row then needs adding up again.
-  - Second machine: `serialbox_test_93` is dropped and the db container is stopped. The worktree and the local branch are still there.
-- **Waiting on the owner:** the merge of PR #104. The two low issues proposed in the final message: enforcing the no-own-session rule by a test, and a run on macOS.
-- **Next:** remove the worktree on the second machine after the merge. Run `-k mut87-` once on macOS.
+  - A startup refusal (`app/config.py`, `app/hostnames.py`) names the setting, its rule and a list entry's position, and quotes nothing; every conversion's own message is translated and never chained. Rule 20 gained the "A startup refusal" paragraph. 48 `file61-` cases.
+  - Three briefed rounds: NO-GO at `da6b10b` (quoting with parts withheld cannot keep a pasted key out; overruled in favour of quoting nothing), GO at `7328865` with one P3 (`int()`'s digit-limit message), GO at `aff8024` with no findings. Replied to each on the PR.
+  - The PR body limits the raise-site test to driven refusals, as round 3 measured: a new conversion still needs its own row and mutant.
+  - The two sibling drafts in `.dev/61/`, with round 2's facts folded in, were filed as #110 and #111.
+- **Decisions:** none beyond the PR's Deliberate calls.
+- **State:** the full suite last ran at `aff8024`: 4,073 passed, 1 xfailed. At `561f13b` the settings and mutation-anchor tests passed (271) and ruff was clean. A limit the round judged acceptable: `https://u:1234/x@id.example.com` is accepted as an issuer with host `u`.
+- **Waiting on the owner:** nothing.
+- **Next:** none for #61.
 
-## 2026-12-04 — Claude Code (Fable 5.2, orchestrator) — #70 and #60 merged; #101 to #103 filed; #61 back with its worker after a NO-GO
+## 2026-12-04 — Claude Code (Opus 5.5, worker, lane 1) — #90: the e2e suite claims an empty instance through the real setup form
+- **Merged:** PR #109 as `22e55f0` on 2026-12-04, at head `697b8c7`, by the owner. #90 closed.
 - **Done:**
-  - PR #97 (#70) merged as `4a1bc3e` and PR #100 (#60) as `165f5cc`, each on the owner's word. The workers' entries are below, each with its `Merged:` line.
-  - #70's briefed rounds (GPT-6.1 Sol): round 1 GO with one P3 at `5e06a50`, round 2 GO with no findings at `ee2319d` (`.dev/70/review-1.md`, `review-2.md`, both on the PR).
-  - PR #100 conflicted with `main` on the harness counts row once #97 landed. The orchestrator merged `main` into the branch as `3be62b0` (the row: 776 cases), re-ran the affected tests (534 passed) and `-k env60-` (8 of 8 killed) on the merged tree, and merged once CI was green there.
-  - Filed at the owner's direction, all M0, from #60's measurement: #101 (a change of issuer or sign-in mode ends the sessions and MCP grants the old binding opened; `briefed-review`; the worker's proposals 1 and 2 as one), #102 (`recovery reset-password` on a principal with no sign-in name reports success; `briefed-review`), #103 (the setup token's banner says "no administrator yet" when one is waiting to be bound). Bodies in `.dev/60/`.
-  - #61 is PR #99. The Codex connector's two passes are spent (the second clean at `da6b10b`). Before them the orchestrator's own probe found `quoted` printing a password that holds `/`, `?` or `#`; the worker answered that. The briefed round (`.dev/61/review-brief-1.md`, `review-1.md`) is **NO-GO at `da6b10b`**: a P2 (a startup refusal still prints a percent-encoded credential, a key pasted as `WEB_PORT` or `AUTH_MODE`, a later `TRUSTED_PROXIES` entry, a value after leading whitespace, and a library parser's own message; shown in `docker compose logs migrate`) and a P3 (an issuer whose path holds an `@` now stops startup). The reviewer overrules quoting a refused value with parts withheld; the orchestrator agreed and sent the worker that remedy: a refusal names the setting, the rule and a list index and quotes nothing, `quoted` goes, the `AGENTS.md` change shrinks to the `.env` sentence, and the three validators refuse userinfo, not any `@`.
-  - Lanes closed out: #70's worktree, branches and databases; #60's remote branch; the orchestrator's scratch worktree and database for the merge.
-- **Decisions (the owner's, 2026-12-04):** #97 and #100 merged; #101, #102 and #103 filed.
-- **State:**
-  - `main` is `165f5cc` plus this entry: three migrations, one head. The harness has 776 cases. Backend: #70's worker measured 3,795 passed, 1 xfailed at `ee2319d` and #60's 3,796 at `9f9973d`; nobody ran the suite on the two together (CI's Backend job passed at `3be62b0`, which holds both).
-  - **PR #99 conflicts with `main`** (the counts row). Its worker was told to take `main` in once, by merge commit, as the last step before handing back. The orchestrator's watch on PR #99 is still on.
-  - Lane 2: #61's worktree, `serialbox_test_61`, `serialbox_test_61base` and a scratch base worktree. Two reviewer worktrees T3 made (`t3-…`, detached at `ee2319d` and `da6b10b`) are still listed; the reviewers dropped their databases.
-  - The second machine's #60 thread was asked to remove its worktree and local branch; its one-line confirmation had not arrived when this was written. Check `git worktree list` there.
-  - Greptile posted on none of PRs #51 to #100. Whether it is still enabled is unchecked.
-  - Stale local branches from review rounds (`t3/review-brief…`, `t3/follow-review-brief…`) and from merged issues (#19 to #57) are still in the main checkout.
-- **Waiting on the owner:**
-  - Nothing new. PR #99 comes back after a second briefed round; if the worker keeps a rule 20 sentence in `AGENTS.md`, that is the owner's to approve.
-  - The two sibling issues #61's worker is drafting in `.dev/61/` (the host grammar reading `ALLOWED_HOSTS=u:…@host` as host `u`, rule 22; nginx's `.envsh` printing a `TRUSTED_PROXIES` entry): filing them needs the owner's word.
-  - #89's question. #62 (the docs site). #47's question. #39's two questions. #33's question, #27 and #11.
-  - `docs/design.md` → Open, and the items carried from the entry of 2026-11-23 (in `.agents/handoff/2026-12.md`).
-- **Next:**
-  - PR #99: when the worker hands back, a second briefed round on the new head (write `.dev/61/review-brief-2.md`; the round checks every process that builds `Settings` by its whole output), then the orchestrator's own mutants, then the owner.
-  - Lane 1 and the second machine are free. Ready: #82 and #93 (both edit `mutation_test.py`: one worker for both), #84, #90, #98, #103 (small); #101 and #102 need readiness comments first (each has an open question in its body). #67 waits for its diagnosis brief.
-  - Low, unfiled, proposed by #75's worker: a source-run setup line that points at Vite's port.
+  - `frontend/e2e/first-claim.spec.ts`: its own database (`<suite db>_first_claim`, dropped, created and migrated by a script run under `uv run` through `get_settings()`), its own API (`uv run uvicorn`) and Vite on ports the system hands out. It reads the token from that API's output by its line's shape, drives the real form, and asserts the request (name, currency), the 200, the signed-in page and session, and the stored administrator and `reference_currency`. At the end it stops both processes and drops the database. Project `first-claim` in `playwright.config.ts`, no dependencies; `app` ignores it.
+  - Docs: the E2E row in `.agents/testing-and-review.md` (~25, needs a Postgres user that may create databases) and a note under the from-empty recipe; the `e2e/` line under Layout in `AGENTS.md`; header comments in `auth.setup.ts` and `setup.spec.ts`.
+  - Mutants, all killed, each at its own layer: the form sends no currency, the form sends `AUD`, the API stores `AUD`, a wrong token (403).
+  - Codex at `39918a4`: one P2 (the claim currency could equal `E2E_REFERENCE_CURRENCY=NZD`), fixed at `697b8c7` and answered on the PR. Codex at `697b8c7`: no findings (second and last pass). Greptile posted nothing.
+- **Decisions:** `setup` keeps the recovery command, because the suite's API may be a reused one whose token no process in the run printed. A second Vite rather than routing `/api` in the page. The stored currency is read from the database, since no endpoint returns it. `backend/app/` untouched.
+- **State:** e2e 25 passed locally three times (from empty; again against the claimed database; `CI=1` from empty), and in CI's Integration leg. No backend change, so the backend suite was not run; lint clean; no migration.
+- **Waiting on the owner:** nothing.
+- **Next:** none for #90.
 
-## 2026-12-04 — Claude Code (Opus 5.5, worker, lane 1) — #70: a first claim records the membership it creates; briefed round answered
-- **Merged:** PR #97 as `4a1bc3e` on 2026-12-04, at head `ee2319d`, after round 2's GO there. Lane databases dropped and the worktree removed by the orchestrator.
+## 2026-12-04 — Claude Code (Opus 5.5, worker, lane 1) — #103: the setup banner says whether an administrator is waiting to be bound
+- **Merged:** PR #107 as `2e548f1` on 2026-12-04, at head `f2aea02`, on the owner's word. #103 closed.
 - **Done:**
-  - PR #97 (closes #70), head `ee2319d`, CI green (5 of 5). The Codex connector's pass at `5e06a50` had no findings.
-  - The briefed round (GPT-6.1 Sol) gave GO with one P3 at `5e06a50`, answered at `ee2319d` (issuecomment-7401990404).
-  - `main` taken in by the merge commit `fa042b8` (#75, #94), which resolves only the counts row and `mutation_test.py`.
-  - `6eb2e84`: the credential rule in `docs/schema.md` → "The audit log" keeps an import's own source and leaves a confirmed changeset's actor to M1. The writer's docstring matches.
-  - `ee2319d`: the exact summary asserted on each claim path. The second tenant added to the claimed-reset test. Three rollback probes. `mem70-summary-is-the-users` and `mem70-writer-commits` added.
-  - What #70 built (unchanged by the round):
-    - `audit_log.record(session, actor, *writes)`: one actor and one `operation_id` per operation.
-    - `tenancy.create_principal` returns `NewPrincipal` (the principal, plus the membership's `Write`).
-    - `choose_reference_currency` returns its `Write`.
-    - The three claims each record both rows with one call.
-- **Decisions:** the owner's of 2026-12-04: the source follows the credential the row names. Both request claims are `ui`, recovery is `host`. M0 has no role change or membership removal, and none was built.
-- **State:**
-  - Backend at `ee2319d`: 3795 passed, 1 xfailed (3,796 collected).
-  - Harness: 768 cases. `-k mem70-` 13/13, `-k cur58-` 28/28, `-k url75-` 14/14 killed.
-  - No migration.
-  - Lane databases `serialbox_test_70` and `serialbox_test_70_suite`, and this worktree, remain. `_70_ctl` was dropped.
-- **Waiting on the owner:** the merge, and sign-off on Deliberate calls 1 to 7 (call 1 is the spec's credential bullet, now qualified for imports).
-- **Next:**
-  - After merge: drop the two lane databases and remove the worktree.
-  - M1's changeset writer settles what a confirmed changeset's rows name: source, principal and credential.
+  - `services/oidc.setup_case` returns `FIRST_CLAIM`, `BINDING` or None, and `needs_binding` is built on it. `auth/setup_token.SetupCase`; `announce(case=…)` prints a fixed sentence for each case and refuses `BINDING` with no issuer. The lifespan passes on the service's answer.
+  - `en-AU.json` has a new `auth.oidcBindIntro`, shown when `first_claim` is false. `oidcSetupIntro` is now shown only for a first claim.
+  - Tests: 5 new backend tests in `tests/test_sign_in_changes.py` (3 red / 2 green on `9d7945b`). In `e2e/setup.spec.ts`, 1 new test plus intro assertions in the 2 oidc tests (1 red on `main`). 6 `bind103-` harness cases, all RED. `url75-` still 14 of 14 RED.
+  - The Codex connector's pass at `f2aea02` had no findings. Greptile posted nothing.
+- **Decisions:** no new session field, because `first_claim` already tells the two cases apart. `SetupCase` lives in `auth/setup_token.py` because of import direction. The binding sentence is singular, since M0 has no flow that leaves several administrators unbound. All in the PR's Deliberate calls.
+- **State:** backend 3,816 passed, 1 xfailed at `f2aea02`; ruff clean; frontend build, lint, vitest (325) and e2e (24) green. No migration. Untested, and said in the PR: the packaged stack's `docker compose logs api` for a binding end to end, and several unbound administrators at once.
+- **Waiting on the owner:** nothing.
+- **Next:** optional follow-up: `routers/auth.py`'s `first_claim` could read the case from `oidc.setup_case`, as the banner does.
