@@ -1185,3 +1185,59 @@ def test_an_exception_handed_beside_one_written_as_a_message_is_the_record_s():
     written = logging.Formatter("%(message)s").format(record)
     assert PLACEHOLDER not in written, written
     assert written == "Exception at uvicorn.error.startup:121\n" + _python_s_own(handed)
+
+
+def _through_uvicorn_error(log) -> str:
+    """What `log(logger)` writes on `uvicorn.error` through Python's own logger, the record
+    factory in place, formatted as a handler would."""
+    lines: list[str] = []
+
+    class Collect(logging.Handler):
+        def emit(self, record):
+            lines.append(logging.Formatter("%(message)s").format(record))
+
+    logger = logging.getLogger("uvicorn.error")
+    handler = Collect()
+    logger.addHandler(handler)
+    # The suite's migrations run alembic's `fileConfig`, which disables every logger that
+    # exists by then.
+    disabled, logger.disabled = logger.disabled, False
+    previous = logging.getLogRecordFactory()
+    if not isinstance(previous, PrivateLogRecords):
+        logging.setLogRecordFactory(PrivateLogRecords(previous))
+    try:
+        log(logger)
+    finally:
+        logger.removeHandler(handler)
+        logger.disabled = disabled
+        logging.setLogRecordFactory(previous)
+    assert len(lines) == 1, lines
+    return lines[0]
+
+
+def test_an_exception_written_as_a_message_with_exc_info_and_nothing_handled_keeps_its_frames():
+    """`logger.error(exc, exc_info=True)` with no exception being handled: logging hands
+    the record `(None, None, None)`, which holds no exception, so the one written as the
+    message is the record's, frames and type."""
+    saved = _caught(second_member)
+    assert sys.exception() is None
+    written = _through_uvicorn_error(lambda logger: logger.error(saved, exc_info=True))
+    assert PLACEHOLDER not in written, written
+    location = re.match(r"Exception at uvicorn\.error\.<lambda>:\d+\n", written)
+    assert location, written
+    assert written[location.end() :] == _python_s_own(saved), written
+
+
+def test_through_python_s_logger_an_exception_being_handled_is_the_record_s():
+    """`logger.error(exc, exc_info=True)` while another exception is handled: logging
+    hands that one, and it is the record's; the one written as the message is withheld."""
+    saved = _caught(first_member)
+    try:
+        second_member()
+    except ValueError as handled:
+        written = _through_uvicorn_error(lambda logger: logger.error(saved, exc_info=True))
+        caught = handled
+    assert PLACEHOLDER not in written, written
+    location = re.match(r"Exception at uvicorn\.error\.<lambda>:\d+\n", written)
+    assert location, written
+    assert written[location.end() :] == _python_s_own(caught), written

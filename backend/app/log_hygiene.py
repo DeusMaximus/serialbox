@@ -308,7 +308,7 @@ def _uvicorn_error(record: logging.LogRecord) -> None:
     its exception, as a record that keeps frames and type holds it (#98).
 
     - **A message that is an exception object** says `EXCEPTION_AS_MESSAGE`, and the
-      exception becomes the record's.
+      exception becomes the record's, unless the record was handed one of its own.
     - **The lifespan's failure message** is never read for its frames: its text is a
       traceback, messages and all, and a message can hold anything, lines that look like
       frames included. It says `LIFESPAN_FAILED`, and its exception is the one being
@@ -320,7 +320,10 @@ def _uvicorn_error(record: logging.LogRecord) -> None:
         exc = record.msg
         record.msg = EXCEPTION_AS_MESSAGE
         record.args = (_location(record),)
-        record.exc_info = record.exc_info or (type(exc), exc, exc.__traceback__)
+        # `exc_info=True` with nothing handled hands `(None, None, None)`: not an exception.
+        handed = record.exc_info[1] if isinstance(record.exc_info, tuple) else None
+        if not isinstance(handed, BaseException):
+            record.exc_info = (type(exc), exc, exc.__traceback__)
     elif _from_lifespan(record):
         exc = sys.exception()
         if exc is not None and record.msg == "".join(traceback.format_exception(exc)):

@@ -3454,6 +3454,10 @@ _T_AS_MESSAGE = (
     _KEPT + "test_an_exception_written_as_a_message_keeps_frames_and_type",
 )
 _T_HANDED = (_KEPT + "test_an_exception_handed_beside_one_written_as_a_message_is_the_record_s",)
+_T_NOTHING_HANDED = (
+    _KEPT
+    + "test_an_exception_written_as_a_message_with_exc_info_and_nothing_handled_keeps_its_frames",
+)
 CASES += [
     # The records of `uvicorn.error` not looked at.
     (
@@ -3486,19 +3490,40 @@ CASES += [
     (
         "life98-as-message-frames",
         _HYGIENE,
-        "        record.exc_info = record.exc_info or (type(exc), exc, exc.__traceback__)\n",
+        "        if not isinstance(handed, BaseException):\n"
+        "            record.exc_info = (type(exc), exc, exc.__traceback__)\n",
         "",
         "as_a_message_keeps",
         _T_AS_MESSAGE,
     ),
-    # The exception the record was handed replaced by the one written as the message.
+    # The exception the record was handed replaced by the one written as the message,
+    # always, or because what was handed is read as the tuple rather than its exception.
     (
         "life98-as-message-handed",
         _HYGIENE,
-        "        record.exc_info = record.exc_info or (type(exc), exc, exc.__traceback__)\n",
-        "        record.exc_info = (type(exc), exc, exc.__traceback__)\n",
+        "        if not isinstance(handed, BaseException):\n",
+        "        if True:\n",
         "handed_beside",
         _T_HANDED,
+    ),
+    (
+        "life98-as-message-handed-tuple",
+        _HYGIENE,
+        "        handed = record.exc_info[1] if isinstance(record.exc_info, tuple) else None\n",
+        "        handed = record.exc_info\n",
+        "handed_beside",
+        _T_HANDED,
+    ),
+    # `exc_info=True` with nothing handled, `(None, None, None)`, taken for an exception
+    # handed: the one written as the message loses its frames and type (the briefed
+    # round's P3 on PR #108).
+    (
+        "life98-as-message-nothing-handed",
+        _HYGIENE,
+        "        if not isinstance(handed, BaseException):\n",
+        "        if not record.exc_info:\n",
+        "nothing_handled_keeps",
+        _T_NOTHING_HANDED,
     ),
     # The lifespan's failure message written as it was sent.
     (
@@ -3570,8 +3595,9 @@ CASES += [
     (
         "life98-frames",
         _HYGIENE,
+        "            record.msg = LIFESPAN_FAILED\n"
         "            record.exc_info = (type(exc), exc, exc.__traceback__)\n",
-        "",
+        "            record.msg = LIFESPAN_FAILED\n",
         "lifespan_failure_is_written",
         _T_LIFE_HANDLED,
     ),
