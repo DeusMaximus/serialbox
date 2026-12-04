@@ -960,14 +960,15 @@ def test_web_bind_accepts_addresses_and_names(value):
     ],
 )
 def test_validate_host_pattern_returns_the_normalised_form(entry, allow_wildcard, expected):
-    assert validate_host_pattern(entry, setting="X", allow_wildcard=allow_wildcard) == expected
+    assert validate_host_pattern(entry, where="X", allow_wildcard=allow_wildcard) == expected
 
 
-def test_validate_host_pattern_names_the_setting():
-    with pytest.raises(ValueError, match="^SOME_SETTING entry"):
-        validate_host_pattern("*:8080", setting="SOME_SETTING", allow_wildcard=True)
+def test_validate_host_pattern_names_the_setting_and_not_the_entry():
+    with pytest.raises(ValueError, match="^SOME_SETTING entry 2 is not a host name") as refused:
+        validate_host_pattern("*:8080", where="SOME_SETTING entry 2", allow_wildcard=True)
+    assert "8080" not in str(refused.value)  # #61: never the entry itself
     with pytest.raises(ValueError, match="may not be a wildcard"):
-        validate_host_pattern("*.home.arpa", setting="SOME_SETTING", allow_wildcard=False)
+        validate_host_pattern("*.home.arpa", where="SOME_SETTING", allow_wildcard=False)
 
 
 @pytest.mark.parametrize(

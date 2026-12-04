@@ -4050,16 +4050,17 @@ CASES += [
     (
         "url75-port-range-unchecked",
         _CONFIG,
-        " or not 1 <= int(text) <= 65535:",
-        ":",
+        "        if not 1 <= port <= 65535:\n            raise ValueError(_WEB_PORT_RULE)\n",
+        "",
         _URL75,
         (f"{_URL_TESTS}test_a_web_port_that_is_not_a_port_is_refused_naming_it",),
     ),
     (
         "url75-port-digits-unchecked",
         _CONFIG,
-        'if not re.fullmatch(r"[0-9]+", text) or not 1',
-        "if not 1",
+        '        if not re.fullmatch(r"[0-9]+", text):\n'
+        "            raise ValueError(_WEB_PORT_RULE)\n",
+        "",
         _URL75,
         (f"{_URL_TESTS}test_a_web_port_that_is_not_a_port_is_refused_naming_it",),
     ),
@@ -4097,6 +4098,443 @@ CASES += [
     ),
 ]
 
+# --- #61: what a startup refusal points at, and that it quotes nothing. ---
+# Held by tests/test_settings_errors.py. Each refusal that named `.env.example` given it
+# back; each refusal made to quote what it refused; each native parser message let
+# through in place of the server's sentence; each check that let a credential through
+# (`parsed.username`, "" for a password alone) put back; each list refusal losing its
+# entry's position; the issuer's two halves (an `@` in its path kept, a malformed
+# authority refused) broken in turn; DATABASE_URL left to the engine; and the list of
+# refusals the file check drives losing a row. Left out: AUDIT_RETENTION_DAYS (an
+# integer, whose refusal has no text of the operator's to quote), the missing-settings
+# refusal (it names settings that are blank), and `from None` on each translation (a
+# pydantic `ValidationError` prints no cause of the error inside it, so a mutant there
+# is equivalent).
+_CONFIG61 = ROOT / "app/config.py"
+_HOSTS61 = ROOT / "app/hostnames.py"
+_K61 = "test_settings_errors"
+_T61 = "tests/test_settings_errors.py::"
+_FILES61 = f"{_T61}test_a_startup_refusal_names_only_a_file_a_bundle_operator_has"
+_QUOTES61 = f"{_T61}test_a_startup_refusal_never_quotes_a_credential"
+_NOTHING61 = f"{_T61}test_a_startup_refusal_quotes_nothing_of_the_value"
+_REFUSED61 = f"{_T61}test_a_url_setting_with_credentials_is_refused"
+_SAYS61 = f"{_T61}test_the_oidc_refusals_say_where_the_setting_goes"
+_MALFORMED61 = f"{_T61}test_an_issuer_with_a_malformed_password_is_refused_by_a_rule_of_its_own"
+_POSITION61 = f"{_T61}test_a_list_setting_names_the_entry_by_its_position"
+_PROCESS61 = f"{_T61}test_no_process_that_reads_settings_prints_the_key"
+_BOUNDARY61 = f"{_T61}test_a_number_past_the_parser_limit_is_refused_by_the_rule"
+_RAISED61 = f"{_T61}test_every_refusal_is_raised_by_a_raise_of_ours"
+_TRANSL61 = f"{_T61}test_a_translation_carries_nothing_of_the_native_refusal"
+_ECHO_SITES61 = [
+    # (label, file, the refusal's text as written, the same text quoting the value,
+    #  the tests that see it)
+    (
+        "url-unreadable",
+        _CONFIG61,
+        'f"{where} is not a URL that can be read")',
+        'f"{where} is not a URL that can be read: {value}")',
+        (f"{_NOTHING61}[url-unreadable]",),
+    ),
+    (
+        "postgres-host",
+        _CONFIG61,
+        '"port is POSTGRES_PORT"\n',
+        'f"port is POSTGRES_PORT, not {value}"\n',
+        (f"{_NOTHING61}[postgres-host-port]", f"{_QUOTES61}[postgres-host-encoded-dsn]"),
+    ),
+    (
+        "public-base-url-not-a-url",
+        _CONFIG61,
+        '"PUBLIC_BASE_URL must be an absolute http:// or https:// URL with a host"',
+        'f"PUBLIC_BASE_URL must be an absolute http:// or https:// URL, not {value}"',
+        (f"{_NOTHING61}[public-base-url-not-a-url]",),
+    ),
+    (
+        "public-base-url-bare",
+        _CONFIG61,
+        '"fragment or credentials"\n',
+        'f"fragment or credentials, not {value}"\n',
+        (f"{_NOTHING61}[public-base-url-path]",),
+    ),
+    (
+        "public-base-url-port",
+        _CONFIG61,
+        '"PUBLIC_BASE_URL has an invalid port")',
+        'f"PUBLIC_BASE_URL has an invalid port: {value}")',
+        (f"{_NOTHING61}[public-base-url-port]", f"{_QUOTES61}[public-base-url-encoded-at]"),
+    ),
+    (
+        "web-port",
+        _CONFIG61,
+        "            raise ValueError(_WEB_PORT_RULE)\n        try:",
+        '            raise ValueError(f"{_WEB_PORT_RULE}, not {text}")\n        try:',
+        (f"{_NOTHING61}[web-port]", f"{_QUOTES61}[web-port-key]"),
+    ),
+    (
+        "auth-mode",
+        _CONFIG61,
+        "f\"AUTH_MODE must be one of {', '.join(AUTH_MODES)}\")",
+        "f\"AUTH_MODE must be one of {', '.join(AUTH_MODES)}, not {mode}\")",
+        (f"{_QUOTES61}[auth-mode-key]",),
+    ),
+    (
+        "oidc-issuer-not-a-url",
+        _CONFIG61,
+        '"OIDC_ISSUER must be an absolute http:// or https:// URL")',
+        'f"OIDC_ISSUER must be an absolute http:// or https:// URL, not {value}")',
+        (f"{_NOTHING61}[oidc-issuer-not-a-url]",),
+    ),
+    (
+        "oidc-issuer-credentials",
+        _CONFIG61,
+        '"OIDC_ISSUER carries no credentials")',
+        'f"OIDC_ISSUER carries no credentials: {value}")',
+        (f"{_NOTHING61}[oidc-issuer-credentials]", f"{_QUOTES61}[oidc-issuer-userinfo]"),
+    ),
+    (
+        "oidc-issuer-port",
+        _CONFIG61,
+        '"OIDC_ISSUER has an invalid port")',
+        'f"OIDC_ISSUER has an invalid port: {value}")',
+        (f"{_NOTHING61}[oidc-issuer-port]", f"{_MALFORMED61}[slash]"),
+    ),
+    (
+        "oidc-issuer-query",
+        _CONFIG61,
+        '"OIDC_ISSUER carries no query or fragment")',
+        'f"OIDC_ISSUER carries no query or fragment: {value}")',
+        (f"{_NOTHING61}[oidc-issuer-query]", f"{_QUOTES61}[oidc-issuer-query]"),
+    ),
+    (
+        "oidc-issuer-plain-http",
+        _CONFIG61,
+        '"OIDC_ISSUER must be https unless the provider is on loopback")',
+        'f"OIDC_ISSUER must be https unless the provider is on loopback: {value}")',
+        (f"{_NOTHING61}[oidc-issuer-plain-http]",),
+    ),
+    (
+        "signing-key",
+        _CONFIG61,
+        '"(`openssl rand -hex 32`)"\n',
+        'f"(`openssl rand -hex 32`), not {value}"\n',
+        (f"{_NOTHING61}[signing-key]",),
+    ),
+    (
+        "redirect-uris",
+        _CONFIG61,
+        'f"{where} is not an http(s) URI pattern")',
+        'f"{where} is not an http(s) URI pattern: {entry}")',
+        (f"{_NOTHING61}[redirect-uris]", f"{_QUOTES61}[redirect-uris-userinfo]"),
+    ),
+    (
+        "origins-not-an-origin",
+        _CONFIG61,
+        'f"{where} is not an origin — scheme://host[:port]")',
+        'f"{where} is not an origin — scheme://host[:port], not {entry}")',
+        (f"{_NOTHING61}[allowed-origins-not-an-origin]",),
+    ),
+    (
+        "origins-bare",
+        _CONFIG61,
+        'f"{where} is not a bare origin — no path, query, fragment or credentials"',
+        'f"{where} is not a bare origin — no path, query, fragment or credentials: {entry}"',
+        (f"{_NOTHING61}[allowed-origins-path]", f"{_QUOTES61}[allowed-origins-userinfo]"),
+    ),
+    (
+        "database-url",
+        _CONFIG61,
+        '"driver://user:password@host:port/database"\n',
+        'f"driver://user:password@host:port/database, not {value}"\n',
+        (f"{_NOTHING61}[database-url]", f"{_QUOTES61}[database-url-port-key]"),
+    ),
+    (
+        "trusted-proxies",
+        _CONFIG61,
+        'f"TRUSTED_PROXIES entry {n} is not an IP address or a CIDR range"',
+        'f"TRUSTED_PROXIES entry {n} is not an IP address or a CIDR range: {entry}"',
+        (f"{_NOTHING61}[trusted-proxies]", f"{_QUOTES61}[trusted-proxies-second-entry-key]"),
+    ),
+    (
+        "https",
+        _CONFIG61,
+        '"must be https (RFC 8414). Put TLS in front, or set AUTH_MODE=local in .env."',
+        'f"must be https (RFC 8414), not {self.public_base_url}. Put TLS in front, or set '
+        'AUTH_MODE=local in .env."',
+        (
+            f"{_NOTHING61}[oidc-plain-http]",
+            f"{_T61}test_the_https_refusal_names_the_setting_and_quotes_nothing",
+        ),
+    ),
+    (
+        "host-names-nothing",
+        _HOSTS61,
+        'f"{where} names no host")',
+        'f"{where} names no host: {entry}")',
+        (f"{_NOTHING61}[host-names-nothing]", f"{_QUOTES61}[allowed-hosts-names-nothing]"),
+    ),
+    (
+        "host-unspecified",
+        _HOSTS61,
+        'f"{where} is an unspecified address, not a name")',
+        'f"{where} is an unspecified address, not a name: {entry}")',
+        (f"{_NOTHING61}[host-unspecified]", f"{_QUOTES61}[allowed-hosts-unspecified]"),
+    ),
+    (
+        "host-not-a-name",
+        _HOSTS61,
+        'f"{where} is not a host name, an IP address or a "',
+        'f"{where} is not a host name ({entry}), an IP address or a "',
+        (f"{_QUOTES61}[allowed-hosts-userinfo]", f"{_QUOTES61}[allowed-hosts-second-entry-key]"),
+    ),
+    (
+        "host-wildcard",
+        _HOSTS61,
+        'f"{where} may not be a wildcard")',
+        'f"{where} may not be a wildcard: {entry}")',
+        (f"{_NOTHING61}[host-wildcard]", f"{_QUOTES61}[web-bind-wildcard]"),
+    ),
+]
+CASES += [
+    (
+        "file61-oidc-missing-names-the-source-template",
+        _CONFIG61,
+        "MCP_OAUTH_SIGNING_KEY. Set what is missing in .env.",
+        "MCP_OAUTH_SIGNING_KEY (see .env.example)",
+        _K61,
+        (f"{_FILES61}[oidc-missing]", _SAYS61),
+    ),
+    (
+        "file61-https-names-the-source-template",
+        _CONFIG61,
+        'Put TLS in front, or set AUTH_MODE=local in .env."',
+        'Put TLS in front, or use AUTH_MODE=local (see .env.example)."',
+        _K61,
+        (f"{_FILES61}[oidc-plain-http]", _SAYS61),
+    ),
+    # Native parser messages: each translation undone, so the library's own text, which
+    # quotes what it could not read, is the refusal (the briefed round at da6b10b).
+    (
+        "file61-urlsplit-native",
+        _CONFIG61,
+        '        raise ValueError(f"{where} is not a URL that can be read") from None\n',
+        "        raise\n",
+        _K61,
+        (
+            f"{_QUOTES61}[oidc-issuer-bracketed-key]",
+            f"{_QUOTES61}[public-base-url-bracketed-key]",
+            f"{_PROCESS61}[oidc-issuer-bracketed-key-migrate]",
+            f"{_PROCESS61}[oidc-issuer-bracketed-key-recovery]",
+        ),
+    ),
+    (
+        "file61-public-base-url-port-native",
+        _CONFIG61,
+        "        if not _port_is_valid(parsed):\n"
+        '            raise ValueError("PUBLIC_BASE_URL has an invalid port")\n',
+        "        _ = parsed.port\n",
+        _K61,
+        (
+            f"{_QUOTES61}[public-base-url-encoded-at]",
+            f"{_PROCESS61}[public-base-url-encoded-at-migrate]",
+        ),
+    ),
+    (
+        "file61-oidc-issuer-port-native",
+        _CONFIG61,
+        "        if not _port_is_valid(parsed):\n"
+        '            raise ValueError("OIDC_ISSUER has an invalid port")\n',
+        "        _ = parsed.port\n",
+        _K61,
+        (f"{_QUOTES61}[oidc_issuer-slash]", f"{_MALFORMED61}[slash]"),
+    ),
+    (
+        "file61-ip-network-native",
+        _CONFIG61,
+        "            except ValueError:\n                raise ValueError(\n"
+        '                    f"TRUSTED_PROXIES entry',
+        "            except ValueError as native:\n                raise ValueError(\n"
+        '                    str(native) or f"TRUSTED_PROXIES entry',
+        _K61,
+        (
+            f"{_QUOTES61}[trusted-proxies-second-entry-key]",
+            f"{_PROCESS61}[trusted-proxies-second-entry-key-migrate]",
+        ),
+    ),
+    (
+        "file61-ipv6-address-native",
+        _CONFIG61,
+        '        except ValueError:\n            raise ValueError(\n                "POSTGRES_HOST',
+        "        except ValueError as native:\n            raise ValueError(\n"
+        '                str(native) or "POSTGRES_HOST',
+        _K61,
+        (
+            f"{_QUOTES61}[postgres-host-encoded-dsn]",
+            f"{_PROCESS61}[postgres-host-encoded-dsn-migrate]",
+        ),
+    ),
+    (
+        "file61-database-url-left-to-the-engine",
+        _CONFIG61,
+        "            make_url(value)\n        except (ArgumentError, ValueError):\n",
+        "            pass\n        except (ArgumentError, ValueError):\n",
+        _K61,
+        (
+            f"{_FILES61}[database-url]",
+            f"{_PROCESS61}[database-url-port-key-migrate]",
+            f"{_PROCESS61}[database-url-port-key-recovery]",
+        ),
+    ),
+    # A password alone: `parsed.username` is "".
+    (
+        "file61-public-base-url-password-alone",
+        _CONFIG61,
+        'if parsed.path or parsed.query or parsed.fragment or "@" in parsed.netloc:',
+        "if parsed.path or parsed.query or parsed.fragment or parsed.username:",
+        _K61,
+        (
+            f"{_QUOTES61}[public-base-url-password-alone]",
+            f"{_REFUSED61}[PUBLIC_BASE_URL-https://:pw@app.example]",
+        ),
+    ),
+    (
+        "file61-oidc-issuer-password-alone",
+        _CONFIG61,
+        '        if "@" in parsed.netloc:\n            raise ValueError("OIDC_ISSUER carries',
+        '        if parsed.username:\n            raise ValueError("OIDC_ISSUER carries',
+        _K61,
+        (
+            f"{_QUOTES61}[oidc-issuer-password-alone]",
+            f"{_REFUSED61}[OIDC_ISSUER-https://:pw@id.example.com]",
+        ),
+    ),
+    (
+        "file61-allowed-origins-password-alone",
+        _CONFIG61,
+        'or parsed.fragment or "@" in parsed.netloc:\n                raise',
+        "or parsed.fragment or parsed.username:\n                raise",
+        _K61,
+        (
+            f"{_QUOTES61}[allowed-origins-password-alone]",
+            f"{_REFUSED61}[ALLOWED_ORIGINS-https://:pw@app.example]",
+        ),
+    ),
+    # The issuer's two halves (the briefed round's P3 at da6b10b).
+    (
+        "file61-oidc-issuer-any-at",
+        _CONFIG61,
+        '        if "@" in parsed.netloc:\n            raise ValueError("OIDC_ISSUER carries',
+        '        if "@" in value:\n            raise ValueError("OIDC_ISSUER carries',
+        _K61,
+        (f"{_T61}test_an_issuer_may_hold_an_at_in_its_path",),
+    ),
+    (
+        "file61-oidc-issuer-port-unchecked",
+        _CONFIG61,
+        "        if not _port_is_valid(parsed):\n"
+        '            raise ValueError("OIDC_ISSUER has an invalid port")\n',
+        "",
+        _K61,
+        (
+            f"{_MALFORMED61}[slash]",
+            f"{_MALFORMED61}[question-mark]",
+            f"{_MALFORMED61}[hash]",
+            f"{_FILES61}[oidc-issuer-port]",
+        ),
+    ),
+    # A list refusal without the entry's position.
+    (
+        "file61-trusted-proxies-no-position",
+        _CONFIG61,
+        'f"TRUSTED_PROXIES entry {n} is not',
+        'f"TRUSTED_PROXIES entry is not',
+        _K61,
+        (
+            f"{_POSITION61}[trusted-proxies]",
+            f"{_PROCESS61}[trusted-proxies-second-entry-key-migrate]",
+        ),
+    ),
+    (
+        "file61-allowed-hosts-no-position",
+        _CONFIG61,
+        'where=f"ALLOWED_HOSTS entry {n}"',
+        'where="ALLOWED_HOSTS entry"',
+        _K61,
+        (f"{_POSITION61}[allowed-hosts]",),
+    ),
+    (
+        "file61-allowed-origins-no-position",
+        _CONFIG61,
+        'where = f"ALLOWED_ORIGINS entry {n}"',
+        'where = "ALLOWED_ORIGINS entry"',
+        _K61,
+        (f"{_POSITION61}[allowed-origins]", f"{_POSITION61}[origin-host]"),
+    ),
+    (
+        "file61-redirect-uris-no-position",
+        _CONFIG61,
+        'where = f"MCP_OAUTH_ALLOWED_REDIRECT_URIS entry {n}"',
+        'where = "MCP_OAUTH_ALLOWED_REDIRECT_URIS entry"',
+        _K61,
+        (f"{_POSITION61}[redirect-uris]",),
+    ),
+    # Round 2 at 7328865: `int()` past its own limit, a file check that read a prefix,
+    # and `from None` held where a traceback of the translation would print the native.
+    (
+        "file61-web-port-int-native",
+        _CONFIG61,
+        "        try:\n            port = int(text)\n        except ValueError:\n"
+        "            # Past 4,300 digits `int()` refuses in words of its own, the count included.\n"
+        "            raise ValueError(_WEB_PORT_RULE) from None\n",
+        "        port = int(text)\n",
+        _K61,
+        (
+            f"{_BOUNDARY61}[web-port-4301-digits]",
+            f"{_BOUNDARY61}[web-port-zeros]",
+            f"{_RAISED61}[web-port-digits]",
+            f"{_PROCESS61}[web-port-4301-digits-migrate]",
+            f"{_PROCESS61}[web-port-4301-digits-recovery]",
+        ),
+    ),
+    (
+        "file61-a-pointer-past-the-named-file",
+        _CONFIG61,
+        "MCP_OAUTH_SIGNING_KEY. Set what is missing in .env.",
+        "MCP_OAUTH_SIGNING_KEY. Set what is missing in .env.nonexistent.",
+        _K61,
+        (f"{_FILES61}[oidc-missing]", _SAYS61),
+    ),
+    (
+        "file61-a-refusal-not-driven",
+        ROOT / "tests/test_settings_errors.py",
+        '    "trusted-proxies": {"TRUSTED_PROXIES": "proxy"},\n',
+        "",
+        _K61,
+        (f"{_T61}test_every_startup_refusal_is_driven",),
+    ),
+]
+CASES += [
+    (f"file61-echo-{label}", path, anchor, echo, _K61, tests)
+    for label, path, anchor, echo, tests in _ECHO_SITES61
+]
+_CHAINED61 = [
+    # (label, the translation's end as written)
+    ("url", 'f"{where} is not a URL that can be read") from None\n'),
+    ("postgres-host", '"port is POSTGRES_PORT"\n            ) from None\n'),
+    ("trusted-proxies", 'or a CIDR range"\n                ) from None\n'),
+    ("database-url", '"driver://user:password@host:port/database"\n            ) from None\n'),
+    ("web-port", "raise ValueError(_WEB_PORT_RULE) from None\n"),
+]
+CASES += [
+    (
+        f"file61-chained-{label}",
+        _CONFIG61,
+        anchor,
+        anchor.replace(" from None", ""),
+        _K61,
+        (f"{_TRANSL61}[{label}]",),
+    )
+    for label, anchor in _CHAINED61
+]
 # --- #103: the setup token's banner says which setup the token is for. ---
 # Held by the banner tests in tests/test_sign_in_changes.py: three states in oidc mode
 # (nobody has claimed, unbound after `rebind-oidc`, an administrator from a local

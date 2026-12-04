@@ -376,6 +376,16 @@ mechanism.
     limit: importing `app.main` builds the app and installs the record factory, after
     which uvicorn writes the factory's failure with the exception's text, unheld (#98).
 
+    **A startup refusal** (`app/config.py`, and the host grammar in `app/hostnames.py`)
+    names the setting, its rule and, in a list, the entry's position, and quotes nothing
+    of the value: text cannot tell a key pasted onto the wrong line from a typo, and
+    `migrate` and the recovery command print a refusal whole. A parser's or a
+    conversion's own message (`urlsplit`'s, `ipaddress`'s, SQLAlchemy's URL parser's, a
+    port's, `int()`'s past its digit limit) can say what it could not read, so every
+    failure of a conversion a validator makes is translated to the server's sentence
+    and never kept or chained (#61). A file a refusal points at is one a release bundle's operator has:
+    `.env`.
+
     (brief → *Architecture carried over*.)
     *Prevents:* a service that only works behind HTTP; an MCP client getting a 500
     for bad input; a 422 that hands back a password sent in the wrong field, under a
