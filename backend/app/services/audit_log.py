@@ -17,9 +17,11 @@ records them together once the actor exists, which is also how one operation com
 have one actor (`docs/schema.md` → *The audit log*).
 
 **The source follows the credential the row names** (the owner's decision,
-2026-12-04): a browser session is `ui`, a personal access token `api`, an MCP grant
-`mcp`, and a command run on the host `host`, with no credential. The client that sent
-the request plays no part.
+2026-12-04): a write made directly under a browser session is `ui`, under a personal
+access token `api`, under an MCP grant `mcp`, and a command run on the host is `host`,
+with no credential. The client that sent the request plays no part. An import keeps its
+own source, `import`, and what a confirmed changeset's rows name otherwise is M1's
+(`docs/schema.md` → *The audit log*).
 
 Nothing here updates or deletes an audit row: the log is append-only.
 """

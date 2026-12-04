@@ -3889,11 +3889,16 @@ Indexes: `ix_audit_log_recorded` (`tenant_id`, `recorded_at`); `ix_audit_log_ent
   writes a tenant-owned record when it claims an unclaimed instance, and none of the
   four says what wrote it.
 - **The source follows the credential the row names** (the owner's decision,
-  2026-12-04, #70). A write under a browser session is `ui`, under a personal access
-  token `api`, and under an MCP grant `mcp`. A command run on the host is `host`,
-  with no credential. The client that sent the request plays no part: the server is
-  sent the same request by a browser and by anything else, so the source is never a
-  guess at the client.
+  2026-12-04, #70). A write made directly under a browser session is `ui`, under a
+  personal access token `api`, and under an MCP grant `mcp`. A command run on the
+  host is `host`, with no credential. The client that sent the request plays no part:
+  the server is sent the same request by a browser and by anything else, so the source
+  is never a guess at the client. **An import keeps its own source:** the rows a
+  confirmed import creates are `import`, though M1 confirms it in the browser, as
+  the worked example has them
+  ([The network spreadsheet](#the-network-spreadsheet-10-tracked-rows-10-skipped-and-an-untracked-amount)).
+  What a confirmed changeset's rows name otherwise (their source, principal and
+  credential) is M1's to settle, with the changeset writer.
 - **One operation has one actor.** Every audit row one operation writes carries the
   same source, principal and credential, as it carries the same `operation_id`. A
   first claim writes two such rows: its update of the tenant's settings (the
