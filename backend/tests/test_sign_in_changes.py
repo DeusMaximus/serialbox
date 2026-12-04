@@ -17,6 +17,10 @@ Two results are held here as they are today and proposed by #60 as issues for th
 a new issuer ends no session or grant the old one opened, and an MCP grant from before a
 switch to local mode works again after the switch back. The tests for them say so; a
 change to either changes the templates' sentence and the test together.
+
+The setup token's banner (#103) is held here too, since these are the states it is
+printed in: it says which setup the token is for, no administrator yet or an
+administrator waiting to be bound, and the setup screen's `first_claim` says the same.
 """
 
 from __future__ import annotations
@@ -391,3 +395,91 @@ async def test_back_to_local_the_kept_password_works_again(claimed_with_a_passwo
         assert await _password_sign_in(client) == 404
     async with _local_start() as (_, client):
         assert await _password_sign_in(client) == 200
+
+
+# --- the banner says which setup the token is for (#103) ---------------------------------
+
+#: The banner's sentences, written out: the line `announce` prints for each case.
+NO_ADMINISTRATOR = "  This Serialbox instance has no administrator yet.\n"
+WAITING = (
+    "  This Serialbox instance has an administrator waiting to be\n"
+    "  bound to an account at its identity provider.\n"
+)
+BECOMES_FIRST = "  — that account becomes the first administrator:"
+BOUND_TO_EXISTING = "  — that account is bound to the administrator that exists:"
+
+
+async def _oidc_banner(monkeypatch, fake: FakeIdp) -> tuple[str, bool]:
+    """Start the API in oidc mode at `fake`'s issuer: the one banner it printed, and
+    what the session read tells the setup screen (`first_claim`)."""
+    from app.auth import setup_token
+    from tests.test_auth_local import _LogRecorder
+
+    recorder = _LogRecorder()
+    monkeypatch.setattr(setup_token, "log", recorder)
+    async with _oidc_start(fake) as (live, _):
+        async with _browser(live) as browser:
+            read = (await browser.get("/auth/session")).json()
+    [banner] = [m for m in recorder.warnings if "setup token" in m]
+    assert read["state"] == "unclaimed", read
+    return banner, read["first_claim"]
+
+
+async def test_the_banner_of_an_instance_nobody_has_claimed_says_it_has_no_administrator(
+    monkeypatch,
+):
+    fake = _provider()
+    banner, first_claim = await _oidc_banner(monkeypatch, fake)
+    assert NO_ADMINISTRATOR in banner and BECOMES_FIRST in banner, banner
+    assert WAITING not in banner and BOUND_TO_EXISTING not in banner, banner
+    assert f"then sign in at {fake.issuer}\n" in banner, banner
+    assert first_claim is True
+
+
+async def test_after_rebind_oidc_the_banner_says_the_administrator_is_waiting_to_be_bound(
+    monkeypatch, claimed_through_the_provider
+):
+    old, *_ = claimed_through_the_provider
+    async with get_sessionmaker()() as session:
+        await oidc.recovery_rebind_oidc(session, settings=oidc_settings(issuer=old.issuer))
+    new = _provider(ISSUER_B)
+    banner, first_claim = await _oidc_banner(monkeypatch, new)
+    assert WAITING in banner and BOUND_TO_EXISTING in banner, banner
+    assert NO_ADMINISTRATOR not in banner and BECOMES_FIRST not in banner, banner
+    assert f"then sign in at {ISSUER_B}\n" in banner, banner
+    assert first_claim is False
+
+
+async def test_to_oidc_after_a_local_claim_the_banner_says_the_administrator_is_waiting(
+    monkeypatch, claimed_with_a_password
+):
+    banner, first_claim = await _oidc_banner(monkeypatch, _provider())
+    assert WAITING in banner and BOUND_TO_EXISTING in banner, banner
+    assert NO_ADMINISTRATOR not in banner and BECOMES_FIRST not in banner, banner
+    assert first_claim is False
+
+
+async def test_in_local_mode_the_banner_of_an_unclaimed_instance_is_unchanged(monkeypatch):
+    """Local mode has one setup: an unclaimed instance has no administrator."""
+    from app.auth import setup_token
+    from tests.test_auth_local import _LogRecorder
+
+    recorder = _LogRecorder()
+    monkeypatch.setattr(setup_token, "log", recorder)
+    async with _local_start():
+        pass
+    [banner] = [m for m in recorder.warnings if "setup token" in m]
+    assert NO_ADMINISTRATOR in banner and WAITING not in banner, banner
+
+
+def test_the_banner_refuses_to_print_a_binding_in_local_mode():
+    """Binding is an OIDC-mode setup: a caller that names it with no issuer is a
+    programming error, refused before a token is issued."""
+    from app.auth import setup_token
+
+    live = create_app(Settings(auth_mode="local"), authorization=True)
+    with pytest.raises(ValueError, match="OIDC-mode"):
+        setup_token.announce(
+            live, case=setup_token.SetupCase.BINDING, setup_url="http://localhost:8080/setup"
+        )
+    assert not _printed_a_setup_token(live)

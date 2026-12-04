@@ -191,7 +191,13 @@ function OidcSetupScreen({ issuer, firstClaim }: { issuer: string | null; firstC
   return (
     <Centered>
       <Wordmark />
-      <Card level={2} title={t("auth.setupTitle")} description={t("auth.oidcSetupIntro")}>
+      <Card
+        level={2}
+        title={t("auth.setupTitle")}
+        // A first claim creates the administrator; otherwise one exists, waiting to
+        // be bound (#103). The banner in the API log says the same case.
+        description={t(firstClaim ? "auth.oidcSetupIntro" : "auth.oidcBindIntro")}
+      >
         <form onSubmit={onSubmit} className="space-y-3">
           <ErrorBanner message={error} />
           <Field
