@@ -286,8 +286,8 @@ async def claim_instance(
     credential, and open its first session. Returns the raw session token. 410
     when the instance is already claimed — the token check happens before this
     and is the router's, because the token lives in the process, not the
-    database. The currency's audit row names the new principal and the session
-    this claim opens (rule 17)."""
+    database. The audit rows of the currency and the membership name the new
+    principal and the session this claim opens, as one operation (rule 17)."""
     await acquire_write_gate(session)
     if await tenancy.is_claimed(session):
         raise GoneError(_SETUP_CLAIMED, code=error_codes.AUTH_SETUP_CLAIMED)
@@ -298,14 +298,16 @@ async def claim_instance(
     chosen = await tenant_settings.choose_reference_currency(
         session, tenant_id=tenant.id, code=currency
     )
-    principal = await tenancy.create_principal(
+    created = await tenancy.create_principal(
         session, tenant=tenant, role=Role.ADMINISTRATOR, login_name=name
     )
+    principal = created.principal
     await _replace_credential(session, principal, password)
     raw, row = new_session_row(_now(), principal_id=principal.id, auth_mode=AuthMode.LOCAL)
     session.add(row)
     await session.flush()
-    await chosen.record(session, audit_log.browser_session(principal.id, row.id))
+    claim_actor = audit_log.browser_session(principal.id, row.id)
+    await audit_log.record(session, claim_actor, chosen, created.membership)
     await audit.record_event(
         session,
         audit.SETUP_CLAIMED,
@@ -540,12 +542,12 @@ async def recovery_reset_password(
     On a claimed one it acts on the principal `recovery_principal` picks, giving
     it `login_name` when one is named and the principal has none (a principal
     first bound in OIDC mode). Never an HTTP endpoint. Returns the number of
-    sessions revoked. The currency's audit row is the host's, with no principal
-    (rule 17)."""
+    sessions revoked. The audit rows of a claim's currency and membership are the
+    host's, with no principal, as one operation (rule 17)."""
     validate_password(password)
     await acquire_write_gate(session)
     principal = await recovery_principal(session, principal_id=principal_id, login_name=login_name)
-    chosen = None
+    claimed: tuple[audit_log.Write, ...] = ()
     if principal is None:
         if login_name is None:
             raise RecoveryError(
@@ -557,9 +559,11 @@ async def recovery_reset_password(
         chosen = await tenant_settings.choose_reference_currency(
             session, tenant_id=tenant.id, code=currency
         )
-        principal = await tenancy.create_principal(
+        created = await tenancy.create_principal(
             session, tenant=tenant, role=Role.ADMINISTRATOR, login_name=name
         )
+        principal = created.principal
+        claimed = (chosen, created.membership)
     elif reference_currency is not None:
         raise RecoveryError(
             "this instance is already claimed: --reference-currency is chosen once, at "
@@ -567,8 +571,8 @@ async def recovery_reset_password(
         )
     elif login_name is not None and principal.login_name is None:
         principal.login_name = tenancy.canonical_login_name(login_name)
-    if chosen is not None:
-        await chosen.record(session, audit_log.HOST)
+    if claimed:
+        await audit_log.record(session, audit_log.HOST, *claimed)
     caller = await tenancy.caller_for(session, principal.id)
     tenant_id = caller.tenant_id if caller is not None else None
     await _replace_credential(session, principal, password)

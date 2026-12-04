@@ -4,10 +4,22 @@
 and after. It is not the security-event log (`app.services.audit` writes that one,
 for sign-in tables and instance settings) and not the event table.
 
-This is the first writer, built by #58 for one row: the reference currency a first
-claim chooses. It is no larger than that row needs. It records an update of one row
-with both images, in the caller's transaction, and M1's operations extend it (a
-create, a delete, a changeset's rows) as they arrive.
+#58 built it for one row, the reference currency a first claim chooses, and #70 added
+the membership the same claim creates. It is no larger than those two rows need. An
+operation hands it each row it wrote (a `Write`: a create or an update, with its
+images), and `record` writes them under one actor and one `operation_id`, in the
+caller's transaction. M1's operations extend it (a delete, a changeset's rows) as
+they arrive.
+
+A claim writes its rows before it knows who wrote them: the principal and the session
+it opens are created by the claim itself. So it holds each row as a `Write` and
+records them together once the actor exists, which is also how one operation comes to
+have one actor (`docs/schema.md` → *The audit log*).
+
+**The source follows the credential the row names** (the owner's decision,
+2026-12-04): a browser session is `ui`, a personal access token `api`, an MCP grant
+`mcp`, and a command run on the host `host`, with no credential. The client that sent
+the request plays no part.
 
 Nothing here updates or deletes an audit row: the log is append-only.
 """
@@ -74,36 +86,69 @@ def image(row: Any) -> dict[str, Any]:
     }
 
 
-async def record_update(
-    session: AsyncSession,
+@dataclass(frozen=True)
+class Write:
+    """One row an operation wrote, not yet recorded: what was done to which row, the
+    server's own sentence for it, and the row's images. `record` gives it its actor."""
+
+    tenant_id: uuid.UUID
+    entity_type: str
+    entity_id: uuid.UUID
+    action: str
+    summary: str
+    before: dict[str, Any] | None
+    after: dict[str, Any] | None
+
+
+def created(
     *,
-    actor: Actor,
+    tenant_id: uuid.UUID,
+    entity_type: str,
+    entity_id: uuid.UUID,
+    summary: str,
+    after: dict[str, Any],
+) -> Write:
+    """A row created: its image after, and none before (`ck_audit_log_create_has_no_before`)."""
+    return Write(tenant_id, entity_type, entity_id, "create", summary, None, after)
+
+
+def updated(
+    *,
     tenant_id: uuid.UUID,
     entity_type: str,
     entity_id: uuid.UUID,
     summary: str,
     before: dict[str, Any],
     after: dict[str, Any],
-    operation_id: uuid.UUID | None = None,
-) -> AuditLog:
-    """One audit row for one updated row, in the caller's transaction. `before` and
-    `after` are the row's images (`image`); `summary` is the server's own sentence
-    and never quotes a secret. `operation_id` joins the rows of one operation, and
-    is this row's own when the operation writes one."""
-    row = AuditLog(
-        tenant_id=tenant_id,
-        source=actor.source,
-        principal_id=actor.principal_id,
-        credential_kind=actor.credential_kind,
-        credential_id=actor.credential_id,
-        operation_id=operation_id or uuid.uuid4(),
-        entity_type=entity_type,
-        entity_id=entity_id,
-        action="update",
-        summary=summary,
-        before=before,
-        after=after,
-    )
-    session.add(row)
+) -> Write:
+    """A row updated: both images (`ck_audit_log_update_has_both_images`)."""
+    return Write(tenant_id, entity_type, entity_id, "update", summary, before, after)
+
+
+async def record(session: AsyncSession, actor: Actor, *writes: Write) -> list[AuditLog]:
+    """One operation's audit rows, in the caller's transaction: one per row it wrote,
+    each naming `actor` and the one `operation_id` they share (one operation has one
+    actor). A summary is the server's own sentence and never quotes a secret."""
+    if not writes:
+        raise ValueError("an operation records the rows it wrote, and this one names none")
+    operation_id = uuid.uuid4()
+    rows = [
+        AuditLog(
+            tenant_id=write.tenant_id,
+            source=actor.source,
+            principal_id=actor.principal_id,
+            credential_kind=actor.credential_kind,
+            credential_id=actor.credential_id,
+            operation_id=operation_id,
+            entity_type=write.entity_type,
+            entity_id=write.entity_id,
+            action=write.action,
+            summary=write.summary,
+            before=write.before,
+            after=write.after,
+        )
+        for write in writes
+    ]
+    session.add_all(rows)
     await session.flush()
-    return row
+    return rows

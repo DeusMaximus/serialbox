@@ -18,7 +18,10 @@ This module writes nothing on its own behalf beyond `create_principal`, and its
 callers hold the write gate (rule 18) before they read what they decide from.
 `create_principal` is the one path that writes a membership, so it is where
 invariant S17 is checked: a tenant is given an administrator only once it has a
-reference currency (`docs/schema.md` → *The invariants*; #58).
+reference currency (`docs/schema.md` → *The invariants*; #58). It hands back the
+membership's audit row as a write not yet recorded (`NewPrincipal.membership`), which
+its caller records with the operation's other rows once it knows who wrote (rule 17;
+#70): a claim opens the session its rows name after this has run.
 The design of these tables is *Schema design*'s (#3); their signed-off form
 lands in revision 001 (#4).
 """
@@ -35,6 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import error_codes
 from app.exceptions import InvalidInputError
 from app.models import Membership, PrincipalRecord, Role, Tenant, TenantSettings
+from app.services import audit_log
 
 #: A sign-in name: what local password sign-in names a principal by. Short,
 #: case-insensitive (stored lowercased), and from a small alphabet so it reads
@@ -48,6 +52,11 @@ _S17 = (
     "S17: a tenant is given an administrator only once it has a reference currency — "
     "the operation that claims it writes the one somebody chose first"
 )
+#: The membership's audit summary, by role: the server's own sentence.
+_MEMBERSHIP_CREATED = {
+    Role.ADMINISTRATOR: "Administrator membership created",
+    Role.USER: "User membership created",
+}
 _LOGIN_NAME_INVALID = (
     "A sign-in name is 1 to 64 letters, digits, dots, hyphens or underscores, "
     "starting with a letter or digit."
@@ -68,6 +77,17 @@ class Caller:
     principal_id: uuid.UUID
     tenant_id: uuid.UUID
     role: Role
+
+
+@dataclass(frozen=True)
+class NewPrincipal:
+    """What `create_principal` wrote: the principal, and its membership's audit row,
+    which the caller records (`audit_log.record`) before it commits. The principal is
+    a sign-in table's row, in the security-event log; the membership is the tenant's,
+    in the audit log (rule 17)."""
+
+    principal: PrincipalRecord
+    membership: audit_log.Write
 
 
 def canonical_login_name(raw: str) -> str:
@@ -175,11 +195,11 @@ async def create_principal(
     oidc_issuer: str | None = None,
     oidc_subject: str | None = None,
     display_name: str | None = None,
-) -> PrincipalRecord:
+) -> NewPrincipal:
     """A principal and its one membership, in `tenant` with `role`. The caller
-    holds the write gate and commits. An administrator is refused while the tenant
-    has no reference currency (invariant S17): a first claim writes the chosen one
-    before it calls this."""
+    holds the write gate, records the membership's audit row and commits. An
+    administrator is refused while the tenant has no reference currency (invariant
+    S17): a first claim writes the chosen one before it calls this."""
     if role == Role.ADMINISTRATOR and not await has_reference_currency(session, tenant.id):
         raise InvariantBroken(_S17)
     principal = PrincipalRecord(
@@ -190,6 +210,17 @@ async def create_principal(
     )
     session.add(principal)
     await session.flush()
-    session.add(Membership(principal_id=principal.id, tenant_id=tenant.id, role=role))
+    membership = Membership(principal_id=principal.id, tenant_id=tenant.id, role=role)
+    session.add(membership)
     await session.flush()
-    return principal
+    await session.refresh(membership)
+    return NewPrincipal(
+        principal=principal,
+        membership=audit_log.created(
+            tenant_id=tenant.id,
+            entity_type=Membership.__tablename__,
+            entity_id=membership.id,
+            summary=_MEMBERSHIP_CREATED[role],
+            after=audit_log.image(membership),
+        ),
+    )

@@ -717,11 +717,11 @@ _T_S17 = (f"{_CLAIM}::test_a_tenant_is_given_no_administrator_while_it_has_no_re
 _T_FIXTURE_REFUSED = (f"{_CUR_FIXTURE}::test_the_service_refuses_the_code_and_names_the_field",)
 _T_FIXTURE_STORED = (f"{_CUR_FIXTURE}::test_the_service_stores_the_canonical_form",)
 _PREDICATE_CALL = "currency = tenant_settings.canonical_reference_currency(reference_currency)"
-_FORM_AUDIT = "    await chosen.record(session, audit_log.browser_session(principal.id, row.id))\n"
-_PROVIDER_AUDIT = (
-    "        await chosen.record(session, audit_log.browser_session(principal.id, "
-    "session_row.id))\n"
-)
+_FORM_AUDIT = "    claim_actor = audit_log.browser_session(principal.id, row.id)\n"
+_FORM_RECORD = "    await audit_log.record(session, claim_actor, chosen, created.membership)\n"
+_PROVIDER_AUDIT = "        claim_actor = audit_log.browser_session(principal.id, session_row.id)\n"
+_PROVIDER_RECORD = "        await audit_log.record(session, claim_actor, *claimed)\n"
+_RECOVERY_RECORD = "        await audit_log.record(session, audit_log.HOST, *claimed)\n"
 _CURRENCY_RE = 'REFERENCE_CURRENCY_RE = re.compile(r"[A-Za-z]{3}")'
 CASES += [
     # --- the setup form
@@ -745,12 +745,12 @@ CASES += [
         f"{_CLAIM_K} or {_FIXTURE_K}",
         (f"{_CLAIM}::test_the_setup_form_refuses_a_claim_with_no_currency_and_keeps_nothing",),
     ),
-    ("cur58-form-audit-row-dropped", _AUTH58, _FORM_AUDIT, "", _CLAIM_K, _T_FORM),
+    ("cur58-form-audit-row-dropped", _AUTH58, _FORM_RECORD, "", _CLAIM_K, _T_FORM),
     (
         "cur58-form-audit-row-is-the-hosts",
         _AUTH58,
         _FORM_AUDIT,
-        "    await chosen.record(session, audit_log.HOST)\n",
+        "    claim_actor = audit_log.HOST\n",
         _CLAIM_K,
         _T_FORM,
     ),
@@ -767,7 +767,7 @@ CASES += [
     (
         "cur58-recovery-audit-row-dropped",
         _AUTH58,
-        "        await chosen.record(session, audit_log.HOST)\n",
+        _RECOVERY_RECORD,
         "        pass\n",
         _CLAIM_K,
         _T_RECOVERY,
@@ -801,7 +801,7 @@ CASES += [
     (
         "cur58-provider-audit-row-dropped",
         _OIDC58,
-        _PROVIDER_AUDIT,
+        _PROVIDER_RECORD,
         "        pass\n",
         _CLAIM_K,
         _T_PROVIDER,
@@ -810,7 +810,7 @@ CASES += [
         "cur58-provider-audit-row-is-the-hosts",
         _OIDC58,
         _PROVIDER_AUDIT,
-        "        await chosen.record(session, audit_log.HOST)\n",
+        "        claim_actor = audit_log.HOST\n",
         _CLAIM_K,
         _T_PROVIDER,
     ),
@@ -851,8 +851,8 @@ CASES += [
     (
         "cur58-audit-after-image-is-the-before",
         _SETTINGS58,
-        "before=before, after=audit_log.image(row))",
-        "before=before, after=before)",
+        "        after=audit_log.image(row),\n",
+        "        after=before,\n",
         _CLAIM_K,
     ),
     # --- invariant S17, where a membership is written
@@ -3245,6 +3245,120 @@ CASES += [
         "    if False:\n",
         "mutation_anchors",
         (_LIMIT_CHECK,),
+    ),
+]
+
+# --- #70: a membership's write has its audit-log row. Each of the three claims that
+# create one (the setup form, the recovery command, the first provider sign-in) broken
+# on its own: the membership's row left out of the claim's record, recorded as an
+# operation of its own, and (the form's) under another actor. Then the writer giving
+# each row its own operation or recording the first write only, and the membership's
+# image: the row the database has not read back, or the principal's id named for the
+# membership's. Held by tests/test_membership_audit.py.
+_AUDIT70 = ROOT / "app/services/audit_log.py"
+_MEMBERS = "tests/test_membership_audit.py"
+_MEMBERS_K = "membership_audit"
+_T70_FORM = (f"{_MEMBERS}::test_the_setup_form_records_the_membership_it_creates",)
+_T70_RECOVERY = (f"{_MEMBERS}::test_recovery_records_the_membership_it_creates_as_the_host",)
+_T70_PROVIDER = (f"{_MEMBERS}::test_the_first_provider_sign_in_records_the_membership_it_creates",)
+_CLAIMED70 = "        claimed = (chosen, created.membership)\n"
+CASES += [
+    # --- the setup form
+    (
+        "mem70-form-membership-not-recorded",
+        _AUTH58,
+        _FORM_RECORD,
+        "    await audit_log.record(session, claim_actor, chosen)\n",
+        _MEMBERS_K,
+        _T70_FORM,
+    ),
+    (
+        "mem70-form-membership-own-operation",
+        _AUTH58,
+        _FORM_RECORD,
+        "    await audit_log.record(session, claim_actor, chosen)\n"
+        "    await audit_log.record(session, claim_actor, created.membership)\n",
+        _MEMBERS_K,
+        _T70_FORM,
+    ),
+    (
+        "mem70-form-membership-is-the-hosts",
+        _AUTH58,
+        _FORM_RECORD,
+        "    await audit_log.record(session, claim_actor, chosen)\n"
+        "    await audit_log.record(session, audit_log.HOST, created.membership)\n",
+        _MEMBERS_K,
+        _T70_FORM,
+    ),
+    # --- the recovery command
+    (
+        "mem70-recovery-membership-not-recorded",
+        _AUTH58,
+        _CLAIMED70,
+        "        claimed = (chosen,)\n",
+        _MEMBERS_K,
+        _T70_RECOVERY,
+    ),
+    (
+        "mem70-recovery-membership-own-operation",
+        _AUTH58,
+        _RECOVERY_RECORD,
+        "        for write in claimed:\n"
+        "            await audit_log.record(session, audit_log.HOST, write)\n",
+        _MEMBERS_K,
+        _T70_RECOVERY,
+    ),
+    # --- the first provider sign-in
+    (
+        "mem70-provider-membership-not-recorded",
+        _OIDC58,
+        _CLAIMED70,
+        "        claimed = (chosen,)\n",
+        _MEMBERS_K,
+        _T70_PROVIDER,
+    ),
+    (
+        "mem70-provider-membership-own-operation",
+        _OIDC58,
+        _PROVIDER_RECORD,
+        "        for write in claimed:\n"
+        "            await audit_log.record(session, claim_actor, write)\n",
+        _MEMBERS_K,
+        _T70_PROVIDER,
+    ),
+    # --- the writer
+    (
+        "mem70-writer-an-operation-per-row",
+        _AUDIT70,
+        "            operation_id=operation_id,\n",
+        "            operation_id=uuid.uuid4(),\n",
+        _MEMBERS_K,
+        _T70_FORM,
+    ),
+    (
+        "mem70-writer-records-the-first-write-only",
+        _AUDIT70,
+        "        for write in writes\n",
+        "        for write in writes[:1]\n",
+        _MEMBERS_K,
+        _T70_FORM,
+    ),
+    # --- the membership's image
+    (
+        "mem70-image-not-read-back",
+        _TENANCY58,
+        "    await session.refresh(membership)\n",
+        "",
+        _MEMBERS_K,
+        _T70_FORM,
+    ),
+    (
+        "mem70-image-names-the-principal",
+        _TENANCY58,
+        "            entity_id=membership.id,\n",
+        "            entity_id=principal.id,\n",
+        _MEMBERS_K,
+        _T70_FORM,
     ),
 ]
 
