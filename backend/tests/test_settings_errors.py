@@ -270,14 +270,15 @@ CREDENTIALS = [
 #: RFC 3986: a `/`, `?` or `#` in it ends the RFC's userinfo before its `@`, a second
 #: `@` makes two, and a URL typed with one slash or with backslashes has no authority to
 #: the RFC at all. Each shape in front of a host, in every URL-shaped setting, and in
-#: front of `db` (no scheme) in every setting that refuses one with an `@`.
+#: front of `db` (no scheme) in every setting that refuses one with an `@`. The marker
+#: sits on both sides of each delimiter, so any stretch of the password shown is seen.
 URL_SHAPES = {
-    "slash": f"https://u:pa/{WORD}@app.example",
-    "question-mark": f"https://u:pa?{WORD}@app.example",
-    "hash": f"https://u:pa#{WORD}@app.example",
-    "second-at": f"https://u:pa@{WORD}@app.example",
-    "double-slash": f"https://u:pa//{WORD}@app.example",
-    "space": f"https://u:pa {WORD}@app.example",
+    "slash": f"https://u:{WORD}/{WORD}@app.example",
+    "question-mark": f"https://u:{WORD}?{WORD}@app.example",
+    "hash": f"https://u:{WORD}#{WORD}@app.example",
+    "second-at": f"https://u:{WORD}@{WORD}@app.example",
+    "double-slash": f"https://u:{WORD}//{WORD}@app.example",
+    "space": f"https://u:{WORD} {WORD}@app.example",
     "one-slash": f"https:/u:{WORD}@app.example",
     "backslashes": f"https:\\\\u:{WORD}@app.example",
     "no-scheme": f"u:{WORD}@app.example",
@@ -289,12 +290,12 @@ URL_SHAPES = {
     "backslash-path": f"https:\\\\app.example\\realm;{WORD}",
 }
 BARE_SHAPES = {
-    "slash": f"u:pa/{WORD}@db",
-    "question-mark": f"u:pa?{WORD}@db",
-    "hash": f"u:pa#{WORD}@db",
-    "second-at": f"u:pa@{WORD}@db",
-    "double-slash": f"u:pa//{WORD}@db",
-    "space": f"u:pa {WORD}@db",
+    "slash": f"u:{WORD}/{WORD}@db",
+    "question-mark": f"u:{WORD}?{WORD}@db",
+    "hash": f"u:{WORD}#{WORD}@db",
+    "second-at": f"u:{WORD}@{WORD}@db",
+    "double-slash": f"u:{WORD}//{WORD}@db",
+    "space": f"u:{WORD} {WORD}@db",
     # What is before the colon reads as a scheme, and is the user name.
     "scheme-alone": f"{WORD}:/pa@db",
 }
