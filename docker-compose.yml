@@ -63,6 +63,11 @@ services:
       # The API port is unpublished; nginx overwrites this internal header on
       # every proxied path after resolving TRUSTED_PROXIES for rate limiting.
       SERIALBOX_BUNDLED_INGRESS: "true"
+      # The address `web` publishes, as Compose resolved it: a value set in the shell
+      # rather than .env reaches the api too, so its Host allowlist and the address
+      # its setup-token log line names are the ones `web` answers on (#75).
+      WEB_BIND: ${WEB_BIND:-127.0.0.1}
+      WEB_PORT: ${WEB_PORT:-8080}
     depends_on:
       migrate:
         condition: service_completed_successfully
