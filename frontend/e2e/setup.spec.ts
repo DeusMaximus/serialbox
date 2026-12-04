@@ -207,6 +207,25 @@ async function expectSent(
   expect(sent.slice(before).map((r) => r.postDataJSON())).toEqual([body]);
 }
 
+/** The setup screen's sentence about the administrator (#103), as literals: the
+ *  page says one, and never the other. */
+const NO_ADMINISTRATOR = /has no administrator yet\./;
+const WAITING_TO_BE_BOUND =
+  /has an administrator waiting to be bound to an account at your identity provider\./;
+
+async function expectIntro(page: Page, shown: RegExp, hidden: RegExp) {
+  await expect(page.getByText(shown)).toBeVisible();
+  await expect(page.getByText(hidden)).toHaveCount(0);
+}
+
+test("in local mode the setup screen says the instance has no administrator yet", async ({
+  page,
+}) => {
+  await stubSetup(page);
+  await openSetupScreen(page);
+  await expectIntro(page, NO_ADMINISTRATOR, WAITING_TO_BE_BOUND);
+});
+
 test("the setup form checks every sign-in name in the fixture, and sends the stored form", async ({
   page,
 }) => {
@@ -396,6 +415,9 @@ test("in OIDC mode a first claim chooses the currency, and it is sent with the s
 }) => {
   const { sent } = await stubOidcSetup(page, true);
   await openSetupScreen(page);
+  // Nobody has claimed: the sign-in creates the first administrator.
+  await expectIntro(page, NO_ADMINISTRATOR, WAITING_TO_BE_BOUND);
+  await expect(page.getByText(/becomes the administrator\./)).toBeVisible();
   const select = field(page, "Reference currency").locator("select");
   await expect(select).toHaveValue("");
   const start = page.getByRole("button", { name: /^Continue with / });
@@ -419,6 +441,10 @@ test("in OIDC mode binding an administrator who already exists asks for no curre
 }) => {
   const { sent } = await stubOidcSetup(page, false);
   await openSetupScreen(page);
+  // An administrator exists, unbound (a switch from local mode, or a rebind): the
+  // page does not say it is gone (#103).
+  await expectIntro(page, WAITING_TO_BE_BOUND, NO_ADMINISTRATOR);
+  await expect(page.getByText(/is bound to that administrator\./)).toBeVisible();
   await expect(field(page, "Setup token")).toBeVisible();
   await expect(field(page, "Reference currency")).toHaveCount(0);
   await field(page, "Setup token").locator("input").fill(TOKEN);

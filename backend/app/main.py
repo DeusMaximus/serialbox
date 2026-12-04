@@ -424,14 +424,17 @@ def create_app(config: Settings | None = None, *, authorization: bool = False) -
                 )
                 # In OIDC mode an administrator with no binding needs the token
                 # too — the next provider login binds (a mode switch, a rebind).
-                needs_setup = (
-                    await oidc_service.needs_binding(session)
-                    if provider is not None
-                    else not await auth_service.is_claimed(session)
-                )
-                if needs_setup:
+                # The banner says which case the service found (#103).
+                if provider is not None:
+                    case = await oidc_service.setup_case(session)
+                elif not await auth_service.is_claimed(session):
+                    case = setup_token.SetupCase.FIRST_CLAIM
+                else:
+                    case = None
+                if case is not None:
                     setup_token.announce(
                         app_,
+                        case=case,
                         setup_url=_setup_url(config),
                         oidc_issuer=provider.issuer if provider is not None else None,
                     )
