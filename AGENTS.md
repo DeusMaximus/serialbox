@@ -363,7 +363,10 @@ mechanism.
     built (uvicorn's command-line errors and an import that fails, which hold the
     operator's configuration and no request), and what native code writes to the stream
     itself (`faulthandler`, a fatal interpreter error, an extension's own output), is not
-    held.
+    held. A startup refusal (`app/config.py`) is the operator's own text and quotes the
+    value it refuses, through `quoted` (`app/hostnames.py`), which withholds a URL's
+    userinfo, query and fragment: never a credential, whatever setting it was written in
+    (#61). A file it points at is one a release bundle's operator has: `.env`.
 
     (brief → *Architecture carried over*.)
     *Prevents:* a service that only works behind HTTP; an MCP client getting a 500
