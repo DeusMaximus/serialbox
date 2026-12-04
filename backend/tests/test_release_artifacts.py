@@ -11,6 +11,8 @@ from pathlib import Path
 import pytest
 
 import release_artifacts as release
+from app.config import Settings
+from app.main import _setup_url
 from deployment_gate import Host
 from promote_release import eligible
 
@@ -373,6 +375,58 @@ def test_a_bundles_env_file_reaches_the_first_migration(packaged):
         environment = services[service].get("environment", {})
         assert environment.get("POSTGRES_PASSWORD") == "a-bundle-password"
         assert [name for name in environment if "CURRENCY" in name] == []
+
+
+#: (what `.env` says, what the shell says, the address `web` publishes on). Each row's
+#: values differ from the defaults where they can, so a row that falls back is seen.
+PUBLISHED_ADDRESSES = [
+    ({}, {}, ("127.0.0.1", "8080")),
+    ({"WEB_PORT": "8081"}, {}, ("127.0.0.1", "8081")),
+    ({"WEB_PORT": ""}, {}, ("127.0.0.1", "8080")),
+    ({"WEB_PORT": None}, {"WEB_PORT": "8082"}, ("127.0.0.1", "8082")),
+    ({"WEB_PORT": "8081"}, {"WEB_PORT": "8082"}, ("127.0.0.1", "8082")),
+    ({"WEB_BIND": "192.0.2.10", "WEB_PORT": "8081"}, {}, ("192.0.2.10", "8081")),
+    ({"WEB_BIND": None}, {"WEB_BIND": "192.0.2.10"}, ("192.0.2.10", "8080")),
+]
+
+
+@pytest.mark.parametrize(
+    ("dotenv", "shell", "published"),
+    PUBLISHED_ADDRESSES,
+    ids=[
+        "defaults",
+        "dotenv-port",
+        "blank-port",
+        "shell-port",
+        "shell-beats-dotenv",
+        "dotenv-bind",
+        "shell-bind",
+    ],
+)
+def test_the_api_sees_the_address_web_publishes(packaged, monkeypatch, dotenv, shell, published):
+    """#75: the api names the published address in the setup token's log line and admits
+    WEB_BIND's in its Host allowlist, so it must read the WEB_BIND and WEB_PORT Compose
+    published with, wherever the operator set them. `env_file` alone hands the api only
+    `.env`'s, and Compose's own default when `.env` says nothing never reaches it."""
+    for key in ("WEB_BIND", "WEB_PORT", "PUBLIC_BASE_URL"):
+        monkeypatch.delenv(key, raising=False)
+    lines = (packaged / "env.example").read_text().splitlines()
+    for key, value in dotenv.items():
+        [at] = [i for i, line in enumerate(lines) if line.startswith(f"{key}=")]
+        if value is None:
+            del lines[at]
+        else:
+            lines[at] = f"{key}={value}"
+    (packaged / ".env").write_text("\n".join(lines) + "\n")
+    services = compose_config(packaged, packaged / "docker-compose.yml", env=shell)["services"]
+
+    [port] = services["web"]["ports"]
+    assert (port["host_ip"], port["published"]) == published
+    api = services["api"]["environment"]
+    assert (api["WEB_BIND"], api["WEB_PORT"]) == published
+    config = Settings(_env_file=None, web_bind=api["WEB_BIND"], web_port=api["WEB_PORT"])
+    host = "localhost" if published[0] == "127.0.0.1" else published[0]
+    assert _setup_url(config) == f"http://{host}:{published[1]}/setup"
 
 
 def candidate():

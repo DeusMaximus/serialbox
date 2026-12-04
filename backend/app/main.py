@@ -342,9 +342,10 @@ def build_mcp_app(
 
 
 def _setup_url(config: Settings) -> str:
-    """A best-effort URL for the setup-token log line — the instance's own address
-    if configured, else the loopback default the compose stack publishes."""
-    return f"{config.public_base_url or 'http://localhost:8080'}/setup"
+    """The URL the setup-token log line names: PUBLIC_BASE_URL when set, else the
+    address the stack is published on, WEB_BIND and WEB_PORT (#75). Configuration
+    only, never a request (rule 22)."""
+    return f"{config.published_base_url}/setup"
 
 
 def _register_docs(app: FastAPI) -> None:

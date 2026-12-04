@@ -3362,6 +3362,135 @@ CASES += [
     ),
 ]
 
+# --- #75: the setup token's log line names the address the stack is published on. ---
+# Held by tests/test_setup_url.py (the URL from settings, WEB_PORT's values, the two
+# defaults), the lifespan's own line in tests/test_auth_local.py, and Compose handing
+# the api what `web` publishes in tests/test_release_artifacts.py. One mutant for each
+# place the fix lives: the property's three branches and its normalising, the port's
+# validator, the default, the caller, and the two Compose lines.
+_CONFIG = ROOT / "app/config.py"
+_COMPOSE = ROOT.parent / "docker-compose.yml"
+_URL75 = "test_setup_url or published_on or api_sees_the_address"
+_URL_TESTS = "tests/test_setup_url.py::"
+_URL_LINE = (
+    "tests/test_auth_local.py::test_the_setup_line_names_the_address_the_stack_is_published_on"
+)
+_URL_COMPOSE = "tests/test_release_artifacts.py::test_the_api_sees_the_address_web_publishes"
+CASES += [
+    (
+        "url75-public-base-url-ignored",
+        _CONFIG,
+        "        if self.public_base_url:\n            return self.public_base_url\n",
+        "",
+        _URL75,
+        (_URL_LINE, f"{_URL_TESTS}test_with_public_base_url_set_the_line_names_it"),
+    ),
+    (
+        "url75-port-hard-coded",
+        _CONFIG,
+        'return f"http://{host}:{self.web_port}"',
+        'return f"http://{host}:8080"',
+        _URL75,
+        (_URL_LINE, _URL_COMPOSE),
+    ),
+    (
+        "url75-bind-ignored",
+        _CONFIG,
+        "        if is_unspecified_host(bind) or bind in LOOPBACK_HOSTS:\n",
+        "        if True:\n",
+        _URL75,
+        (_URL_LINE, _URL_COMPOSE),
+    ),
+    (
+        "url75-unspecified-bind-named",
+        _CONFIG,
+        "        if is_unspecified_host(bind) or bind in LOOPBACK_HOSTS:\n",
+        "        if bind in LOOPBACK_HOSTS:\n",
+        _URL75,
+        (f"{_URL_TESTS}test_the_line_names_the_bind_address_localhost_cannot_reach",),
+    ),
+    (
+        "url75-any-loopback-is-localhost",
+        _CONFIG,
+        "        if is_unspecified_host(bind) or bind in LOOPBACK_HOSTS:\n",
+        "        if is_unspecified_host(bind) or is_loopback_host(bind):\n",
+        _URL75,
+        (f"{_URL_TESTS}test_the_line_names_the_bind_address_localhost_cannot_reach",),
+    ),
+    (
+        "url75-ipv6-unbracketed",
+        _CONFIG,
+        '        elif ":" in bind:\n            host = f"[{bind}]"\n',
+        '        elif False:\n            host = f"[{bind}]"\n',
+        _URL75,
+        (f"{_URL_TESTS}test_the_line_names_the_bind_address_localhost_cannot_reach",),
+    ),
+    (
+        "url75-bind-not-normalised",
+        _CONFIG,
+        "        bind = normalize_host(self.web_bind)\n",
+        "        bind = self.web_bind\n",
+        _URL75,
+        (f"{_URL_TESTS}test_the_line_names_the_bind_address_localhost_cannot_reach",),
+    ),
+    (
+        "url75-blank-port-refused",
+        _CONFIG,
+        "        if not text:\n            return DEFAULT_WEB_PORT\n",
+        "",
+        _URL75,
+        (_URL_COMPOSE, f"{_URL_TESTS}test_a_blank_web_port_is_compose_s_default"),
+    ),
+    (
+        "url75-port-range-unchecked",
+        _CONFIG,
+        " or not 1 <= int(text) <= 65535:",
+        ":",
+        _URL75,
+        (f"{_URL_TESTS}test_a_web_port_that_is_not_a_port_is_refused_naming_it",),
+    ),
+    (
+        "url75-port-digits-unchecked",
+        _CONFIG,
+        'if not re.fullmatch(r"[0-9]+", text) or not 1',
+        "if not 1",
+        _URL75,
+        (f"{_URL_TESTS}test_a_web_port_that_is_not_a_port_is_refused_naming_it",),
+    ),
+    (
+        "url75-default-port",
+        _CONFIG,
+        "DEFAULT_WEB_PORT = 8080\n",
+        "DEFAULT_WEB_PORT = 8000\n",
+        _URL75,
+        (_URL_LINE, _URL_COMPOSE, f"{_URL_TESTS}test_the_defaults_are_compose_s"),
+    ),
+    (
+        "url75-caller-hard-codes-the-port",
+        ROOT / "app/main.py",
+        'return f"{config.published_base_url}/setup"',
+        "return f\"{config.public_base_url or 'http://localhost:8080'}/setup\"",
+        _URL75,
+        (_URL_LINE, _URL_COMPOSE),
+    ),
+    (
+        "url75-compose-api-port",
+        _COMPOSE,
+        "      WEB_PORT: ${WEB_PORT:-8080}\n    depends_on:",
+        "    depends_on:",
+        _URL75,
+        (_URL_COMPOSE,),
+    ),
+    (
+        "url75-compose-api-bind",
+        _COMPOSE,
+        "      WEB_BIND: ${WEB_BIND:-127.0.0.1}\n      WEB_PORT: ${WEB_PORT:-8080}\n",
+        "      WEB_PORT: ${WEB_PORT:-8080}\n",
+        _URL75,
+        (_URL_COMPOSE,),
+    ),
+]
+
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.
 TEST_FILES = ["tests"]

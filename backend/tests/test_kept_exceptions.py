@@ -19,11 +19,18 @@ included, holds the caller's text, and the record holds none of it.
 
 #88 adds anyio's task groups, and a group whose class replaces `exceptions`: its members
 are read from the group itself, not from what the subclass hands back.
+
+#94 runs a failure under a real server through a task group the framework runs, not the
+test: Starlette's, for a `BaseHTTPMiddleware` and for a streaming response's body, and
+the MCP mount's, for a tool body. Each test pins the shape of the exception the record was
+made from, so a framework upgrade that changes it fails here first.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import json
 import logging
 import os
 import re
@@ -36,8 +43,11 @@ from pathlib import Path
 
 import anyio
 import pytest
+from fastmcp import Client
 
+from app.auth.principal import Scope
 from app.log_hygiene import PrivateLogRecords
+from tests.conftest import mint_bearer
 
 #: The caller's text in every message: a value nothing the server keeps may hold.
 PLACEHOLDER = "placeholder-credential-value"
@@ -420,8 +430,69 @@ def test_a_group_that_replaces_its_members_is_written_from_its_own(kind):
     assert kept == "Exception in ASGI application\n" + plain.replace(plain_line, own_line)
 
 
+#: How a script ends: uvicorn serving `app` on the socket the test bound, as the
+#: shipped image runs it (one worker, h11, no forwarded headers).
+SERVE = r"""
+sock = socket.socket(fileno=int(sys.argv[1]))
+uvicorn.Server(uvicorn.Config(app, http="h11", proxy_headers=False, workers=1)).run(sockets=[sock])
+"""
+
+
+@contextlib.contextmanager
+def _a_real_server(script: str, *args: str, log: Path, env: dict[str, str] | None = None):
+    """A real uvicorn running `script` on a socket the test bound, everything it writes to
+    `log`. Yields the port once the server accepts connections; on the way out the server
+    is stopped and waited for, so `log` then holds all it wrote."""
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    port = listener.getsockname()[1]
+    with log.open("w") as output:
+        process = subprocess.Popen(
+            [sys.executable, "-c", script, str(listener.fileno()), *args],
+            pass_fds=(listener.fileno(),),
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            env={**os.environ, "AUTH_MODE": "local", **(env or {})},
+            cwd=BACKEND,
+        )
+    listener.close()
+    try:
+        deadline = time.monotonic() + 20
+        while True:
+            assert process.poll() is None, log.read_text()
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=2).close()
+                break
+            except OSError:
+                pass
+            assert time.monotonic() < deadline, log.read_text()
+            time.sleep(0.05)
+        yield port
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+def _get(port: int, path: str) -> int:
+    """GET `path` and read until the server closes the connection, which uvicorn does
+    only after it has written the failure's record. Returns the status."""
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as conn:
+        conn.sendall(
+            f"GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".encode()
+        )
+        answer = b""
+        while chunk := conn.recv(65536):
+            answer += chunk
+    return int(answer.split(b" ", 2)[1])
+
+
 #: A real server's route runs a task group whose two tasks fail with the caller's text.
-ROUTE_SCRIPT = """
+ROUTE_SCRIPT = (
+    r"""
 import asyncio, socket, sys, uvicorn
 import app.main as main
 
@@ -437,55 +508,20 @@ async def healthz():
         group.create_task(fetch_document())
 
 main.healthz = healthz
-sock = socket.socket(fileno=int(sys.argv[1]))
-uvicorn.Server(uvicorn.Config(main.create_app(authorization=True), http="h11",
-    proxy_headers=False, workers=1)).run(sockets=[sock])
+app = main.create_app(authorization=True)
 """
+    + SERVE
+)
 
 
 def test_under_a_real_server_a_route_s_task_group_names_each_failure(tmp_path):
     """Under a real uvicorn: the route's task group fails, the answer is a 500, and
     `uvicorn.error`'s "Exception in ASGI application" names each task's type and frame,
     never a message."""
-    listener = socket.socket()
-    listener.bind(("127.0.0.1", 0))
-    port = listener.getsockname()[1]
-    logfile = tmp_path / "uvicorn.log"
-    with logfile.open("w") as output:
-        process = subprocess.Popen(
-            [sys.executable, "-c", ROUTE_SCRIPT, str(listener.fileno()), PLACEHOLDER],
-            pass_fds=(listener.fileno(),),
-            stdout=output,
-            stderr=subprocess.STDOUT,
-            env={**os.environ, "AUTH_MODE": "local"},
-            cwd=BACKEND,
-        )
-    listener.close()
-
-    def status() -> int:
-        with socket.create_connection(("127.0.0.1", port), timeout=2) as conn:
-            conn.sendall(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
-            return int(conn.recv(65536).split(b" ", 2)[1])
-
-    try:
-        deadline = time.monotonic() + 20
-        while True:
-            assert process.poll() is None, logfile.read_text()
-            try:
-                answered = status()
-                break
-            except OSError:
-                pass
-            assert time.monotonic() < deadline, logfile.read_text()
-            time.sleep(0.05)
-    finally:
-        process.terminate()
-        try:
-            process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
-    logged = logfile.read_text()
+    log = tmp_path / "uvicorn.log"
+    with _a_real_server(ROUTE_SCRIPT, PLACEHOLDER, log=log) as port:
+        answered = _get(port, "/healthz")
+    logged = log.read_text()
     assert answered == 500, logged
     assert "Exception in ASGI application" in logged, logged
     assert "builtins.ExceptionGroup: <omitted>" in logged, logged
@@ -493,3 +529,300 @@ def test_under_a_real_server_a_route_s_task_group_names_each_failure(tmp_path):
     assert "builtins.ValueError: <omitted>" in logged and ", in import_rows\n" in logged, logged
     assert "builtins.KeyError: <omitted>" in logged and ", in fetch_document\n" in logged, logged
     assert PLACEHOLDER not in logged, logged
+
+
+# --- under a real server, through a task group the framework runs (#94) ----------------
+#
+# Starlette runs a `BaseHTTPMiddleware`'s call and a streaming response's body under anyio
+# task groups of its own, and FastMCP runs a session's requests under the SDK's. A failure
+# that passes through one may reach the log as the exception that was raised, as a group
+# the framework made around it, or as a group in a group. Each test below reads, from the
+# server, the exception the record was made from (`OBSERVER`), pins its shape, and compares
+# what the server wrote with Python's own traceback of that exception, each type line the
+# server's. A framework upgrade that changes the shape fails on the shape first.
+
+#: Installed by a script after `create_app`, around the record factory the app installed:
+#: for every record made with an exception, it writes to the file named by the script's
+#: last argument the record's logger, the exception's shape (`_shape`), Python's own
+#: traceback of it, and each type line Python writes for it with the server's beside it.
+#: That file is the test's own channel, never the server's output; the observer hands the
+#: factory its arguments untouched.
+OBSERVER = r"""
+import json, logging, traceback
+
+def _shape(exc, path=()):
+    # A group's members in brackets; a cause after "from"; a context after "during", or
+    # after "suppressing" when Python leaves it out; "itself" for an exception already on
+    # the way down, where a link loops back.
+    if any(exc is seen for seen in path):
+        return "itself"
+    path = (*path, exc)
+    text = type(exc).__name__
+    if isinstance(exc, BaseExceptionGroup):
+        text += "[" + ", ".join(_shape(member, path) for member in exc.exceptions) + "]"
+    if exc.__cause__ is not None:
+        text += " from " + _shape(exc.__cause__, path)
+    if exc.__context__ is not None and exc.__context__ is not exc.__cause__:
+        how = "suppressing" if exc.__suppress_context__ else "during"
+        text += f" ({how} {_shape(exc.__context__, path)})"
+    return text
+
+def _every(exc, seen):
+    if any(exc is other for other in seen):
+        return
+    seen.append(exc)
+    yield exc
+    for link in (exc.__cause__, exc.__context__):
+        if link is not None:
+            yield from _every(link, seen)
+    if isinstance(exc, BaseExceptionGroup):
+        for member in exc.exceptions:
+            yield from _every(member, seen)
+
+_made = logging.getLogRecordFactory()
+
+def _observe(*args, **kwargs):
+    exc_info = args[6] if len(args) > 6 else kwargs.get("exc_info")
+    if exc_info and isinstance(exc_info, tuple) and exc_info[1] is not None:
+        exc = exc_info[1]
+        lines = [
+            [traceback.format_exception_only(each)[-1].rstrip("\n"),
+             f"{type(each).__module__}.{type(each).__qualname__}: <omitted>"]
+            for each in _every(exc, [])
+        ]
+        seen = {"logger": args[0], "shape": _shape(exc),
+                "python_s_own": "".join(traceback.format_exception(exc)).rstrip("\n"),
+                "type_lines": lines}
+        with open(sys.argv[-1], "a") as out:
+            out.write(json.dumps(seen) + "\n")
+    return _made(*args, **kwargs)
+
+logging.setLogRecordFactory(_observe)
+"""
+
+
+def _observed(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def _server_s(seen: dict) -> str:
+    """Python's own traceback of the exception the observer saw, each type line rewritten
+    as the server writes one: what the server's record must hold, line for line."""
+    text = seen["python_s_own"]
+    assert PLACEHOLDER in text, text
+    server_s = dict(seen["type_lines"])
+    lines = []
+    for line in text.split("\n"):
+        margin, rest = re.match(r"([ |]*)(.*)", line).groups()
+        lines.append(margin + server_s[rest] if rest in server_s else line)
+    return "\n".join(lines)
+
+
+#: The script the Starlette rows run: `/healthz` fails with the caller's text, once
+#: (`one`: a `ValueError` raised from a `LookupError`) or as an asyncio task group whose
+#: two tasks fail (`two`), through a `BaseHTTPMiddleware` or in a streaming response's body.
+STARLETTE_SCRIPT = (
+    r"""
+import asyncio, socket, sys, uvicorn
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.responses import StreamingResponse
+import app.main as main
+
+placeholder, through, failure = sys.argv[2:5]
+
+async def import_rows():
+    raise ValueError("row failed for " + placeholder)
+
+async def fetch_document():
+    raise KeyError(placeholder)
+
+async def fail():
+    if failure == "one":
+        try:
+            raise LookupError(placeholder)
+        except LookupError as inner:
+            raise ValueError(placeholder) from inner
+    async with asyncio.TaskGroup() as group:
+        group.create_task(import_rows())
+        group.create_task(fetch_document())
+
+async def rows():
+    yield b"first row"
+    await fail()
+
+async def healthz():
+    if through == "stream":
+        return StreamingResponse(rows())
+    await fail()
+
+main.healthz = healthz
+app = main.create_app(authorization=True)
+if through == "middleware":
+    async def dispatch(request, call_next):
+        return await call_next(request)
+    app.add_middleware(BaseHTTPMiddleware, dispatch=dispatch)
+"""
+    + OBSERVER
+    + SERVE
+)
+
+#: Each row: what the failure passes through, the failure, the status the caller gets,
+#: and the shape `uvicorn.error` was handed, as Starlette 1.4 and anyio 4.14 hand it over.
+#: Both paths hand over **the bare exception**, the route's own group when the route
+#: raised one, never a group the framework made. The framework's group is left in the
+#: exception's context, which Python leaves out:
+#:
+#: - anyio wraps a failure in a group even when the task group holds just one, the body's
+#:   own included (`TaskGroup.__aexit__`), and Starlette unwraps a group of one
+#:   (`create_collapsing_task_group`), raising the member again from its own cause. Its
+#:   context is then anyio's group, suppressed, which holds the exception itself.
+#: - **A `BaseHTTPMiddleware`**: the route runs in a task of the middleware's task group,
+#:   which catches the failure; `call_next` raises it again in the group's body, so the
+#:   group holds it as the body's. The exception unwrapped is the one the body raised, so
+#:   `contextlib` gives it back its traceback: no frame of the unwrapping is in it.
+#: - **A streaming response's body**: the body is sent from a task of a task group
+#:   Starlette runs (the server speaks ASGI 2.3), and fails there; the body of that group,
+#:   which listened for a disconnect, is cancelled, and anyio's group has that cancellation
+#:   as its own suppressed context. The frames of the unwrapping are in the traceback. The
+#:   response had started, so the caller has a 200 whose body stops short.
+STARLETTE_ROWS = [
+    pytest.param(
+        "middleware",
+        "one",
+        500,
+        "ValueError from LookupError (suppressing ExceptionGroup[itself])",
+        id="middleware-one",
+    ),
+    pytest.param(
+        "middleware",
+        "two",
+        500,
+        "ExceptionGroup[ValueError, KeyError] (suppressing ExceptionGroup[itself])",
+        id="middleware-two",
+    ),
+    pytest.param(
+        "stream",
+        "one",
+        200,
+        "ValueError from LookupError"
+        " (suppressing ExceptionGroup[itself] (suppressing CancelledError))",
+        id="stream-one",
+    ),
+    pytest.param(
+        "stream",
+        "two",
+        200,
+        "ExceptionGroup[ValueError, KeyError]"
+        " (suppressing ExceptionGroup[itself] (suppressing CancelledError))",
+        id="stream-two",
+    ),
+]
+
+
+@pytest.mark.parametrize(("through", "failure", "status", "shape"), STARLETTE_ROWS)
+def test_under_a_real_server_a_failure_through_starlette_s_task_group_keeps_frames_and_types(
+    tmp_path, through, failure, status, shape
+):
+    """Under a real uvicorn, a failure that passes through a task group Starlette runs:
+    `uvicorn.error`'s "Exception in ASGI application" is Python's own traceback of what
+    it was handed, every frame and every type, and holds none of the caller's text."""
+    log, observed = tmp_path / "uvicorn.log", tmp_path / "observed.jsonl"
+    with _a_real_server(
+        STARLETTE_SCRIPT, PLACEHOLDER, through, failure, str(observed), log=log
+    ) as port:
+        answered = _get(port, "/healthz")
+    logged = log.read_text()
+    assert answered == status, logged
+    # One record carried an exception, `uvicorn.error`'s, and this is its shape.
+    seen = _observed(observed)
+    assert [record["logger"] for record in seen] == ["uvicorn.error"], seen
+    assert seen[0]["shape"] == shape, seen[0]["python_s_own"]
+    assert "Exception in ASGI application\n" + _server_s(seen[0]) + "\n" in logged, logged
+    assert PLACEHOLDER not in logged, logged
+    # The failing frames, named: the script runs from `-c`, so they have no source line.
+    if failure == "one":
+        assert "builtins.LookupError: <omitted>" in logged, logged
+        assert "builtins.ValueError: <omitted>" in logged and ", in fail\n" in logged, logged
+    else:
+        assert "| builtins.ExceptionGroup: <omitted>" in logged, logged
+        assert "| builtins.ValueError: <omitted>" in logged and ", in import_rows\n" in logged
+        assert "| builtins.KeyError: <omitted>" in logged and ", in fetch_document\n" in logged
+    if through == "stream":
+        assert ", in rows\n" in logged, logged
+    else:
+        assert ", in dispatch\n" in logged, logged
+
+
+#: The script the MCP row runs: a tool whose body runs an anyio task group in which two
+#: tasks fail with the caller's text, on the shipped `mcp` server behind the shipped mount.
+MCP_SCRIPT = (
+    r"""
+import anyio, socket, sys, uvicorn
+from app.auth.principal import Scope
+from app.auth.registry import MCP_TOOL_SCOPES
+from app.mcp import mcp
+import app.main as main
+
+placeholder = sys.argv[2]
+
+async def import_rows():
+    raise ValueError("row failed for " + placeholder)
+
+async def fetch_document():
+    raise KeyError(placeholder)
+
+async def sync_rows(note: str) -> dict:
+    async with anyio.create_task_group() as group:
+        group.start_soon(import_rows)
+        group.start_soon(fetch_document)
+    return {}
+
+MCP_TOOL_SCOPES["sync_rows"] = Scope.READ
+mcp.tool(sync_rows)
+app = main.create_app(authorization=True)
+"""
+    + OBSERVER
+    + SERVE
+)
+
+
+async def test_under_a_real_server_a_tool_s_task_group_failure_keeps_frames_and_types(tmp_path):
+    """Through the MCP mount under a real uvicorn: a tool body's task group fails with the
+    caller's text (in its arguments too). FastMCP catches the failure where it calls the
+    tool and writes it there, then masks it: the caller gets "Error calling tool
+    'sync_rows'" and nothing more (rule 20). So the failure never reaches a task group the
+    framework runs: the SDK's session and request groups see only the masked result, and
+    `uvicorn.error` writes nothing. The one record is FastMCP's, made from the tool's own
+    anyio group as the tool raised it, and it keeps the group's members' frames and types
+    and none of the caller's text."""
+    raw, _ = await mint_bearer({Scope.READ})
+    log, observed = tmp_path / "uvicorn.log", tmp_path / "observed.jsonl"
+    # FastMCP writes through Rich, which folds a line at the terminal's width (80 when
+    # there is none). A fold could part the caller's text across two lines and hide it
+    # from the check below, so the server is given a width no line here reaches.
+    with _a_real_server(
+        MCP_SCRIPT, PLACEHOLDER, str(observed), log=log, env={"COLUMNS": "1000"}
+    ) as port:
+        async with Client(f"http://127.0.0.1:{port}/mcp/", auth=raw) as client:
+            result = await client.call_tool(
+                "sync_rows", {"note": PLACEHOLDER}, raise_on_error=False
+            )
+    # Rich writes each line of a record after columns of its own (the time, the level),
+    # and pads it to the width; what the server wrote is read without the padding.
+    logged = "\n".join(line.rstrip() for line in log.read_text().split("\n"))
+    assert result.is_error, result
+    assert [block.text for block in result.content] == ["Error calling tool 'sync_rows'"]
+    seen = _observed(observed)
+    assert [record["logger"] for record in seen] == ["fastmcp.server.server"], seen
+    assert seen[0]["shape"] == "ExceptionGroup[ValueError, KeyError]", seen[0]["python_s_own"]
+    assert "Exception in ASGI application" not in logged, logged
+    assert PLACEHOLDER not in logged, logged
+    # Line for line, each line of what the server wrote ending in Python's own.
+    written = logged.split("\n")
+    expected = _server_s(seen[0]).split("\n")
+    start = next(i for i, line in enumerate(written) if line.endswith(expected[0]))
+    for offset, line in enumerate(expected):
+        assert written[start + offset].endswith(line.rstrip()), (offset, line, logged)
+    assert "| builtins.ExceptionGroup: <omitted>" in logged, logged
+    assert "| builtins.ValueError: <omitted>" in logged and ", in import_rows\n" in logged
+    assert "| builtins.KeyError: <omitted>" in logged and ", in fetch_document\n" in logged
