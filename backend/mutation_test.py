@@ -3441,6 +3441,208 @@ CASES += [
     ),
 ]
 
+# --- #98: `uvicorn.error`'s records made from an exception's text rather than handed the
+# exception (`_uvicorn_error` in app/log_hygiene.py), held by tests/test_kept_exceptions.py:
+# a lifespan's failure, whose text is a traceback, and a record whose message is an
+# exception object. Each line the fix adds, broken on its own.
+_T_LIFE_SERVER = (_KEPT + "test_under_a_real_server_a_lifespan_failure_keeps_frames_and_types",)
+_T_LIFE_HANDLED = (_KEPT + "test_a_lifespan_failure_is_written_from_the_exception_being_handled",)
+_T_LIFE_OTHER = (_KEPT + "test_a_lifespan_s_other_text_is_withheld_whole",)
+_T_UVICORN_WORDS = (_KEPT + "test_uvicorn_s_other_records_keep_their_words",)
+_T_AS_MESSAGE = (
+    _KEPT + "test_under_a_real_server_an_exception_written_as_a_message_keeps_frames_and_type",
+    _KEPT + "test_an_exception_written_as_a_message_keeps_frames_and_type",
+)
+_T_HANDED = (_KEPT + "test_an_exception_handed_beside_one_written_as_a_message_is_the_record_s",)
+_T_NOTHING_HANDED = (
+    _KEPT
+    + "test_an_exception_written_as_a_message_with_exc_info_and_nothing_handled_keeps_its_frames",
+)
+_T_HANDED_FALSE = (
+    _KEPT + "test_an_exception_written_as_a_message_with_exc_info_false_keeps_its_frames",
+)
+_T_HANDED_BASE = (_KEPT + "test_a_handed_exception_that_is_no_exception_subclass_is_the_record_s",)
+CASES += [
+    # The records of `uvicorn.error` not looked at.
+    (
+        "life98-logger",
+        _HYGIENE,
+        '            if record.name == "uvicorn.error":\n                _uvicorn_error(record)\n',
+        '            if record.name == "serialbox":\n                _uvicorn_error(record)\n',
+        "lifespan_failure_is_written",
+        _T_LIFE_HANDLED,
+    ),
+    # A message that is an exception object written as its own text.
+    (
+        "life98-as-message",
+        _HYGIENE,
+        "    if isinstance(record.msg, BaseException):\n",
+        "    if False:\n",
+        "as_a_message_keeps",
+        _T_AS_MESSAGE,
+    ),
+    # Its sentence without the record's code location.
+    (
+        "life98-as-message-location",
+        _HYGIENE,
+        "        record.msg = EXCEPTION_AS_MESSAGE\n        record.args = (_location(record),)\n",
+        "        record.msg = EXCEPTION_AS_MESSAGE\n",
+        "as_a_message_keeps",
+        _T_AS_MESSAGE,
+    ),
+    # The exception written as the message not made the record's: no frames, no type.
+    (
+        "life98-as-message-frames",
+        _HYGIENE,
+        "        if not isinstance(handed, BaseException):\n"
+        "            record.exc_info = (type(exc), exc, exc.__traceback__)\n",
+        "",
+        "as_a_message_keeps",
+        _T_AS_MESSAGE,
+    ),
+    # The exception the record was handed replaced by the one written as the message,
+    # always, or because what was handed is read as the tuple rather than its exception.
+    (
+        "life98-as-message-handed",
+        _HYGIENE,
+        "        if not isinstance(handed, BaseException):\n",
+        "        if True:\n",
+        "handed_beside",
+        _T_HANDED,
+    ),
+    (
+        "life98-as-message-handed-tuple",
+        _HYGIENE,
+        "        handed = record.exc_info[1] if isinstance(record.exc_info, tuple) else None\n",
+        "        handed = record.exc_info\n",
+        "handed_beside",
+        _T_HANDED,
+    ),
+    # `exc_info=True` with nothing handled, `(None, None, None)`, taken for an exception
+    # handed: the one written as the message loses its frames and type (the briefed
+    # round's P3 on PR #108).
+    (
+        "life98-as-message-nothing-handed",
+        _HYGIENE,
+        "        if not isinstance(handed, BaseException):\n",
+        "        if not record.exc_info:\n",
+        "nothing_handled_keeps",
+        _T_NOTHING_HANDED,
+    ),
+    # `exc_info=False`, which logging leaves on the record, read as a tuple; and a handed
+    # exception that is no `Exception` subclass (`SystemExit`) taken for nothing handed
+    # (the briefed round's second pass on PR #108).
+    (
+        "life98-as-message-handed-false",
+        _HYGIENE,
+        "        handed = record.exc_info[1] if isinstance(record.exc_info, tuple) else None\n",
+        "        handed = record.exc_info[1] if record.exc_info is not None else None\n",
+        "exc_info_false",
+        _T_HANDED_FALSE,
+    ),
+    (
+        "life98-as-message-handed-base",
+        _HYGIENE,
+        "        if not isinstance(handed, BaseException):\n",
+        "        if not isinstance(handed, Exception):\n",
+        "no_exception_subclass",
+        _T_HANDED_BASE,
+    ),
+    # The lifespan's failure message written as it was sent.
+    (
+        "life98-lifespan",
+        _HYGIENE,
+        "    elif _from_lifespan(record):\n",
+        "    elif False:\n",
+        "lifespan_failure_is_written",
+        _T_LIFE_HANDLED,
+    ),
+    # The lifespan's record told by the name of the function that wrote it alone, or by
+    # its file alone: a record from another file's `send`, or from the lifespan's
+    # `startup`, loses its words.
+    (
+        "life98-any-file",
+        _HYGIENE,
+        "        record.pathname == _LIFESPAN_SEND.co_filename and record.funcName == "
+        "_LIFESPAN_SEND.co_name\n",
+        "        record.funcName == _LIFESPAN_SEND.co_name\n",
+        "uvicorn_s_other_records",
+        (f"{_T_UVICORN_WORDS[0]}[another-file]",),
+    ),
+    (
+        "life98-any-function",
+        _HYGIENE,
+        "        record.pathname == _LIFESPAN_SEND.co_filename and record.funcName == "
+        "_LIFESPAN_SEND.co_name\n",
+        "        record.pathname == _LIFESPAN_SEND.co_filename\n",
+        "uvicorn_s_other_records",
+        (f"{_T_UVICORN_WORDS[0]}[another-function]",),
+    ),
+    # The lifespan's record looked for at another of its functions.
+    (
+        "life98-send",
+        _HYGIENE,
+        "_LIFESPAN_SEND = LifespanOn.send.__code__\n",
+        "_LIFESPAN_SEND = LifespanOn.startup.__code__\n",
+        "lifespan_failure_is_written",
+        _T_LIFE_HANDLED,
+    ),
+    # Any text written while an exception is handled given that exception's frames.
+    (
+        "life98-its-traceback",
+        _HYGIENE,
+        '        if exc is not None and record.msg == "".join(traceback.format_exception(exc)):\n',
+        "        if exc is not None:\n",
+        "other_text_is_withheld",
+        _T_LIFE_OTHER,
+    ),
+    # Python's text for no exception taken for a traceback when nothing is handled.
+    (
+        "life98-nothing-handled",
+        _HYGIENE,
+        '        if exc is not None and record.msg == "".join(traceback.format_exception(exc)):\n',
+        '        if record.msg == "".join(traceback.format_exception(exc)):\n',
+        "other_text_is_withheld",
+        _T_LIFE_OTHER,
+    ),
+    # The lifespan's traceback kept as its text, under a real server.
+    (
+        "life98-sentence",
+        _HYGIENE,
+        "            record.msg = LIFESPAN_FAILED\n",
+        "",
+        "a_lifespan_failure_keeps_frames",
+        _T_LIFE_SERVER,
+    ),
+    # The sentence written without the exception's frames and type.
+    (
+        "life98-frames",
+        _HYGIENE,
+        "            record.msg = LIFESPAN_FAILED\n"
+        "            record.exc_info = (type(exc), exc, exc.__traceback__)\n",
+        "            record.msg = LIFESPAN_FAILED\n",
+        "lifespan_failure_is_written",
+        _T_LIFE_HANDLED,
+    ),
+    # Other text kept, or withheld without its code location.
+    (
+        "life98-withheld",
+        _HYGIENE,
+        "        else:\n            record.msg = DIAGNOSTIC_WITHHELD\n",
+        "        else:\n            record.msg = record.msg\n",
+        "other_text_is_withheld",
+        _T_LIFE_OTHER,
+    ),
+    (
+        "life98-withheld-location",
+        _HYGIENE,
+        "            record.args = (_location(record),)\n\n\ndef _type_name",
+        "\n\ndef _type_name",
+        "other_text_is_withheld",
+        _T_LIFE_OTHER,
+    ),
+]
+
 # The harness's limit, held by tests/test_mutation_verdict.py, and a case's own limit by
 # tests/test_mutation_anchors.py. Every anchor spans a line break, as #78's do. A mutant
 # that takes the limit away makes the probe's test wait for ever, so those cases expect a

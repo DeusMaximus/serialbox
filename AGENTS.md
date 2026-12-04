@@ -319,7 +319,14 @@ mechanism.
 
     **The process's other loggers** (swept by #64, held by #69 in `app/log_hygiene.py`).
     The app's own (`serialbox.*`) and FastAPI's write server sentences, counts, claim
-    names and configured URLs. `uvicorn.error` writes fixed sentences. `httpx` and
+    names and configured URLs. `uvicorn.error` writes fixed sentences. Under the shipped
+    command (`uvicorn app.main:app`), two kinds of its records are made from an
+    exception's text rather than handed the exception, and each is one of the server's
+    sentences with the exception's frames and type (#98): a lifespan's failure at startup or shutdown
+    (Starlette sends the whole traceback as text, and it is written from the exception
+    being handled when the text is exactly that exception's traceback; any other text
+    keeps its code location only), and an exception written as a record's message (a
+    bind that fails), which names its code location. `httpx` and
     `httpx2` write an outgoing request's method as a declared verb, its status with the
     status's standard phrase, its protocol version, and its URL only when the server
     named it: the configured issuer's discovery document and the endpoints that
@@ -329,9 +336,9 @@ mechanism.
     a sentence registered for it and none of the context it appends, and
     `concurrent.futures` its registered sentences with the future withheld. Any other
     record of either keeps its code location. **An exception** on any of these loggers
-    (a route's "Exception in ASGI application", a task's, a callback's, a service's
-    `log.exception`) keeps its frames and type, never its message, in Python's own
-    layout: each link it was raised from or while handling after Python's sentence for a
+    (a route's "Exception in ASGI application", a lifespan's failure, a task's, a
+    callback's, a service's `log.exception`) keeps its frames and type, never its
+    message, in Python's own layout: each link it was raised from or while handling after Python's sentence for a
     cause or a context, and an exception group's members (a task group's failures), each
     with its own chain, at any depth up to Python's bounds; a group's message is withheld
     like any other (#83). authlib (of which only an error class and a token generator
@@ -360,10 +367,14 @@ mechanism.
     library writes with `print` or to a standard stream in a path the server runs: the
     ones that can do so only in command-line entry points and debug helpers the server
     never calls. **A known limit, not an exception:** what the process writes before the app is
-    built (uvicorn's command-line errors and an import that fails, which hold the
-    operator's configuration and no request), and what native code writes to the stream
-    itself (`faulthandler`, a fatal interpreter error, an extension's own output), is not
-    held.
+    built (uvicorn's command-line errors, its records that the app could not be loaded,
+    and an import that fails, which hold the operator's configuration and no request), and
+    what native code writes to the stream itself (`faulthandler`, a fatal interpreter
+    error, an extension's own output), is not held. A lifespan's failure is not in it: the
+    app is built, and the record factory installed, before the lifespan runs (#98). A
+    failure under `--factory`, which the shipped command never passes, is also a known
+    limit: importing `app.main` builds the app and installs the record factory, after
+    which uvicorn writes the factory's failure with the exception's text, unheld (#98).
 
     **A startup refusal** (`app/config.py`, and the host grammar in `app/hostnames.py`)
     names the setting, its rule and, in a list, the entry's position, and quotes nothing
