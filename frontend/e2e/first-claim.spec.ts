@@ -34,9 +34,10 @@ const BACKEND = path.join(FRONTEND, "..", "backend");
 
 const NAME = "e2e-first-claim";
 const PASSWORD = "e2e-first-claim-password";
-/** Not the currency the `setup` project claims with, so a value that came from
- *  anywhere but this form would not pass for it. */
-const CURRENCY = "NZD";
+/** Not the currency the `setup` project claims with (`E2E_REFERENCE_CURRENCY`,
+ *  which a run may set to either of these), so a value that came from anywhere
+ *  but this form would not pass for it. */
+const CURRENCY = ADMIN_REFERENCE_CURRENCY.toUpperCase() === "NZD" ? "CHF" : "NZD";
 
 /**
  * The spec's own database, through the backend's own settings: the database the
@@ -221,7 +222,7 @@ test.afterAll(async () => {
 test("an empty instance is claimed through the real setup form, with the currency chosen there", async ({
   page,
 }) => {
-  expect(CURRENCY).not.toBe(ADMIN_REFERENCE_CURRENCY);
+  expect(CURRENCY).not.toBe(ADMIN_REFERENCE_CURRENCY.toUpperCase());
 
   // The token was printed before the API answered its health check.
   const tokens = [...api!.output().matchAll(TOKEN_LINE)].map((match) => match[1]);
