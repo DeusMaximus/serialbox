@@ -363,11 +363,16 @@ mechanism.
     built (uvicorn's command-line errors and an import that fails, which hold the
     operator's configuration and no request), and what native code writes to the stream
     itself (`faulthandler`, a fatal interpreter error, an extension's own output), is not
-    held. A startup refusal (`app/config.py`) is the operator's own text and quotes the
-    value it refuses, through `quoted` (`app/hostnames.py`): everything up to the last `@`
-    in the value is withheld, and a URL's path, query and fragment, decided from the text
-    as typed and never from where RFC 3986 ends a userinfo (#61). A file it points at is
-    one a release bundle's operator has: `.env`.
+    held.
+
+    **A startup refusal** (`app/config.py`, and the host grammar in `app/hostnames.py`)
+    names the setting, its rule and, in a list, the entry's position, and quotes nothing
+    of the value: text cannot tell a key pasted onto the wrong line from a typo, and
+    `migrate` and the recovery command print a refusal whole. A parser's own message
+    (`urlsplit`'s, `ipaddress`'s, SQLAlchemy's URL parser's, a port's) quotes what it
+    could not read, so it is translated to the server's sentence and never kept or
+    chained (#61). A file a refusal points at is one a release bundle's operator has:
+    `.env`.
 
     (brief → *Architecture carried over*.)
     *Prevents:* a service that only works behind HTTP; an MCP client getting a 500
