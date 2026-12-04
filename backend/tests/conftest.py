@@ -229,7 +229,7 @@ async def claim_principal(
             else await tenancy.default_tenant(session)
         )
         await give_reference_currency(session, tenant.id)
-        principal = await tenancy.create_principal(
+        created = await tenancy.create_principal(
             session,
             tenant=tenant,
             role=role or Role.ADMINISTRATOR,
@@ -238,7 +238,7 @@ async def claim_principal(
             oidc_subject=oidc[1] if oidc else None,
         )
         await session.commit()
-        return principal.id, tenant.id
+        return created.principal.id, tenant.id
 
 
 async def second_tenant(name: str = "Second") -> object:

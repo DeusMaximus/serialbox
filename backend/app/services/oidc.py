@@ -758,7 +758,7 @@ async def complete_login(
             code=CallbackError.SETUP_REQUIRED,
             detail="binding needed, no setup token at start",
         )
-    chosen = None
+    claimed: tuple[audit_log.Write, ...] = ()
     if not await tenancy.is_claimed(session):
         # A first claim chooses the reference currency (#58). A start that carried
         # none was not one when it began: the setup screen starts again.
@@ -773,7 +773,7 @@ async def complete_login(
         chosen = await tenant_settings.choose_reference_currency(
             session, tenant_id=tenant.id, code=currency
         )
-        target = await tenancy.create_principal(
+        created = await tenancy.create_principal(
             session,
             tenant=tenant,
             role=Role.ADMINISTRATOR,
@@ -781,6 +781,8 @@ async def complete_login(
             oidc_subject=subject,
             display_name=display_name,
         )
+        target = created.principal
+        claimed = (chosen, created.membership)
     else:
         candidates = await unbound_administrators(session)
         if len(candidates) != 1:
@@ -797,7 +799,7 @@ async def complete_login(
             target.display_name = display_name
         await session.flush()
     raw = await _open_session(
-        session, request, target, now, event=audit.SETUP_CLAIMED, commit=True, chosen=chosen
+        session, request, target, now, event=audit.SETUP_CLAIMED, commit=True, claimed=claimed
     )
     # Spent by what committed. Consumed before it, a failure in between left the
     # instance unclaimed with no token, and only a restart issues another (upstream #353).
@@ -813,19 +815,20 @@ async def _open_session(
     *,
     event: str,
     commit: bool = True,
-    chosen: tenant_settings.ChosenCurrency | None = None,
+    claimed: tuple[audit_log.Write, ...] = (),
 ) -> str:
     """A fresh OIDC-mode session for `principal`, audited as `event` with the
-    tenant its membership names; committed. `chosen` is the reference currency a
-    first claim wrote: its audit row names the principal and this session (rule
-    17), in the same transaction."""
+    tenant its membership names; committed. `claimed` is what a first claim wrote,
+    the reference currency and the membership: their audit rows name the principal
+    and this session, as one operation (rule 17), in the same transaction."""
     raw, session_row = auth_service.new_session_row(
         now, principal_id=principal.id, auth_mode=AuthMode.OIDC
     )
     session.add(session_row)
     await session.flush()
-    if chosen is not None:
-        await chosen.record(session, audit_log.browser_session(principal.id, session_row.id))
+    if claimed:
+        claim_actor = audit_log.browser_session(principal.id, session_row.id)
+        await audit_log.record(session, claim_actor, *claimed)
     await audit.record_event(
         session,
         event,

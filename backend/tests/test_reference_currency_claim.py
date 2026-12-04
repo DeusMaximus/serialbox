@@ -106,9 +106,9 @@ async def _currencies() -> dict[uuid.UUID, str | None]:
 
 
 async def _audit_rows() -> list[AuditLog]:
-    """The audit rows about a tenant's settings. A claim writes exactly one. What it
-    records about the other rows it writes (its membership: #70) is not counted
-    here, so that this file says how many rows the currency has, not the claim."""
+    """The audit rows about a tenant's settings. A claim writes exactly one. Its
+    row about the membership it creates is not counted here, so that this file says
+    how many rows the currency has, not the claim (`test_membership_audit.py`, #70)."""
     async with get_sessionmaker()() as session:
         rows = await session.execute(
             select(AuditLog).where(AuditLog.entity_type == "tenant_settings")
@@ -629,11 +629,11 @@ async def test_a_rebind_and_a_sign_in_carry_and_write_no_currency():
 async def _create_administrator(tenant_id: uuid.UUID, *, role: Role = Role.ADMINISTRATOR):
     async with get_sessionmaker()() as session:
         tenant = await session.get(Tenant, tenant_id)
-        principal = await tenancy.create_principal(
+        created = await tenancy.create_principal(
             session, tenant=tenant, role=role, login_name=f"p{uuid.uuid4().hex[:8]}"
         )
         await session.commit()
-        return principal.id
+        return created.principal.id
 
 
 async def test_a_tenant_is_given_no_administrator_while_it_has_no_reference_currency():
