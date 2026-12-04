@@ -271,8 +271,9 @@ def test_every_setting_the_source_template_documents_is_released_or_left_out_for
 # --- What each template says a setting costs (#57) --------------------------------------
 # A setting both templates carry is explained the same way in both where it has a cost an
 # operator must know before choosing: read once, a lockout, an installation identity, a
-# port the host firewall does not cover. Phrases, not whole blocks: the release template
-# stays short, so it may say less than `.env.example`, but never leaves a consequence out.
+# port the host firewall does not cover, a sign-in the change refuses (#60). Phrases, not
+# whole blocks: the release template stays short, so it may say less than `.env.example`,
+# but never leaves a consequence out.
 
 #: The postgres image reads these only when it initialises an empty data directory: the
 #: image's documentation says so ("will only have an effect if you start the container
@@ -306,16 +307,29 @@ WARNED_IN_BOTH_TEMPLATES = {
         RE_AUTHORISES,
     ),
     "MCP_OAUTH_SIGNING_KEY": ("Installation identity like PUBLIC_BASE_URL", RE_AUTHORISES),
+    # #60, each phrase measured by tests/test_sign_in_changes.py.
+    "AUTH_MODE": (
+        "docker compose exec api python -m app.auth.recovery",
+        "signs out every browser session the other mode opened",
+        "personal access tokens keep working",
+        "with the setup token the API prints",
+        "the administrator has no password",
+        "reset-password --principal <id> --login-name <name>",
+        "`list-principals`",
+        "Linked MCP clients are refused in local mode",
+    ),
+    "OIDC_ISSUER": (
+        "next sign-in is refused",
+        "ends no browser session or linked MCP client",
+        "`rebind-oidc` first",
+        "sign in at the new provider with the setup token the API prints",
+    ),
 }
 #: The rest of the settings both carry, and why the release template owes nothing more.
 NOT_WARNED_IN_BOTH_TEMPLATES = {
     "WEB_PORT": "only where the stack answers; changed at any time, nothing lost",
     "TRUSTED_PROXIES": "left wrong, every visitor counts as the proxy: a degradation, mended "
     "at any time",
-    "AUTH_MODE": "neither template says what switching does to the first administrator "
-    "(#57 proposes an issue)",
-    "OIDC_ISSUER": "neither template says what a new issuer does to the bound administrator "
-    "(#57 proposes an issue)",
     "OIDC_CLIENT_ID": "a wrong value fails the next sign-in; nothing is stored",
     "OIDC_CLIENT_SECRET": "a wrong value fails the next sign-in; nothing is stored",
 }
