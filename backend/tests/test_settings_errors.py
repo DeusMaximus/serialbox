@@ -16,12 +16,14 @@ import re
 import subprocess
 import sys
 import tomllib
+import traceback
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
 import release_artifacts as release
+from app import config
 from app.config import Settings
 
 DB_PASSWORD = "pw-4e1b-9c77-db"
@@ -116,6 +118,9 @@ STARTUP_REFUSALS = {
     "host-not-a-name": {"ALLOWED_HOSTS": "*"},
     "host-wildcard": {"WEB_BIND": "*.home.arpa"},
     "web-port": {"WEB_PORT": "http"},
+    "web-port-range": {"WEB_PORT": "65536"},
+    # Past `int()`'s own limit, which refuses in its own words (round 2 at `7328865`).
+    "web-port-digits": {"WEB_PORT": "9" * 4301},
     "auth-mode": {"AUTH_MODE": "off"},
     "oidc-issuer-not-a-url": {"OIDC_ISSUER": "id.example.com"},
     "oidc-issuer-credentials": {"OIDC_ISSUER": "https://u:pw@id.example.com"},
@@ -133,11 +138,19 @@ STARTUP_REFUSALS = {
     "oidc-plain-http": {**OIDC, "PUBLIC_BASE_URL": "http://nas.home.arpa:8080"},
 }
 
-#: A file named in prose: a dotted name with a configuration file's suffix, `.env`
-#: itself included. A refusal quotes no value, so a quoted name is a pointer too.
+#: A file named in prose: the whole path token around a configuration file's suffix,
+#: `.env` itself included, so `.env.nonexistent` or `config/.env` is read whole, not as
+#: the `.env` it starts or ends with (round 2 at `7328865`). A refusal quotes no value,
+#: so a quoted name is a pointer too.
 FILE_NAME = re.compile(
-    r"(?<![\w.-])[\w.-]*\.(?:env|example|ya?ml|conf|template|envsh|toml|ini|cfg|json|md|txt)\b"
+    r"(?<![\w./-])[\w./-]*\.(?:env|example|ya?ml|conf|template|envsh|toml|ini|cfg|json|md|txt)"
+    r"\b[\w./-]*"
 )
+
+
+def _files_named(text: str) -> set[str]:
+    # A sentence's full stop is not part of the name.
+    return {name.rstrip(".") for name in FILE_NAME.findall(text)}
 
 
 def _refused(monkeypatch, overrides: dict[str, str]) -> ValidationError:
@@ -178,7 +191,7 @@ def test_a_startup_refusal_names_only_a_file_a_bundle_operator_has(
     monkeypatch, operator_files, label
 ):
     text = str(_refused(monkeypatch, STARTUP_REFUSALS[label]))
-    named = set(FILE_NAME.findall(text))
+    named = _files_named(text)
     assert named <= operator_files, f"{label} names {sorted(named - operator_files)}"
 
 
@@ -187,7 +200,7 @@ def test_the_oidc_refusals_say_where_the_setting_goes(monkeypatch, operator_file
     for label in ("oidc-missing", "oidc-plain-http"):
         text = str(_refused(monkeypatch, STARTUP_REFUSALS[label]))
         assert "AUTH_MODE=oidc" in text  # the refusal under test spoke
-        assert set(FILE_NAME.findall(text)) == {".env"}
+        assert _files_named(text) == {".env"}
 
 
 def _raise_sites() -> set[tuple[str, int, int]]:
@@ -224,6 +237,14 @@ def test_every_startup_refusal_is_driven(monkeypatch):
                 tb = tb.tb_next
     assert sites, "no raise sites found: the walk is broken"
     assert reached == sites, f"not driven: {sorted(sites - reached)}"
+
+
+def test_the_file_check_reads_a_whole_path_token():
+    """The check itself, so a name that only starts or ends with `.env` is not let by."""
+    assert _files_named("Set what is missing in .env.") == {".env"}
+    assert _files_named("see .env.nonexistent.") == {".env.nonexistent"}
+    assert _files_named("see config/.env and docs/x.md") == {"config/.env", "docs/x.md"}
+    assert _files_named("a *.domain wildcard, 127.0.0.1, <PUBLIC_BASE_URL>/mcp") == set()
 
 
 #: A credential, placed in each part of a value that can carry one.
@@ -357,6 +378,52 @@ MISPLACED = [
     ("database-url-unreadable-key", {"DATABASE_URL": KEY}),
 ]
 CREDENTIALS += MISPLACED
+
+
+#: The integer parser's own limit, 4,300 digits, on either side, and leading zeros past
+#: it: past the limit `int()` refuses in its own words, the digit count included (round
+#: 2 at `7328865`). (label, settings, the rule that must speak.) The typed fields are
+#: pydantic's to convert, and speak in its template, which holds neither.
+BOUNDARY = [
+    ("web-port-4300-digits", {"WEB_PORT": "9" * 4300}, "WEB_PORT is a port number from 1 to 65535"),
+    ("web-port-4301-digits", {"WEB_PORT": "9" * 4301}, "WEB_PORT is a port number from 1 to 65535"),
+    (
+        "web-port-zeros",
+        {"WEB_PORT": "0" * 4301 + "80"},
+        "WEB_PORT is a port number from 1 to 65535",
+    ),
+    ("postgres-port-4301-digits", {"POSTGRES_PORT": "9" * 4301}, "exceeded maximum size"),
+    ("audit-retention-4301-digits", {"AUDIT_RETENTION_DAYS": "9" * 4301}, "exceeded maximum size"),
+]
+
+
+@pytest.mark.parametrize(("label", "overrides", "rule"), BOUNDARY, ids=[b[0] for b in BOUNDARY])
+def test_a_number_past_the_parser_limit_is_refused_by_the_rule(monkeypatch, label, overrides, rule):
+    text = str(_refused(monkeypatch, overrides))
+    assert rule in text
+    for said in ("digits", "4300", "4301", "4303", "9" * 8):
+        assert said not in text
+
+
+#: Every row that reaches a refusal of ours, as a value error.
+VALUE_ERRORS = list(STARTUP_REFUSALS.items()) + [
+    (label, overrides) for label, overrides, rule in BOUNDARY if "WEB_PORT" in overrides
+]
+
+
+@pytest.mark.parametrize(("label", "overrides"), VALUE_ERRORS, ids=[v[0] for v in VALUE_ERRORS])
+def test_every_refusal_is_raised_by_a_raise_of_ours(monkeypatch, label, overrides):
+    """The walk above holds the rows to the `raise` sites; this holds every refusal to
+    them. An exception a conversion raises on its own (`int()`, a parser) is not raised
+    at one, so it is caught here whether or not a `raise` site exists for it."""
+    sites = _raise_sites()
+    for error in _refused(monkeypatch, overrides).errors(include_input=False):
+        assert error["type"] == "value_error", label
+        tb = error["ctx"]["error"].__traceback__
+        while tb.tb_next is not None:
+            tb = tb.tb_next
+        file, line = tb.tb_frame.f_code.co_filename, tb.tb_lineno
+        assert any(s[0] == file and s[1] <= line <= s[2] for s in sites), (label, line)
 
 
 def _marker(overrides: dict[str, str]) -> str:
@@ -498,22 +565,33 @@ PROCESSES = {
     "recovery": [sys.executable, "-m", "app.auth.recovery", "list-principals"],
     "api": [sys.executable, "-c", "import app.main"],
 }
+_KEY_STRETCHES = (KEY, KEY[:8], KEY[-8:])
+_PARSER_WORDS = ("digits", "4300", "4301", "9" * 8)
+#: (label, settings, what the operator must read, what must be nowhere in the output).
 WHOLE_PROCESS = [
-    ("web-port-key", "WEB_PORT"),
-    ("trusted-proxies-second-entry-key", "TRUSTED_PROXIES entry 2"),
-    ("postgres-host-encoded-dsn", "POSTGRES_HOST"),
-    ("public-base-url-encoded-at", "PUBLIC_BASE_URL"),
-    ("oidc-issuer-bracketed-key", "OIDC_ISSUER"),
-    ("database-url-port-key", "DATABASE_URL"),
+    (label, dict(MISPLACED)[label], named, _KEY_STRETCHES)
+    for label, named in (
+        ("web-port-key", "WEB_PORT"),
+        ("trusted-proxies-second-entry-key", "TRUSTED_PROXIES entry 2"),
+        ("postgres-host-encoded-dsn", "POSTGRES_HOST"),
+        ("public-base-url-encoded-at", "PUBLIC_BASE_URL"),
+        ("oidc-issuer-bracketed-key", "OIDC_ISSUER"),
+        ("database-url-port-key", "DATABASE_URL"),
+    )
+] + [
+    (label, overrides, rule, _PARSER_WORDS)
+    for label, overrides, rule in BOUNDARY
+    if label in ("web-port-4300-digits", "web-port-4301-digits")
 ]
 
 
 @pytest.mark.parametrize("process", list(PROCESSES))
-@pytest.mark.parametrize(("label", "named"), WHOLE_PROCESS, ids=[w[0] for w in WHOLE_PROCESS])
-def test_no_process_that_reads_settings_prints_the_key(process, label, named):
+@pytest.mark.parametrize(
+    ("label", "overrides", "named", "absent"), WHOLE_PROCESS, ids=[w[0] for w in WHOLE_PROCESS]
+)
+def test_no_process_that_reads_settings_prints_the_key(process, label, overrides, named, absent):
     # The suite's own database URL stays, so a refusal that failed to happen migrates
     # the test database and no other. POSTGRES_HOST is read only with no DATABASE_URL.
-    overrides = dict(MISPLACED)[label]
     secrets = {k: v for k, v in SECRETS.items() if k != "DATABASE_URL"}
     env = {**os.environ, **secrets, **overrides}
     if "POSTGRES_HOST" in overrides:
@@ -528,7 +606,31 @@ def test_no_process_that_reads_settings_prints_the_key(process, label, named):
     )
     output = run.stdout + run.stderr
     assert run.returncode != 0, output  # the refusal stopped it
-    for stretch in (KEY, KEY[:8], KEY[-8:]):
+    for stretch in absent:
         assert stretch not in output
     if process != "api":
         assert named in output  # the operator still reads which setting and which rule
+
+
+#: Each translation of a parser's or a conversion's own refusal, called directly, as
+#: (call, the value it is given). `from None` is what keeps the native exception out of
+#: a traceback of the translation: Python prints a context's message (round 2 at
+#: `7328865`, on Deliberate call 5). Through `Settings` it is equivalent, because a
+#: `ValidationError` prints no cause of the error it wraps.
+TRANSLATIONS = [
+    ("url", lambda value: config._url(value, "X"), f"https://[{KEY}]"),
+    ("postgres-host", config._database_host, f"postgresql://u:{KEY}%40db"),
+    ("trusted-proxies", Settings._validate_trusted_proxies, f"127.0.0.1,{KEY}"),
+    ("database-url", Settings._validate_database_url, f"postgresql+asyncpg://u:pw@db:{KEY}/x"),
+    ("web-port", Settings._validate_web_port, "9" * 4301),
+]
+
+
+@pytest.mark.parametrize(("label", "call", "value"), TRANSLATIONS, ids=[t[0] for t in TRANSLATIONS])
+def test_a_translation_carries_nothing_of_the_native_refusal(label, call, value):
+    with pytest.raises(ValueError) as refused:
+        call(value)
+    assert refused.value.__cause__ is None and refused.value.__suppress_context__
+    printed = "".join(traceback.format_exception(refused.value))
+    for said in (KEY[:8], "digits", "4301"):
+        assert said not in printed

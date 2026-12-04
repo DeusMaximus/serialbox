@@ -3534,16 +3534,17 @@ CASES += [
     (
         "url75-port-range-unchecked",
         _CONFIG,
-        " or not 1 <= int(text) <= 65535:",
-        ":",
+        "        if not 1 <= port <= 65535:\n            raise ValueError(_WEB_PORT_RULE)\n",
+        "",
         _URL75,
         (f"{_URL_TESTS}test_a_web_port_that_is_not_a_port_is_refused_naming_it",),
     ),
     (
         "url75-port-digits-unchecked",
         _CONFIG,
-        'if not re.fullmatch(r"[0-9]+", text) or not 1',
-        "if not 1",
+        '        if not re.fullmatch(r"[0-9]+", text):\n'
+        "            raise ValueError(_WEB_PORT_RULE)\n",
+        "",
         _URL75,
         (f"{_URL_TESTS}test_a_web_port_that_is_not_a_port_is_refused_naming_it",),
     ),
@@ -3605,6 +3606,9 @@ _SAYS61 = f"{_T61}test_the_oidc_refusals_say_where_the_setting_goes"
 _MALFORMED61 = f"{_T61}test_an_issuer_with_a_malformed_password_is_refused_by_a_rule_of_its_own"
 _POSITION61 = f"{_T61}test_a_list_setting_names_the_entry_by_its_position"
 _PROCESS61 = f"{_T61}test_no_process_that_reads_settings_prints_the_key"
+_BOUNDARY61 = f"{_T61}test_a_number_past_the_parser_limit_is_refused_by_the_rule"
+_RAISED61 = f"{_T61}test_every_refusal_is_raised_by_a_raise_of_ours"
+_TRANSL61 = f"{_T61}test_a_translation_carries_nothing_of_the_native_refusal"
 _ECHO_SITES61 = [
     # (label, file, the refusal's text as written, the same text quoting the value,
     #  the tests that see it)
@@ -3646,8 +3650,8 @@ _ECHO_SITES61 = [
     (
         "web-port",
         _CONFIG61,
-        '"WEB_PORT is a port number from 1 to 65535")',
-        'f"WEB_PORT is a port number from 1 to 65535, not {text}")',
+        "            raise ValueError(_WEB_PORT_RULE)\n        try:",
+        '            raise ValueError(f"{_WEB_PORT_RULE}, not {text}")\n        try:',
         (f"{_NOTHING61}[web-port]", f"{_QUOTES61}[web-port-key]"),
     ),
     (
@@ -3957,6 +3961,32 @@ CASES += [
         _K61,
         (f"{_POSITION61}[redirect-uris]",),
     ),
+    # Round 2 at 7328865: `int()` past its own limit, a file check that read a prefix,
+    # and `from None` held where a traceback of the translation would print the native.
+    (
+        "file61-web-port-int-native",
+        _CONFIG61,
+        "        try:\n            port = int(text)\n        except ValueError:\n"
+        "            # Past 4,300 digits `int()` refuses in words of its own, the count included.\n"
+        "            raise ValueError(_WEB_PORT_RULE) from None\n",
+        "        port = int(text)\n",
+        _K61,
+        (
+            f"{_BOUNDARY61}[web-port-4301-digits]",
+            f"{_BOUNDARY61}[web-port-zeros]",
+            f"{_RAISED61}[web-port-digits]",
+            f"{_PROCESS61}[web-port-4301-digits-migrate]",
+            f"{_PROCESS61}[web-port-4301-digits-recovery]",
+        ),
+    ),
+    (
+        "file61-a-pointer-past-the-named-file",
+        _CONFIG61,
+        "MCP_OAUTH_SIGNING_KEY. Set what is missing in .env.",
+        "MCP_OAUTH_SIGNING_KEY. Set what is missing in .env.nonexistent.",
+        _K61,
+        (f"{_FILES61}[oidc-missing]", _SAYS61),
+    ),
     (
         "file61-a-refusal-not-driven",
         ROOT / "tests/test_settings_errors.py",
@@ -3969,6 +3999,25 @@ CASES += [
 CASES += [
     (f"file61-echo-{label}", path, anchor, echo, _K61, tests)
     for label, path, anchor, echo, tests in _ECHO_SITES61
+]
+_CHAINED61 = [
+    # (label, the translation's end as written)
+    ("url", 'f"{where} is not a URL that can be read") from None\n'),
+    ("postgres-host", '"port is POSTGRES_PORT"\n            ) from None\n'),
+    ("trusted-proxies", 'or a CIDR range"\n                ) from None\n'),
+    ("database-url", '"driver://user:password@host:port/database"\n            ) from None\n'),
+    ("web-port", "raise ValueError(_WEB_PORT_RULE) from None\n"),
+]
+CASES += [
+    (
+        f"file61-chained-{label}",
+        _CONFIG61,
+        anchor,
+        anchor.replace(" from None", ""),
+        _K61,
+        (f"{_TRANSL61}[{label}]",),
+    )
+    for label, anchor in _CHAINED61
 ]
 
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so

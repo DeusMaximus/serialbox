@@ -38,6 +38,10 @@ def split_csv(value: str) -> list[str]:
     return [entry.strip() for entry in value.split(",") if entry.strip()]
 
 
+#: WEB_PORT's one refusal, for every way its value fails (#61).
+_WEB_PORT_RULE = "WEB_PORT is a port number from 1 to 65535"
+
+
 def _url(value: str, where: str) -> SplitResult:
     """`urlsplit`, its own refusal translated (#61). Its message can hold the text it
     was given (`'…' does not appear to be an IPv4 or IPv6 address`, a netloc that NFKC
@@ -265,9 +269,16 @@ class Settings(BaseSettings):
         text = str(value).strip() if value is not None else ""
         if not text:
             return DEFAULT_WEB_PORT
-        if not re.fullmatch(r"[0-9]+", text) or not 1 <= int(text) <= 65535:
-            raise ValueError("WEB_PORT is a port number from 1 to 65535")
-        return int(text)
+        if not re.fullmatch(r"[0-9]+", text):
+            raise ValueError(_WEB_PORT_RULE)
+        try:
+            port = int(text)
+        except ValueError:
+            # Past 4,300 digits `int()` refuses in words of its own, the count included.
+            raise ValueError(_WEB_PORT_RULE) from None
+        if not 1 <= port <= 65535:
+            raise ValueError(_WEB_PORT_RULE)
+        return port
 
     @field_validator("auth_mode")
     @classmethod
