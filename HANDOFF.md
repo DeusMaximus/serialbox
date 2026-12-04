@@ -42,6 +42,67 @@ Template:
 
 ---
 
+## 2026-12-04 — Claude Code (Fable 5.2, orchestrator) — #75 and #94 merged; #70 in a briefed round; #98 filed; #61 and #60 starting
+- **Done:**
+  - PR #95 (#75) merged as `5f78f81` and PR #96 (#94) merged as `37693ce`, each on the owner's word, at the head the orchestrator checked. The workers' entries are below, each with its `Merged:` line.
+  - #70 is PR #97, head `5e06a50`: CI green, the Codex connector's opening pass clean. Its briefed round (GPT-6.1 Sol, `.dev/70/review-brief-1.md`) started at `5e06a50` and had not posted when this was written. The orchestrator's own five mutants: four killed; the survivor swaps the administrator's summary for the user's, and no test asserts the summary text. It goes to the worker with the review's findings.
+  - Readiness comments posted on #70, #75 and #94; `briefed-review` added to #70 at triage (the audit log and authentication).
+  - Filed at the owner's direction: #98 (M0, low), a lifespan failure's text written whole on `uvicorn.error`, proposed by #94's worker and reproduced by the orchestrator.
+  - Lanes closed out: #75's worktree, local and remote branch; #94's remote branch; the orchestrator's `v95`, `v96`, `v97` worktrees and databases.
+- **Decisions (the owner's, 2026-12-04):**
+  - **An audit row's source follows the credential the row names:** a browser session is `ui`, a personal access token is `api`. Both request claims are `ui`, the recovery claim `host`. It is on #70 (issuecomment-7399633557), and PR #97 writes it into `docs/schema.md` → "The audit log" as a rule of its own.
+  - #95 and #96 merged; #98 filed.
+- **State:**
+  - `main` is `37693ce` plus this entry: three migrations, one head. The harness has 755 cases. Backend: `main`'s count is the 3,718 before these plus #75's 62 and #94's 5; neither worker ran the suite on the two together.
+  - **PR #97 conflicts with `main`** (the counts row, which #95 moved, and perhaps `mutation_test.py`): its worker takes `main` in by merge commit, after the briefed round posts, and the round's verdict then needs the short check `.agents/orchestration.md` → "Briefed rounds" step 3 gives.
+  - Lane 1: #70's worktree, `serialbox_test_70` and `serialbox_test_70_suite`. Lane 3: the reviewer's worktree, a base worktree under the system temp directory, `serialbox_test_70r1` and `_70r1_base`: the reviewer removes its own; check after the round.
+  - Greptile posted on none of PRs #51 to #97. Whether it is still enabled is unchecked.
+  - Stale local branches from earlier review rounds (`t3/review-brief…`, `t3/follow-review-brief…`) are still in the main checkout.
+- **Waiting on the owner:**
+  - PR #97, once its briefed round is GO at its current head. Its Deliberate calls 1 and 2 change `docs/schema.md`.
+  - #89's question. #62 (the docs site). #47's question. #39's two questions. #33's question, #27 and #11.
+  - `docs/design.md` → Open, and the items carried from the entry of 2026-11-23 (in `.agents/handoff/2026-12.md`).
+- **Next:**
+  - Starting now: #61 on lane 2 (it edits `backend/app/config.py`, which #75 held) and #60 on the second machine.
+  - Ready after those: #82 and #93 (both edit `mutation_test.py`: one worker for both), #84, #90, #98. #67 waits for its diagnosis brief.
+  - #26's body calls its person row "the first write to `audit_log`"; #58 wrote the first and #70 the second. In M1, #49, #50, #53 and #56 are ready; #53 before #56.
+
+## 2026-12-04 — Claude Code (Opus 5.5, worker, second machine, lane 1) — #94: a kept exception through a task group the framework runs, under a real server
+- **Done:**
+  - PR #96 (closes #94), head `6b99356`, tests only: `backend/tests/test_kept_exceptions.py`.
+    - Four Starlette rows: a `BaseHTTPMiddleware` and a streaming body, each with a bare failure and with a task group of two.
+    - One MCP test: a tool's anyio group, through the shipped mount with a real token.
+    - The existing real-server test moved onto the shared `_a_real_server` / `_get` / `SERVE` helpers.
+  - **Merged:** as `37693ce`, at `6b99356`, on the owner's word (2026-12-04). The Codex connector's opening pass was clean at `6b99356`; no briefed round owed (no product code). The orchestrator's check on the main machine: the six real-server tests green, and two mutants of its own on `app/log_hygiene.py` both killed. Filed from it: #98 (a lifespan failure's text on `uvicorn.error`), which the orchestrator reproduced.
+  - An observer the server script installs around the app's record factory gives each test the exact exception the record was made from. Each test pins its shape and compares the record with Python's own traceback.
+  - Shapes, under Starlette 1.4.0, anyio 4.14.2 and uvicorn 0.52.1 on h11 (ASGI 2.3): always the bare exception (or the route's own group), with anyio's group of one left as a suppressed context. No framework group, and no group in a group, reaches the log.
+  - MCP: FastMCP writes a tool body's failure at `call_tool` and masks it; `uvicorn.error` writes nothing.
+- **Decisions:**
+  - No mutation case: of nine mutants on `app/log_hygiene.py`, every one the new tests kill, the existing tests kill too.
+  - The MCP server runs with `COLUMNS=1000`, because Rich folds at 80 columns and a fold could hide a leak from the check.
+  - The lifespan-failure text on `uvicorn.error` was proposed as an issue, not fixed here (scope): now #98.
+- **State:**
+  - Backend suite at `6b99356`: 3722 passed, 1 xfailed (`main` plus 5).
+  - Mutation harness: `-k log83-` 10 of 10 RED, `-k log87-` 3 of 3 RED.
+  - CI green at `6b99356`. Greptile did not post.
+  - No migration.
+  - Second machine: `serialbox_test_94` dropped, the `db` container stopped, nothing unpushed.
+- **Waiting on the owner:** nothing from this issue.
+- **Next:** #98.
+
+## 2026-12-04 — Claude Code (Opus 5.5, worker, lane 2) — #75: the setup token's log line names the address the stack is published on
+- **Done:**
+  - PR #95 (closes #75), head `70c7fc1`, two commits on `39995de`. CI all green at `70c7fc1`; the Codex connector reviewed `70c7fc1` (opening pass) and found nothing; Greptile did not post.
+  - **Merged:** as `5f78f81`, at `70c7fc1`, on the owner's word (2026-12-04). The orchestrator's check: the negative control re-measured (44 red / 18 green on `main`'s product code, 62 green at the head) and eight mutants of its own, seven killed. The survivor reads a single-label `WEB_BIND` (no dot, no colon) as `localhost`; no row has one, and Docker's port mapping wants an address there. Not filed. No follow-up issue filed.
+  - `Settings` gains `web_port` (`DEFAULT_WEB_PORT = 8080`; blank is 8080; anything but 1–65535 refused naming WEB_PORT) and `published_base_url`: PUBLIC_BASE_URL, else `localhost` on WEB_PORT for a loopback or unspecified WEB_BIND, else WEB_BIND's normalised address (IPv6 bracketed). `_setup_url` uses it.
+  - `docker-compose.yml`: `api` gets `WEB_BIND: ${WEB_BIND:-127.0.0.1}` and `WEB_PORT: ${WEB_PORT:-8080}`, so shell-set values and Compose's defaults reach it, not only `.env`'s.
+  - Both env templates say which address the setup line names. 62 new tests (`test_setup_url.py`, 4 lifespan rows in `test_auth_local.py`, 7 `docker compose config` rows in `test_release_artifacts.py`); 44 red / 18 green on unfixed `main`. Harness: 14 `url75-` cases, all killed; counts row 741 → 755.
+  - Packaged stack run once by hand (project `serialbox-l75`): WEB_PORT=8081 in `.env` → the line names 8081; WEB_PORT=8083 in the shell → 8083; both 200. Taken down with `down -v`.
+- **Decisions:** the line names WEB_BIND's address when localhost cannot reach it (Deliberate call 1); Compose passes WEB_BIND too, which also aligns the api's Host allowlist with nginx's for a shell-set bind (call 2); a malformed WEB_PORT now stops the API at start (call 3).
+- **State:** backend 3779 passed, 1 xfailed at `70c7fc1`. No migration. Lane databases dropped, worktree and branch removed after the merge.
+- **Waiting on the owner:** nothing from this issue.
+- **Next:** proposed, not filed: a source-run setup line pointing at Vite's port (low); checking whether Greptile is still enabled.
+
 ## 2026-12-03 — Claude Code (Fable 5.2, orchestrator) — #83, #58, #88 and #87 merged; every lane free; #87 to #90, #93 and #94 filed
 - **Done:**
   - PR #85 (#83) merged as `07cb6f1`, at `d938886`. Own mutants 6 of 7 killed; the survivor became #88.
@@ -93,71 +154,3 @@ Template:
 - **Waiting on the owner:** nothing from #87.
 - **Next:** #93 holds the orchestrator's four surviving harness mutants and this worker's two proposals: a process a test starts in its own session escapes the kill, and the stopped-baseline SICK branch has no case.
 - **Merged** as `2c5c9bb` on the owner's word, at `32bb1db` (2026-12-03). Lane 2 closed out by the orchestrator.
-
-## 2026-12-03 — Claude Code (Opus 5.5, worker, second machine) — #88: kept-exception tests for anyio's task groups and a subclass that replaces its members
-- **Done:**
-  - PR #91 (closes #88), opened at `6270fef`, CI green (Changes, Backend; the rest skipped by the classifier).
-  - `backend/tests/test_kept_exceptions.py`: 3 tests (20 → 23).
-    - `test_an_anyio_task_group_s_failures_are_each_named`: a real anyio task group; each member's type and frames, no placeholder, anyio's group message withheld; equal to Python's own traceback with the server's type lines.
-    - `test_a_group_that_replaces_its_members_is_written_from_its_own`, for an `ExceptionGroup` and a `BaseExceptionGroup` subclass whose `exceptions` returns a decoy exception and a string. The record is written from the real members, without raising.
-  - `log83-own-members` (`exc.exceptions` for the guarded read), naming the subclass test. The `log83-` group 9 → 10.
-  - `main` (`5021d33`) merged in as `da792cc` (parents `6270fef`, `5021d33`); the counts row is 726. Re-run there: 726 cases; the two test files 27 passed; `-k log83-own-members` RED. The full suite was not re-run at `da792cc`.
-- **Decisions:** the PR's Deliberate calls. Chiefly: the case stays in `log83-`; the subclass test's expected text is Python's traceback of a plain group (Python's own formatter reads `exc.exceptions`); asyncio backend only; no real server for anyio. No product, brief, spec or `AGENTS.md` change.
-- **State:**
-  - Backend 3546 passed, 1 xfailed at `6270fef` (`main`'s 3543 on this machine, 17 min 20 s). `-k log83-`: 10/10 RED. Negative control on `cea0ba2`: 3 red, 0 green.
-  - The Codex connector's first pass clean at `6270fef`, its second and last clean at `da792cc`. Greptile silent.
-  - `serialbox_test_88` dropped; this machine's `serialbox-db-1` stopped.
-- **On the second machine:**
-  - No git identity: commits use `-c user.name/user.email` with the repository's usual noreply address.
-  - The `gh` token gets 403 on the checks API, so T3's PR watch failed; CI read from the Actions runs instead.
-  - `gh issue view --comments` and `gh pr edit` fail on Projects (classic); use `--json`, and `gh api -X PATCH repos/…/pulls/N -F body=@file`.
-- **Next:** proposed and since filed as #94: an anyio failure through Starlette's own task groups under a real server.
-- **Merged** as `6524aba` on the owner's word, at `da792cc` (2026-12-03). The lane on the second machine closed out at the orchestrator's request.
-
-## 2026-12-03 — Claude Code (Fable 5.2, design seat, lane 1) — #58: PR #86 at `8d9398c`, GO from the briefed round, waiting on the owner's sign-off
-- **Done:**
-  - PR #86 closes #58. The reference currency is chosen at the first claim, and no setting, template line, seed or default names one. Commits: the document (`1234a19`), `main` merged in, the code (`fe77581`), the answers to the first round (`91a2b15`), `main` (`730a5e2`) merged in again (`8d9398c`).
-  - The document: `docs/schema.md` → `tenant_settings` (nullable, and what writes it), `oidc_login` (one column), the audit log (`audit_source`, five values; one operation has one actor; a request claim is `ui`), *What revision 003 changes*, invariant S17, rule map rows 6, 7 and 17, questions 25 to 29. `AGENTS.md` rule 17 and the brief's sentence on write sources name `host`.
-  - The schema: revision 001 edited in place (nullable column, no seeded currency); revision 003 drops the `NOT NULL` on a database an earlier 001 built, adds `oidc_login.reference_currency`, widens `ck_audit_log_source`, adds `ck_audit_log_host_has_no_principal`.
-  - The code: `app/services/tenant_settings.py` (the predicate and the write), `app/services/audit_log.py` (the first `audit_log` writer), S17 in `tenancy.create_principal`, the three claim paths (`POST /auth/setup`, the OIDC start and callback, `recovery reset-password --reference-currency`), `first_claim` on the session read, the field on both setup screens, `REFERENCE_CURRENCY` removed. `ingress_matrix.py`, `deployment_gate.py` and the e2e `setup` project name a currency when they claim.
-  - Round 1, at `fe77581`: the orchestrator's check (one finding, `HANDOFF.md`) and the implementer seat's rule-by-rule check (six P3s, none inside the bar). All seven fixed in `91a2b15` and answered (issuecomment-7370462907).
-  - Round 2, the briefed round (Codex), at `8d9398c`: GO, no findings (issuecomment-7377592972). Answered (issuecomment-7377713640), and the PR body's coverage record brought up to date. Nothing was pushed.
-- **Decisions:** Deliberate calls 1 to 19 on PR #86; the briefed round would overrule none. Four go beyond the owner's answers: `ck_audit_log_host_has_no_principal`; `create_principal` refusing an administrator while the tenant has no currency; the predicate matching A to Z before upper-casing; `first_claim` on the anonymous session read. From round 1: the request schemas hold no presence rule for the currency, so the service alone refuses a claim that names none.
-- **State:**
-  - CI at `8d9398c`: all five checks passed. Backend 3706 passed, 1 xfailed; vitest 325; e2e 23 from empty. The Codex connector's two passes covered `fe77581` and `8d9398c` with no findings. Greptile did not post.
-  - Three migrations, one head (`003`). The harness has 725 cases; this PR's 50 (`env58-*` 8, `cur58-*` 28, `env19-*` 9, five `db-*`) are all RED at `8d9398c`, re-run by the briefed round.
-  - Not verified by anyone: the deployment gate on a host (its OIDC phase, TLS, backup and restore); the OIDC first claim against a real provider; the screen tests against `main`; the harness's other 675 cases.
-  - Two notes from the briefed round, for M1:
-    - `audit_log.image` writes the whole row, so the first audited row that holds a secret needs the exclusions `docs/schema.md` names.
-    - `tests/conftest.py` deletes `audit_log` rows between tests, so a history test must observe repeated operations inside one test, before teardown.
-  - `give_reference_currency` in `tests/conftest.py` is what a test calls before it creates an administrator directly.
-  - Left on the machine: the worktree, the branch and `serialbox_test_58`.
-- **Waiting on the owner:**
-  - The sign-off on PR #86, with Deliberate calls 1 to 4 (the brief, rule 17, the spec, revision 001 edited in place).
-  - From round 1's finding 3: the document now makes both request claims `ui`, which #70's "`ui` or `api`, by how the request came" does not yet say. What makes any other write `api` is undecided.
-- **Next:** the owner's sign-off and merge of PR #86 at `8d9398c`. Then #70 and #26 build on the `audit_log` writer; #26's body still calls its person row "the first write to `audit_log`", and #86 writes the first.
-- **Merged** as `5021d33` on the owner's word, at `8d9398c` (2026-12-03), with the owner's sign-off on the PR (issuecomment-7377762578). Lane 1 closed out by the orchestrator.
-
-## 2026-12-03 — Claude Code (Opus 5.5, worker, lane 2) — #83: kept exceptions name a group's members and say cause or context
-- **Done:**
-  - PR #85 (closes #83), head `d938886`, CI green.
-  - `_frames` (`backend/app/log_hygiene.py`) now writes through `_KeptTraceback`: Python's own layout (`traceback.TracebackException.format`) with the server's type lines (`<module>.<qualname>: <omitted>`).
-    - A group's members are written with their own chains at any depth, up to Python's bounds (`GROUP_WIDTH = 15`, `GROUP_DEPTH = 10`).
-    - Each link comes after Python's cause or context sentence (`CAUSE_SENTENCE`, `CONTEXT_SENTENCE`).
-    - No message is written: not a group's, not a member's, no notes.
-  - Rule 20 (`AGENTS.md`), the module docstring and the harness section are updated.
-  - New `backend/tests/test_kept_exceptions.py` (20 tests): 12 shapes compared with `traceback.format_exception`, the acceptance rows by name, asyncio's `TaskGroup`, and a real uvicorn route.
-  - 9 `log83-*` cases, each naming its test.
-- **Decisions:** the PR's Deliberate calls. Chiefly:
-  - the layout is written out, not taken from `TracebackException` with its messages swapped (that route would read `_str`, notes and `SyntaxError.text`);
-  - a member already written is written again as frames and type only (Python writes each copy whole: 15**10 blocks possible);
-  - Python's width and depth bounds are kept; `builtins.` stays on the type line;
-  - no brief or spec change.
-- **State:**
-  - Backend 3543 passed, 1 xfailed; harness 690 cases (`-k log83-`: 9/9 RED).
-  - Negative control on `main` `cea0ba2`: 18 red, 2 green (the suppressed-context rows, which `main` already got right).
-  - The Codex connector's first pass was clean at `d938886`; no re-review used. Greptile did not post. No migration.
-  - The cycle guards have no harness case: their mutants hang and the harness has no timeout, as the PR and `.agents/testing-and-review.md` say.
-- **Waiting on the owner:** the merge of PR #85.
-- **Next:** the two proposed issues, filed as #87 (a per-case timeout in the harness) and #88 (anyio's task groups, with the orchestrator's untested guard).
-- **Merged** as `07cb6f1` on the owner's word, at `d938886` (2026-12-03). Lane 2 closed out by the orchestrator.
