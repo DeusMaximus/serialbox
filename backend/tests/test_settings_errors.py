@@ -283,6 +283,9 @@ URL_SHAPES = {
     "no-scheme": f"u:{WORD}@app.example",
     "other-scheme": f"ftp://u:{WORD}@app.example",
     "path-token": f"https://app.example/realm;{WORD}",
+    # No path before them, so only the query's and the fragment's own rule withholds them.
+    "query-after-host": f"https://app.example?token={WORD}",
+    "fragment-after-host": f"https://app.example#{WORD}",
     "backslash-path": f"https:\\\\app.example\\realm;{WORD}",
 }
 BARE_SHAPES = {

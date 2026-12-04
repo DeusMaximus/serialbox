@@ -3464,7 +3464,10 @@ CASES += [
         '    rest, mark, _ = rest.partition("?")\n',
         '    mark = ""\n',
         _K61,
-        (f"{_QUOTES61}[public-base-url-query]", f"{_QUOTES61}[oidc-issuer-query]"),
+        (
+            f"{_QUOTES61}[public_base_url-query-after-host]",
+            f"{_QUOTES61}[oidc_issuer-query-after-host]",
+        ),
     ),
     (
         "file61-fragment-quoted",
@@ -3472,7 +3475,10 @@ CASES += [
         '    rest, hashmark, _ = rest.partition("#")\n',
         '    hashmark = ""\n',
         _K61,
-        (f"{_QUOTES61}[public-base-url-fragment]", f"{_QUOTES61}[oidc-issuer-fragment]"),
+        (
+            f"{_QUOTES61}[public_base_url-fragment-after-host]",
+            f"{_QUOTES61}[oidc_issuer-fragment-after-host]",
+        ),
     ),
     (
         "file61-public-base-url-password-alone",
