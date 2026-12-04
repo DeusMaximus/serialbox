@@ -37,30 +37,52 @@ _HOSTNAME_RE = re.compile(rf"^(?:\*\.)?{_LABEL}(?:\.{_LABEL})*$")
 #: What stands in a quoted value for a part that could carry a credential (#61).
 WITHHELD = "…"
 
-_AUTHORITY = re.compile(r"(?P<head>[^/?#]*)(?P<rest>.*)", re.DOTALL)
+#: A value written as a URL: a scheme and at least one slash, a backslash typed for one
+#: included (`https:/host`, `https:\\\\host`).
+_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:[/\\]+")
+#: The one scheme kept in front of a withheld `@`: the URL-shaped settings are all
+#: http(s), and any other text before a colon may be a user name (`u:/pass@db`).
+_HTTP_SCHEME = re.compile(r"https?:[/\\]+", re.IGNORECASE)
+#: Where a URL's path starts, a backslash typed for a slash included.
+_PATH = re.compile(r"[/\\]")
 
 
 def quoted(value: str) -> str:
     """The value a startup refusal refuses, as it may quote it (#61, rule 20).
 
     The text is the container log, read by the operator who wrote the value, so the
-    refusal shows it: that is how a typo is found. Never the parts of it that can
-    carry a credential: a URL's userinfo (RFC 3986 §3.2.1, and what is before an `@`
-    in a value with no `//`, such as `user:pass@db` written where a host goes), its
-    query and its fragment. Each is replaced by `WITHHELD`, so the refusal still says
-    which part it is about. What is left is a scheme, a host, a port and a path,
-    which no setting here takes a credential in."""
+    refusal shows it: that is how a typo is found. Never a credential in it, and the
+    rule for that is decided from the text as typed, not from where RFC 3986 says a
+    userinfo ends: a password pasted unencoded can hold `/`, `?`, `#`, `@` or a space,
+    and a URL typed with one slash or with backslashes has no authority to the RFC.
+
+    - Everything up to the last `@` in the whole value is withheld, keeping only an
+      `http:` or `https:` scheme with its slashes. So `https://u:pa/ss@id.example.com`
+      shows `'https://…@id.example.com'`, and a value whose `@` sits in a path or a
+      query shows only what follows its last `@`.
+    - In what is left, a query and a fragment are withheld. In a value written as a URL
+      the path is too (a token can sit in one: `/realm;token=…`), so a URL is shown as
+      at most a scheme, a host and a port. A value with no scheme (a host, a port, a
+      CIDR, a mode) keeps its text up to a `?` or a `#`: a CIDR's prefix length is
+      what its refusal is about.
+
+    Each withheld part is shown as `WITHHELD`, so the refusal still says which part it
+    is about. What text alone cannot tell apart is a secret pasted whole, with no `@`,
+    into a setting that is not secret by role, and a password holding an `@` written
+    with no host after it (`https://u:p@ss`), whose last stretch is shown as the host."""
     text = str(value)
-    scheme, slashes, after = text.partition("//")
-    if not slashes:
-        scheme, after = "", text
-    parts = _AUTHORITY.fullmatch(after)
-    authority, rest = parts["head"], parts["rest"]
-    if "@" in authority:
-        authority = WITHHELD + "@" + authority.rpartition("@")[2]
+    url = _URL.match(text)
+    head = url[0] if url else ""
+    rest = text[len(head) :]
+    if "@" in rest:
+        head = head if _HTTP_SCHEME.fullmatch(head) else ""
+        head += WITHHELD + "@"
+        rest = rest.rpartition("@")[2]
     rest, hashmark, _ = rest.partition("#")
     rest, mark, _ = rest.partition("?")
-    shown = scheme + slashes + authority + rest
+    if url and (cut := _PATH.search(rest)) and rest[cut.end() :]:
+        rest = rest[: cut.end()] + WITHHELD
+    shown = head + rest
     shown += mark and "?" + WITHHELD
     shown += hashmark and "#" + WITHHELD
     return repr(shown)

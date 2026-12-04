@@ -3453,7 +3453,7 @@ CASES += [
     (
         "file61-userinfo-quoted",
         _HOSTS61,
-        '    if "@" in authority:\n',
+        '    if "@" in rest:\n',
         "    if False:\n",
         _K61,
         (f"{_QUOTES61}[public-base-url-no-host]", f"{_QUOTES61}[postgres-host-userinfo]"),
@@ -3477,7 +3477,7 @@ CASES += [
     (
         "file61-public-base-url-password-alone",
         _CONFIG61,
-        'if parsed.path or parsed.query or parsed.fragment or "@" in parsed.netloc:',
+        'if parsed.path or parsed.query or parsed.fragment or "@" in value:',
         "if parsed.path or parsed.query or parsed.fragment or parsed.username:",
         _K61,
         (
@@ -3489,7 +3489,7 @@ CASES += [
     (
         "file61-oidc-issuer-credentials",
         _CONFIG61,
-        'if parsed.query or parsed.fragment or "@" in parsed.netloc:',
+        'if parsed.query or parsed.fragment or "@" in value:',
         "if parsed.query or parsed.fragment:",
         _K61,
         (
@@ -3500,13 +3500,74 @@ CASES += [
     (
         "file61-allowed-origins-password-alone",
         _CONFIG61,
-        'if parsed.path.strip("/") or parsed.query or parsed.fragment or "@" in parsed.netloc:',
+        'if parsed.path.strip("/") or parsed.query or parsed.fragment or "@" in entry:',
         'if parsed.path.strip("/") or parsed.query or parsed.fragment or parsed.username:',
         _K61,
         (
             f"{_QUOTES61}[allowed-origins-password-alone]",
             f"{_REFUSED61}[ALLOWED_ORIGINS-https://:pw@app.example]",
         ),
+    ),
+    # The orchestrator's finding at f447857: decided from the last `@` in the whole
+    # value, not from where RFC 3986 ends the userinfo, and a URL's path withheld.
+    (
+        "file61-at-from-the-rfc-authority",
+        _HOSTS61,
+        '    if "@" in rest:\n',
+        '    if "@" in re.split(r"[/?#]", rest)[0]:\n',
+        _K61,
+        (f"{_QUOTES61}[public_base_url-slash]", f"{_QUOTES61}[postgres_host-bare-slash]"),
+    ),
+    (
+        "file61-first-at",
+        _HOSTS61,
+        '        rest = rest.rpartition("@")[2]\n',
+        '        rest = rest.partition("@")[2]\n',
+        _K61,
+        (
+            f"{_QUOTES61}[public_base_url-second-at]",
+            f"{_QUOTES61}[postgres_host-bare-second-at]",
+        ),
+    ),
+    (
+        "file61-any-scheme-kept",
+        _HOSTS61,
+        '        head = head if _HTTP_SCHEME.fullmatch(head) else ""\n',
+        "",
+        _K61,
+        (f"{_QUOTES61}[postgres_host-bare-scheme-alone]",),
+    ),
+    (
+        "file61-path-kept",
+        _HOSTS61,
+        "    if url and (cut := _PATH.search(rest)) and rest[cut.end() :]:\n",
+        "    if False:\n",
+        _K61,
+        (f"{_QUOTES61}[public_base_url-path-token]", f"{_QUOTES61}[redirect-uris-path-token]"),
+    ),
+    (
+        "file61-path-kept-for-other-schemes",
+        _HOSTS61,
+        "    if url and (cut := _PATH",
+        "    if _HTTP_SCHEME.fullmatch(head) and (cut := _PATH",
+        _K61,
+        (f"{_QUOTES61}[redirect-uris-path-token]",),
+    ),
+    (
+        "file61-backslash-not-a-path",
+        _HOSTS61,
+        '_PATH = re.compile(r"[/\\\\]")\n',
+        '_PATH = re.compile(r"/")\n',
+        _K61,
+        (f"{_QUOTES61}[public_base_url-backslash-path]",),
+    ),
+    (
+        "file61-backslashes-not-a-url",
+        _HOSTS61,
+        '_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:[/\\\\]+")\n',
+        '_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:/+")\n',
+        _K61,
+        (f"{_QUOTES61}[public_base_url-backslash-path]",),
     ),
     (
         "file61-a-refusal-not-driven",

@@ -200,9 +200,10 @@ class Settings(BaseSettings):
                 "PUBLIC_BASE_URL must be an absolute http:// or https:// URL "
                 f"with a host (got {quoted(value)})"
             )
-        # Any `@` in the authority is credentials: `parsed.username` is "" for a
-        # password alone (`https://:secret@host`), which let one through (#61).
-        if parsed.path or parsed.query or parsed.fragment or "@" in parsed.netloc:
+        # Any `@` is credentials, decided from the text as typed (#61): `parsed.username`
+        # is "" for a password alone (`https://:secret@host`), and an unencoded `/`, `?`
+        # or `#` in a password moves the RFC's end of the userinfo before its `@`.
+        if parsed.path or parsed.query or parsed.fragment or "@" in value:
             raise ValueError(
                 "PUBLIC_BASE_URL is scheme, host and port only — no path, query, "
                 f"fragment or credentials (got {quoted(value)})"
@@ -273,7 +274,8 @@ class Settings(BaseSettings):
             )
         # An issuer is scheme, host, port and path (OpenID Connect Discovery §4.3).
         # Credentials in it would be fetched with and printed in the setup line (#61).
-        if parsed.query or parsed.fragment or "@" in parsed.netloc:
+        # Any `@` counts: `https://u:pa/ss@id.example.com` parses as host `u` and a path.
+        if parsed.query or parsed.fragment or "@" in value:
             raise ValueError(
                 f"OIDC_ISSUER carries no query, fragment or credentials (got {quoted(value)})"
             )
@@ -352,8 +354,8 @@ class Settings(BaseSettings):
                     "ALLOWED_ORIGINS entries are origins — scheme://host[:port] "
                     f"(got {quoted(entry)})"
                 )
-            # `parsed.username` alone missed a password with no user (#61).
-            if parsed.path.strip("/") or parsed.query or parsed.fragment or "@" in parsed.netloc:
+            # Any `@`: `parsed.username` alone missed a password with no user (#61).
+            if parsed.path.strip("/") or parsed.query or parsed.fragment or "@" in entry:
                 raise ValueError(f"ALLOWED_ORIGINS entry {quoted(entry)} is not a bare origin")
             # Origins are exact: `http://*:8080` would be a wildcard pattern to
             # the guard's fnmatch (upstream PR #196 review, the P3-1 sweep).

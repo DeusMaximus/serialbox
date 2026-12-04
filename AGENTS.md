@@ -364,9 +364,10 @@ mechanism.
     operator's configuration and no request), and what native code writes to the stream
     itself (`faulthandler`, a fatal interpreter error, an extension's own output), is not
     held. A startup refusal (`app/config.py`) is the operator's own text and quotes the
-    value it refuses, through `quoted` (`app/hostnames.py`), which withholds a URL's
-    userinfo, query and fragment: never a credential, whatever setting it was written in
-    (#61). A file it points at is one a release bundle's operator has: `.env`.
+    value it refuses, through `quoted` (`app/hostnames.py`): everything up to the last `@`
+    in the value is withheld, and a URL's path, query and fragment, decided from the text
+    as typed and never from where RFC 3986 ends a userinfo (#61). A file it points at is
+    one a release bundle's operator has: `.env`.
 
     (brief → *Architecture carried over*.)
     *Prevents:* a service that only works behind HTTP; an MCP client getting a 500

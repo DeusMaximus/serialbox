@@ -265,6 +265,67 @@ CREDENTIALS = [
 ]
 
 
+#: The credential's own characters, and URLs that are not well formed (#61, the
+#: orchestrator's finding at `f447857`). A password pasted unencoded is not bound by
+#: RFC 3986: a `/`, `?` or `#` in it ends the RFC's userinfo before its `@`, a second
+#: `@` makes two, and a URL typed with one slash or with backslashes has no authority to
+#: the RFC at all. Each shape in front of a host, in every URL-shaped setting, and in
+#: front of `db` (no scheme) in every setting that refuses one with an `@`.
+URL_SHAPES = {
+    "slash": f"https://u:pa/{WORD}@app.example",
+    "question-mark": f"https://u:pa?{WORD}@app.example",
+    "hash": f"https://u:pa#{WORD}@app.example",
+    "second-at": f"https://u:pa@{WORD}@app.example",
+    "double-slash": f"https://u:pa//{WORD}@app.example",
+    "space": f"https://u:pa {WORD}@app.example",
+    "one-slash": f"https:/u:{WORD}@app.example",
+    "backslashes": f"https:\\\\u:{WORD}@app.example",
+    "no-scheme": f"u:{WORD}@app.example",
+    "other-scheme": f"ftp://u:{WORD}@app.example",
+    "path-token": f"https://app.example/realm;{WORD}",
+    "backslash-path": f"https:\\\\app.example\\realm;{WORD}",
+}
+BARE_SHAPES = {
+    "slash": f"u:pa/{WORD}@db",
+    "question-mark": f"u:pa?{WORD}@db",
+    "hash": f"u:pa#{WORD}@db",
+    "second-at": f"u:pa@{WORD}@db",
+    "double-slash": f"u:pa//{WORD}@db",
+    "space": f"u:pa {WORD}@db",
+    # What is before the colon reads as a scheme, and is the user name.
+    "scheme-alone": f"{WORD}:/pa@db",
+}
+CREDENTIALS += (
+    [
+        (f"{setting.lower()}-{shape}", {setting: value})
+        for setting in ("PUBLIC_BASE_URL", "ALLOWED_ORIGINS", "OIDC_ISSUER")
+        for shape, value in URL_SHAPES.items()
+        # An issuer may have a path (its realm): accepted, so no refusal to quote.
+        if (setting, shape) != ("OIDC_ISSUER", "path-token")
+    ]
+    + [
+        (f"{setting.lower()}-bare-{shape}", {setting: value + suffix})
+        for setting, suffix in (
+            ("POSTGRES_HOST", ""),
+            ("TRUSTED_PROXIES", ""),
+            ("WEB_PORT", ""),
+            ("AUTH_MODE", ""),
+            ("MCP_OAUTH_ALLOWED_REDIRECT_URIS", ""),
+            # The host grammar drops what is before one colon; a second keeps it whole.
+            ("ALLOWED_HOSTS", ":1"),
+        )
+        for shape, value in BARE_SHAPES.items()
+    ]
+    + [
+        ("oidc-issuer-plain-http-path-token", {"OIDC_ISSUER": f"http://id.example.com/r;{WORD}"}),
+        (
+            "redirect-uris-path-token",
+            {"MCP_OAUTH_ALLOWED_REDIRECT_URIS": f"ftp://h.example/{WORD}"},
+        ),
+    ]
+)
+
+
 @pytest.mark.parametrize(("label", "overrides"), CREDENTIALS, ids=[c[0] for c in CREDENTIALS])
 def test_a_startup_refusal_never_quotes_a_credential(monkeypatch, label, overrides):
     refused = _refused(monkeypatch, overrides)
@@ -285,6 +346,8 @@ def test_a_startup_refusal_never_quotes_a_credential(monkeypatch, label, overrid
         ("OIDC_ISSUER", "https://u:pw@id.example.com"),
         ("OIDC_ISSUER", "https://:pw@id.example.com"),
         ("ALLOWED_ORIGINS", "https://:pw@app.example"),
+        # urlsplit reads host `u` and a path: refused for the `@`, not for a path.
+        ("OIDC_ISSUER", "https://u:pa/ss@id.example.com"),
     ],
 )
 def test_a_url_setting_with_credentials_is_refused(monkeypatch, setting, value):
@@ -296,14 +359,21 @@ def test_a_url_setting_with_credentials_is_refused(monkeypatch, setting, value):
     assert "credentials" in str(refused) or "bare origin" in str(refused)
 
 
-def test_a_quoted_value_still_shows_what_is_wrong(monkeypatch):
+@pytest.mark.parametrize(
+    ("setting", "value", "shown"),
+    [
+        ("PUBLIC_BASE_URL", "https://u:pw@App.example:8443", "'https://…@App.example:8443'"),
+        ("OIDC_ISSUER", "https://id.example.com/realms/x?k=v#f", "'https://id.example.com/…?…#…'"),
+        # A value with an `@` in its path shows only what follows its last `@`.
+        ("PUBLIC_BASE_URL", "https://app.example/p@x?q", "'https://…@x?…'"),
+        # No scheme: a CIDR keeps its prefix length, which is what its refusal is about.
+        ("TRUSTED_PROXIES", "10.0.0.0/33", "(got '10.0.0.0/33')"),
+        ("WEB_PORT", "80800", "(got '80800')"),
+    ],
+)
+def test_a_quoted_value_still_shows_what_is_wrong(monkeypatch, setting, value, shown):
     """The operator sees the value: everything but the parts that can carry a credential."""
-    text = str(_refused(monkeypatch, {"PUBLIC_BASE_URL": "https://u:pw@App.example:8443"}))
-    assert "'https://…@App.example:8443'" in text
-    text = str(_refused(monkeypatch, {"OIDC_ISSUER": "https://id.example.com/realms/x?k=v#f"}))
-    assert "'https://id.example.com/realms/x?…#…'" in text
-    text = str(_refused(monkeypatch, {"WEB_PORT": "80800"}))
-    assert "(got '80800')" in text
+    assert shown in str(_refused(monkeypatch, {setting: value}))
 
 
 def test_the_https_refusal_quotes_the_public_base_url_it_refused(monkeypatch):
