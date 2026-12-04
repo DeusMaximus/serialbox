@@ -3377,6 +3377,159 @@ CASES += [
     ),
 ]
 
+# --- #61: what a startup refusal points at, and what of a value it quotes. ---
+# Held by tests/test_settings_errors.py. Each refusal that named `.env.example` given it
+# back; each part of `quoted` that withholds a part of a value broken on its own; each
+# check that let a credential through (`parsed.username`, "" for a password alone) put
+# back; each place a refusal quotes a value made to quote it whole; and the list of
+# refusals the file check drives losing a row. Three quoting places are left out: their
+# value has passed its setting's earlier checks, so a mutant there is equivalent.
+_CONFIG61 = ROOT / "app/config.py"
+_HOSTS61 = ROOT / "app/hostnames.py"
+_K61 = "test_settings_errors"
+_T61 = "tests/test_settings_errors.py::"
+_FILES61 = f"{_T61}test_a_startup_refusal_names_only_a_file_a_bundle_operator_has"
+_QUOTES61 = f"{_T61}test_a_startup_refusal_never_quotes_a_credential"
+_REFUSED61 = f"{_T61}test_a_url_setting_with_credentials_is_refused"
+_SAYS61 = f"{_T61}test_the_oidc_refusals_say_where_the_setting_goes"
+_QUOTE_SITES61 = [
+    # (label, file, the quoting as written, the row that reaches it)
+    ("postgres-host", _CONFIG61, "PORT (got {quoted(value)})", "postgres-host-userinfo"),
+    ("public-base-url-host", _CONFIG61, "host (got {quoted(value)})", "public-base-url-no-host"),
+    (
+        "public-base-url-bare",
+        _CONFIG61,
+        'f"fragment or credentials (got {quoted(value)})"',
+        "public-base-url-user-password",
+    ),
+    ("web-port", _CONFIG61, "65535 (got {quoted(value)})", "web-port-userinfo"),
+    ("auth-mode", _CONFIG61, "AUTH_MODES)} (got {quoted(value)})", "auth-mode-userinfo"),
+    ("oidc-issuer-url", _CONFIG61, "https:// URL (got {quoted(value)})", "oidc-issuer-no-host"),
+    (
+        "oidc-issuer-bare",
+        _CONFIG61,
+        "no query, fragment or credentials (got {quoted(value)})",
+        "oidc-issuer-userinfo",
+    ),
+    (
+        "redirect-uris",
+        _CONFIG61,
+        'patterns "\n                    f"(got {quoted(entry)})',
+        "redirect-uris-userinfo",
+    ),
+    (
+        "origins-url",
+        _CONFIG61,
+        'host[:port] "\n                    f"(got {quoted(entry)})',
+        "allowed-origins-no-host",
+    ),
+    ("origins-bare", _CONFIG61, "entry {quoted(entry)} is not a bare", "allowed-origins-userinfo"),
+    ("trusted-proxies", _CONFIG61, "CIDR ranges (got {quoted(entry)})", "trusted-proxies-userinfo"),
+    ("host-names-nothing", _HOSTS61, "{quoted(entry)} names no", "allowed-hosts-names-nothing"),
+    ("host-unspecified", _HOSTS61, "{quoted(entry)} is an unspec", "allowed-hosts-unspecified"),
+    ("host-not-a-name", _HOSTS61, "{quoted(entry)} is not a host", "allowed-hosts-userinfo"),
+    ("host-wildcard", _HOSTS61, "{quoted(entry)} may not be", "web-bind-wildcard"),
+]
+CASES += [
+    (
+        "file61-oidc-missing-names-the-source-template",
+        _CONFIG61,
+        "MCP_OAUTH_SIGNING_KEY. Set what is missing in .env.",
+        "MCP_OAUTH_SIGNING_KEY (see .env.example)",
+        _K61,
+        (f"{_FILES61}[oidc-missing]", _SAYS61),
+    ),
+    (
+        "file61-https-names-the-source-template",
+        _CONFIG61,
+        '"front, or set AUTH_MODE=local in .env."',
+        '"front, or use AUTH_MODE=local (see .env.example)"',
+        _K61,
+        (
+            f"{_FILES61}[oidc-plain-http]",
+            _SAYS61,
+        ),
+    ),
+    (
+        "file61-userinfo-quoted",
+        _HOSTS61,
+        '    if "@" in authority:\n',
+        "    if False:\n",
+        _K61,
+        (f"{_QUOTES61}[public-base-url-no-host]", f"{_QUOTES61}[postgres-host-userinfo]"),
+    ),
+    (
+        "file61-query-quoted",
+        _HOSTS61,
+        '    rest, mark, _ = rest.partition("?")\n',
+        '    mark = ""\n',
+        _K61,
+        (f"{_QUOTES61}[public-base-url-query]", f"{_QUOTES61}[oidc-issuer-query]"),
+    ),
+    (
+        "file61-fragment-quoted",
+        _HOSTS61,
+        '    rest, hashmark, _ = rest.partition("#")\n',
+        '    hashmark = ""\n',
+        _K61,
+        (f"{_QUOTES61}[public-base-url-fragment]", f"{_QUOTES61}[oidc-issuer-fragment]"),
+    ),
+    (
+        "file61-public-base-url-password-alone",
+        _CONFIG61,
+        'if parsed.path or parsed.query or parsed.fragment or "@" in parsed.netloc:',
+        "if parsed.path or parsed.query or parsed.fragment or parsed.username:",
+        _K61,
+        (
+            f"{_QUOTES61}[public-base-url-password-alone]",
+            f"{_QUOTES61}[public-base-url-oidc-plain-http]",
+            f"{_REFUSED61}[PUBLIC_BASE_URL-https://:pw@app.example]",
+        ),
+    ),
+    (
+        "file61-oidc-issuer-credentials",
+        _CONFIG61,
+        'if parsed.query or parsed.fragment or "@" in parsed.netloc:',
+        "if parsed.query or parsed.fragment:",
+        _K61,
+        (
+            f"{_QUOTES61}[oidc-issuer-userinfo]",
+            f"{_REFUSED61}[OIDC_ISSUER-https://u:pw@id.example.com]",
+        ),
+    ),
+    (
+        "file61-allowed-origins-password-alone",
+        _CONFIG61,
+        'if parsed.path.strip("/") or parsed.query or parsed.fragment or "@" in parsed.netloc:',
+        'if parsed.path.strip("/") or parsed.query or parsed.fragment or parsed.username:',
+        _K61,
+        (
+            f"{_QUOTES61}[allowed-origins-password-alone]",
+            f"{_REFUSED61}[ALLOWED_ORIGINS-https://:pw@app.example]",
+        ),
+    ),
+    (
+        "file61-a-refusal-not-driven",
+        ROOT / "tests/test_settings_errors.py",
+        '    "trusted-proxies": {"TRUSTED_PROXIES": "proxy"},\n',
+        "",
+        _K61,
+        (f"{_T61}test_every_startup_refusal_is_driven",),
+    ),
+]
+CASES += [
+    (
+        f"file61-quoted-whole-{label}",
+        path,
+        anchor,
+        anchor.replace(f"{{quoted({name})}}", f"{{{name}!r}}"),
+        _K61,
+        (f"{_QUOTES61}[{row}]",),
+    )
+    for label, path, anchor, row in _QUOTE_SITES61
+    for name in ("value" if "quoted(value)" in anchor else "entry",)
+]
+
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.
 TEST_FILES = ["tests"]

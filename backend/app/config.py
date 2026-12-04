@@ -13,6 +13,7 @@ from app.hostnames import (
     is_loopback_host,
     is_unspecified_host,
     normalize_host,
+    quoted,
     validate_host_pattern,
 )
 from app.models.enums import AuthMode
@@ -54,7 +55,7 @@ def _database_host(value: str) -> str:
         except ValueError as exc:
             raise ValueError(
                 "POSTGRES_HOST is a host name or an IP address, without a port — the "
-                f"port is POSTGRES_PORT (got {value!r})"
+                f"port is POSTGRES_PORT (got {quoted(value)})"
             ) from exc
     return host
 
@@ -197,17 +198,19 @@ class Settings(BaseSettings):
         if parsed.scheme not in ("http", "https") or not parsed.hostname:
             raise ValueError(
                 "PUBLIC_BASE_URL must be an absolute http:// or https:// URL "
-                f"with a host (got {value!r})"
+                f"with a host (got {quoted(value)})"
             )
-        if parsed.path or parsed.query or parsed.fragment or parsed.username:
+        # Any `@` in the authority is credentials: `parsed.username` is "" for a
+        # password alone (`https://:secret@host`), which let one through (#61).
+        if parsed.path or parsed.query or parsed.fragment or "@" in parsed.netloc:
             raise ValueError(
                 "PUBLIC_BASE_URL is scheme, host and port only — no path, query, "
-                f"fragment or credentials (got {value!r})"
+                f"fragment or credentials (got {quoted(value)})"
             )
         try:
             _ = parsed.port  # raises on a non-numeric or out-of-range port
         except ValueError as exc:
-            raise ValueError(f"PUBLIC_BASE_URL has an invalid port (got {value!r})") from exc
+            raise ValueError(f"PUBLIC_BASE_URL has an invalid port (got {quoted(value)})") from exc
         # The host joins the allowlist, so it obeys the allowlist grammar — a
         # `*` here would otherwise admit every Host (upstream PR #196 review, P3-1).
         validate_host_pattern(parsed.hostname, setting="PUBLIC_BASE_URL", allow_wildcard=False)
@@ -244,7 +247,7 @@ class Settings(BaseSettings):
         if not text:
             return DEFAULT_WEB_PORT
         if not re.fullmatch(r"[0-9]+", text) or not 1 <= int(text) <= 65535:
-            raise ValueError(f"WEB_PORT is a port number from 1 to 65535 (got {value!r})")
+            raise ValueError(f"WEB_PORT is a port number from 1 to 65535 (got {quoted(value)})")
         return int(text)
 
     @field_validator("auth_mode")
@@ -252,7 +255,9 @@ class Settings(BaseSettings):
     def _validate_auth_mode(cls, value: str) -> str:
         mode = value.strip().lower()
         if mode not in AUTH_MODES:
-            raise ValueError(f"AUTH_MODE must be one of {', '.join(AUTH_MODES)} (got {value!r})")
+            raise ValueError(
+                f"AUTH_MODE must be one of {', '.join(AUTH_MODES)} (got {quoted(value)})"
+            )
         return mode
 
     @field_validator("oidc_issuer")
@@ -264,13 +269,18 @@ class Settings(BaseSettings):
         parsed = urlsplit(value)
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
             raise ValueError(
-                f"OIDC_ISSUER must be an absolute http:// or https:// URL (got {value!r})"
+                f"OIDC_ISSUER must be an absolute http:// or https:// URL (got {quoted(value)})"
             )
-        if parsed.query or parsed.fragment:
-            raise ValueError(f"OIDC_ISSUER carries no query or fragment (got {value!r})")
+        # An issuer is scheme, host, port and path (OpenID Connect Discovery §4.3).
+        # Credentials in it would be fetched with and printed in the setup line (#61).
+        if parsed.query or parsed.fragment or "@" in parsed.netloc:
+            raise ValueError(
+                f"OIDC_ISSUER carries no query, fragment or credentials (got {quoted(value)})"
+            )
         if parsed.scheme == "http" and not is_loopback_host(parsed.hostname):
             raise ValueError(
-                f"OIDC_ISSUER must be https unless the provider is on loopback (got {value!r})"
+                "OIDC_ISSUER must be https unless the provider is on loopback "
+                f"(got {quoted(value)})"
             )
         return value
 
@@ -295,7 +305,7 @@ class Settings(BaseSettings):
             if parsed.scheme not in ("http", "https") or not parsed.netloc:
                 raise ValueError(
                     "MCP_OAUTH_ALLOWED_REDIRECT_URIS entries are http(s) URI patterns "
-                    f"(got {entry!r})"
+                    f"(got {quoted(entry)})"
                 )
         return value
 
@@ -339,10 +349,12 @@ class Settings(BaseSettings):
             parsed = urlsplit(entry)
             if parsed.scheme not in ("http", "https") or not parsed.hostname:
                 raise ValueError(
-                    f"ALLOWED_ORIGINS entries are origins — scheme://host[:port] (got {entry!r})"
+                    "ALLOWED_ORIGINS entries are origins — scheme://host[:port] "
+                    f"(got {quoted(entry)})"
                 )
-            if parsed.path.strip("/") or parsed.query or parsed.fragment or parsed.username:
-                raise ValueError(f"ALLOWED_ORIGINS entry {entry!r} is not a bare origin")
+            # `parsed.username` alone missed a password with no user (#61).
+            if parsed.path.strip("/") or parsed.query or parsed.fragment or "@" in parsed.netloc:
+                raise ValueError(f"ALLOWED_ORIGINS entry {quoted(entry)} is not a bare origin")
             # Origins are exact: `http://*:8080` would be a wildcard pattern to
             # the guard's fnmatch (upstream PR #196 review, the P3-1 sweep).
             validate_host_pattern(parsed.hostname, setting="ALLOWED_ORIGINS", allow_wildcard=False)
@@ -363,7 +375,7 @@ class Settings(BaseSettings):
                 ip_network(entry, strict=False)
             except ValueError as exc:
                 raise ValueError(
-                    f"TRUSTED_PROXIES entries are IP addresses or CIDR ranges (got {entry!r})"
+                    f"TRUSTED_PROXIES entries are IP addresses or CIDR ranges (got {quoted(entry)})"
                 ) from exc
         return value
 
@@ -386,7 +398,7 @@ class Settings(BaseSettings):
             raise ValueError(
                 "AUTH_MODE=oidc needs " + ", ".join(missing) + " — the callback URL is built "
                 "from PUBLIC_BASE_URL, the provider from OIDC_ISSUER, and the MCP OAuth "
-                "tokens are signed with MCP_OAUTH_SIGNING_KEY (see .env.example)"
+                "tokens are signed with MCP_OAUTH_SIGNING_KEY. Set what is missing in .env."
             )
         # The MCP OAuth authorization server is `<PUBLIC_BASE_URL>/mcp` (upstream §5.5
         # family 8, upstream #192). RFC 8414 requires an https issuer and the MCP SDK
@@ -400,8 +412,8 @@ class Settings(BaseSettings):
             raise ValueError(
                 "AUTH_MODE=oidc needs an https PUBLIC_BASE_URL (or localhost / 127.0.0.1 for "
                 "development): the MCP OAuth authorization server at <PUBLIC_BASE_URL>/mcp "
-                f"must be https (RFC 8414); got {self.public_base_url!r}. Put TLS in front, "
-                "or use AUTH_MODE=local (see .env.example)"
+                f"must be https (RFC 8414); got {quoted(self.public_base_url)}. Put TLS in "
+                "front, or set AUTH_MODE=local in .env."
             )
         return self
 
