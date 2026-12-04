@@ -2,18 +2,18 @@ import re
 from functools import lru_cache
 from ipaddress import IPv6Address, ip_network
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from sqlalchemy.engine import URL
+from sqlalchemy.engine import URL, make_url
+from sqlalchemy.exc import ArgumentError
 
 from app.hostnames import (
     LOOPBACK_HOSTS,
     is_loopback_host,
     is_unspecified_host,
     normalize_host,
-    quoted,
     validate_host_pattern,
 )
 from app.models.enums import AuthMode
@@ -38,6 +38,26 @@ def split_csv(value: str) -> list[str]:
     return [entry.strip() for entry in value.split(",") if entry.strip()]
 
 
+def _url(value: str, where: str) -> SplitResult:
+    """`urlsplit`, its own refusal translated (#61). Its message can hold the text it
+    was given (`'…' does not appear to be an IPv4 or IPv6 address`, a netloc that NFKC
+    changes), so the refusal names the setting and the rule, nothing of the value, and
+    is not chained to the parser's: a traceback prints a cause's message."""
+    try:
+        return urlsplit(value)
+    except ValueError:
+        raise ValueError(f"{where} is not a URL that can be read") from None
+
+
+def _port_is_valid(parsed: SplitResult) -> bool:
+    """Whether a URL's port parses: `.port` raises, and its message quotes the port."""
+    try:
+        _ = parsed.port
+    except ValueError:
+        return False
+    return True
+
+
 def _database_host(value: str) -> str:
     """POSTGRES_HOST as the bare host `URL.create` takes (upstream #299).
 
@@ -52,11 +72,11 @@ def _database_host(value: str) -> str:
     if ":" in host:
         try:
             IPv6Address(host)
-        except ValueError as exc:
+        except ValueError:
             raise ValueError(
                 "POSTGRES_HOST is a host name or an IP address, without a port — the "
-                f"port is POSTGRES_PORT (got {quoted(value)})"
-            ) from exc
+                "port is POSTGRES_PORT"
+            ) from None
     return host
 
 
@@ -76,8 +96,10 @@ _ENV_FILES = (_REPO_ROOT / ".env", _BACKEND_DIR / ".env")
 class Settings(BaseSettings):
     # hide_input_in_errors: a refusal's text is the container log, and pydantic's
     # `input_value=` echoed the whole input (secrets from .env included) for a
-    # model validator, and the value itself for a field one. Every message below
-    # names its setting and quotes what it may; nothing is lost (upstream #301, rule 14).
+    # model validator, and the value itself for a field one (upstream #301, rule 14).
+    # Every message below names its setting, its rule and, in a list, the entry's
+    # position, and quotes nothing of the value: text cannot tell a key pasted onto
+    # the wrong line from a typo (#61). A parser's own message is never kept.
     # It covers str() and repr() only: a Settings ValidationError's `.errors()`
     # still carries `input`, so never log one without `include_input=False`.
     model_config = SettingsConfigDict(
@@ -194,27 +216,23 @@ class Settings(BaseSettings):
         value = value.strip().rstrip("/")
         if not value:
             return ""
-        parsed = urlsplit(value)
+        parsed = _url(value, "PUBLIC_BASE_URL")
         if parsed.scheme not in ("http", "https") or not parsed.hostname:
             raise ValueError(
-                "PUBLIC_BASE_URL must be an absolute http:// or https:// URL "
-                f"with a host (got {quoted(value)})"
+                "PUBLIC_BASE_URL must be an absolute http:// or https:// URL with a host"
             )
-        # Any `@` is credentials, decided from the text as typed (#61): `parsed.username`
-        # is "" for a password alone (`https://:secret@host`), and an unencoded `/`, `?`
-        # or `#` in a password moves the RFC's end of the userinfo before its `@`.
-        if parsed.path or parsed.query or parsed.fragment or "@" in value:
+        # Any `@` in the authority is credentials: `parsed.username` is "" for a password
+        # alone (`https://:secret@host`), which let one through (#61).
+        if parsed.path or parsed.query or parsed.fragment or "@" in parsed.netloc:
             raise ValueError(
                 "PUBLIC_BASE_URL is scheme, host and port only — no path, query, "
-                f"fragment or credentials (got {quoted(value)})"
+                "fragment or credentials"
             )
-        try:
-            _ = parsed.port  # raises on a non-numeric or out-of-range port
-        except ValueError as exc:
-            raise ValueError(f"PUBLIC_BASE_URL has an invalid port (got {quoted(value)})") from exc
+        if not _port_is_valid(parsed):
+            raise ValueError("PUBLIC_BASE_URL has an invalid port")
         # The host joins the allowlist, so it obeys the allowlist grammar — a
         # `*` here would otherwise admit every Host (upstream PR #196 review, P3-1).
-        validate_host_pattern(parsed.hostname, setting="PUBLIC_BASE_URL", allow_wildcard=False)
+        validate_host_pattern(parsed.hostname, where="PUBLIC_BASE_URL's host", allow_wildcard=False)
         return value
 
     @field_validator("allowed_hosts")
@@ -223,8 +241,8 @@ class Settings(BaseSettings):
         # Judged on the normalised form the guard matches, not the raw spelling:
         # `*:8080` loses its port on the way to matching and becomes `*` (PR
         # upstream #196 review, P3-1). `*.example.home.arpa` is the one accepted wildcard.
-        for entry in split_csv(value):
-            validate_host_pattern(entry, setting="ALLOWED_HOSTS", allow_wildcard=True)
+        for n, entry in enumerate(split_csv(value), start=1):
+            validate_host_pattern(entry, where=f"ALLOWED_HOSTS entry {n}", allow_wildcard=True)
         return value
 
     @field_validator("web_bind")
@@ -236,7 +254,7 @@ class Settings(BaseSettings):
         value = value.strip()
         if value in ("", "0.0.0.0", "::", "[::]"):
             return value
-        validate_host_pattern(value, setting="WEB_BIND", allow_wildcard=False)
+        validate_host_pattern(value, where="WEB_BIND", allow_wildcard=False)
         return value
 
     @field_validator("web_port", mode="before")
@@ -248,7 +266,7 @@ class Settings(BaseSettings):
         if not text:
             return DEFAULT_WEB_PORT
         if not re.fullmatch(r"[0-9]+", text) or not 1 <= int(text) <= 65535:
-            raise ValueError(f"WEB_PORT is a port number from 1 to 65535 (got {quoted(value)})")
+            raise ValueError("WEB_PORT is a port number from 1 to 65535")
         return int(text)
 
     @field_validator("auth_mode")
@@ -256,9 +274,7 @@ class Settings(BaseSettings):
     def _validate_auth_mode(cls, value: str) -> str:
         mode = value.strip().lower()
         if mode not in AUTH_MODES:
-            raise ValueError(
-                f"AUTH_MODE must be one of {', '.join(AUTH_MODES)} (got {quoted(value)})"
-            )
+            raise ValueError(f"AUTH_MODE must be one of {', '.join(AUTH_MODES)}")
         return mode
 
     @field_validator("oidc_issuer")
@@ -267,23 +283,22 @@ class Settings(BaseSettings):
         value = value.strip()
         if not value:
             return value
-        parsed = urlsplit(value)
+        parsed = _url(value, "OIDC_ISSUER")
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-            raise ValueError(
-                f"OIDC_ISSUER must be an absolute http:// or https:// URL (got {quoted(value)})"
-            )
-        # An issuer is scheme, host, port and path (OpenID Connect Discovery §4.3).
-        # Credentials in it would be fetched with and printed in the setup line (#61).
-        # Any `@` counts: `https://u:pa/ss@id.example.com` parses as host `u` and a path.
-        if parsed.query or parsed.fragment or "@" in value:
-            raise ValueError(
-                f"OIDC_ISSUER carries no query, fragment or credentials (got {quoted(value)})"
-            )
+            raise ValueError("OIDC_ISSUER must be an absolute http:// or https:// URL")
+        # An issuer is scheme, host, port and path (OpenID Connect Discovery §4.3), and
+        # a path may hold an `@` (RFC 3986 §3.3). Credentials in the authority would be
+        # fetched with and printed in the setup line (#61). A password with an unencoded
+        # `/` reads as a host and a port (`https://u:pa/ss@…` is host `u`, port `pa`),
+        # which the port check refuses; `?` and `#` read as a query and a fragment.
+        if "@" in parsed.netloc:
+            raise ValueError("OIDC_ISSUER carries no credentials")
+        if not _port_is_valid(parsed):
+            raise ValueError("OIDC_ISSUER has an invalid port")
+        if parsed.query or parsed.fragment:
+            raise ValueError("OIDC_ISSUER carries no query or fragment")
         if parsed.scheme == "http" and not is_loopback_host(parsed.hostname):
-            raise ValueError(
-                "OIDC_ISSUER must be https unless the provider is on loopback "
-                f"(got {quoted(value)})"
-            )
+            raise ValueError("OIDC_ISSUER must be https unless the provider is on loopback")
         return value
 
     @field_validator("mcp_oauth_signing_key")
@@ -302,13 +317,11 @@ class Settings(BaseSettings):
     @field_validator("mcp_oauth_allowed_redirect_uris")
     @classmethod
     def _validate_mcp_oauth_allowed_redirect_uris(cls, value: str) -> str:
-        for entry in split_csv(value):
-            parsed = urlsplit(entry)
+        for n, entry in enumerate(split_csv(value), start=1):
+            where = f"MCP_OAUTH_ALLOWED_REDIRECT_URIS entry {n}"
+            parsed = _url(entry, where)
             if parsed.scheme not in ("http", "https") or not parsed.netloc:
-                raise ValueError(
-                    "MCP_OAUTH_ALLOWED_REDIRECT_URIS entries are http(s) URI patterns "
-                    f"(got {quoted(entry)})"
-                )
+                raise ValueError(f"{where} is not an http(s) URI pattern")
         return value
 
     @property
@@ -347,19 +360,36 @@ class Settings(BaseSettings):
     @field_validator("allowed_origins")
     @classmethod
     def _validate_allowed_origins(cls, value: str) -> str:
-        for entry in split_csv(value):
-            parsed = urlsplit(entry)
+        for n, entry in enumerate(split_csv(value), start=1):
+            where = f"ALLOWED_ORIGINS entry {n}"
+            parsed = _url(entry, where)
             if parsed.scheme not in ("http", "https") or not parsed.hostname:
+                raise ValueError(f"{where} is not an origin — scheme://host[:port]")
+            # Any `@` in the authority: `parsed.username` missed a password alone (#61).
+            if parsed.path.strip("/") or parsed.query or parsed.fragment or "@" in parsed.netloc:
                 raise ValueError(
-                    "ALLOWED_ORIGINS entries are origins — scheme://host[:port] "
-                    f"(got {quoted(entry)})"
+                    f"{where} is not a bare origin — no path, query, fragment or credentials"
                 )
-            # Any `@`: `parsed.username` alone missed a password with no user (#61).
-            if parsed.path.strip("/") or parsed.query or parsed.fragment or "@" in entry:
-                raise ValueError(f"ALLOWED_ORIGINS entry {quoted(entry)} is not a bare origin")
             # Origins are exact: `http://*:8080` would be a wildcard pattern to
             # the guard's fnmatch (upstream PR #196 review, the P3-1 sweep).
-            validate_host_pattern(parsed.hostname, setting="ALLOWED_ORIGINS", allow_wildcard=False)
+            validate_host_pattern(parsed.hostname, where=f"{where}'s host", allow_wildcard=False)
+        return value
+
+    @field_validator("database_url")
+    @classmethod
+    def _validate_database_url(cls, value: str) -> str:
+        # Refused here rather than at the engine: SQLAlchemy's own message can quote
+        # the text it could not read (`invalid literal for int() … 'notaport'`), and
+        # migrate and the recovery command print it whole (#61).
+        if not value:
+            return value
+        try:
+            make_url(value)
+        except (ArgumentError, ValueError):
+            raise ValueError(
+                "DATABASE_URL is not a URL SQLAlchemy can read — "
+                "driver://user:password@host:port/database"
+            ) from None
         return value
 
     @field_validator("audit_retention_days")
@@ -372,13 +402,13 @@ class Settings(BaseSettings):
     @field_validator("trusted_proxies")
     @classmethod
     def _validate_trusted_proxies(cls, value: str) -> str:
-        for entry in split_csv(value):
+        for n, entry in enumerate(split_csv(value), start=1):
             try:
                 ip_network(entry, strict=False)
-            except ValueError as exc:
+            except ValueError:
                 raise ValueError(
-                    f"TRUSTED_PROXIES entries are IP addresses or CIDR ranges (got {quoted(entry)})"
-                ) from exc
+                    f"TRUSTED_PROXIES entry {n} is not an IP address or a CIDR range"
+                ) from None
         return value
 
     @model_validator(mode="after")
@@ -414,8 +444,7 @@ class Settings(BaseSettings):
             raise ValueError(
                 "AUTH_MODE=oidc needs an https PUBLIC_BASE_URL (or localhost / 127.0.0.1 for "
                 "development): the MCP OAuth authorization server at <PUBLIC_BASE_URL>/mcp "
-                f"must be https (RFC 8414); got {quoted(self.public_base_url)}. Put TLS in "
-                "front, or set AUTH_MODE=local in .env."
+                "must be https (RFC 8414). Put TLS in front, or set AUTH_MODE=local in .env."
             )
         return self
 

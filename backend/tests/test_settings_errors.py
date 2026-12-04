@@ -11,7 +11,10 @@ holds set in the environment, as `.env` sets them.
 from __future__ import annotations
 
 import ast
+import os
 import re
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -79,14 +82,15 @@ def test_a_refusal_names_its_setting_and_echoes_no_secret(monkeypatch, label, ov
         assert secret[-8:] not in text
 
 
-# --- #61: what a startup refusal points at, and what of a value it quotes -------------
+# --- #61: what a startup refusal points at, and that it quotes nothing -----------------
 #
-# A startup refusal is read in `docker compose logs api` by an operator whose instance
-# will not start, and that operator may have installed from a release bundle, which
-# ships `release.env.example` as `env.example` and has no `.env.example`. So a file a
-# refusal names is one a bundle ships, or the one its template says to make. And the
-# value a refusal quotes is the operator's own, shown so a typo can be found, but never
-# the parts of it that can carry a credential (rule 20).
+# A startup refusal is read in `docker compose logs` by an operator whose instance will
+# not start, and that operator may have installed from a release bundle, which ships
+# `release.env.example` as `env.example` and has no `.env.example`. So a file a refusal
+# names is one a bundle ships, or the one its template says to make. And a refusal
+# names the setting, its rule and, in a list, the entry's position, and quotes nothing
+# of the value (rule 20): text cannot tell a key pasted onto the wrong line from a typo
+# (the briefed round at `da6b10b`, which overruled quoting what looked safe).
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -105,6 +109,8 @@ STARTUP_REFUSALS = {
     "public-base-url-not-a-url": {"PUBLIC_BASE_URL": "app.example"},
     "public-base-url-path": {"PUBLIC_BASE_URL": "https://app.example/serialbox"},
     "public-base-url-port": {"PUBLIC_BASE_URL": "https://app.example:99999"},
+    # urlsplit's own refusal, translated: one raise site, the helper every URL shares.
+    "url-unreadable": {"PUBLIC_BASE_URL": "https://[app.example"},
     "host-names-nothing": {"ALLOWED_HOSTS": ":8080"},
     "host-unspecified": {"ALLOWED_HOSTS": "0.0.0.0"},
     "host-not-a-name": {"ALLOWED_HOSTS": "*"},
@@ -112,6 +118,8 @@ STARTUP_REFUSALS = {
     "web-port": {"WEB_PORT": "http"},
     "auth-mode": {"AUTH_MODE": "off"},
     "oidc-issuer-not-a-url": {"OIDC_ISSUER": "id.example.com"},
+    "oidc-issuer-credentials": {"OIDC_ISSUER": "https://u:pw@id.example.com"},
+    "oidc-issuer-port": {"OIDC_ISSUER": "https://id.example.com:port"},
     "oidc-issuer-query": {"OIDC_ISSUER": "https://id.example.com/?realm=x"},
     "oidc-issuer-plain-http": {"OIDC_ISSUER": "http://id.example.com"},
     "signing-key": {"MCP_OAUTH_SIGNING_KEY": SIGNING_KEY[:-1]},
@@ -119,18 +127,17 @@ STARTUP_REFUSALS = {
     "allowed-origins-not-an-origin": {"ALLOWED_ORIGINS": "app.example"},
     "allowed-origins-path": {"ALLOWED_ORIGINS": "https://app.example/x"},
     "audit-retention": {"AUDIT_RETENTION_DAYS": "0"},
+    "database-url": {"DATABASE_URL": "postgresql+asyncpg://u:pw@db:notaport/x"},
     "trusted-proxies": {"TRUSTED_PROXIES": "proxy"},
     "oidc-missing": {"AUTH_MODE": "oidc"},
     "oidc-plain-http": {**OIDC, "PUBLIC_BASE_URL": "http://nas.home.arpa:8080"},
 }
 
 #: A file named in prose: a dotted name with a configuration file's suffix, `.env`
-#: itself included. A quoted value is the operator's, not a pointer, so quotes are
-#: cut out before this looks.
+#: itself included. A refusal quotes no value, so a quoted name is a pointer too.
 FILE_NAME = re.compile(
     r"(?<![\w.-])[\w.-]*\.(?:env|example|ya?ml|conf|template|envsh|toml|ini|cfg|json|md|txt)\b"
 )
-QUOTED = re.compile(r"'[^']*'")
 
 
 def _refused(monkeypatch, overrides: dict[str, str]) -> ValidationError:
@@ -171,7 +178,7 @@ def test_a_startup_refusal_names_only_a_file_a_bundle_operator_has(
     monkeypatch, operator_files, label
 ):
     text = str(_refused(monkeypatch, STARTUP_REFUSALS[label]))
-    named = set(FILE_NAME.findall(QUOTED.sub("", text)))
+    named = set(FILE_NAME.findall(text))
     assert named <= operator_files, f"{label} names {sorted(named - operator_files)}"
 
 
@@ -180,7 +187,7 @@ def test_the_oidc_refusals_say_where_the_setting_goes(monkeypatch, operator_file
     for label in ("oidc-missing", "oidc-plain-http"):
         text = str(_refused(monkeypatch, STARTUP_REFUSALS[label]))
         assert "AUTH_MODE=oidc" in text  # the refusal under test spoke
-        assert set(FILE_NAME.findall(QUOTED.sub("", text))) == {".env"}
+        assert set(FILE_NAME.findall(text)) == {".env"}
 
 
 def _raise_sites() -> set[tuple[str, int, int]]:
@@ -222,14 +229,11 @@ def test_every_startup_refusal_is_driven(monkeypatch):
 #: A credential, placed in each part of a value that can carry one.
 WORD = "pw-61c0-a9e4-secret"
 
-#: (label, settings that make it refuse, the setting its message must name). Each
-#: setting a refusal quotes, at each place it quotes one, with the credential in its
-#: userinfo (a user and a password, a password alone, a user alone), its query and its
-#: fragment, and in the shape a host refusal sees (`user:pass@host`, no `//`). Two
-#: states of OIDC mode: the issuer refused on its own, and a PUBLIC_BASE_URL that would
-#: reach the https refusal. Three places quote a value their setting's earlier checks
-#: have already cleared of all three parts, so no row reaches them with one: the
-#: PUBLIC_BASE_URL port, the plain-http issuer and the https refusal.
+#: (label, settings that make it refuse). Each setting a refusal reads, with the
+#: credential in its userinfo (a user and a password, a password alone, a user alone),
+#: its query and its fragment, and in the shape a host refusal sees (`user:pass@host`,
+#: no `//`). Two states of OIDC mode: the issuer refused on its own, and a
+#: PUBLIC_BASE_URL that would reach the https refusal.
 CREDENTIALS = [
     ("public-base-url-user-password", {"PUBLIC_BASE_URL": f"https://u:{WORD}@app.example"}),
     ("public-base-url-password-alone", {"PUBLIC_BASE_URL": f"https://:{WORD}@app.example"}),
@@ -329,18 +333,52 @@ CREDENTIALS += (
     ]
 )
 
+#: A key copied onto the wrong line, or into a value text cannot tell from a typo (the
+#: briefed round at `da6b10b`): a hex key where a port, a mode or a second list entry
+#: goes, a credential behind an encoded `@` (`%40`), a host the URL parser itself
+#: refuses and names in its own message, leading whitespace before a URL, and a port
+#: SQLAlchemy's parser quotes. None of these is a credential by its shape.
+KEY = SIGNING_KEY
+MISPLACED = [
+    ("web-port-key", {"WEB_PORT": KEY}),
+    ("auth-mode-key", {"AUTH_MODE": KEY}),
+    ("trusted-proxies-second-entry-key", {"TRUSTED_PROXIES": f"127.0.0.1,{KEY}"}),
+    ("allowed-hosts-second-entry-key", {"ALLOWED_HOSTS": f"app.example,{KEY}:1:2"}),
+    ("postgres-host-encoded-dsn", {"POSTGRES_HOST": f"postgresql://u:{KEY}%40db"}),
+    ("public-base-url-encoded-at", {"PUBLIC_BASE_URL": f"https://u:{KEY}%40serialbox.example"}),
+    ("public-base-url-bracketed-key", {"PUBLIC_BASE_URL": f"https://[{KEY}]"}),
+    ("oidc-issuer-bracketed-key", {"OIDC_ISSUER": f"https://[{KEY}]"}),
+    ("oidc-issuer-encoded-at", {"OIDC_ISSUER": f"https://u:{KEY}%40id.example.com"}),
+    ("allowed-origins-bracketed-key", {"ALLOWED_ORIGINS": f"https://a.example,https://[{KEY}]"}),
+    ("redirect-uris-bracketed-key", {"MCP_OAUTH_ALLOWED_REDIRECT_URIS": f"https://[{KEY}]"}),
+    ("web-port-leading-space", {"WEB_PORT": f" https://app.example/{KEY}"}),
+    ("auth-mode-leading-space", {"AUTH_MODE": f" https://app.example/{KEY}"}),
+    ("database-url-port-key", {"DATABASE_URL": f"postgresql+asyncpg://u:pw@db:{KEY}/x"}),
+    ("database-url-unreadable-key", {"DATABASE_URL": KEY}),
+]
+CREDENTIALS += MISPLACED
+
+
+def _marker(overrides: dict[str, str]) -> str:
+    return WORD if any(WORD in value for value in overrides.values()) else KEY
+
 
 @pytest.mark.parametrize(("label", "overrides"), CREDENTIALS, ids=[c[0] for c in CREDENTIALS])
 def test_a_startup_refusal_never_quotes_a_credential(monkeypatch, label, overrides):
     refused = _refused(monkeypatch, overrides)
     text = str(refused)
-    (setting,) = (key for key, value in overrides.items() if WORD in value)
+    marker = _marker(overrides)
+    (setting,) = (
+        key
+        for key, value in overrides.items()
+        if marker in value and key != "MCP_OAUTH_SIGNING_KEY"
+    )
     assert setting in text  # the refusal of that setting spoke, not some other one
     assert "Value error" in text  # one of ours, not pydantic's type error
-    for stretch in (WORD, WORD[:8], WORD[-8:]):
+    for stretch in (marker, marker[:8], marker[-8:]):
         assert stretch not in text
     for error in refused.errors(include_input=False):
-        assert WORD not in error["msg"]
+        assert marker[:8] not in error["msg"]
 
 
 @pytest.mark.parametrize(
@@ -350,38 +388,145 @@ def test_a_startup_refusal_never_quotes_a_credential(monkeypatch, label, overrid
         ("OIDC_ISSUER", "https://u:pw@id.example.com"),
         ("OIDC_ISSUER", "https://:pw@id.example.com"),
         ("ALLOWED_ORIGINS", "https://:pw@app.example"),
-        # urlsplit reads host `u` and a path: refused for the `@`, not for a path.
-        ("OIDC_ISSUER", "https://u:pa/ss@id.example.com"),
     ],
 )
 def test_a_url_setting_with_credentials_is_refused(monkeypatch, setting, value):
-    """Accepted, a credential in these is printed later: PUBLIC_BASE_URL in the https
-    refusal and the setup line, OIDC_ISSUER in the setup line and the HTTP clients'
-    records. `parsed.username` is "" for a password alone, which let one through."""
+    """Accepted, a credential in these is printed later: PUBLIC_BASE_URL in the setup
+    line, OIDC_ISSUER in the setup line and the HTTP clients' records.
+    `parsed.username` is "" for a password alone, which let one through."""
     refused = _refused(monkeypatch, {setting: value})
     assert setting in str(refused)
-    assert "credentials" in str(refused) or "bare origin" in str(refused)
+    assert "credentials" in str(refused)
+
+
+#: An issuer whose password holds a delimiter, or that is typed with one slash: the
+#: authority the URL parser reads is no longer `user:password@host`, so it is refused by
+#: another of the issuer's rules, and the refusal still holds nothing of the value.
+@pytest.mark.parametrize(
+    ("value", "rule"),
+    [
+        (f"https://u:{WORD}/{WORD}@id.example.com", "has an invalid port"),
+        (f"https://u:{WORD}?{WORD}@id.example.com", "has an invalid port"),
+        (f"https://u:{WORD}#{WORD}@id.example.com", "has an invalid port"),
+        (f"https:/u:{WORD}@id.example.com", "must be an absolute"),
+    ],
+)
+def test_an_issuer_with_a_malformed_password_is_refused_by_a_rule_of_its_own(
+    monkeypatch, value, rule
+):
+    text = str(_refused(monkeypatch, {"OIDC_ISSUER": value}))
+    assert f"OIDC_ISSUER {rule}" in text
+    assert WORD[:8] not in text and WORD[-8:] not in text
+
+
+def test_an_issuer_may_hold_an_at_in_its_path(monkeypatch):
+    """OpenID Connect Discovery permits an issuer path, and RFC 3986 §3.3 an `@` in a
+    path segment: accepted, and kept exactly (the briefed round's P3 at `da6b10b`)."""
+    issuer = "https://id.example.com/realms/account@example.com"
+    for key, value in {
+        **SECRETS,
+        **OIDC,
+        "OIDC_ISSUER": issuer,
+        "PUBLIC_BASE_URL": "https://serialbox.example",
+    }.items():
+        monkeypatch.setenv(key, value)
+    assert Settings(_env_file=None).oidc_issuer == issuer
+
+
+#: The values a refusal row sets that belong to a valid configuration around it, which a
+#: refusal may name (`AUTH_MODE=oidc needs …`): everything else a row sets is the value
+#: under refusal, and none of it may appear.
+AROUND = set(OIDC.values())
+FOOTER = re.compile(r"\n *For further information visit \S+")
+
+
+@pytest.mark.parametrize("label", list(STARTUP_REFUSALS))
+def test_a_startup_refusal_quotes_nothing_of_the_value(monkeypatch, label):
+    overrides = STARTUP_REFUSALS[label]
+    # pydantic's own footer (a link to its docs) is not the refusal's.
+    text = FOOTER.sub("", str(_refused(monkeypatch, overrides)))
+    assert "Value error" in text
+    for value in overrides.values():
+        if value in AROUND:
+            continue
+        stripped = value.strip()
+        # Three characters or fewer can be a word of the rule's own (`off`, `0`, `*`).
+        if len(stripped) > 3:
+            assert stripped not in text, f"{label} quotes {stripped!r}"
+    assert "(got " not in text
 
 
 @pytest.mark.parametrize(
-    ("setting", "value", "shown"),
+    ("setting", "value", "named"),
     [
-        ("PUBLIC_BASE_URL", "https://u:pw@App.example:8443", "'https://…@App.example:8443'"),
-        ("OIDC_ISSUER", "https://id.example.com/realms/x?k=v#f", "'https://id.example.com/…?…#…'"),
-        # A value with an `@` in its path shows only what follows its last `@`.
-        ("PUBLIC_BASE_URL", "https://app.example/p@x?q", "'https://…@x?…'"),
-        # No scheme: a CIDR keeps its prefix length, which is what its refusal is about.
-        ("TRUSTED_PROXIES", "10.0.0.0/33", "(got '10.0.0.0/33')"),
-        ("WEB_PORT", "80800", "(got '80800')"),
+        ("TRUSTED_PROXIES", "127.0.0.1,proxy", "TRUSTED_PROXIES entry 2 is not an IP address"),
+        ("ALLOWED_HOSTS", "app.example,*", "ALLOWED_HOSTS entry 2 is not a host name"),
+        ("ALLOWED_ORIGINS", "https://a.example,app.example", "ALLOWED_ORIGINS entry 2 is not"),
+        (
+            "ALLOWED_ORIGINS",
+            "https://a.example,https://*.example",
+            "ALLOWED_ORIGINS entry 2's host may not be a wildcard",
+        ),
+        (
+            "MCP_OAUTH_ALLOWED_REDIRECT_URIS",
+            "https://a.example/cb,localhost:*",
+            "MCP_OAUTH_ALLOWED_REDIRECT_URIS entry 2 is not",
+        ),
     ],
 )
-def test_a_quoted_value_still_shows_what_is_wrong(monkeypatch, setting, value, shown):
-    """The operator sees the value: everything but the parts that can carry a credential."""
-    assert shown in str(_refused(monkeypatch, {setting: value}))
+def test_a_list_setting_names_the_entry_by_its_position(monkeypatch, setting, value, named):
+    """With the value withheld, the operator still learns which entry to fix."""
+    assert named in str(_refused(monkeypatch, {setting: value}))
 
 
-def test_the_https_refusal_quotes_the_public_base_url_it_refused(monkeypatch):
-    """It stands (#61): PUBLIC_BASE_URL reaches it only past its own validator, so it is
-    scheme, host and port, the instance's public address, and no part of it a secret."""
+def test_the_https_refusal_names_the_setting_and_quotes_nothing(monkeypatch):
     text = str(_refused(monkeypatch, STARTUP_REFUSALS["oidc-plain-http"]))
-    assert "must be https (RFC 8414); got 'http://nas.home.arpa:8080'" in text
+    assert "AUTH_MODE=oidc needs an https PUBLIC_BASE_URL" in text
+    assert "nas.home.arpa" not in text
+
+
+#: Each process that builds `Settings`, as `docker compose` runs it, read by its whole
+#: output: `migrate` (`alembic upgrade head`), the recovery command and the api's import.
+#: Migrate and recovery print an uncaught refusal through the interpreter (they install
+#: no log hygiene), so the refusal's own text is what keeps a key out, and the operator
+#: reads there which setting and which rule. The api masks the whole refusal today
+#: (#84, #98), so only the absence holds for it.
+PROCESSES = {
+    "migrate": [sys.executable, "-m", "alembic", "upgrade", "head"],
+    "recovery": [sys.executable, "-m", "app.auth.recovery", "list-principals"],
+    "api": [sys.executable, "-c", "import app.main"],
+}
+WHOLE_PROCESS = [
+    ("web-port-key", "WEB_PORT"),
+    ("trusted-proxies-second-entry-key", "TRUSTED_PROXIES entry 2"),
+    ("postgres-host-encoded-dsn", "POSTGRES_HOST"),
+    ("public-base-url-encoded-at", "PUBLIC_BASE_URL"),
+    ("oidc-issuer-bracketed-key", "OIDC_ISSUER"),
+    ("database-url-port-key", "DATABASE_URL"),
+]
+
+
+@pytest.mark.parametrize("process", list(PROCESSES))
+@pytest.mark.parametrize(("label", "named"), WHOLE_PROCESS, ids=[w[0] for w in WHOLE_PROCESS])
+def test_no_process_that_reads_settings_prints_the_key(process, label, named):
+    # The suite's own database URL stays, so a refusal that failed to happen migrates
+    # the test database and no other. POSTGRES_HOST is read only with no DATABASE_URL.
+    overrides = dict(MISPLACED)[label]
+    secrets = {k: v for k, v in SECRETS.items() if k != "DATABASE_URL"}
+    env = {**os.environ, **secrets, **overrides}
+    if "POSTGRES_HOST" in overrides:
+        env["DATABASE_URL"] = ""
+    run = subprocess.run(
+        PROCESSES[process],
+        cwd=ROOT / "backend",
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    output = run.stdout + run.stderr
+    assert run.returncode != 0, output  # the refusal stopped it
+    for stretch in (KEY, KEY[:8], KEY[-8:]):
+        assert stretch not in output
+    if process != "api":
+        assert named in output  # the operator still reads which setting and which rule
