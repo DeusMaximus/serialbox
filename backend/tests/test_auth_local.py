@@ -733,17 +733,20 @@ class _LogRecorder:
         self.infos.append(msg % args)
 
 
-async def _lifespan_log(monkeypatch, *, public_base_url: str) -> _LogRecorder:
-    """Enter the lifespan of an auth-enabled app built from `public_base_url` and
-    return what it logged through `sessions.log` and `setup_token.log`. The
-    startup announcement is the operator's only tell of the cookie mode (upstream §5.6;
-    upstream #188)."""
+async def _lifespan_log(
+    monkeypatch, *, public_base_url: str = "", config: Settings | None = None
+) -> _LogRecorder:
+    """Enter the lifespan of an auth-enabled app built from `public_base_url` (or from
+    `config`, whole) and return what it logged through `sessions.log` and
+    `setup_token.log`. The startup announcement is the operator's only tell of the
+    cookie mode (upstream §5.6; upstream #188)."""
     from app.auth import sessions, setup_token
 
     recorder = _LogRecorder()
     monkeypatch.setattr(sessions, "log", recorder, raising=False)
     monkeypatch.setattr(setup_token, "log", recorder, raising=False)
-    live = create_app(Settings(public_base_url=public_base_url), authorization=True)
+    config = config or Settings(public_base_url=public_base_url)
+    live = create_app(config, authorization=True)
     async with live.router.lifespan_context(live):
         pass
     return recorder
@@ -760,6 +763,31 @@ async def test_plain_http_cookie_mode_is_announced_at_startup(anon_client, monke
     log = await _lifespan_log(monkeypatch, public_base_url="")
     assert [m for m in log.warnings if "NOT Secure" in m and PLAIN_COOKIE_NAME in m], log.warnings
     assert not any("setup token" in m for m in log.warnings), log.warnings
+
+
+@pytest.mark.parametrize(
+    ("values", "url"),
+    [
+        ({}, "http://localhost:8080/setup"),
+        ({"web_port": "8081"}, "http://localhost:8081/setup"),
+        (
+            {"web_port": "8081", "public_base_url": "https://serialbox.example"},
+            "https://serialbox.example/setup",
+        ),
+        ({"web_port": "8081", "web_bind": "192.0.2.10"}, "http://192.0.2.10:8081/setup"),
+    ],
+    ids=["neither", "web-port", "public-base-url", "web-bind"],
+)
+async def test_the_setup_line_names_the_address_the_stack_is_published_on(monkeypatch, values, url):
+    """#75: the line an unclaimed instance logs names PUBLIC_BASE_URL, else the port the
+    stack is published on, never a hard-coded 8080. Settings from `values` alone: no
+    `.env`, and none of the three keys in the environment of the run."""
+    for key in ("PUBLIC_BASE_URL", "WEB_PORT", "WEB_BIND"):
+        monkeypatch.delenv(key, raising=False)
+        monkeypatch.delenv(key.lower(), raising=False)
+    log = await _lifespan_log(monkeypatch, config=Settings(_env_file=None, **values))
+    [banner] = [m for m in log.warnings if "setup token" in m]
+    assert f"  Open {url} and enter this setup token" in banner, banner
 
 
 async def test_https_cookie_mode_is_not_warned_about(monkeypatch):

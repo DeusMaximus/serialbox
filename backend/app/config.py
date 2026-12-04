@@ -8,7 +8,13 @@ from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
-from app.hostnames import is_loopback_host, validate_host_pattern
+from app.hostnames import (
+    LOOPBACK_HOSTS,
+    is_loopback_host,
+    is_unspecified_host,
+    normalize_host,
+    validate_host_pattern,
+)
 from app.models.enums import AuthMode
 
 #: The two authentication modes (upstream §5.4): a password held here, or an identity a
@@ -20,6 +26,10 @@ AUTH_MODES = tuple(mode.value for mode in AuthMode)
 #: Mirrored here so the settings validator refuses at start what the SDK would
 #: refuse at app build, naming the setting.
 MCP_OAUTH_PLAIN_HTTP_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1"})
+
+#: The port the stack publishes when WEB_PORT is unset or blank: Compose's own
+#: default (`${WEB_PORT:-8080}` in docker-compose.yml), which a test holds equal.
+DEFAULT_WEB_PORT = 8080
 
 
 def split_csv(value: str) -> list[str]:
@@ -98,7 +108,8 @@ class Settings(BaseSettings):
     # allowlist — behind TLS the app sees plain http on the socket while the
     # browser sends https://…, and this entry is what lets that match. Empty
     # means the loopback install: http://localhost:<WEB_PORT>, which the loopback
-    # rules already cover, so nothing extra is listed.
+    # rules already cover, so nothing extra is listed. (Or WEB_BIND's address when
+    # the stack is bound to one that names something: see `published_base_url`.)
     public_base_url: str = ""
     # Comma-separated host names the instance may be reached by, on top of the
     # loopback names, PUBLIC_BASE_URL's host and WEB_BIND. Ports are ignored
@@ -128,6 +139,11 @@ class Settings(BaseSettings):
     # A non-loopback bind address is a name the instance answers to, so it joins
     # the Host allowlist; 0.0.0.0 and :: are unspecified and add nothing.
     web_bind: str = "127.0.0.1"
+    # The published port (compose reads the same key, defaulting to the same 8080).
+    # Read for one thing: the address the setup-token log line names when
+    # PUBLIC_BASE_URL is unset (#75). It is never identity: the Host guard ignores
+    # ports, and nothing here is derived from a request.
+    web_port: int = DEFAULT_WEB_PORT
 
     # --- Authentication mode (upstream §5.4–upstream §5.6, M6-6 / upstream #191)
     # ---------------------------
@@ -219,6 +235,18 @@ class Settings(BaseSettings):
         validate_host_pattern(value, setting="WEB_BIND", allow_wildcard=False)
         return value
 
+    @field_validator("web_port", mode="before")
+    @classmethod
+    def _validate_web_port(cls, value: object) -> int:
+        # Compose reads `WEB_PORT=` (blank) as unset and publishes its default,
+        # so the API does too rather than refusing a line Compose accepts.
+        text = str(value).strip() if value is not None else ""
+        if not text:
+            return DEFAULT_WEB_PORT
+        if not re.fullmatch(r"[0-9]+", text) or not 1 <= int(text) <= 65535:
+            raise ValueError(f"WEB_PORT is a port number from 1 to 65535 (got {value!r})")
+        return int(text)
+
     @field_validator("auth_mode")
     @classmethod
     def _validate_auth_mode(cls, value: str) -> str:
@@ -270,6 +298,27 @@ class Settings(BaseSettings):
                     f"(got {entry!r})"
                 )
         return value
+
+    @property
+    def published_base_url(self) -> str:
+        """Where a browser reaches the instance, from configuration alone (rule 22):
+        PUBLIC_BASE_URL when set, else the address the stack is published on (#75).
+
+        That address is WEB_PORT on `localhost` while WEB_BIND is a loopback name or
+        unspecified (0.0.0.0 or ::, which include loopback), and on WEB_BIND's own
+        address otherwise: a stack bound to a LAN address or to `127.0.0.2` does not
+        answer on `localhost` at all. Both are names the Host guard admits
+        (`IngressPolicy.from_settings` lists a bind address that names something)."""
+        if self.public_base_url:
+            return self.public_base_url
+        bind = normalize_host(self.web_bind)
+        if is_unspecified_host(bind) or bind in LOOPBACK_HOSTS:
+            host = "localhost"
+        elif ":" in bind:
+            host = f"[{bind}]"
+        else:
+            host = bind
+        return f"http://{host}:{self.web_port}"
 
     @property
     def mcp_oauth_signing_key_bytes(self) -> bytes:
