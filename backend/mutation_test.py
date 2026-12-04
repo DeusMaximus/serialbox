@@ -1071,6 +1071,74 @@ CASES += [
     ),
 ]
 
+# --- #60: what changing AUTH_MODE or OIDC_ISSUER does to the bound administrator, said in
+# both templates in the comment above the sign-in settings. Held by
+# tests/test_release_artifacts.py; what each sentence says, by tests/test_sign_in_changes.py.
+CASES += [
+    (
+        "env60-release-switch-sign-out-dropped",
+        _RELEASE_ENV,
+        "# Switching AUTH_MODE signs out every browser session the other mode opened;\n"
+        "# personal access tokens keep working.",
+        "# Switching AUTH_MODE:",
+        f"{_WARNED} and AUTH_MODE and bundle",
+    ),
+    (
+        "env60-release-to-local-recovery-dropped",
+        _RELEASE_ENV,
+        "; set\n# one with `reset-password --principal <id> --login-name <name>` (the id from\n"
+        "# `list-principals`).",
+        ".",
+        f"{_WARNED} and AUTH_MODE and bundle",
+    ),
+    (
+        "env60-source-to-local-recovery-dropped",
+        _SOURCE_ENV,
+        ": `list-principals` shows its id,\n"
+        "#   then `reset-password --principal <id> --login-name <name>`.",
+        ".",
+        f"{_WARNED} and AUTH_MODE and source",
+    ),
+    (
+        "env60-source-mcp-refusal-dropped",
+        _SOURCE_ENV,
+        " Linked MCP\n#   clients are refused in local mode;",
+        "",
+        f"{_WARNED} and AUTH_MODE and source",
+    ),
+    (
+        "env60-release-issuer-warning-dropped",
+        _RELEASE_ENV,
+        "# A new OIDC_ISSUER: the administrator's next sign-in is refused, and the change\n"
+        "# ends no browser session or linked MCP client.",
+        "# A new OIDC_ISSUER:",
+        f"{_WARNED} and OIDC_ISSUER and bundle",
+    ),
+    (
+        "env60-source-issuer-refusal-softened",
+        _SOURCE_ENV,
+        "next sign-in is refused",
+        "next sign-in may be refused",
+        f"{_WARNED} and OIDC_ISSUER and source",
+    ),
+    (
+        "env60-release-issuer-recovery-dropped",
+        _RELEASE_ENV,
+        " Run `rebind-oidc` first, then\n"
+        "# change the line and sign in at the new provider with the setup token the API\n"
+        "# prints.",
+        "",
+        f"{_WARNED} and OIDC_ISSUER and bundle",
+    ),
+    (
+        "env60-source-sign-in-block-parted-from-the-settings",
+        _SOURCE_ENV,
+        "# the API prints.\n# AUTH_MODE=local",
+        "# the API prints.\n\n# AUTH_MODE=local",
+        f"{_WARNED} and OIDC_ISSUER and source",
+    ),
+]
+
 # --- #4 and #38: the revisions, held by the schema tests against the database itself. ---
 # One case per rule the database holds: each check, each unique key or index, and each
 # foreign key between tenant-owned tables, removed from the revision that creates it,
