@@ -863,8 +863,12 @@ def _formats_its_numbers(value: list[int]) -> list[int]:
 
 
 def _clean_rule(value: int) -> int:
+    # Words that share no string with the request (`{"even": 3}`), so the backstop has
+    # nothing to withhold them for and only the policy can: "must be even" held the
+    # field's own name, and the backstop hid the words whether the policy did or not
+    # (#82, `redact-context-custom-words`).
     if value % 2:
-        raise ValueError("must be even")
+        raise ValueError("odd numbers are refused")
     return value
 
 

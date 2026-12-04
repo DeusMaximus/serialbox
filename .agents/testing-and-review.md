@@ -361,10 +361,12 @@ full run's length barely moves. A case naming no test reads as before. Name the 
 whenever the `-k` selects more than the one test a case is about: a file, a group of
 tests, or a word several share. `tests/test_mutation_anchors.py` checks on every suite
 run that each named test exists, so renaming a test fails the PR that renames it (#78).
-The cases that name their tests so far are #78's own (`mut78-*`), the refused token's
-(`token-refused-*`), the MCP grant tenant's (`grant-*`), what the process writes outside
-the logging module (`log79-*`), what a kept exception holds of a group and a chain
-(`log83-*`), #87's (`log87-*`, `mut87-*`) and #70's (`mem70-*`).
+Every case names its tests (#82 named the groups #78 left) except two kinds. Those whose
+`-k` selects one test, or one parametrization of one, need no name: the document's
+(`doc20-*`, `read20-*`, `db20-*`), the revisions' (`db-*`, one test and one constraint)
+and the sign-in settings' (`env60-*`). The CI classifier's (`ci-*`) and the sign-in name,
+password and token-name rules' (`login-*`, `pw-*`, `tokname-*`) name none yet, though
+each `-k` selects a whole file.
 
 **Every run has a time limit** (#87): `DEFAULT_LIMIT`, 600 seconds, for a case that sets
 none. That is about fifteen times the slowest run any case made when #87 measured them
