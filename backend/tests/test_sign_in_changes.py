@@ -447,6 +447,8 @@ async def test_a_grant_is_never_refreshed_under_a_new_issuer(monkeypatch, path, 
             answered = await refresh(client, linked["client_id"], linked["body"]["refresh_token"])
             assert answered.status_code == 401, answered.text
             assert answered.json()["error"] == "invalid_grant"
+            # Ended by the refresh itself, not only by the use that follows.
+            assert "mcp-upstream-tokens" not in await _collections()
         else:
             assert await _mcp_reaches(client, linked["body"]["access_token"]) == 401
         assert await _mcp_reaches(client, linked["body"]["access_token"]) == 401
