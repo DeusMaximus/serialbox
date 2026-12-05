@@ -487,8 +487,34 @@ async def logout(
 
 
 class RecoveryError(Exception):
-    """A recovery command that cannot pick its target: the message tells the
-    operator what to name. Never an HTTP error — recovery has no HTTP surface."""
+    """A recovery command that cannot pick its target, or a target it cannot act
+    on: the message tells the operator what to name. Never an HTTP error —
+    recovery has no HTTP surface. Its words are the server's alone, and quote
+    nothing the operator typed (rule 20)."""
+
+
+#: The recovery commands' refusals, in the server's words (rule 20): each names the
+#: flag and the rule, never the id, the name or the password that was typed.
+NO_SUCH_PRINCIPAL = "no principal has the id --principal gives (`list-principals` shows them)"
+NO_SUCH_LOGIN_NAME = (
+    "no principal signs in with the name --login-name gives; to give a principal "
+    "with no sign-in name one, name it with --principal as well (`list-principals` "
+    "shows them)"
+)
+NO_SIGN_IN_NAME = (
+    "this principal has no sign-in name, so a password would not let it sign in; "
+    "give it one with --login-name, naming the principal with --principal "
+    "(`list-principals` shows its id)"
+)
+LOGIN_NAME_HELD = (
+    "another principal already signs in with the name --login-name gives; choose "
+    "another (`list-principals` shows the names in use)"
+)
+LOGIN_NAME_DIFFERS = (
+    "this principal already signs in with a name other than the one --login-name "
+    "gives, and this command does not rename a principal (`list-principals` shows "
+    "its name)"
+)
 
 
 async def recovery_principal(
@@ -501,7 +527,7 @@ async def recovery_principal(
     if principal_id is not None:
         row = await session.get(PrincipalRecord, principal_id, with_for_update=True)
         if row is None:
-            raise RecoveryError(f"no principal has the id {principal_id}")
+            raise RecoveryError(NO_SUCH_PRINCIPAL)
         return row
     if login_name is not None:
         row = await tenancy.principal_by_login_name(
@@ -513,16 +539,32 @@ async def recovery_principal(
     if not admins:
         return None
     if login_name is not None:
-        raise RecoveryError(
-            f"no principal signs in as {login_name!r}; name one with --principal "
-            "(`list-principals` shows them)"
-        )
+        raise RecoveryError(NO_SUCH_LOGIN_NAME)
     if len(admins) > 1:
         raise RecoveryError(
             "this instance has more than one administrator; name the one to act on "
             "with --login-name or --principal (`list-principals` shows them)"
         )
     return admins[0]
+
+
+async def _name_for_its_password(
+    session: AsyncSession, principal: PrincipalRecord, login_name: str
+) -> None:
+    """The sign-in name `reset-password --login-name` gives the principal it acts
+    on: given when the principal has none and no other principal holds it, the
+    same name accepted, and any other refused. A refusal is the server's sentence,
+    never the database's unique-key error, which would quote the name (rule 20).
+    Caller holds the gate, so nothing takes the name between this read and the
+    write (rule 18)."""
+    name = tenancy.canonical_login_name(login_name)
+    if principal.login_name is not None:
+        if principal.login_name != name:
+            raise RecoveryError(LOGIN_NAME_DIFFERS)
+        return
+    if await tenancy.principal_by_login_name(session, name) is not None:
+        raise RecoveryError(LOGIN_NAME_HELD)
+    principal.login_name = name
 
 
 async def recovery_reset_password(
@@ -541,9 +583,12 @@ async def recovery_reset_password(
     any other time: this command never changes a claimed instance's currency).
     On a claimed one it acts on the principal `recovery_principal` picks, giving
     it `login_name` when one is named and the principal has none (a principal
-    first bound in OIDC mode). Never an HTTP endpoint. Returns the number of
-    sessions revoked. The audit rows of a claim's currency and membership are the
-    host's, with no principal, as one operation (rule 17)."""
+    first bound in OIDC mode). It never reports success for a principal that a
+    password still would not let sign in: a principal with no sign-in name and no
+    `login_name` named is refused, before anything is written (#102). Never an
+    HTTP endpoint. Returns the number of sessions revoked. The audit rows of a
+    claim's currency and membership are the host's, with no principal, as one
+    operation (rule 17)."""
     validate_password(password)
     await acquire_write_gate(session)
     principal = await recovery_principal(session, principal_id=principal_id, login_name=login_name)
@@ -569,8 +614,10 @@ async def recovery_reset_password(
             "this instance is already claimed: --reference-currency is chosen once, at "
             "the claim, and this command does not change it"
         )
-    elif login_name is not None and principal.login_name is None:
-        principal.login_name = tenancy.canonical_login_name(login_name)
+    elif login_name is not None:
+        await _name_for_its_password(session, principal, login_name)
+    elif principal.login_name is None:
+        raise RecoveryError(NO_SIGN_IN_NAME)
     if claimed:
         await audit_log.record(session, audit_log.HOST, *claimed)
     caller = await tenancy.caller_for(session, principal.id)
