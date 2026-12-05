@@ -54,6 +54,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import json
 import logging
 import math
 import secrets
@@ -77,10 +78,13 @@ from app.auth import credentials
 from app.auth.budget import FailureBudgets
 from app.auth.mcp_oauth_state import (
     CODE_COLLECTION,
+    ENDED_BY_BINDING_CHANGE,
     ENDED_BY_REBIND,
     GRANT_COLLECTION,
     GRANT_COLLECTIONS,
     GRANT_LOCK_NAMESPACE,
+    JTI_COLLECTION,
+    TRANSACTION_COLLECTION,
     build_state_store,
     lock_key,
 )
@@ -963,7 +967,9 @@ async def recovery_rebind_oidc(
         client_address="host",
         tenant_id=tenant_id,
     )
-    purged, codes, upstream = await _purge_mcp_grants(session, settings)
+    purged = await _purge_mcp_grants(
+        session, settings, target="recovery rebind-oidc", ended_by=ENDED_BY_REBIND
+    )
     await audit.record_event(
         session,
         audit.OIDC_REBIND,
@@ -978,18 +984,159 @@ async def recovery_rebind_oidc(
         audit.RECOVERY_RUN,
         principal=internal(),
         target="recovery rebind-oidc",
-        detail=f"sessions_revoked={revoked} grants_purged={purged} codes_purged={codes}",
+        detail=(
+            f"sessions_revoked={revoked} grants_purged={purged.grants} codes_purged={purged.codes}"
+        ),
         client_address="host",
     )
     await session.commit()
     return RebindOutcome(
-        sessions_revoked=revoked, grants_purged=purged, codes_purged=codes, upstream=upstream
+        sessions_revoked=revoked,
+        grants_purged=purged.grants,
+        codes_purged=purged.codes,
+        upstream=purged.upstream,
     )
 
 
+@dataclass(frozen=True)
+class BindingSweep:
+    """What a start's sweep ended of another sign-in binding's (#101)."""
+
+    sessions_revoked: int = 0
+    grants_purged: int = 0
+    codes_purged: int = 0
+    transactions_purged: int = 0
+
+    @property
+    def ended_anything(self) -> bool:
+        return any(
+            (self.sessions_revoked, self.grants_purged, self.codes_purged, self.transactions_purged)
+        )
+
+
+async def end_what_another_binding_opened(
+    session: AsyncSession, *, settings: Settings, oidc_issuer: str | None
+) -> BindingSweep:
+    """The API's start, after `revoke_sessions_of_other_modes`: whatever a sign-in
+    binding other than the configured one opened is ended (#101), so that a change of
+    `OIDC_ISSUER`, or of `AUTH_MODE` in either direction, leaves no credential of the
+    old binding live. Each is refused on its own at every use already — a browser
+    session by `auth.resolve_session`, an MCP grant by the proxy, on its use and on
+    its refresh — and this makes the refusal durable and visible.
+
+    The binding is read from what is stored, against configuration, and never from a
+    recorded last-seen value (the readiness of #101): a principal's `oidc_issuer`, a
+    grant record's binding, the issuer an authorization code's provider response
+    names. So every start makes the same comparison, a sweep a crash interrupted
+    finishes on the next, and a start with nothing of another binding's ends nothing
+    and writes nothing.
+
+    - In OIDC mode (`oidc_issuer`, the configured provider's): every live session
+      of OIDC mode whose principal is not bound at it is revoked; every grant whose
+      record names another issuer, and every code whose response does, is purged
+      (`_purge_mcp_grants`); and when any of those ended, the consent transactions in
+      flight go too, since they name no issuer and were begun by the process the old
+      configuration ran.
+    - In local mode (None), which issues no grant: every grant, code and consent
+      transaction is purged. The other mode's sessions are
+      `revoke_sessions_of_other_modes`'s.
+
+    Grants are purged and not revoked at the provider, as `rebind-oidc` does: the
+    provider that issued them is no longer the configured one, or there is none, and
+    the server asks nothing of a provider its configuration does not name. The
+    security-event row says so; what the old provider still holds is the operator's to
+    revoke there. The write gate is taken before anything is read (rule 18), and every
+    grant's lock before its record is (`_purge_mcp_grants`). Returns the counts."""
+    await acquire_write_gate(session)
+    if oidc_issuer is None:
+        revoked = 0
+        purged = await _purge_mcp_grants(
+            session, settings, target="startup", ended_by=ENDED_BY_BINDING_CHANGE
+        )
+        transactions = await _purge_transactions(session)
+    else:
+        revoked = await auth_service.revoke_sessions_of_another_issuer(
+            session, oidc_issuer=oidc_issuer
+        )
+        purged = await _purge_mcp_grants(
+            session,
+            settings,
+            target="startup",
+            ended_by=ENDED_BY_BINDING_CHANGE,
+            keep_issuer=oidc_issuer,
+        )
+        transactions = 0
+        if revoked or purged.grants or purged.codes:
+            transactions = await _purge_transactions(session)
+    swept = BindingSweep(
+        sessions_revoked=revoked,
+        grants_purged=purged.grants,
+        codes_purged=purged.codes,
+        transactions_purged=transactions,
+    )
+    if swept.ended_anything:
+        mode = AuthMode.OIDC if oidc_issuer is not None else AuthMode.LOCAL
+        if revoked:
+            await audit.record_event(
+                session,
+                audit.SESSIONS_REVOKED,
+                principal=internal(),
+                target="startup",
+                detail=f"count={revoked}",
+                client_address="host",
+            )
+        await audit.record_event(
+            session,
+            audit.SIGN_IN_BINDING_CHANGED,
+            principal=internal(),
+            target="startup",
+            detail=(
+                f"auth_mode={mode} sessions_revoked={revoked} grants_purged={purged.grants} "
+                f"codes_purged={purged.codes} transactions_purged={transactions} "
+                "provider_tokens=not_revoked"
+            ),
+            client_address="host",
+        )
+        log.warning(
+            "Sign-in binding changed: %d browser session(s) signed out, %d MCP grant(s), "
+            "%d authorization code(s) and %d consent transaction(s) purged. The previous "
+            "provider's own tokens were not revoked; revoke them there.",
+            revoked,
+            purged.grants,
+            purged.codes,
+            transactions,
+        )
+    await session.commit()
+    return swept
+
+
+async def _purge_transactions(session: AsyncSession) -> int:
+    """Every consent transaction in flight, deleted in the caller's transaction."""
+    result = await session.execute(
+        text(f"DELETE FROM {MCP_OAUTH_STATE_TABLE} WHERE collection = :transactions"),
+        {"transactions": TRANSACTION_COLLECTION},
+    )
+    return result.rowcount or 0
+
+
+@dataclass
+class _Purged:
+    """What one purge of the grant collections ended: grants, authorization codes not
+    yet exchanged, and the upstream credentials they held."""
+
+    grants: int
+    codes: int
+    upstream: list[PurgedGrant]
+
+
 async def _purge_mcp_grants(
-    session: AsyncSession, settings: Settings
-) -> tuple[int, int, list[PurgedGrant]]:
+    session: AsyncSession,
+    settings: Settings,
+    *,
+    target: str,
+    ended_by: str,
+    keep_issuer: str | None = None,
+) -> _Purged:
     """The grant collections of `mcp_oauth_state`, purged in the caller's
     transaction. Every grant's advisory lock first — rule 18's shape, before
     the read: a transition in flight holds its grant's lock through its
@@ -998,14 +1145,27 @@ async def _purge_mcp_grants(
     nothing writes it back afterwards; then the records read for what the
     provider can be asked to revoke; then the delete, and one
     `auth.mcp_grant_revoked` row per grant, in the tenant its record names (#8;
-    none when the record went unread). An authorization code issued and not yet
+    none when the record went unread), on `target` and naming `ended_by`. An
+    authorization code issued and not yet
     exchanged is read the same way — it already carries the provider's
     token response, the credential a grant would hold five minutes later — for
     the provider half only: nothing was granted, so no grant row, and no lock
     (an exchange in flight moves the same tokens into a grant record, which is
     the concurrent-issuance window either way). Without a signing key — local
     mode, where the table holds nothing of this instance's — the rows go
-    unread. Returns the grant count, the code count and the upstream material."""
+    unread.
+
+    `keep_issuer` None purges every grant and code, and every row of the grant
+    collections (the rebind; a start in local mode). An issuer keeps what belongs to
+    it (a start in OIDC mode, #101): a grant whose record's binding names that
+    issuer, with its token-id mappings; a code whose provider response names it;
+    and any row this instance cannot read, whose binding nobody can tell and which
+    the proxy cannot use either. The rest goes: the grant record and the token-id
+    mappings that point at it, which is what makes its access and its refresh token
+    name nothing; and the code. A refresh token's own metadata row names no grant,
+    so it stays until its expiry, holding no credential and reaching none.
+
+    Returns the grants and codes ended and the upstream material."""
     rows = await session.execute(
         text(f"SELECT key FROM {MCP_OAUTH_STATE_TABLE} WHERE collection = :grants ORDER BY key"),
         {"grants": GRANT_COLLECTION},
@@ -1025,8 +1185,16 @@ async def _purge_mcp_grants(
     # This collection's keys are the authorization codes themselves — secrets,
     # read off the result and never bound as a parameter (T10, the log).
     code_keys = [row[0] for row in codes]
+    jti_keys: list[str] = []
+    if keep_issuer is not None and grant_ids:
+        jtis = await session.execute(
+            text(f"SELECT key FROM {MCP_OAUTH_STATE_TABLE} WHERE collection = :jtis ORDER BY key"),
+            {"jtis": JTI_COLLECTION},
+        )
+        jti_keys = [row[0] for row in jtis]
     records: dict[str, dict] = {}
-    pending: list[dict] = []
+    pending: dict[str, dict] = {}
+    mappings: dict[str, dict] = {}
     if (grant_ids or code_keys) and settings.mcp_oauth_signing_key:
         store, wrapped = build_state_store(settings)
         try:
@@ -1037,19 +1205,39 @@ async def _purge_mcp_grants(
             for code in code_keys:
                 record = await wrapped.get(key=code, collection=CODE_COLLECTION)
                 if isinstance(record, dict):
-                    pending.append(record)
+                    pending[code] = record
+            for jti in jti_keys:
+                mapping = await wrapped.get(key=jti, collection=JTI_COLLECTION)
+                if isinstance(mapping, dict):
+                    mappings[jti] = mapping
         finally:
             await store.close()
-    await session.execute(
-        text(f"DELETE FROM {MCP_OAUTH_STATE_TABLE} WHERE collection IN :collections").bindparams(
-            bindparam("collections", expanding=True)
-        ),
-        {"collections": sorted(GRANT_COLLECTIONS)},
-    )
+    if keep_issuer is None:
+        ended_grants, ended_codes = grant_ids, code_keys
+        await session.execute(
+            text(
+                f"DELETE FROM {MCP_OAUTH_STATE_TABLE} WHERE collection IN :collections"
+            ).bindparams(bindparam("collections", expanding=True)),
+            {"collections": sorted(GRANT_COLLECTIONS)},
+        )
+    else:
+        ended_grants = [
+            grant_id for grant_id, record in records.items() if _grant_issuer(record) != keep_issuer
+        ]
+        ended_codes = [
+            code for code, record in pending.items() if _code_issuer(record) != keep_issuer
+        ]
+        ending = set(ended_grants)
+        ended_jtis = [
+            jti for jti, mapping in mappings.items() if mapping.get("upstream_token_id") in ending
+        ]
+        await _delete_rows(session, GRANT_COLLECTION, ended_grants)
+        await _delete_rows(session, JTI_COLLECTION, ended_jtis)
+        await _delete_rows(session, CODE_COLLECTION, ended_codes)
     upstream: list[PurgedGrant] = []
-    for grant_id in grant_ids:
+    for grant_id in ended_grants:
         record = records.get(grant_id)
-        detail = f"ended_by={ENDED_BY_REBIND}"
+        detail = f"ended_by={ended_by}"
         tenant_id = None
         if record is not None:
             client_id = str(record.get("client_id") or "")
@@ -1062,18 +1250,64 @@ async def _purge_mcp_grants(
             session,
             audit.MCP_GRANT_REVOKED,
             principal=internal(),
-            target="recovery rebind-oidc",
+            target=target,
             detail=detail,
             client_address="host",
             tenant_id=tenant_id,
         )
-    for record in pending:
+    for code in ended_codes:
+        record = pending.get(code)
+        if record is None:
+            continue
         # The code record's tokens are the provider's response, under `idp_tokens`.
         token, hint = _upstream_credential(record.get("idp_tokens") or {})
         if token is not None:
             client_id = str(record.get("client_id") or "")
             upstream.append(PurgedGrant(client_id=client_id, token=token, token_type_hint=hint))
-    return len(grant_ids), len(code_keys), upstream
+    return _Purged(grants=len(ended_grants), codes=len(ended_codes), upstream=upstream)
+
+
+async def _delete_rows(session: AsyncSession, collection: str, keys: list[str]) -> None:
+    """The rows of `collection` under `keys`, deleted in the caller's transaction. A
+    key is matched by its digest, computed on both sides, and never bound itself: an
+    authorization code's key is the code (T10, the engine's log)."""
+    if not keys:
+        return
+    await session.execute(
+        text(
+            f"DELETE FROM {MCP_OAUTH_STATE_TABLE} WHERE collection = :collection "
+            "AND encode(sha256(convert_to(key, 'UTF8')), 'hex') IN :digests"
+        ).bindparams(bindparam("digests", expanding=True)),
+        {
+            "collection": collection,
+            "digests": sorted(hashlib.sha256(key.encode()).hexdigest() for key in keys),
+        },
+    )
+
+
+def _grant_issuer(record: dict) -> str | None:
+    """The issuer a grant record's binding names (`GrantRecord.identity`), or None
+    for a record that holds none."""
+    identity = record.get("identity")
+    issuer = identity.get("issuer") if isinstance(identity, dict) else None
+    return issuer if isinstance(issuer, str) else None
+
+
+def _code_issuer(record: dict) -> str | None:
+    """The issuer an authorization code's provider response names: the `iss` of the
+    id_token it holds, read and not verified. It decides only whether the code goes,
+    which reduces authority; the exchange verifies the id_token in full, against the
+    configured provider, before anything is minted."""
+    id_token = (record.get("idp_tokens") or {}).get("id_token")
+    if not isinstance(id_token, str) or id_token.count(".") != 2:
+        return None
+    payload = id_token.split(".")[1]
+    try:
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    except ValueError:
+        return None
+    issuer = claims.get("iss") if isinstance(claims, dict) else None
+    return issuer if isinstance(issuer, str) else None
 
 
 def _grant_tenant(record: dict) -> uuid.UUID | None:

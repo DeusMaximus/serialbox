@@ -69,7 +69,9 @@ async def test_each_browser_session_resolves_in_its_own_tenant(two_tenants):
             assert login.json()["login_name"] == name
             raw = next(iter(browser.cookies.values()))
         async with get_sessionmaker()() as session:
-            row = await auth_service.resolve_session(session, raw, auth_mode=AuthMode.LOCAL)
+            row = await auth_service.resolve_session(
+                session, raw, auth_mode=AuthMode.LOCAL, oidc_issuer=None
+            )
             principal = await auth_service.principal_for_session(session, row)
         assert principal.kind is PrincipalKind.SESSION
         assert (principal.principal_id, principal.tenant_id) == (principal_id, tenant_id)

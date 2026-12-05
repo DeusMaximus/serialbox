@@ -13,10 +13,13 @@ for the administrator. The state each test starts from is reached through the pr
 own flows: the setup screen's claim, the provider sign-in, the MCP OAuth link and a
 minted personal access token.
 
-Two results are held here as they are today and proposed by #60 as issues for the owner:
-a new issuer ends no session or grant the old one opened, and an MCP grant from before a
-switch to local mode works again after the switch back. The tests for them say so; a
-change to either changes the templates' sentence and the test together.
+What a change ends (#101): the start that sees a new issuer signs out every browser
+session and purges every MCP grant, authorization code and consent transaction the old
+issuer opened, and a start in local mode purges every grant, code and transaction, so a
+grant from before a round trip through local mode does not come back. Nothing is revoked
+at the old provider. Each credential is refused on its own on every use too, so the
+tests drive the sweep left out as well as run; the sweep is read from what is stored, so
+a start with nothing changed, and a second start after a change, end nothing.
 
 The setup token's banner (#103) is held here too, since these are the states it is
 printed in: it says which setup the token is for, no administrator yet or an
@@ -37,29 +40,49 @@ import io
 import sys
 import uuid
 from contextlib import asynccontextmanager
+from urllib.parse import parse_qsl, urlsplit
 
 import httpx
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
+from sqlalchemy import text as sa_text
 
 from app import error_codes
 from app.auth import credentials, recovery
+from app.auth.mcp_oauth_state import GRANT_COLLECTIONS, TRANSACTION_COLLECTION
 from app.auth.sessions import PLAIN_COOKIE_NAME
 from app.auth.setup_token import setup_token_state
 from app.config import Settings
-from app.db import get_sessionmaker
+from app.db import get_sessionmaker, session_scope
 from app.main import create_app
 from app.models import AuditLog, Credential, PrincipalRecord, Role, SecurityEvent
 from app.models import Session as SessionRow
+from app.services import audit, oidc, tenancy
 from app.services import auth as auth_service
-from app.services import oidc
 from app.services.auth import RecoveryError
 from app.services.oidc import CallbackError
-from tests.conftest import claim_principal
+from app.services.write_gate import acquire_write_gate
+from tests.conftest import claim_principal, second_tenant
 from tests.oidc_fake import BASE, ORIGIN, OWNER_SUB, FakeIdp, oidc_settings
 from tests.test_auth_oidc import _auth_error, _sign_in
-from tests.test_mcp_oauth import INITIALIZE, MCP_HEADERS, _bearer, link, oauth_app
+from tests.test_mcp_oauth import (
+    INITIALIZE,
+    MCP_HEADERS,
+    _audit_reference,
+    _bearer,
+    _pkce,
+    _provider_refresh,
+    authorize,
+    consent,
+    exchange,
+    idp_return,
+    link,
+    oauth_app,
+    refresh,
+    register,
+)
+from tests.test_write_gate import _backend_pid, _parked_behind
 
 pytestmark = pytest.mark.anyio
 
@@ -170,23 +193,86 @@ async def _mint_pat() -> str:
     return raw
 
 
+async def _claimed_at(fake: FakeIdp, *, expires_in: int = 300):
+    """Claim the instance in oidc mode at `fake`, sign one browser in, link one MCP
+    client whose provider access token lasts `expires_in` seconds, and mint one personal
+    access token: the cookie, the token and the link."""
+    async with _oidc_start(fake) as (live, client):
+        assert _printed_a_setup_token(live)
+        token = setup_token_state(live).issue()
+        error, cookie = await _provider_sign_in(fake, live, setup_token=token)
+        assert error is None and cookie
+        linked = await link(client, fake, expires_in=expires_in)
+        assert linked["status"] == 200, linked["body"]
+    pat = await _mint_pat()
+    admin = await _administrator()
+    assert (admin.oidc_issuer, admin.oidc_subject) == (fake.issuer, OWNER_SUB)
+    return cookie, pat, linked
+
+
 @pytest.fixture
 async def claimed_through_the_provider():
     """An instance claimed in oidc mode at provider A, as an operator leaves it: the
     administrator bound to (A, subject), one browser signed in, one MCP client linked
     and one personal access token. Returns the provider and the three credentials."""
     fake = _provider()
-    async with _oidc_start(fake) as (live, client):
-        assert _printed_a_setup_token(live)
-        token = setup_token_state(live).issue()
-        error, cookie = await _provider_sign_in(fake, live, setup_token=token)
-        assert error is None and cookie
-        linked = await link(client, fake)
-        assert linked["status"] == 200, linked["body"]
-    pat = await _mint_pat()
-    admin = await _administrator()
-    assert (admin.oidc_issuer, admin.oidc_subject) == (fake.issuer, OWNER_SUB)
+    cookie, pat, linked = await _claimed_at(fake)
     return fake, cookie, pat, linked
+
+
+async def _events() -> list[SecurityEvent]:
+    """Every security event, in the order written."""
+    async with get_sessionmaker()() as session:
+        rows = await session.execute(select(SecurityEvent).order_by(SecurityEvent.occurred_at))
+        return list(rows.scalars())
+
+
+async def _events_since(seen: list[SecurityEvent]) -> list[tuple[str, str | None, str]]:
+    """The security events written since `seen`: (type, target, detail)."""
+    known = {row.id for row in seen}
+    return [
+        (row.event_type, row.target, row.detail) for row in await _events() if row.id not in known
+    ]
+
+
+async def _state_keys() -> set[tuple[str, str]]:
+    """Every row of the MCP OAuth state table, by (collection, key)."""
+    async with get_sessionmaker()() as session:
+        rows = await session.execute(sa_text("SELECT collection, key FROM mcp_oauth_state"))
+        return {(row[0], row[1]) for row in rows}
+
+
+async def _collections() -> set[str]:
+    return {collection for collection, _ in await _state_keys()}
+
+
+async def _no_sweep(*_args, **_kwargs) -> oidc.BindingSweep:
+    """The start's sweep left out (#101): what a credential meets on its own use."""
+    return oidc.BindingSweep()
+
+
+async def _exchange_pending(client, pending: dict):
+    return await exchange(client, pending["client_id"], pending["code"], pending["verifier"])
+
+
+async def _pending_code_and_transaction(client, fake: FakeIdp) -> tuple[dict, str]:
+    """An authorization code issued and not exchanged, and a consent transaction in
+    flight whose browser never came back from the provider: the exchange's arguments,
+    and the transaction's id."""
+    registered = await register(client)
+    client_id = registered.json()["client_id"]
+    verifier, challenge = _pkce()
+    started = await authorize(client, client_id, challenge=challenge)
+    approved = await consent(client, started.headers["location"])
+    returned = await idp_return(client, fake, approved.headers["location"])
+    assert returned.status_code == 302, returned.text
+    code = dict(parse_qsl(urlsplit(returned.headers["location"]).query))["code"]
+    _, other_challenge = _pkce()
+    waiting = await authorize(client, client_id, challenge=other_challenge)
+    in_flight = await consent(client, waiting.headers["location"])
+    assert in_flight.status_code == 302, in_flight.text
+    txn_id = dict(parse_qsl(urlsplit(waiting.headers["location"]).query))["txn_id"]
+    return {"client_id": client_id, "code": code, "verifier": verifier}, txn_id
 
 
 @pytest.fixture
@@ -236,21 +322,136 @@ async def test_a_new_issuer_refuses_the_administrators_next_sign_in_and_prints_n
     assert (admin.oidc_issuer, admin.oidc_subject) != (ISSUER_B, OWNER_SUB)
 
 
-async def test_a_new_issuer_ends_no_browser_session_or_linked_mcp_client(
+#: The grant collections as a start leaves them once it has ended every grant: a refresh
+#: token's own row names no grant, so it waits for its expiry (`oidc._purge_mcp_grants`).
+ENDED = {"mcp-upstream-tokens", "mcp-jti-mappings", "mcp-authorization-codes"}
+
+
+def _binding_changed(mode: str, sessions=0, grants=0, codes=0, transactions=0) -> tuple:
+    """The `auth.binding_changed` row a start writes when it ends anything (#101)."""
+    return (
+        "auth.binding_changed",
+        "startup",
+        f"auth_mode={mode} sessions_revoked={sessions} grants_purged={grants} "
+        f"codes_purged={codes} transactions_purged={transactions} provider_tokens=not_revoked",
+    )
+
+
+def _grant_ended(client_id: str, target: str = "startup") -> tuple:
+    return (
+        audit.MCP_GRANT_REVOKED,
+        target,
+        f"client={_audit_reference(client_id)} ended_by=binding_changed",
+    )
+
+
+async def test_a_new_issuer_ends_what_the_old_one_opened_at_the_start_that_sees_it(
     claimed_through_the_provider,
 ):
-    """Templates: the change of issuer ends no browser session or linked MCP client. A
-    session is stamped with the mode that minted it, not the issuer, and an MCP grant is
-    checked against the principal's row, which still holds the old pair. Held as it is
-    today: #60 proposes to the owner that a start at another issuer end them, as a start
-    in another mode ends the sessions. Personal access tokens are the principal's own,
-    in every configuration."""
+    """Templates: a new OIDC_ISSUER's start signs out every browser session and unlinks
+    every MCP client the old issuer opened; their tokens are not revoked at the old
+    provider; personal access tokens keep working. On `main` the session was still
+    signed in and the grant still initialised (#101). The start audits each grant it
+    ends, in its tenant, and one row with the counts; a second start ends nothing more
+    and writes nothing."""
+    old, cookie, pat, linked = claimed_through_the_provider
+    admin = await _administrator()
+    seen = await _events()
+    new = _provider(ISSUER_B)
+    async with _oidc_start(new) as (live, client):
+        assert await _sessions() == [("oidc", True)]
+        assert not ENDED & await _collections()
+        assert await _session_state(live, cookie) == ("anonymous", 401)
+        assert await _mcp_reaches(client, linked["body"]["access_token"]) == 401
+        assert await _bearer_reaches(client, pat) == (200, 200)
+    assert await _events_since(seen) == [
+        _grant_ended(linked["client_id"]),
+        (audit.SESSIONS_REVOKED, "startup", "count=1"),
+        _binding_changed("oidc", sessions=1, grants=1),
+    ]
+    async with get_sessionmaker()() as session:
+        caller = await tenancy.caller_for(session, admin.id)
+    [grant_row] = [r for r in await _events() if r.event_type == audit.MCP_GRANT_REVOKED]
+    assert grant_row.tenant_id == caller.tenant_id
+    # Nothing was asked of either provider: the old one is not the configured one.
+    assert old.revoked == [] and new.revoked == []
+    assert "POST /revoke" not in old.calls + new.calls
+
+    settled = (await _what_recovery_writes(), await _state_keys())
+    async with _oidc_start(new):
+        pass
+    assert (await _what_recovery_writes(), await _state_keys()) == settled
+
+
+async def test_a_new_issuer_ends_the_codes_and_the_consent_transactions_in_flight(
+    claimed_through_the_provider,
+):
+    """An authorization code the old issuer's provider answered and nobody exchanged,
+    and a consent transaction whose browser never came back from it, go at the start at
+    the new issuer, counted in its row; the code is then refused at the exchange."""
+    old, _, _, linked = claimed_through_the_provider
+    async with _oidc_start(old) as (_, client):
+        pending, txn_id = await _pending_code_and_transaction(client, old)
+    assert ("mcp-oauth-transactions", txn_id) in await _state_keys()
+    seen = await _events()
+    async with _oidc_start(_provider(ISSUER_B)) as (_, client):
+        assert not (ENDED | {TRANSACTION_COLLECTION}) & await _collections()
+        answered = await _exchange_pending(client, pending)
+        assert answered.status_code == 401, answered.text
+        assert answered.json()["error"] == "invalid_grant"
+    assert (await _events_since(seen))[-1] == _binding_changed(
+        "oidc", sessions=1, grants=1, codes=1, transactions=1
+    )
+
+
+async def test_without_the_sweep_a_new_issuer_still_refuses_the_session_and_ends_the_grant(
+    claimed_through_the_provider, monkeypatch
+):
+    """The per-request predicate does not depend on the start's sweep (#101): with the
+    sweep left out, the old issuer's browser session is refused (and stays unrevoked,
+    since nothing revoked it), and its MCP grant is refused and ended at its first use,
+    audited on the route that met it. Personal access tokens keep working."""
     _, cookie, pat, linked = claimed_through_the_provider
+    monkeypatch.setattr(oidc, "end_what_another_binding_opened", _no_sweep, raising=False)
+    seen = await _events()
     async with _oidc_start(_provider(ISSUER_B)) as (live, client):
-        assert await _session_state(live, cookie) == ("signed_in", 200)
-        assert await _mcp_reaches(client, linked["body"]["access_token"]) == 200
+        assert await _session_state(live, cookie) == ("anonymous", 401)
+        assert await _mcp_reaches(client, linked["body"]["access_token"]) == 401
         assert await _bearer_reaches(client, pat) == (200, 200)
     assert await _sessions() == [("oidc", False)]
+    assert "mcp-upstream-tokens" not in await _collections()
+    assert await _events_since(seen) == [_grant_ended(linked["client_id"], "/mcp/")]
+
+
+@pytest.mark.parametrize("sweep", ["run", "left_out"])
+@pytest.mark.parametrize("id_token", ["omitted", "new_issuer"])
+@pytest.mark.parametrize("path", ["explicit", "transparent"])
+async def test_a_grant_is_never_refreshed_under_a_new_issuer(monkeypatch, path, id_token, sweep):
+    """The new issuer's provider honours the old one's refresh token (the same provider
+    at a new address). Sending no id_token on refresh (OpenID Connect Core §12.2), it
+    refreshed the grant on `main` under the binding to the old issuer, on the client's
+    exchange and on the refresh behind a request (#101); one naming the new issuer was
+    refused and the grant ended. Now neither reaches the provider: the grant is ended
+    first, by the start's sweep or, left out, by the refresh that meets it."""
+    if sweep == "left_out":
+        monkeypatch.setattr(oidc, "end_what_another_binding_opened", _no_sweep, raising=False)
+    old = _provider()
+    # The transparent refresh needs a provider access token past its expiry.
+    _, _, linked = await _claimed_at(old, expires_in=(-5 if path == "transparent" else 300))
+    new = _provider(ISSUER_B)
+    new.refresh_tokens |= old.refresh_tokens
+    sent = None if id_token == "omitted" else new.issue(sub=OWNER_SUB, nonce=None, omit=("nonce",))
+    new.next_refresh = _provider_refresh(new, id_token=sent)
+    async with _oidc_start(new) as (_, client):
+        if path == "explicit":
+            answered = await refresh(client, linked["client_id"], linked["body"]["refresh_token"])
+            assert answered.status_code == 401, answered.text
+            assert answered.json()["error"] == "invalid_grant"
+        else:
+            assert await _mcp_reaches(client, linked["body"]["access_token"]) == 401
+        assert await _mcp_reaches(client, linked["body"]["access_token"]) == 401
+    assert [f for f in new.token_requests if f.get("grant_type") == "refresh_token"] == []
+    assert "mcp-upstream-tokens" not in await _collections()
 
 
 async def test_rebind_first_then_the_new_issuer_binds_with_the_setup_token_it_prints(
@@ -325,7 +526,7 @@ async def test_to_local_reset_password_with_the_principal_and_a_name_lets_it_sig
     --login-name <name>`. The command, as the operator runs it, on the host. Started in
     local mode the administrator signs in with the password; started in oidc mode it is
     still bound, and the password route does not exist (#102)."""
-    fake, cookie, *_ = claimed_through_the_provider
+    fake, cookie, _, linked = claimed_through_the_provider
     admin = await _administrator()
     code, listed, _ = await asyncio.to_thread(_command, ["list-principals"])
     assert code == 0
@@ -343,8 +544,10 @@ async def test_to_local_reset_password_with_the_principal_and_a_name_lets_it_sig
             assert await _password_sign_in(client) == 404
             error, signed_in = await _provider_sign_in(fake, live)
             assert error is None and signed_in
-            # The reset signed out the session the provider sign-in opened before it.
+            # The reset signed out the session the provider sign-in opened before it,
+            # and ends no MCP grant: it changes the password, not the binding (#101).
             assert await _session_state(live, cookie) == ("anonymous", 401)
+            assert await _mcp_reaches(client, linked["body"]["access_token"]) == 200
 
 
 # --- reset-password and a principal with no sign-in name (#102) -----------------------
@@ -597,22 +800,40 @@ async def test_the_command_quotes_nothing_typed_into_a_flag():
     assert await _what_recovery_writes() == before
 
 
-async def test_back_to_oidc_the_administrator_is_still_bound_and_mcp_clients_work_again(
+async def test_a_start_in_local_mode_unlinks_every_mcp_client_for_good(
     claimed_through_the_provider,
 ):
-    """Templates (`.env.example`): switched back to oidc, the administrator is still
-    bound and those clients work again. The browser session the switch to local signed
-    out stays signed out. Held as it is today: #60 proposes to the owner that a start in
-    local mode end the grants as it ends the sessions."""
-    fake, cookie, _, linked = claimed_through_the_provider
-    async with _local_start():
-        pass
+    """Templates: a start in local mode unlinks every MCP client, since local mode
+    links none; switched back to oidc, the administrator is still bound and each client
+    must link again; the tokens the provider issued behind them are not revoked at the
+    provider. On `main` the grant was kept in the store, refused in local mode, and
+    worked again after the switch back with nobody signing in (#101). In local mode
+    there is no proxy to refuse it on its use, and back in oidc mode at the same issuer
+    nothing about it is foreign: the local start's purge is what ends it. The browser
+    session the switch to local signed out stays signed out. A code nobody exchanged and
+    a consent transaction in flight go with the grants."""
+    fake, cookie, pat, linked = claimed_through_the_provider
+    async with _oidc_start(fake) as (_, client):
+        await _pending_code_and_transaction(client, fake)
+    seen = await _events()
+    async with _local_start() as (_, client):
+        assert await _mcp_reaches(client, linked["body"]["access_token"]) == 401
+        assert await _bearer_reaches(client, pat) == (200, 200)
+    assert not (set(GRANT_COLLECTIONS) | {TRANSACTION_COLLECTION}) & await _collections()
+    assert (await _events_since(seen))[-1] == _binding_changed(
+        "local", grants=1, codes=1, transactions=1
+    )
+    assert fake.revoked == [] and "POST /revoke" not in fake.calls
     async with _oidc_start(fake) as (live, client):
         assert not _printed_a_setup_token(live)
-        assert await _mcp_reaches(client, linked["body"]["access_token"]) == 200
+        assert await _mcp_reaches(client, linked["body"]["access_token"]) == 401
         assert await _session_state(live, cookie) == ("anonymous", 401)
+        assert await _bearer_reaches(client, pat) == (200, 200)
         error, signed_in = await _provider_sign_in(fake, live)
         assert error is None and signed_in
+        relinked = await link(client, fake)
+        assert relinked["status"] == 200, relinked["body"]
+        assert await _mcp_reaches(client, relinked["body"]["access_token"]) == 200
 
 
 # --- AUTH_MODE: local to oidc ------------------------------------------------------------
@@ -658,6 +879,136 @@ async def test_back_to_local_the_kept_password_works_again(claimed_with_a_passwo
         assert await _password_sign_in(client) == 404
     async with _local_start() as (_, client):
         assert await _password_sign_in(client) == 200
+
+
+# --- what a start reads the change from (#101) -----------------------------------------
+
+
+async def test_a_start_with_nothing_changed_ends_nothing_and_writes_nothing(
+    claimed_through_the_provider,
+):
+    """Restarted at the same issuer, with an authorization code and a consent transaction
+    in flight beside the session and the grant: nothing is revoked or purged, and no
+    security event is written. The code is still exchanged, and the grant and the
+    session still work."""
+    fake, cookie, _, linked = claimed_through_the_provider
+    async with _oidc_start(fake) as (_, client):
+        pending, _ = await _pending_code_and_transaction(client, fake)
+    before = (await _what_recovery_writes(), await _state_keys())
+    async with _oidc_start(fake) as (live, client):
+        assert (await _what_recovery_writes(), await _state_keys()) == before
+        assert await _session_state(live, cookie) == ("signed_in", 200)
+        assert await _mcp_reaches(client, linked["body"]["access_token"]) == 200
+        answered = await _exchange_pending(client, pending)
+        assert answered.status_code == 200, answered.text
+
+
+async def test_a_start_in_local_mode_with_nothing_of_oidc_ends_nothing(claimed_with_a_password):
+    """Local mode restarted in local mode: the table has nothing to purge, and the start
+    writes no row."""
+    cookie, _ = claimed_with_a_password
+    before = (await _what_recovery_writes(), await _state_keys())
+    async with _local_start() as (live, _):
+        assert (await _what_recovery_writes(), await _state_keys()) == before
+        assert await _session_state(live, cookie) == ("signed_in", 200)
+
+
+async def test_only_what_another_issuer_opened_is_ended_across_principals_and_tenants(
+    claimed_through_the_provider, monkeypatch
+):
+    """Two administrators in two tenants, bound at two issuers with the same subject,
+    each with a browser session and an MCP grant. A start at either issuer ends the
+    other's credentials and only those: the session and the grant it keeps go on
+    working, and each ended grant is audited in its own tenant."""
+    old, first_cookie, _, first_link = claimed_through_the_provider
+    first = await _administrator()
+    other = await second_tenant()
+    second_id, _ = await claim_principal(
+        login_name=None, tenant_id=other, role=Role.ADMINISTRATOR, oidc=(ISSUER_B, OWNER_SUB)
+    )
+    new = _provider(ISSUER_B)
+    # The second administrator's credentials, opened at the new issuer with the start's
+    # sweep left out, so that the first administrator's are still live beside them.
+    monkeypatch.setattr(oidc, "end_what_another_binding_opened", _no_sweep, raising=False)
+    async with _oidc_start(new) as (live, client):
+        error, second_cookie = await _provider_sign_in(new, live)
+        assert error is None and second_cookie
+        second_link = await link(client, new)
+        assert second_link["status"] == 200, second_link["body"]
+    monkeypatch.undo()
+    async with get_sessionmaker()() as session:
+        first_tenant = (await tenancy.caller_for(session, first.id)).tenant_id
+
+    async def start_at(fake, cookies, links) -> list[tuple]:
+        seen = await _events()
+        async with _oidc_start(fake) as (live, client):
+            kept_cookie, ended_cookie = cookies
+            kept_link, ended_link = links
+            assert await _session_state(live, kept_cookie) == ("signed_in", 200)
+            assert await _mcp_reaches(client, kept_link["body"]["access_token"]) == 200
+            assert await _session_state(live, ended_cookie) == ("anonymous", 401)
+            assert await _mcp_reaches(client, ended_link["body"]["access_token"]) == 401
+        return [
+            (row.event_type, row.tenant_id)
+            for row in await _events()
+            if row.id not in {e.id for e in seen} and row.event_type == audit.MCP_GRANT_REVOKED
+        ], await _events_since(seen)
+
+    grants, written = await start_at(new, (second_cookie, first_cookie), (second_link, first_link))
+    assert grants == [(audit.MCP_GRANT_REVOKED, first_tenant)]
+    assert written[-1] == _binding_changed("oidc", sessions=1, grants=1)
+    # The other way round: the first administrator signs in and links again at the old
+    # issuer, the sweep left out again, and a start there ends the second's alone.
+    monkeypatch.setattr(oidc, "end_what_another_binding_opened", _no_sweep, raising=False)
+    async with _oidc_start(old) as (live, client):
+        error, first_cookie = await _provider_sign_in(old, live)
+        assert error is None and first_cookie
+        first_link = await link(client, old)
+        assert first_link["status"] == 200, first_link["body"]
+    monkeypatch.undo()
+    grants, written = await start_at(old, (first_cookie, second_cookie), (first_link, second_link))
+    assert grants == [(audit.MCP_GRANT_REVOKED, other)]
+    assert written[-1] == _binding_changed("oidc", sessions=1, grants=1)
+    assert second_id != first.id
+
+
+async def test_the_sweep_takes_the_write_gate_before_it_reads(claimed_through_the_provider):
+    """Rule 18: the sweep decides from the principals' stored issuers, so it takes the
+    write gate before it reads them. A writer holding the gate rebinds the administrator
+    at the new issuer; the sweep waits behind it without having revoked anything, and
+    then reads the rebind and keeps the session that is now the configured issuer's."""
+    _, _, _, linked = claimed_through_the_provider
+    admin = await _administrator()
+    loop = asyncio.get_running_loop()
+    sweeper_pid: asyncio.Future[int] = loop.create_future()
+
+    async def sweep() -> oidc.BindingSweep:
+        async with get_sessionmaker()() as session:
+            sweeper_pid.set_result(await _backend_pid(session))
+            return await oidc.end_what_another_binding_opened(
+                session, settings=oidc_settings(issuer=ISSUER_B), oidc_issuer=ISSUER_B
+            )
+
+    async with session_scope() as holder:
+        await acquire_write_gate(holder)
+        holder_pid = await _backend_pid(holder)
+        row = await holder.get(PrincipalRecord, admin.id)
+        row.oidc_issuer = ISSUER_B
+        await holder.flush()
+        task = asyncio.create_task(sweep())
+        await asyncio.wait_for(asyncio.shield(sweeper_pid), timeout=5)
+        for _ in range(400):
+            if task.done() or await _parked_behind(holder_pid, sweeper_pid.result()):
+                break
+            await asyncio.sleep(0.01)
+        assert not task.done(), "the sweep ran while the gate was held"
+        assert await _parked_behind(holder_pid, sweeper_pid.result())
+        assert await _sessions() == [("oidc", False)]
+    swept = await asyncio.wait_for(task, timeout=10)
+    assert await _sessions() == [("oidc", False)]
+    # The grant's record still names the old issuer: that is the grant's own binding.
+    assert (swept.sessions_revoked, swept.grants_purged) == (0, 1)
+    assert linked["status"] == 200
 
 
 # --- the banner says which setup the token is for (#103) ---------------------------------

@@ -364,6 +364,7 @@ from app.auth.mcp_auth import PersonalAccessTokenVerifier
 from app.auth.mcp_oauth_state import (  # the two writers' shared contract (upstream #214)
     CLIENT_COLLECTION,
     CULL_INTERVAL_SECONDS,
+    ENDED_BY_BINDING_CHANGE,
     GRANT_COLLECTION,
     GRANT_LOCK_NAMESPACE,
     MAX_CLIENT_RECORDS,
@@ -2387,6 +2388,17 @@ class SerialboxOAuthProxy(OAuthProxy):
         carried = IdentityBinding.from_claims(payload.get("upstream_claims"))
         if carried is None:
             raise TokenError("invalid_grant", "The refresh token carries no identity binding.")
+        if not self._of_the_configured_issuer(carried):
+            # Issued under another `OIDC_ISSUER` (#101): ended before the provider is
+            # asked anything, whether or not it would answer with an id_token.
+            await self._end_for_another_binding(
+                payload["jti"],
+                carried,
+                client.client_id or "",
+                target=f"{MCP_MOUNT}/token",
+                refresh_hash=_hash_token(refresh_token.token),
+            )
+            raise TokenError("invalid_grant", _GRANT_ENDED)
         if await self._identity_check.still_bound(carried) is None:
             # The principal was rebound, or lost its membership, since this
             # grant was issued: the grant ends here, as its access token does
@@ -2499,6 +2511,51 @@ class SerialboxOAuthProxy(OAuthProxy):
             _PROVIDER_UNAVAILABLE if verdict.reason == "unavailable" else _NOT_BOUND,
         )
 
+    # -- the binding a grant was issued under (#101) ------------------------------------
+
+    def _of_the_configured_issuer(self, binding: IdentityBinding) -> bool:
+        """Whether a grant's binding names the configured issuer: a grant is authority
+        only under the sign-in binding that issued it. The principal's row may still
+        hold the old issuer after `OIDC_ISSUER` changes, so `still_bound` alone would
+        admit it."""
+        return binding.issuer == self._provider().issuer
+
+    async def _end_for_another_binding(
+        self,
+        jti: str,
+        binding: IdentityBinding,
+        client_id: str,
+        *,
+        target: str,
+        refresh_hash: str | None = None,
+    ) -> None:
+        """A grant met on its use or its refresh under another binding than the one
+        that issued it, ended as the start's sweep would have ended it
+        (`oidc.end_what_another_binding_opened`): under the grant's lock its record
+        goes, with the presented token's mapping and, for a refresh token, its own
+        entry, and `auth.mcp_grant_revoked` names the change as what ended it. The
+        provider is not asked to revoke anything: it is not the configured one. A
+        token behind which nothing remains ends nothing and writes nothing."""
+        grant: UpstreamTokenSet | None = None
+        mapping = await self._jti_mapping_store.get(key=jti)
+        if mapping is not None:
+            async with _GrantLock(mapping.upstream_token_id):
+                grant = await self._upstream_token_store.get(key=mapping.upstream_token_id)
+                await self._upstream_token_store.delete(key=mapping.upstream_token_id)
+                await self._jti_mapping_store.delete(key=jti)
+        if refresh_hash is not None:
+            await self._refresh_token_store.delete(key=refresh_hash)
+        if grant is None:
+            return
+        await self._record(
+            audit.MCP_GRANT_REVOKED,
+            principal=_binding_principal(binding, getattr(grant, "tenant_id", None)),
+            detail=(
+                f"client={audit.external_reference(client_id)} ended_by={ENDED_BY_BINDING_CHANGE}"
+            ),
+            target=target,
+        )
+
     # -- the bearer, per request ---------------------------------------------------------
 
     def _uses_alternate_verification(self) -> bool:
@@ -2520,6 +2577,17 @@ class SerialboxOAuthProxy(OAuthProxy):
         binding = IdentityBinding.from_claims(payload.get("upstream_claims"))
         if binding is None:
             log.warning("MCP OAuth: an issued token carries no identity binding; refused")
+            return None
+        if not self._of_the_configured_issuer(binding):
+            # Issued under another `OIDC_ISSUER` (#101): ended here, before the
+            # transparent refresh behind this request could ask the provider.
+            await self._end_for_another_binding(
+                payload["jti"],
+                binding,
+                str(payload.get("client_id") or ""),
+                target=f"{MCP_MOUNT}/",
+            )
+            log.warning("MCP OAuth: an issued token's issuer is not the configured one; ended")
             return None
         caller = await self._identity_check.still_bound(binding)
         if caller is None:
