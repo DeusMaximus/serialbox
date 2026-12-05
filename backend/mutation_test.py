@@ -38,10 +38,17 @@ node id is what a PR's mutation table puts in its "goes red" column (#74).
 A case may name the tests it was written for, as a sixth element: a tuple of
 node ids, each a test file, a test in it, or one parametrization of a test
 (`tests/test_a.py`, `tests/test_a.py::test_x`, `tests/test_a.py::test_x[3]`).
-A kill whose first failure is one of them reads RED. A kill stopped first by
-another test runs the named tests alone against the same mutant, still under the
-case's `-k`: RED, naming the one that went red, if one does, and **WRONG** if
-they all pass, because the case's own test does not see its mutant (#78).
+A kill whose first failure is the one it names reads RED. A kill stopped first by
+another test runs the named test alone against the same mutant, still under the
+case's `-k`: RED if it goes red, and **WRONG** if it passes, because the case's
+own test does not see its mutant (#78).
+
+A case naming several tests owes a kill by each of them (#106). Its kill runs the
+named tests alone against the same mutant, under its `-k` and without `-x`, and
+reads every FAILED line: RED when each named entry has a failure that is it or
+under it, **BLIND** when some have none, naming those, and WRONG when none has.
+A case that means "any one of these" says so with `AnyOf(tests, why)`, and is
+judged as a case naming one test was before.
 
 Every run has a time limit, `DEFAULT_LIMIT` unless the case sets its own as a
 seventh element, a `Limit`, after the tests it names. A run that reaches it is
@@ -109,13 +116,28 @@ class Limit:
 #: seconds, the whole suite's 3,544 tests taking ten minutes), and short of for ever.
 DEFAULT_LIMIT = Limit(600)
 
+
+@dataclasses.dataclass(frozen=True)
+class AnyOf:
+    """A case's named tests when any one of them going red is its kill (#106). A case
+    that names several tests in a plain tuple owes a kill by each; this one owes a kill
+    by one, as a case naming one test does, and says why that is what it means."""
+
+    #: Two or more node ids, as a plain tuple of them would be.
+    tests: tuple[str, ...]
+    #: Why one is enough: the sentence a reader of the case needs, never empty.
+    why: str
+
+
 #: A case: `(label, file, exact source to replace, replacement, -k expression)`,
 #: optionally a sixth element, the node ids of the tests it expects to go red (#78),
-#: and after those, optionally, a seventh: its own `Limit` (#87).
+#: a tuple when it expects each to (#106) and an `AnyOf` when one is enough, and after
+#: those, optionally, a seventh: its own `Limit` (#87).
+Named = tuple[str, ...] | AnyOf
 Case = (
     tuple[str, pathlib.Path, str, str, str]
-    | tuple[str, pathlib.Path, str, str, str, tuple[str, ...]]
-    | tuple[str, pathlib.Path, str, str, str, tuple[str, ...], Limit]
+    | tuple[str, pathlib.Path, str, str, str, Named]
+    | tuple[str, pathlib.Path, str, str, str, Named, Limit]
 )
 
 #: The cases. Each rule's PR adds its own.
@@ -3397,6 +3419,192 @@ CASES += [
     ),
 ]
 
+# --- #106: a case naming several tests owes a kill by each, unless its names are an
+# `AnyOf`. Each new branch of `judge()`, `_verdict()` and what they read, broken on its
+# own, held by tests/test_mutation_verdict.py against the probe; the marker's shape by
+# tests/test_mutation_anchors.py. As above, every anchor spans a line break.
+_EACH_RERUN = (
+    "        if each and is_kill(outcome) and outcome.first_failed:\n"
+    "            rerun = runner(expr, expected, limit=limit.seconds, every=True)"
+)
+_EACH_RED = (
+    f"{_VERDICT_TESTS}test_a_case_naming_several_tests_reads_red_when_each_goes_red"
+    "[a-named-test-first]"
+)
+_BLIND = f"{_VERDICT_TESTS}test_a_named_test_blind_to_the_mutant_reads_blind_and_is_named"
+_SEEN = (
+    "    summary, red = outcome.summary, outcome.first_failed\n"
+    "    blind = [entry for entry in expected if not any(is_named(f, (entry,)) for f in"
+    " rerun.failed)]"
+)
+_ANY_OF_CHECK = "tests/test_mutation_anchors.py::test_an_any_of_that_is_not_one_is_reported"
+CASES += [
+    # A case naming several tests never runs them after a kill: one named test's kill
+    # is the old RED, and the blind one beside it goes unseen.
+    (
+        "mut78-each-never-run",
+        _HARNESS,
+        _EACH_RERUN,
+        _EACH_RERUN.replace("if each and", "if False and"),
+        _VERDICT,
+        (_BLIND,),
+    ),
+    # The named tests run alone, but stopping at the first failure.
+    (
+        "mut78-each-stops-at-first",
+        _HARNESS,
+        _EACH_RERUN,
+        _EACH_RERUN.replace("every=True", "every=False"),
+        _VERDICT,
+        (_EACH_RED,),
+    ),
+    (
+        "mut78-run-keeps-x",
+        _HARNESS,
+        '    options = [option for option in PYTEST_OPTIONS if not (every and option == "-x")]\n'
+        "    with tempfile",
+        "    options = list(PYTEST_OPTIONS)\n    with tempfile",
+        _VERDICT,
+        (_EACH_RED,),
+    ),
+    # Only the summary's first FAILED line read.
+    (
+        "mut78-every-failure-unread",
+        _HARNESS,
+        '        elif line.startswith("FAILED "):\n            failed.append(failed_node_id(line))',
+        '        elif line.startswith("FAILED "):\n            return (failed_node_id(line),)',
+        "mutation_verdict or mutation_report",
+        (
+            _EACH_RED,
+            "tests/test_mutation_report.py::"
+            "test_only_the_short_summary_is_read_and_its_first_failed_line_wins",
+        ),
+    ),
+    # A case naming one test owes the run of each too: a match costs a third run.
+    (
+        "mut78-each-from-one",
+        _HARNESS,
+        '    and not as `AnyOf` (#106)."""\n    return len(expected_tests(case)) > 1',
+        '    and not as `AnyOf` (#106)."""\n    return len(expected_tests(case)) > 0',
+        _VERDICT,
+        (f"{_VERDICT_TESTS}test_a_named_test_that_goes_red_first_reads_red_and_is_not_run_again",),
+    ),
+    # `AnyOf` read as a plain tuple.
+    (
+        "mut78-any-of-ignored",
+        _HARNESS,
+        '    and not as `AnyOf` (#106)."""\n'
+        "    return len(expected_tests(case)) > 1 and not isinstance(case[5], AnyOf)",
+        '    and not as `AnyOf` (#106)."""\n    return len(expected_tests(case)) > 1',
+        _VERDICT,
+        (f"{_VERDICT_TESTS}test_a_case_marked_any_of_reads_red_when_one_goes_red",),
+    ),
+    # A named entry seen only through the first failure, or only by its own node id.
+    (
+        "mut78-seen-by-the-first-only",
+        _HARNESS,
+        _SEEN,
+        _SEEN.replace("for f in rerun.failed)", "for f in rerun.failed[:1])"),
+        _VERDICT,
+        (_EACH_RED,),
+    ),
+    (
+        "mut78-seen-by-its-own-id-only",
+        _HARNESS,
+        _SEEN,
+        _SEEN.replace("is_named(f, (entry,))", "f == entry"),
+        _VERDICT,
+        (
+            f"{_VERDICT_TESTS}"
+            "test_a_named_file_and_a_named_test_are_each_seen_through_a_failure_under_it",
+        ),
+    ),
+    # A blind entry read as a kill, or as one that does not fail the run.
+    (
+        "mut78-blind-reads-red",
+        _HARNESS,
+        '        return Verdict(\n            "BLIND",',
+        '        return Verdict(\n            "RED",',
+        _VERDICT,
+        (_BLIND,),
+    ),
+    (
+        "mut78-blind-passes-the-run",
+        _HARNESS,
+        '        if verdict.name != "RED":\n            failures.append(case[0])',
+        '        if verdict.name not in ("RED", "BLIND"):\n            failures.append(case[0])',
+        _VERDICT,
+        (f"{_VERDICT_TESTS}test_a_blind_case_fails_the_run_and_is_listed",),
+    ),
+    # A run of each whose summary names no test, read as every entry blind.
+    (
+        "mut78-each-unnamed-rerun",
+        _HARNESS,
+        "    if each and is_kill(rerun) and rerun.failed:\n        return _each_verdict(",
+        "    if each and is_kill(rerun):\n        return _each_verdict(",
+        _VERDICT,
+        (f"{_VERDICT_TESTS}test_a_run_of_each_whose_summary_names_no_test_is_an_error",),
+    ),
+    # The kill credited to the test that stopped the mutant's run, named or not.
+    (
+        "mut78-each-credits-the-stopper",
+        _HARNESS,
+        "    if is_named(red, expected):\n        killed = ",
+        "    if True:\n        killed = ",
+        _VERDICT,
+        (
+            f"{_VERDICT_TESTS}test_a_case_naming_several_tests_reads_red_when_each_goes_red"
+            "[another-test-first]",
+        ),
+    ),
+    # The line naming the test that stopped the run says it is named, or never does.
+    (
+        "mut78-killed-always-named",
+        _HARNESS,
+        '    names it."""\n    return f"killed by {red}" + (',
+        '    names it."""\n    return f"killed by {red}" or (',
+        _VERDICT,
+        (f"{_VERDICT_TESTS}test_a_kill_by_another_test_whose_named_test_passes_reads_wrong",),
+    ),
+    (
+        "mut78-killed-never-named",
+        _HARNESS,
+        '    names it."""\n    return f"killed by {red}" + (',
+        '    names it."""\n    return f"killed by {red}, which it does not name" or (',
+        _VERDICT,
+        (_BLIND,),
+    ),
+    # The marker's shape not checked: its tests, its reason, and a hang naming several.
+    (
+        "mut78-any-of-tests-unchecked",
+        _HARNESS,
+        '    (any one of one is that one) or gives no reason (#106)."""\n'
+        "    if not isinstance(marker.tests, tuple) or len(marker.tests) < 2:\n",
+        '    (any one of one is that one) or gives no reason (#106)."""\n    if False:\n',
+        "mutation_anchors",
+        (_ANY_OF_CHECK,),
+    ),
+    (
+        "mut78-any-of-reason-unchecked",
+        _HARNESS,
+        '        return f"AnyOf {marker.tests!r}: not a tuple of two or more node ids"\n'
+        "    if not (isinstance(marker.why, str) and marker.why.strip()):\n",
+        '        return f"AnyOf {marker.tests!r}: not a tuple of two or more node ids"\n'
+        "    if False:\n",
+        "mutation_anchors",
+        (_ANY_OF_CHECK,),
+    ),
+    (
+        "mut78-hang-naming-several-unchecked",
+        _HARNESS,
+        "            expected = expected.tests\n"
+        "        elif len(case) > 6 and isinstance(case[6], Limit) and case[6].hangs",
+        "            expected = expected.tests\n        elif False",
+        "mutation_anchors",
+        (_ANY_OF_CHECK,),
+    ),
+]
+
 # --- #87: the guards that end a cycle of exceptions in a kept record, and the harness's
 # limit. Each mutant of a guard never ends, so its case expects a hang, names the row of
 # `tests/test_kept_exceptions.py` that loops, and runs that row alone under a limit a
@@ -3754,6 +3962,7 @@ CASES += [
         (
             f"{_LIMIT_TESTS}"
             "test_named_tests_that_never_end_alone_after_another_test_s_kill_are_a_finding",
+            f"{_LIMIT_TESTS}test_named_tests_that_never_end_in_the_run_of_each_are_a_finding",
         ),
     ),
     # A case's limit not checked: anything after the named tests, and any seconds.
@@ -4039,13 +4248,16 @@ CASES += [
         _URL75,
         (f"{_URL_TESTS}test_the_line_names_the_bind_address_localhost_cannot_reach",),
     ),
+    # Not `_URL_COMPOSE` (#106): Compose hands the api `${WEB_PORT:-8080}`, never a
+    # blank or missing WEB_PORT, so that test never reaches the blank branch or the
+    # default. It holds the Compose lines, which have cases of their own.
     (
         "url75-blank-port-refused",
         _CONFIG,
         "        if not text:\n            return DEFAULT_WEB_PORT\n",
         "",
         _URL75,
-        (_URL_COMPOSE, f"{_URL_TESTS}test_a_blank_web_port_is_compose_s_default"),
+        (f"{_URL_TESTS}test_a_blank_web_port_is_compose_s_default",),
     ),
     (
         "url75-port-range-unchecked",
@@ -4064,13 +4276,16 @@ CASES += [
         _URL75,
         (f"{_URL_TESTS}test_a_web_port_that_is_not_a_port_is_refused_naming_it",),
     ),
+    # Not `_URL_COMPOSE` (#106): Compose hands the api `${WEB_PORT:-8080}`, never a
+    # blank or missing WEB_PORT, so that test never reaches the default. It holds the
+    # Compose lines, which have cases of their own.
     (
         "url75-default-port",
         _CONFIG,
         "DEFAULT_WEB_PORT = 8080\n",
         "DEFAULT_WEB_PORT = 8000\n",
         _URL75,
-        (_URL_LINE, _URL_COMPOSE, f"{_URL_TESTS}test_the_defaults_are_compose_s"),
+        (_URL_LINE, f"{_URL_TESTS}test_the_defaults_are_compose_s"),
     ),
     (
         "url75-caller-hard-codes-the-port",
@@ -4662,7 +4877,14 @@ TEST_FILES = ["tests"]
 
 def expected_tests(case: Case) -> tuple[str, ...]:
     """The node ids a case names as the tests it expects to go red, or () (#78)."""
-    return case[5] if len(case) > 5 else ()
+    named = case[5] if len(case) > 5 else ()
+    return named.tests if isinstance(named, AnyOf) else named
+
+
+def owes_each(case: Case) -> bool:
+    """Whether the case owes a kill by each test it names: it names more than one,
+    and not as `AnyOf` (#106)."""
+    return len(expected_tests(case)) > 1 and not isinstance(case[5], AnyOf)
 
 
 def limit_of(case: Case) -> Limit:
@@ -4704,6 +4926,17 @@ def expectation_problems(cases: Iterable[Case], root: pathlib.Path = ROOT) -> li
         if len(case) <= 5:
             continue
         label, expected = case[0], case[5]
+        if isinstance(expected, AnyOf):
+            why = _any_of_problem(expected)
+            if why:
+                problems.append(f"{label} — {why}")
+                continue
+            expected = expected.tests
+        elif len(case) > 6 and isinstance(case[6], Limit) and case[6].hangs and len(expected) > 1:
+            problems.append(
+                f"{label} — expects a hang and names {len(expected)} tests: a stopped run"
+                " cannot say which hung, so it names one, or AnyOf"
+            )
         if not isinstance(expected, tuple) or not expected:
             problems.append(f"{label} — names {expected!r}: not a tuple of node ids")
             continue
@@ -4715,6 +4948,16 @@ def expectation_problems(cases: Iterable[Case], root: pathlib.Path = ROOT) -> li
         if why:
             problems.append(f"{label} — {why}")
     return problems
+
+
+def _any_of_problem(marker: AnyOf) -> str | None:
+    """What is wrong with an `AnyOf`: nothing, or that it names fewer than two tests
+    (any one of one is that one) or gives no reason (#106)."""
+    if not isinstance(marker.tests, tuple) or len(marker.tests) < 2:
+        return f"AnyOf {marker.tests!r}: not a tuple of two or more node ids"
+    if not (isinstance(marker.why, str) and marker.why.strip()):
+        return "AnyOf gives no reason why one test going red is enough"
+    return None
 
 
 def _limit_problem(rest: tuple) -> str | None:
@@ -4760,7 +5003,8 @@ NO_TESTS_SELECTED = 5
 
 #: How each selection runs: quiet, stopping at the first failure, with the short
 #: test summary listing what failed (`-rf`), and with no colour codes, which would
-#: otherwise reach the captured output under `FORCE_COLOR` and wrap the node id.
+#: otherwise reach the captured output under `FORCE_COLOR` and wrap the node id. The
+#: named tests of a case that owes a kill by each run without `-x` (#106).
 PYTEST_OPTIONS = ["-q", "-x", "--no-header", "-rf", "--color=no"]
 
 #: The command each selection runs under, from `ROOT`.
@@ -4779,6 +5023,8 @@ class Outcome(NamedTuple):
     first_failed: str | None
     #: The run reached its limit and was stopped, so it says nothing of a test (#87).
     stopped: bool = False
+    #: The node id of every test the short summary lists as FAILED, in its order (#106).
+    failed: tuple[str, ...] = ()
 
 
 def failed_node_id(line: str) -> str:
@@ -4797,17 +5043,24 @@ def failed_node_id(line: str) -> str:
     return rest if end == -1 else rest[: end + 1]
 
 
-def first_failed(lines: Sequence[str]) -> str | None:
-    """The first FAILED node id in the short test summary, read only below its
-    separator: a test's captured output above it can print a line that starts
-    with `FAILED ` too."""
+def failed_tests(lines: Sequence[str]) -> tuple[str, ...]:
+    """Every FAILED node id in the short test summary, in its order, read only below
+    its separator: a test's captured output above it can print a line that starts
+    with `FAILED ` too (#106)."""
     in_summary = False
+    failed = []
     for line in lines:
         if not in_summary:
             in_summary = line.startswith("=") and SHORT_SUMMARY in line
         elif line.startswith("FAILED "):
-            return failed_node_id(line)
-    return None
+            failed.append(failed_node_id(line))
+    return tuple(failed)
+
+
+def first_failed(lines: Sequence[str]) -> str | None:
+    """The first FAILED node id in the short test summary, or None."""
+    failed = failed_tests(lines)
+    return failed[0] if failed else None
 
 
 def run(
@@ -4815,21 +5068,24 @@ def run(
     paths: Sequence[str] = TEST_FILES,
     *,
     limit: float = DEFAULT_LIMIT.seconds,
+    every: bool = False,
     cwd: pathlib.Path = ROOT,
     pytest: Sequence[str] = PYTEST,
 ) -> Outcome:
     """The tests under `paths` that `expr` selects, run once, for at most `limit`
-    seconds. `cwd` and `pytest` are for the harness's own tests, which run it
-    against a probe.
+    seconds, stopping at the first failure unless `every` asks for each (#106).
+    `cwd` and `pytest` are for the harness's own tests, which run it against a
+    probe.
 
     The run is a session of its own, so a run that reaches its limit is stopped
     whole: `uv`, the pytest it starts, and whatever a test started, none of which
     may go on using the test database once the next run has begun (#87). Its
     output goes to a file, not a pipe, which a process left holding it could keep
     open."""
+    options = [option for option in PYTEST_OPTIONS if not (every and option == "-x")]
     with tempfile.TemporaryFile("w+") as out:
         proc = subprocess.Popen(
-            [*pytest, *paths, "-k", expr, *PYTEST_OPTIONS],
+            [*pytest, *paths, "-k", expr, *options],
             cwd=cwd,
             stdout=out,
             stderr=subprocess.DEVNULL,
@@ -4852,7 +5108,10 @@ def run(
             return Outcome(proc.returncode, f"stopped at the limit of {limit:g}s", None, True)
         out.seek(0)
         lines = out.read().strip().splitlines()
-    return Outcome(proc.returncode, lines[-1] if lines else "", first_failed(lines))
+    failed = failed_tests(lines)
+    return Outcome(
+        proc.returncode, lines[-1] if lines else "", failed[0] if failed else None, False, failed
+    )
 
 
 def is_kill(outcome: Outcome) -> bool:
@@ -4865,9 +5124,9 @@ def is_kill(outcome: Outcome) -> bool:
 
 
 class Verdict(NamedTuple):
-    #: RED (killed, by a named test when the case names any, or stopped at the limit
-    #: when the case expects a hang), or a finding: GREEN, WRONG, HANG, SICK, NONE,
-    #: SKIP or ERROR.
+    #: RED (killed, by a named test when the case names any, by each when it owes a
+    #: kill by each, or stopped at the limit when the case expects a hang), or a
+    #: finding: GREEN, WRONG, BLIND, HANG, SICK, NONE, SKIP or ERROR.
     name: str
     #: What the harness prints for the case, the verdict's name first.
     report: str
@@ -4876,14 +5135,16 @@ class Verdict(NamedTuple):
 def judge(case: Case, runner: Callable[..., Outcome] | None = None) -> Verdict:
     """Run one case: its selection unmutated, then against its mutant, and, when
     the case names its tests and another test stopped that run, the named tests
-    alone against the same mutant. The file is restored before this returns.
-    `runner` is `run` unless a test gives its own.
+    alone against the same mutant. A case that owes a kill by each test it names
+    runs them alone after any kill, without `-x` (#106). The file is restored
+    before this returns. `runner` is `run` unless a test gives its own.
 
     Every run has the case's limit. A case that expects a hang runs the tests it
     names alone, both times, since a run the limit stops names no test (#87)."""
     runner = runner or run
     label, path, old, new, expr = case[:5]
     expected = expected_tests(case)
+    each = owes_each(case)
     limit = limit_of(case)
     paths = expected if limit.hangs else TEST_FILES
     original = path.read_text()
@@ -4921,8 +5182,11 @@ def judge(case: Case, runner: Callable[..., Outcome] | None = None) -> Verdict:
         # `-x` stopped the run at its first failure. When that is not a test the
         # case names, the named ones may never have run, so they run alone against
         # the same mutant, under the same `-k`: a mismatch costs one more run, and a
-        # match costs nothing.
-        if (
+        # match costs nothing. A case that owes a kill by each test it names runs
+        # them alone after any kill, without `-x`, so each one's failure is seen.
+        if each and is_kill(outcome) and outcome.first_failed:
+            rerun = runner(expr, expected, limit=limit.seconds, every=True)
+        elif (
             expected
             and is_kill(outcome)
             and outcome.first_failed
@@ -4931,7 +5195,7 @@ def judge(case: Case, runner: Callable[..., Outcome] | None = None) -> Verdict:
             rerun = runner(expr, expected, limit=limit.seconds)
     finally:
         shutil.copy(backup, path)
-    return _verdict(label, expr, expected, outcome, rerun, limit)
+    return _verdict(label, expr, expected, outcome, rerun, limit, each)
 
 
 def _verdict(
@@ -4941,8 +5205,9 @@ def _verdict(
     outcome: Outcome,
     rerun: Outcome | None,
     limit: Limit,
+    each: bool = False,
 ) -> Verdict:
-    code, summary, red, _ = outcome
+    code, summary, red = outcome[:3]
     if outcome.stopped:
         if limit.hangs:
             return Verdict(
@@ -4967,17 +5232,18 @@ def _verdict(
     if rerun is None:
         return Verdict("RED", f"RED   {label}\n        -> {summary}\n        -> killed by {red}")
     named = ", ".join(expected)
+    killed = _killed_by(red, expected)
     if rerun.stopped:
         return Verdict(
             "HANG",
-            f"HANG  {label}\n        -> {summary}\n        -> killed by {red}, which it does"
-            f" not name\n        -> the tests it names, run alone: {rerun.summary}",
+            f"HANG  {label}\n        -> {summary}\n        -> {killed}"
+            f"\n        -> the tests it names, run alone: {rerun.summary}",
         )
     if rerun.code == 0:
         return Verdict(
             "WRONG",
-            f"WRONG {label}\n        -> {summary}\n        -> killed by {red}, which it does"
-            f" not name\n        -> the tests it names pass against the mutant: {named}"
+            f"WRONG {label}\n        -> {summary}\n        -> {killed}"
+            f"\n        -> the tests it names pass against the mutant: {named}"
             f" ({rerun.summary})",
         )
     if rerun.code == NO_TESTS_SELECTED:
@@ -4985,6 +5251,8 @@ def _verdict(
             "ERROR",
             f"ERROR {label}\n        -> -k {expr!r} selects none of the tests it names: {named}",
         )
+    if each and is_kill(rerun) and rerun.failed:
+        return _each_verdict(label, expected, outcome, rerun)
     if is_kill(rerun) and rerun.first_failed and is_named(rerun.first_failed, expected):
         return Verdict(
             "RED",
@@ -4995,6 +5263,40 @@ def _verdict(
         "ERROR",
         f"ERROR {label}\n        -> the tests it names, run alone: exit {rerun.code}:"
         f" {rerun.summary} (first FAILED: {rerun.first_failed})",
+    )
+
+
+def _killed_by(red: str, expected: Sequence[str]) -> str:
+    """The line naming the test that stopped the mutant's run, and whether the case
+    names it."""
+    return f"killed by {red}" + ("" if is_named(red, expected) else ", which it does not name")
+
+
+def _each_verdict(
+    label: str, expected: tuple[str, ...], outcome: Outcome, rerun: Outcome
+) -> Verdict:
+    """The verdict of a case that owes a kill by each test it names, from the run of
+    those tests alone against its mutant (#106): RED when each named entry has a
+    failure that is it or under it, and BLIND, naming the ones that have none,
+    otherwise."""
+    summary, red = outcome.summary, outcome.first_failed
+    blind = [entry for entry in expected if not any(is_named(f, (entry,)) for f in rerun.failed)]
+    if blind:
+        return Verdict(
+            "BLIND",
+            f"BLIND {label}\n        -> {summary}\n        -> {_killed_by(red, expected)}"
+            f"\n        -> the tests it names, run alone: {rerun.summary}"
+            f"\n        -> these pass against the mutant: {', '.join(blind)}",
+        )
+    if is_named(red, expected):
+        killed = f"killed by {red}"
+    else:
+        killed = f"killed by {rerun.first_failed}\n        -> first to fail was {red}, which it"
+        killed += " does not name"
+    return Verdict(
+        "RED",
+        f"RED   {label}\n        -> {summary}\n        -> {killed}"
+        f"\n        -> each test it names went red, run alone: {rerun.summary}",
     )
 
 
@@ -5038,8 +5340,8 @@ def main() -> int:
         return 2
     if failures:
         print(
-            "\nFAILURES (surviving, wrong, hung, sick, none, skipped or error — each one a"
-            " finding):"
+            "\nFAILURES (surviving, wrong, blind, hung, sick, none, skipped or error — each one"
+            " a finding):"
         )
         print(*(f"  - {label}" for label in failures), sep="\n")
         return 1
