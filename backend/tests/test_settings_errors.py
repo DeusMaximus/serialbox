@@ -481,21 +481,30 @@ def test_a_startup_refusal_never_quotes_a_credential(monkeypatch, label, overrid
 
 
 @pytest.mark.parametrize(
-    ("setting", "value"),
+    ("setting", "value", "rule"),
     [
-        ("PUBLIC_BASE_URL", "https://:pw@app.example"),
-        ("OIDC_ISSUER", "https://u:pw@id.example.com"),
-        ("OIDC_ISSUER", "https://:pw@id.example.com"),
-        ("ALLOWED_ORIGINS", "https://:pw@app.example"),
+        ("PUBLIC_BASE_URL", "https://:pw@app.example", "PUBLIC_BASE_URL is scheme, host and port"),
+        ("OIDC_ISSUER", "https://u:pw@id.example.com", "OIDC_ISSUER carries no credentials"),
+        ("OIDC_ISSUER", "https://:pw@id.example.com", "OIDC_ISSUER carries no credentials"),
+        ("ALLOWED_ORIGINS", "https://:pw@app.example", "ALLOWED_ORIGINS entry 1 is not a bare"),
+    ],
+    # The ids the mutation harness names (#61's cases): the setting and the value.
+    ids=[
+        "PUBLIC_BASE_URL-https://:pw@app.example",
+        "OIDC_ISSUER-https://u:pw@id.example.com",
+        "OIDC_ISSUER-https://:pw@id.example.com",
+        "ALLOWED_ORIGINS-https://:pw@app.example",
     ],
 )
-def test_a_url_setting_with_credentials_is_refused(monkeypatch, setting, value):
+def test_a_url_setting_with_credentials_is_refused(monkeypatch, setting, value, rule):
     """Accepted, a credential in these is printed later: PUBLIC_BASE_URL in the setup
     line, OIDC_ISSUER in the setup line and the HTTP clients' records.
-    `parsed.username` is "" for a password alone, which let one through."""
-    refused = _refused(monkeypatch, {setting: value})
-    assert setting in str(refused)
-    assert "credentials" in str(refused)
+    `parsed.username` is "" for a password alone, which let one through. The setting's
+    own rule must be the one that spoke: since #110 the host grammar refuses an `@` in
+    PUBLIC_BASE_URL's and ALLOWED_ORIGINS' authority too, in a sentence of its own that
+    also says "credentials", and that second refusal must not hide the first one's loss."""
+    (error,) = _refused(monkeypatch, {setting: value}).errors(include_input=False)
+    assert error["msg"].startswith(f"Value error, {rule}")
 
 
 #: An issuer whose password holds a delimiter, or that is typed with one slash: the
@@ -694,6 +703,9 @@ HOST_SHAPES = {
     "password-alone": f":{WORD}@x.home.arpa",
     "user-alone": f"{WORD}@x.home.arpa",
     "port-word": f"x.home.arpa:{WORD}",
+    # Five characters or fewer, so the port's length does not refuse it before its digits
+    # are checked: `int()` would refuse it in a sentence of its own, quoting it.
+    "port-short-word": "x.home.arpa:k3y9",
     "port-zero": "x.home.arpa:0",
     "port-65536": "x.home.arpa:65536",
     "port-digits": "x.home.arpa:" + "9" * 5000,

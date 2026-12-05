@@ -5579,7 +5579,7 @@ CASES += [
         '    if not re.fullmatch(r"[0-9]+", text):\n',
         "    if not text:\n",
         _K61,
-        (f"{_WHOLE110}[allowed_hosts-port-word]",),
+        (f"{_WHOLE110}[allowed_hosts-port-short-word]",),
     ),
     (
         "host110-api-port-length-unchecked",
