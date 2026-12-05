@@ -14,12 +14,16 @@ exception's message or a warning's words as they are:
 - `logging.Handler.handleError`: a handler that failed, with the record's message and
   arguments.
 
-`install_log_hygiene` (run by `create_app`) holds each one: its exception keeps frames
-and type, never a message, and the words are the server's. Each channel is driven in a
+`install_log_hygiene` (run by `app.main` before it imports anything else, #84, and again
+by `create_app`) holds each one: its exception keeps frames and type, never a message,
+and the words are the server's. Each channel is driven in a
 process of its own that imports the app as uvicorn does, with the caller's text in the
 message, and stderr is read whole. The same script without the app is the control: it
 proves the row reaches the channel it names. The `migrate` service and the recovery CLI
 install nothing, and keep their whole error output.
+
+An import inside `app.main` that fails is held the same way (#84): the install is its
+first statement, and `app.log_hygiene` imports no other module of the app's.
 """
 
 from __future__ import annotations
@@ -373,7 +377,7 @@ def test_the_hooks_are_installed_by_the_app_alone():
         "            sys.unraisablehook is sys.__unraisablehook__,\n"
         "            warnings.showwarning is warnings._showwarning_orig,\n"
         "            logging.Handler.handleError.__module__ == 'logging')\n"
-        "import app.auth.recovery, app.config, app.models\n"
+        "import app.auth.recovery, app.config, app.log_hygiene, app.models\n"
         "print(hooks())\n"
         "import app.main\n"
         "print(hooks())\n"
@@ -390,6 +394,102 @@ def test_the_hooks_are_installed_by_the_app_alone():
         "(True, True, True, True, True)",
         "(False, False, False, False, False)",
     ], result.stderr
+
+
+#: uvicorn's command line as the image runs it (`Dockerfile`), on a port the system hands
+#: out. Each row's import fails before it binds.
+UVICORN = (
+    "import sys\n"
+    "from uvicorn.main import main\n"
+    "sys.argv = ['uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '0',\n"
+    "            '--no-proxy-headers', '--workers', '1']\n"
+    "main()\n"
+)
+
+#: A module of the app's whose import fails with the caller's text in its message, as a
+#: module whose body raises does: `{target}` is the module.
+FAILING_MODULE = (
+    "import importlib.abc, importlib.util, sys\n"
+    "class Failing(importlib.abc.MetaPathFinder, importlib.abc.Loader):\n"
+    "    def find_spec(self, name, path=None, target=None):\n"
+    "        return importlib.util.spec_from_loader(name, self) if name == {target!r} else None\n"
+    "    def create_module(self, spec):\n"
+    "        return None\n"
+    "    def exec_module(self, module):\n"
+    "        raise RuntimeError('module failed: ' + PH)\n"
+    "sys.meta_path.insert(0, Failing())\n"
+)
+
+#: A row: what makes an import inside `app.main` fail (a prelude, the environment), the
+#: module whose import fails, and the type its record keeps. A library's settings read
+#: the operator's environment when `app.main` imports the library (FastMCP's is the one
+#: library settings object built at import, measured for #84), and pydantic's refusal
+#: quotes the value; one of the app's own modules is the other kind. The app's module
+#: is the first `app.main` imports after the install.
+IMPORT_FAILURES: dict[str, tuple[str, dict[str, str], str, str]] = {
+    "library settings": (
+        "",
+        {"FASTMCP_LOG_LEVEL": PLACEHOLDER},
+        "fastmcp",
+        "pydantic_core._pydantic_core.ValidationError: <omitted>",
+    ),
+    "app module": (
+        FAILING_MODULE.format(target="app.error_codes"),
+        {},
+        "app.error_codes",
+        "builtins.RuntimeError: <omitted>",
+    ),
+}
+
+
+def _failed_import(script: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        cwd=BACKEND,
+        env={**os.environ, "AUTH_MODE": "local", **env},
+    )
+
+
+@pytest.mark.parametrize("row", list(IMPORT_FAILURES))
+def test_an_import_that_fails_inside_app_main_keeps_frames_and_type(row):
+    """The api process as the image starts it, when an import inside `app.main` fails:
+    the uncaught exception is the server's record, with the frames down through
+    `app.main` and the type, and nothing of its message. pydantic writes the refused
+    value in capitals, so the check ignores case."""
+    prelude, env, _module, kept_type = IMPORT_FAILURES[row]
+    result = _failed_import(f"PH = {PLACEHOLDER!r}\n{prelude}{UVICORN}", env)
+    assert result.returncode == 1, result.stderr
+    assert result.stderr.startswith("Uncaught exception; the process stops\n"), result.stderr
+    assert f'{BACKEND / "app" / "main.py"}", line ' in result.stderr, result.stderr
+    assert kept_type in result.stderr, result.stderr
+    assert PLACEHOLDER not in result.stderr.lower(), result.stderr
+
+
+@pytest.mark.parametrize("row", list(IMPORT_FAILURES))
+def test_unheld_the_failed_import_writes_its_message(row):
+    """The control: the same module imported without `app.main` fails with the caller's
+    text in its message, so the row reaches the channel the test above reads."""
+    prelude, env, module, _kept_type = IMPORT_FAILURES[row]
+    result = _failed_import(f"PH = {PLACEHOLDER!r}\n{prelude}import {module}\n", env)
+    assert result.returncode == 1, result.stderr
+    assert "Traceback (most recent call last):" in result.stderr, result.stderr
+    assert PLACEHOLDER in result.stderr.lower(), result.stderr
+
+
+def test_importing_the_hygiene_pulls_in_no_other_app_module():
+    """`app.main` installs the hygiene before it imports anything else, so the module
+    that installs it imports no other module of the app's: one that did would fail, if
+    it failed, before the install."""
+    probe = (
+        "import sys\n"
+        "import app.log_hygiene\n"
+        "print(sorted(m for m in sys.modules if m == 'app' or m.startswith('app.')))\n"
+    )
+    result = _failed_import(probe, {})
+    assert result.stdout.splitlines() == ["['app', 'app.log_hygiene']"], result.stderr
 
 
 def test_a_hook_installed_later_stays_in_charge():

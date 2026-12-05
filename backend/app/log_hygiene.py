@@ -2,7 +2,9 @@
 libraries' diagnostics as rule 20 lets the server keep them (#9, #34).
 
 The record factory runs before any handler can format or copy credentials. The
-app installs it before constructing the authentication libraries. Logging handler
+api process installs it before `app.main` imports anything else (#84), so this module
+imports no other module of the app's at its top: what it needs of `app.auth.registry`,
+`app.refusals` and `app.mcp` it imports when a record first needs it. Logging handler
 configuration does not replace the record factory. Requests and OAuth
 protocol decisions are untouched; nginx owns its separate request log format.
 
@@ -80,9 +82,6 @@ import httpx
 from pydantic import ValidationError
 from uvicorn.lifespan.on import LifespanOn
 
-from app.auth.registry import kept_method
-from app.refusals import UNRECOGNISED_KEY, UNSEEN, findings, recorded_location
-
 #: What a library diagnostic says in place of a structured value it was handed.
 OMITTED = "<omitted>"
 
@@ -106,6 +105,7 @@ def _tool_name(value: Any) -> Any:
     """A tool name, kept when the server declares that tool (the registry's own
     text), else the marker."""
     from app.auth.registry import MCP_TOOL_SCOPES
+    from app.refusals import UNRECOGNISED_KEY
 
     return value if isinstance(value, str) and value in MCP_TOOL_SCOPES else UNRECOGNISED_KEY
 
@@ -122,6 +122,7 @@ def _findings(value: Any) -> Any:
     if not _is_findings(value):
         return OMITTED
     from app.mcp import declared_parameter_names, declared_tool_parameters
+    from app.refusals import UNSEEN, findings, recorded_location
 
     recognised = declared_parameter_names()
     return [
@@ -219,6 +220,15 @@ def _standard_phrase(status: int) -> str:
         return HTTPStatus(status).phrase
     except ValueError:
         return ""
+
+
+def kept_method(method: Any) -> str:
+    """A request's method as a kept record names it: `app.auth.registry`'s, imported
+    when a record first needs it rather than at the top, since this module goes in
+    before `app.main` imports anything else of the app's (#84)."""
+    from app.auth import registry
+
+    return registry.kept_method(method)
 
 
 def _outgoing_request(record: logging.LogRecord) -> None:
@@ -701,9 +711,10 @@ _process_hooks_installed = False
 def _install_process_hooks() -> None:
     """Hold what the process writes outside the logging module: an uncaught exception
     in the main thread or a thread, an unraisable exception, a warning, a handler's
-    failure. Installed once per process, by the api process only (`create_app`): the
-    `migrate` service and the recovery CLI keep the interpreter's own. A hook something
-    installs later (pytest's, in the suite) is left in charge."""
+    failure. Installed once per process, by the api process only (`app.main`, before it
+    imports anything else, #84; `create_app` again): the `migrate` service and the
+    recovery CLI keep the interpreter's own. A hook something installs later (pytest's,
+    in the suite) is left in charge."""
     global _process_hooks_installed
     if _process_hooks_installed:
         return
