@@ -394,7 +394,11 @@ mechanism.
     writes a kept record too: what it writes is `docker compose logs web`. It refuses a
     `TRUSTED_PROXIES` entry in the API's sentence, by its position, and judges each
     entry by the API's grammar before it renders it, so nginx, which quotes a value it
-    cannot read as an address, never parses one the API would refuse (#111).
+    cannot read as an address, never parses one the API would refuse (#111). It judges
+    each host entry (`PUBLIC_BASE_URL`'s authority, `WEB_BIND`, `ALLOWED_HOSTS`) whole by
+    the API's host grammar too, and renders no `server_name` for one the API refuses and
+    writes nothing of it: the API's refusal, by position, is the one the operator reads,
+    and `web` never starts without a healthy `api` (#110).
 
     (brief → *Architecture carried over*.)
     *Prevents:* a service that only works behind HTTP; an MCP client getting a 500
