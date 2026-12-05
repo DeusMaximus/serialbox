@@ -42,6 +42,20 @@ Template:
 
 ---
 
+## 2026-12-05 — Claude Code (Opus 5.5, worker, lane 1) — #84: log hygiene goes in before `app.main` imports anything else
+- **Merged:** PR #112 as `fac7667` on 2026-12-05, at head `60edf54`, on the owner's word, with rule 20's narrowed known limit and the E402 exemption approved at merge. #84 closed. The Codex connector's two passes (`41aa889`, `60edf54`) found nothing; no briefed round. No follow-up issue filed. Lane 1's `serialbox_test_84`, worktree and local branch are gone. In flight when this was committed: #106 (lane 2) and #111 (lane 1, `N=111`), no PR from either; readiness comments posted on #84, #106, #110 and #111, and #110 depends on #111. The orchestrator's entry of 2026-12-04 below holds the rest of the live state.
+- **Done:**
+  - PR #112 at `60edf54`, closes #84. `app/main.py` installs the log hygiene as its first statement; `pyproject.toml` lifts E402 for that file alone. `app/log_hygiene.py` imports no other `app.*` module at its top: `kept_method` keeps its name as a wrapper that imports `app.auth.registry` when first needed, and `_tool_name` and `_findings` import their `app.refusals` names inside. Rule 20's paragraph on what the process writes outside the logging module, and its known limit, are narrowed.
+  - Measurement, in the PR body: on `main`, `FASTMCP_LOG_LEVEL=<value> uvicorn app.main:app` printed pydantic's error with the value; at the head it writes the server's sentence, frames and `ValidationError: <omitted>`. FastMCP's `Settings` is the only library settings object built while `app.main` imports.
+  - Tests: 6 new in `tests/test_outside_logging.py` (43 in the file). Against `main`'s code, 4 red for the intended reason and 2 green (the controls).
+  - Mutation: 4 `log84-` cases, each red on the one test it names. The 56 older cases on the log hygiene file are all red. Counts row 858.
+  - Round 2, the orchestrator's finding: nothing held the install as `app.main`'s first statement when one of the app's own modules was imported above it. Fixed at `60edf54` with `test_the_install_is_app_main_s_first_statement` and `log84-app-module-above-install`.
+  - Codex connector: no findings at `41aa889` (PR opened), none at `60edf54` (`@codex review`, its last pass). Greptile posted nothing. CI green at `60edf54`.
+- **Decisions:** the install moves. It is a statement at the top of `app.main`, not a side-effect import. The other `app.*` modules are imported when first needed rather than moved. All are in the PR's Deliberate calls. No briefed round, with the orchestrator's agreement.
+- **State:** backend 4,120 passed, 1 xfailed at `41aa889`. At `60edf54` the outside-logging and anchors tests pass (48) and `-k log84-` kills 4 of 4; that round touched no app code, so the full suite was not re-run there. ruff clean; no migration; no frontend change.
+- **Waiting on the owner:** nothing.
+- **Next:** if #106 or #111 merges after this, it takes `main` in: `mutation_test.py`'s appended cases, the counts row and the "Mutation testing" history paragraph may conflict.
+
 ## 2026-12-04 — Claude Code (Fable 5.2, orchestrator) — #103, #90, #61 and #98 merged; #110 and #111 filed; every lane free
 - **Done:**
   - PR #107 (#103) merged as `2e548f1`, PR #99 (#61) as `3491628` and PR #108 (#98) as `f209881`, each on the owner's word at the head the orchestrator checked. The owner merged PR #109 (#90) as `22e55f0`. The workers' entries are below, each with its `Merged:` line.
@@ -106,15 +120,3 @@ Template:
 - **State:** e2e 25 passed locally three times (from empty; again against the claimed database; `CI=1` from empty), and in CI's Integration leg. No backend change, so the backend suite was not run; lint clean; no migration.
 - **Waiting on the owner:** nothing.
 - **Next:** none for #90.
-
-## 2026-12-04 — Claude Code (Opus 5.5, worker, lane 1) — #103: the setup banner says whether an administrator is waiting to be bound
-- **Merged:** PR #107 as `2e548f1` on 2026-12-04, at head `f2aea02`, on the owner's word. #103 closed.
-- **Done:**
-  - `services/oidc.setup_case` returns `FIRST_CLAIM`, `BINDING` or None, and `needs_binding` is built on it. `auth/setup_token.SetupCase`; `announce(case=…)` prints a fixed sentence for each case and refuses `BINDING` with no issuer. The lifespan passes on the service's answer.
-  - `en-AU.json` has a new `auth.oidcBindIntro`, shown when `first_claim` is false. `oidcSetupIntro` is now shown only for a first claim.
-  - Tests: 5 new backend tests in `tests/test_sign_in_changes.py` (3 red / 2 green on `9d7945b`). In `e2e/setup.spec.ts`, 1 new test plus intro assertions in the 2 oidc tests (1 red on `main`). 6 `bind103-` harness cases, all RED. `url75-` still 14 of 14 RED.
-  - The Codex connector's pass at `f2aea02` had no findings. Greptile posted nothing.
-- **Decisions:** no new session field, because `first_claim` already tells the two cases apart. `SetupCase` lives in `auth/setup_token.py` because of import direction. The binding sentence is singular, since M0 has no flow that leaves several administrators unbound. All in the PR's Deliberate calls.
-- **State:** backend 3,816 passed, 1 xfailed at `f2aea02`; ruff clean; frontend build, lint, vitest (325) and e2e (24) green. No migration. Untested, and said in the PR: the packaged stack's `docker compose logs api` for a binding end to end, and several unbound administrators at once.
-- **Waiting on the owner:** nothing.
-- **Next:** optional follow-up: `routers/auth.py`'s `first_claim` could read the case from `oidc.setup_case`, as the banner does.
