@@ -4821,7 +4821,9 @@ _PROXY_CASES111 = [
         "api-empty-judged",
         _CONFIG61,
         "    return [entry for entry in trimmed if entry]\n",
-        "    return list(trimmed)\n",
+        # An empty entry between commas is judged; an empty setting is still nothing,
+        # or every `Settings()` fails and pytest cannot load its conftest.
+        '    return [entry for entry in trimmed if entry or "," in value]\n',
         "empty-between-commas",
     ),
 ]
