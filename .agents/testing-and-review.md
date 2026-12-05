@@ -35,7 +35,7 @@ a large jump either way is worth a look.
 | Frontend build | `npm run build` | `tsc -b` then Vite; also the compile-time check on every static `t("…")` key. |
 | Frontend lint | `npm run lint` | oxlint, then `scripts/check-palette.mjs`: colours come from the tokens in `src/index.css`, never a stock Tailwind palette utility. |
 | E2E (~25) | `npm run test:e2e` | Playwright; reuses an API on `DEV_API_PORT` (8000) and Vite on `DEV_WEB_PORT` (5173), else starts both. The `setup` project claims an **unclaimed** instance through `recovery reset-password --login-name … --reference-currency …` (`E2E_LOGIN_NAME`, `E2E_PASSWORD`, `E2E_REFERENCE_CURRENCY`, default `AUD`; see `e2e/api.ts`) and only signs into a claimed one. `e2e/setup.spec.ts` drives the setup form with every row of the sign-in name and password fixtures, the currency field in three browser locales, and every row of the currency fixture through the text field a browser with no currency list shows; the page is told the instance is unclaimed and its setup request is answered in the page, so it never claims. `e2e/first-claim.spec.ts` (#90) is the one real claim through the form, in a project of its own with no dependency either way: it drops and creates `<the suite's database>_first_claim`, migrates it, starts its own API and Vite on ports the system hands out, reads the setup token from that API's output by its line's shape, claims, checks the stored reference currency in that database, and drops it. It needs a Postgres user that may create databases (the dev `db` container's and CI's are). `npx playwright install chromium` once. |
-| Mutation harness | `uv run python mutation_test.py` | 899 cases: the CI classifier's 73 (#5; `-k ci-`, about 12 minutes), the sign-in name rule's 6 (#10; `-k login-`), the password and token-name rules' 12 (#21; `-k pw-`, `-k tokname-`), the MCP grant tenant's 7 (#8; `-k grant-`, about 3 minutes), the revisions' 365 (#4, #38 for revision 002's, #41 for its four stops and #58 for revision 003's two checks and its one stop, `-k db-stop`; `-k db-`, about an hour), the refusal-redaction policy's and its route walk's 24 (#9, #35; `-k redact-`), the refusal provenance and output contract's 29 (#34; `-k prov34-`) and its declared bounds, kept records, walk, cost and transport shapes' 23 (#64; `-k prov64-`) and the transport's framings' 12 (#68; `-k prov68-`), the request method a kept record names, 10 (#65; `-k method65-`), what the process's other loggers keep and the token expiry's bound, 22 (#69; `-k log69-`), what the process writes outside the logging module, 20 (#79; `-k log79-`), what a kept exception holds of a group and a chain, 10 (#83, #88; `-k log83-`), the guards that end a cycle of exceptions, 3 (#87; `-k log87-`), what `uvicorn.error` keeps of a record made from an exception's text, a lifespan's failure among them, 19 (#98; `-k life98-`), what an import inside `app.main` that fails keeps, 4 (#84; `-k log84-`), the refused token's description 7 (#32; `-k token-refused`), the templates' settings and the stored currency no revision writes, 17 (#19, re-anchored and extended by #58; `-k env19-`, `-k env58-`), the reference currency a first claim chooses, 28 (#58, re-anchored by #70; `-k cur58-`), the membership a first claim creates and its audit row, 13 (#70; `-k mem70-`), the templates' warnings' 12 (#57; `-k env57-`) and the sign-in settings' 8 (#60; `-k env60-`), the schema document's comparisons' 37 (#20; `-k 20-`) and the harness's own verdict's 12 (#78; `-k mut78-`) and its limit's 17 (#87, #93; `-k mut87-`), the address the setup token's log line names, 14 (#75; `-k url75-`), which setup its banner says the token is for, 6 (#103; `-k bind103-`), and what a startup refusal points at and that it quotes nothing, 48 (#61; `-k file61-`), and how the web image's startup script judges and refuses a `TRUSTED_PROXIES` entry, 41 (#111; `-k proxy111-`); see "Mutation testing". |
+| Mutation harness | `uv run python mutation_test.py` | 916 cases: the CI classifier's 73 (#5; `-k ci-`, about 12 minutes), the sign-in name rule's 6 (#10; `-k login-`), the password and token-name rules' 12 (#21; `-k pw-`, `-k tokname-`), the MCP grant tenant's 7 (#8; `-k grant-`, about 3 minutes), the revisions' 365 (#4, #38 for revision 002's, #41 for its four stops and #58 for revision 003's two checks and its one stop, `-k db-stop`; `-k db-`, about an hour), the refusal-redaction policy's and its route walk's 24 (#9, #35; `-k redact-`), the refusal provenance and output contract's 29 (#34; `-k prov34-`) and its declared bounds, kept records, walk, cost and transport shapes' 23 (#64; `-k prov64-`) and the transport's framings' 12 (#68; `-k prov68-`), the request method a kept record names, 10 (#65; `-k method65-`), what the process's other loggers keep and the token expiry's bound, 22 (#69; `-k log69-`), what the process writes outside the logging module, 20 (#79; `-k log79-`), what a kept exception holds of a group and a chain, 10 (#83, #88; `-k log83-`), the guards that end a cycle of exceptions, 3 (#87; `-k log87-`), what `uvicorn.error` keeps of a record made from an exception's text, a lifespan's failure among them, 19 (#98; `-k life98-`), what an import inside `app.main` that fails keeps, 4 (#84; `-k log84-`), the refused token's description 7 (#32; `-k token-refused`), the templates' settings and the stored currency no revision writes, 17 (#19, re-anchored and extended by #58; `-k env19-`, `-k env58-`), the reference currency a first claim chooses, 28 (#58, re-anchored by #70; `-k cur58-`), the membership a first claim creates and its audit row, 13 (#70; `-k mem70-`), the templates' warnings' 12 (#57; `-k env57-`) and the sign-in settings' 8 (#60; `-k env60-`), the schema document's comparisons' 37 (#20; `-k 20-`) and the harness's own verdict's 29 (#78, #106; `-k mut78-`) and its limit's 17 (#87, #93; `-k mut87-`), the address the setup token's log line names, 14 (#75; `-k url75-`), which setup its banner says the token is for, 6 (#103; `-k bind103-`), what a startup refusal points at and that it quotes nothing, 48 (#61; `-k file61-`), and how the web image's startup script judges and refuses a `TRUSTED_PROXIES` entry, 41 (#111; `-k proxy111-`); see "Mutation testing". |
 
 **One pytest session per database.** Two runs against one database interfere: the
 conftest truncates between tests and migrates at session start, and the failure mode
@@ -378,13 +378,33 @@ every suite run, so a change that moves an anchored line fails in its own PR.
 A case may name the tests it was written for, as a sixth element: a tuple of node ids,
 each a test file under `tests/`, a test in it, or one parametrization of a test
 (`tests/test_auth_tokens.py::test_use_after_revoke_describes_the_token_from_its_row`). A
-kill whose first failure is a named test, or a parametrization of one, reads RED. A kill
-that `-x` stopped at another test runs the named tests alone against the same mutant,
-under the case's own `-k`: RED if one goes red, naming it as the kill and the test that
-stopped the run on a line of its own, and **WRONG** if they all pass, which fails the
-run like GREEN, since the test the case was written for does not see its mutant. A named
-test the `-k` doesn't select is an ERROR. The extra run happens only on a mismatch, so a
-full run's length barely moves. A case naming no test reads as before. Name the test
+case naming one test reads RED when its kill's first failure is that test, or a
+parametrization of it. A kill that `-x` stopped at another test runs the named test alone
+against the same mutant, under the case's own `-k`: RED if it goes red, naming it as the
+kill and the test that stopped the run on a line of its own, and **WRONG** if it passes,
+which fails the run like GREEN, since the test the case was written for does not see its
+mutant. A named test the `-k` doesn't select is an ERROR. The extra run happens only on a
+mismatch. A case naming no test reads as before.
+
+**A case naming several tests owes a kill by each of them** (#106). After any kill it
+runs the tests it names alone against the same mutant, under its own `-k` and without
+`-x`, and reads every `FAILED` line of the summary. Each named entry must be seen: at
+least one failure is that entry, a test in the file it names, or a parametrization of
+the test it names. Then it reads RED, naming the kill as above and the named tests' own
+summary; a named entry that nothing failed under makes it **BLIND**, which fails the run
+like WRONG and names each entry that passed; named tests that all pass are WRONG, and
+named tests that never end in that run are HANG. That is one more run on every kill, of
+the named tests alone: measured over the 92 cases naming several tests when #106
+landed, 450 seconds in all (a median of 4, at most 22), against 3,167 for their
+unmutated and mutant runs. Where any one of several tests going red is what a case
+means, its sixth element is `AnyOf((…), "why")` in place of the tuple. The case then
+reads as one naming one test does (RED on a named first failure, the named tests alone
+under `-x` after a mismatch), and `why` carries the reason in the case itself.
+`tests/test_mutation_anchors.py` refuses an `AnyOf` of fewer than two tests or with no
+reason, and a case that expects a hang and names several tests in a plain tuple, since a
+stopped run cannot say which of them hung. #106 added a case for each branch it made
+(`mut78-each-*`, `mut78-blind-*`, `mut78-any-of-*`, `mut78-seen-*`, and their kin), held
+by `tests/test_mutation_verdict.py` against the probe. Name the test
 whenever the `-k` selects more than the one test a case is about: a file, a group of
 tests, or a word several share. `tests/test_mutation_anchors.py` checks on every suite
 run that each named test exists, so renaming a test fails the PR that renames it (#78).
