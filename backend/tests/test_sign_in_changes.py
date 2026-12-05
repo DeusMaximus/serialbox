@@ -506,7 +506,8 @@ async def test_to_local_the_provider_bound_administrator_has_no_password_and_no_
 ):
     """Templates: to local, the administrator has no password and no setup token is
     printed; the start signs out every browser session the other mode opened; personal
-    access tokens keep working; MCP clients are refused in local mode."""
+    access tokens keep working; MCP clients are refused in local mode, and the start
+    has unlinked them (`test_a_start_in_local_mode_unlinks_every_mcp_client_for_good`)."""
     _, cookie, pat, linked = claimed_through_the_provider
     async with _local_start() as (live, client):
         assert not _printed_a_setup_token(live)
@@ -820,9 +821,14 @@ async def test_a_start_in_local_mode_unlinks_every_mcp_client_for_good(
         assert await _mcp_reaches(client, linked["body"]["access_token"]) == 401
         assert await _bearer_reaches(client, pat) == (200, 200)
     assert not (set(GRANT_COLLECTIONS) | {TRANSACTION_COLLECTION}) & await _collections()
-    assert (await _events_since(seen))[-1] == _binding_changed(
-        "local", grants=1, codes=1, transactions=1
-    )
+    # The other mode's session first, as the switch always signed it out (upstream #191).
+    [revoked, mode, (kind, target, detail), changed] = await _events_since(seen)
+    assert (revoked[0], mode[0]) == (audit.SESSIONS_REVOKED, audit.AUTH_MODE_CHANGED)
+    # The grant's own row, read or not: whether the record could be read for its client
+    # and tenant depends on the signing key a switch to local mode left in place.
+    assert (kind, target) == (audit.MCP_GRANT_REVOKED, "startup")
+    assert detail.endswith("ended_by=binding_changed"), detail
+    assert changed == _binding_changed("local", grants=1, codes=1, transactions=1)
     assert fake.revoked == [] and "POST /revoke" not in fake.calls
     async with _oidc_start(fake) as (live, client):
         assert not _printed_a_setup_token(live)

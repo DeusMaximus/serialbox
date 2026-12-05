@@ -5012,7 +5012,6 @@ CASES += [
 # sentences about what is left at the old provider.
 _MAIN101 = ROOT / "app/main.py"
 _RESOLVER101 = ROOT / "app/auth/resolver.py"
-_K101 = "sign_in_changes or mcp_oauth_tenancy"
 _T101_ISSUER = _SIC + "test_a_new_issuer_ends_what_the_old_one_opened_at_the_start_that_sees_it"
 _T101_PENDING = _SIC + "test_a_new_issuer_ends_the_codes_and_the_consent_transactions_in_flight"
 _T101_UNSWEPT = (
@@ -5053,7 +5052,7 @@ CASES += [
         _AUTH,
         _SESSION_PREDICATE,
         "",
-        _K101,
+        "without_the_sweep",
         (_T101_UNSWEPT,),
     ),
     (
@@ -5061,7 +5060,7 @@ CASES += [
         _RESOLVER101,
         "        oidc_issuer=configured_issuer(request.app),\n",
         "        oidc_issuer=None,\n",
-        _K101,
+        "nothing_changed_ends_nothing or across_principals",
         AnyOf(
             (_T101_UNCHANGED, _T101_TWO),
             "every OIDC-mode session is refused, so the first test that keeps one sees it",
@@ -5072,7 +5071,7 @@ CASES += [
         _MCP_OAUTH,
         "        if not self._of_the_configured_issuer(binding):\n",
         "        if False:\n",
-        _K101,
+        "without_the_sweep or (every_grant_ending and another_issuer_on_use)",
         (_T101_UNSWEPT, _T101_TENANT + "[asyncio-another_issuer_on_use-as_issued]"),
     ),
     (
@@ -5082,7 +5081,7 @@ CASES += [
         "            await self._end_for_another_binding(\n"
         '                "",\n'
         "                binding,\n",
-        _K101,
+        "without_the_sweep or (every_grant_ending and another_issuer_on_use)",
         (_T101_UNSWEPT, _T101_TENANT + "[asyncio-another_issuer_on_use-as_issued]"),
     ),
     (
@@ -5090,7 +5089,7 @@ CASES += [
         _MCP_OAUTH,
         "        if not self._of_the_configured_issuer(carried):\n",
         "        if False:\n",
-        _K101,
+        "never_refreshed or (every_grant_ending and another_issuer_on_refresh)",
         (
             _T101_REFRESH + "[asyncio-explicit-omitted-left_out]",
             _T101_TENANT + "[asyncio-another_issuer_on_refresh-as_issued]",
@@ -5103,7 +5102,7 @@ CASES += [
         "            await self._end_for_another_binding(\n"
         '                "",\n'
         "                carried,\n",
-        _K101,
+        "never_refreshed or (every_grant_ending and another_issuer_on_refresh)",
         (
             _T101_REFRESH + "[asyncio-explicit-omitted-left_out]",
             _T101_TENANT + "[asyncio-another_issuer_on_refresh-as_issued]",
@@ -5114,7 +5113,7 @@ CASES += [
         _MCP_OAUTH,
         "        return binding.issuer == self._provider().issuer\n",
         "        return True\n",
-        _K101,
+        "without_the_sweep or never_refreshed",
         AnyOf(
             (_T101_UNSWEPT, _T101_REFRESH),
             "both paths read the one predicate, so whichever runs first sees it",
@@ -5128,7 +5127,7 @@ CASES += [
         "            session, oidc_issuer=oidc_issuer\n"
         "        )\n",
         "        revoked = 0\n",
-        _K101,
+        "ends_what_the_old_one_opened or across_principals",
         (_T101_ISSUER, _T101_TWO),
     ),
     (
@@ -5136,7 +5135,7 @@ CASES += [
         _AUTH,
         "PrincipalRecord.oidc_issuer.is_distinct_from(oidc_issuer)",
         "PrincipalRecord.oidc_issuer.is_not(None)",
-        _K101,
+        "nothing_changed_ends_nothing or across_principals",
         (_T101_UNCHANGED, _T101_TWO),
     ),
     # …the grants…
@@ -5145,7 +5144,8 @@ CASES += [
         _OIDC,
         "if _grant_issuer(record) != keep_issuer\n",
         "if False\n",
-        _K101,
+        "ends_what_the_old_one_opened or across_principals "
+        "or (every_grant_ending and start_at_another_issuer)",
         (_T101_ISSUER, _T101_TWO, _T101_TENANT + "[asyncio-start_at_another_issuer-as_issued]"),
     ),
     (
@@ -5153,7 +5153,7 @@ CASES += [
         _OIDC,
         "if _grant_issuer(record) != keep_issuer\n",
         "if True\n",
-        _K101,
+        "nothing_changed_ends_nothing or across_principals",
         (_T101_UNCHANGED, _T101_TWO),
     ),
     (
@@ -5161,7 +5161,7 @@ CASES += [
         _OIDC,
         '    issuer = identity.get("issuer") if isinstance(identity, dict) else None\n',
         "    issuer = None\n",
-        _K101,
+        "nothing_changed_ends_nothing or across_principals",
         (_T101_UNCHANGED, _T101_TWO),
     ),
     (
@@ -5169,7 +5169,7 @@ CASES += [
         _OIDC,
         'if mapping.get("upstream_token_id") in ending\n',
         "if False\n",
-        _K101,
+        "ends_what_the_old_one_opened",
         (_T101_ISSUER,),
     ),
     # …the codes…
@@ -5178,7 +5178,7 @@ CASES += [
         _OIDC,
         "if _code_issuer(record) != keep_issuer\n",
         "if False\n",
-        _K101,
+        "codes_and_the_consent",
         (_T101_PENDING,),
     ),
     (
@@ -5186,7 +5186,7 @@ CASES += [
         _OIDC,
         "if _code_issuer(record) != keep_issuer\n",
         "if True\n",
-        _K101,
+        "nothing_changed_ends_nothing",
         (_T101_UNCHANGED,),
     ),
     # …and the consent transactions.
@@ -5195,7 +5195,7 @@ CASES += [
         _OIDC,
         "        if revoked or purged.grants or purged.codes:\n",
         "        if False:\n",
-        _K101,
+        "codes_and_the_consent",
         (_T101_PENDING,),
     ),
     (
@@ -5203,7 +5203,7 @@ CASES += [
         _OIDC,
         "        if revoked or purged.grants or purged.codes:\n",
         "        if True:\n",
-        _K101,
+        "nothing_changed_ends_nothing",
         (_T101_UNCHANGED,),
     ),
     # --- the purge in local mode: the grants and codes, and the transactions.
@@ -5212,7 +5212,7 @@ CASES += [
         _OIDC,
         _LOCAL_PURGE,
         "        purged = _Purged(grants=0, codes=0, upstream=[])\n",
-        _K101,
+        "local_mode_unlinks or (every_grant_ending and start_in_local_mode)",
         (_T101_LOCAL, _T101_TENANT + "[asyncio-start_in_local_mode-as_issued]"),
     ),
     (
@@ -5220,7 +5220,7 @@ CASES += [
         _OIDC,
         _LOCAL_PURGE + "        transactions = await _purge_transactions(session)\n",
         _LOCAL_PURGE + "        transactions = 0\n",
-        _K101,
+        "local_mode_unlinks",
         (_T101_LOCAL,),
     ),
     # --- the audit rows: the one with the counts, a count, the sessions' row, and each
@@ -5230,7 +5230,7 @@ CASES += [
         _OIDC,
         "            audit.SIGN_IN_BINDING_CHANGED,\n",
         "            audit.AUTH_MODE_CHANGED,\n",
-        _K101,
+        "ends_what_the_old_one_opened or local_mode_unlinks",
         (_T101_ISSUER, _T101_LOCAL),
     ),
     (
@@ -5238,7 +5238,7 @@ CASES += [
         _OIDC,
         'f"auth_mode={mode} sessions_revoked={revoked} grants_purged={purged.grants} "',
         'f"auth_mode={mode} sessions_revoked={revoked} grants_purged=0 "',
-        _K101,
+        "ends_what_the_old_one_opened or local_mode_unlinks",
         (_T101_ISSUER, _T101_LOCAL),
     ),
     (
@@ -5246,7 +5246,7 @@ CASES += [
         _OIDC,
         '                "provider_tokens=not_revoked"\n',
         '                "provider_tokens=revoked"\n',
-        _K101,
+        "ends_what_the_old_one_opened",
         (_T101_ISSUER,),
     ),
     (
@@ -5254,23 +5254,31 @@ CASES += [
         _OIDC,
         "        if revoked:\n            await audit.record_event(\n",
         "        if False:\n            await audit.record_event(\n",
-        _K101,
+        "ends_what_the_old_one_opened",
         (_T101_ISSUER,),
     ),
     (
-        "bind101-audit-grant-row-says-rebind",
+        "bind101-audit-local-grant-row-says-rebind",
         _OIDC,
         '            session, settings, target="startup", ended_by=ENDED_BY_BINDING_CHANGE\n',
         '            session, settings, target="startup", ended_by=ENDED_BY_REBIND\n',
-        _K101,
+        "local_mode_unlinks",
         (_T101_LOCAL,),
+    ),
+    (
+        "bind101-audit-oidc-grant-row-says-rebind",
+        _OIDC,
+        "            ended_by=ENDED_BY_BINDING_CHANGE,\n            keep_issuer=oidc_issuer,\n",
+        "            ended_by=ENDED_BY_REBIND,\n            keep_issuer=oidc_issuer,\n",
+        "ends_what_the_old_one_opened",
+        (_T101_ISSUER,),
     ),
     (
         "bind101-audit-ending-row-says-upstream",
         _MCP_OAUTH,
         'ended_by={ENDED_BY_BINDING_CHANGE}"',
         'ended_by={ENDED_BY_UPSTREAM}"',
-        _K101,
+        "without_the_sweep",
         (_T101_UNSWEPT,),
     ),
     # --- the write gate, taken after the read it decides from (rule 18)…
@@ -5279,7 +5287,7 @@ CASES += [
         _OIDC,
         "    await acquire_write_gate(session)\n    if oidc_issuer is None:\n",
         "    if oidc_issuer is None:\n",
-        _K101,
+        "write_gate_before_it_reads",
         (_T101_GATE,),
     ),
     # …and the lifespan that never sweeps.
@@ -5290,7 +5298,7 @@ CASES += [
         "                    session, settings=config, oidc_issuer=configured_issuer(app_)\n"
         "                )\n",
         "",
-        _K101,
+        "ends_what_the_old_one_opened or local_mode_unlinks",
         (_T101_ISSUER, _T101_LOCAL),
     ),
     # --- the templates: what is left at the old provider, in each.
