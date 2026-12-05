@@ -47,13 +47,14 @@ _ASCII_SPACE = " \t\n\r\x0b\x0c"
 #: A TRUSTED_PROXIES entry's spelling (#111): an address in the characters addresses
 #: are written in, then optionally `/` and a prefix length in decimal with no leading
 #: zero. `ip_network` judges the address and the prefix's range. It also reads a
-#: netmask or a host mask after the slash and a zone after `%`, and nginx reads neither
-#: as an address: it takes the entry for a host name and quotes it in its own error.
-#: Both read a prefix with leading zeros (`/08`); it is refused so that the script's
-#: grammar stays one decimal spelling per prefix. The web image's startup script
-#: (`frontend/nginx/15-serialbox-server-names.envsh`) judges each entry by this
-#: grammar before it renders it, and `tests/test_ingress.py` holds the two equal over
-#: one corpus.
+#: netmask or a host mask after the slash, which nginx takes for a host name and quotes
+#: in its own error, and a zone after `%`, which nginx reads only when the interface
+#: exists in its container and otherwise quotes the same way: a zone is refused
+#: whatever the interface. Both read a prefix with leading zeros (`/08`); it is
+#: refused so that the script's grammar stays one decimal spelling per prefix. The web
+#: image's startup script (`frontend/nginx/15-serialbox-server-names.envsh`) judges
+#: each entry by this grammar before it renders it, and `tests/test_ingress.py` holds
+#: the two equal over one corpus.
 _TRUSTED_PROXY_SHAPE = re.compile(r"[0-9A-Fa-f.:]+(?:/(?:0|[1-9][0-9]*))?")
 
 #: The limited broadcast address in its dotted spelling, refused as a TRUSTED_PROXIES

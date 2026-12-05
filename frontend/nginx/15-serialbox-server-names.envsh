@@ -113,8 +113,9 @@ serialbox_count_groups() {
 }
 
 # An IPv6 address: eight groups, or at most seven around one `::`, the last
-# group optionally an IPv4 address. No zone (`%eth0`): nginx reads none. A
-# second `::` leaves an empty group after the first, which no group matches.
+# group optionally an IPv4 address. No zone (`%eth0`): nginx reads one only
+# when the interface exists, and quotes one it cannot resolve. A second `::`
+# leaves an empty group after the first, which no group matches.
 serialbox_is_ipv6() {
     case "$1" in
         *::*)
