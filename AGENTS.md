@@ -351,9 +351,9 @@ mechanism.
     exception keeps no message.
 
     **What the api process writes outside the logging module** is held the same way
-    (#79, `app/log_hygiene.py`). It is installed with the record factory, by the app
-    alone, so the `migrate` service and the recovery CLI keep the interpreter's own output
-    whole. An exception nothing caught, in the main thread (`sys.excepthook`) or ending a
+    (#79, `app/log_hygiene.py`). It is installed with the record factory, by `app.main`
+    alone and before it imports anything else (#84), so the `migrate` service and the
+    recovery CLI, which never import it, keep the interpreter's own output whole. An exception nothing caught, in the main thread (`sys.excepthook`) or ending a
     thread (`threading.excepthook`, which names the thread), and one Python ignores
     (`sys.unraisablehook`: a finaliser's, a generator's or an async generator's closed
     without a caller, at exit too, a weak reference's or an `atexit` callback's) is a
@@ -366,11 +366,15 @@ mechanism.
     record's message or arguments. A hook that fails writes one fixed sentence. No
     library writes with `print` or to a standard stream in a path the server runs: the
     ones that can do so only in command-line entry points and debug helpers the server
-    never calls. **A known limit, not an exception:** what the process writes before the app is
-    built (uvicorn's command-line errors, its records that the app could not be loaded,
-    and an import that fails, which hold the operator's configuration and no request), and
-    what native code writes to the stream itself (`faulthandler`, a fatal interpreter
-    error, an extension's own output), is not held. A lifespan's failure is not in it: the
+    never calls. **A known limit, not an exception:** what the process writes before
+    `app.main`'s first statement installs the record factory and the hooks (uvicorn's
+    command-line errors, its records that the app could not be loaded, and an import that
+    fails while `app.log_hygiene` loads, which imports libraries and no other module of the
+    app's; these hold the operator's configuration and no request), and what native code
+    writes to the stream itself (`faulthandler`, a fatal interpreter error, an extension's
+    own output), is not held. An import inside `app.main` that fails is not in it, whether a
+    library's settings refusing the operator's environment or one of the app's own modules:
+    it is an exception nothing caught, held as above (#84). A lifespan's failure is not in it: the
     app is built, and the record factory installed, before the lifespan runs (#98). A
     failure under `--factory`, which the shipped command never passes, is also a known
     limit: importing `app.main` builds the app and installs the record factory, after
