@@ -4611,7 +4611,10 @@ CASES += [
 # --- #84: the log hygiene goes in before `app.main` imports anything else, held by
 # `tests/test_outside_logging.py`. Each case puts something that can fail in an import
 # ahead of the install.
-_LOG84 = "import_that_fails_inside_app_main or pulls_in_no_other_app_module"
+_LOG84 = (
+    "import_that_fails_inside_app_main or pulls_in_no_other_app_module "
+    "or install_is_app_main_s_first_statement"
+)
 _T_IMPORT_FAILS = _OUTSIDE + "test_an_import_that_fails_inside_app_main_keeps_frames_and_type"
 CASES += [
     # The install is left to `create_app`, after every import `app.main` makes.
@@ -4631,6 +4634,15 @@ CASES += [
         "import fastmcp\nfrom app.log_hygiene import install_log_hygiene\n",
         _LOG84,
         (_T_IMPORT_FAILS + "[library settings]",),
+    ),
+    # One of the app's own modules is imported above the install.
+    (
+        "log84-app-module-above-install",
+        ROOT / "app/main.py",
+        "from app.log_hygiene import install_log_hygiene\n",
+        "from app import config\nfrom app.log_hygiene import install_log_hygiene\n",
+        _LOG84,
+        (_OUTSIDE + "test_the_install_is_app_main_s_first_statement",),
     ),
     # The module that installs the hygiene imports another of the app's at its top.
     (

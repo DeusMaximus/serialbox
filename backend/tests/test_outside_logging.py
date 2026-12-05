@@ -28,6 +28,7 @@ first statement, and `app.log_hygiene` imports no other module of the app's.
 
 from __future__ import annotations
 
+import ast
 import logging
 import os
 import socket
@@ -477,6 +478,25 @@ def test_unheld_the_failed_import_writes_its_message(row):
     assert result.returncode == 1, result.stderr
     assert "Traceback (most recent call last):" in result.stderr, result.stderr
     assert PLACEHOLDER in result.stderr.lower(), result.stderr
+
+
+def test_the_install_is_app_main_s_first_statement():
+    """`app.main`'s first two statements import the hygiene and install it, so nothing it
+    imports comes first: not one of the app's own modules, and not a library whose import
+    happens not to fail in the rows above. A comment above them is no statement."""
+    tree = ast.parse((BACKEND / "app" / "main.py").read_text())
+    first, second = tree.body[:2]
+    assert isinstance(first, ast.ImportFrom), ast.dump(first)
+    assert (first.module, first.level) == ("app.log_hygiene", 0), ast.dump(first)
+    assert [(alias.name, alias.asname) for alias in first.names] == [
+        ("install_log_hygiene", None)
+    ], ast.dump(first)
+    assert isinstance(second, ast.Expr), ast.dump(second)
+    call = second.value
+    assert isinstance(call, ast.Call), ast.dump(second)
+    assert isinstance(call.func, ast.Name), ast.dump(second)
+    assert call.func.id == "install_log_hygiene", ast.dump(second)
+    assert (call.args, call.keywords) == ([], []), ast.dump(second)
 
 
 def test_importing_the_hygiene_pulls_in_no_other_app_module():
