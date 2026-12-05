@@ -138,6 +138,16 @@ STARTUP_REFUSALS = {
     "trusted-proxies-not-an-address": {"TRUSTED_PROXIES": "10.0.0.256"},
     "oidc-missing": {"AUTH_MODE": "oidc"},
     "oidc-plain-http": {**OIDC, "PUBLIC_BASE_URL": "http://nas.home.arpa:8080"},
+    # #110: the host grammar judges an entry whole before it reduces it.
+    "host-character": {"ALLOWED_HOSTS": "u:pw@x.home.arpa"},
+    "host-port": {"ALLOWED_HOSTS": "x.home.arpa:http"},
+    "host-not-ipv6": {"ALLOWED_HOSTS": "[x.home.arpa]"},
+    "host-length": {"ALLOWED_HOSTS": "a" * 64},
+    # `urlsplit` read this as the host `fd00`; PUBLIC_BASE_URL's port check speaks first.
+    "host-bare-ipv6-in-url": {"ALLOWED_ORIGINS": "http://fd00::1:80"},
+    "postgres-host-brackets": {"POSTGRES_HOST": "[999]"},
+    "redirect-uris-credentials": {"MCP_OAUTH_ALLOWED_REDIRECT_URIS": "https://u:pw@h.example/cb"},
+    "database-url-driver": {"DATABASE_URL": "placeholder://u:pw@db/x"},
 }
 
 #: A file named in prose: the whole path token around a configuration file's suffix,
@@ -280,11 +290,24 @@ CREDENTIALS = [
     ("allowed-origins-no-host", {"ALLOWED_ORIGINS": f"https://u:{WORD}@"}),
     ("redirect-uris-userinfo", {"MCP_OAUTH_ALLOWED_REDIRECT_URIS": f"u:{WORD}@localhost"}),
     ("allowed-hosts-userinfo", {"ALLOWED_HOSTS": f"u:{WORD}@app.example:1"}),
-    # The host grammar's other three refusals, reached through a bracket: what follows
-    # `]` is dropped on the way to the comparable form, and the refusal quotes the entry.
+    # What follows `]` was dropped on the way to the comparable form, so these reached the
+    # grammar's other three refusals; since #110 the whole entry is refused first.
     ("allowed-hosts-names-nothing", {"ALLOWED_HOSTS": f"[]u:{WORD}@app.example"}),
     ("allowed-hosts-unspecified", {"ALLOWED_HOSTS": f"[::]u:{WORD}@app.example"}),
-    ("web-bind-wildcard", {"WEB_BIND": f"[*.home.arpa]u:{WORD}@app.example"}),
+    ("web-bind-bracketed-wildcard", {"WEB_BIND": f"[*.home.arpa]u:{WORD}@app.example"}),
+    # #110: each refusal of the host grammar, reached with the credential in the entry.
+    ("allowed-hosts-port", {"ALLOWED_HOSTS": f"a.example,app.example:{WORD}"}),
+    ("allowed-hosts-brackets", {"ALLOWED_HOSTS": f"[{WORD}]"}),
+    ("allowed-hosts-length", {"ALLOWED_HOSTS": f"{WORD}{'a' * 60}"}),
+    ("allowed-hosts-not-a-name", {"ALLOWED_HOSTS": f"*{WORD}"}),
+    ("web-bind-wildcard", {"WEB_BIND": f"*.{WORD}.home.arpa"}),
+    ("allowed-origins-colons", {"ALLOWED_ORIGINS": f"https://{WORD}:1:2"}),
+    ("public-base-url-port-zero", {"PUBLIC_BASE_URL": f"https://{WORD}.example:0"}),
+    ("postgres-host-brackets", {"POSTGRES_HOST": f"[{WORD}]"}),
+    (
+        "redirect-uris-credentials",
+        {"MCP_OAUTH_ALLOWED_REDIRECT_URIS": f"https://u:{WORD}@h.example/cb"},
+    ),
     ("postgres-host-userinfo", {"POSTGRES_HOST": f"u:{WORD}@db"}),
     ("trusted-proxies-userinfo", {"TRUSTED_PROXIES": f"u:{WORD}@10.0.0.1"}),
     # A zone after `%` can hold any text: `ip_network` read one as an address until #111,
@@ -381,6 +404,10 @@ MISPLACED = [
     ("auth-mode-leading-space", {"AUTH_MODE": f" https://app.example/{KEY}"}),
     ("database-url-port-key", {"DATABASE_URL": f"postgresql+asyncpg://u:pw@db:{KEY}/x"}),
     ("database-url-unreadable-key", {"DATABASE_URL": KEY}),
+    # A key written where the driver goes: `make_url` reads it, and the engine's plugin
+    # loader quoted it whole in `migrate`'s output (#110).
+    ("database-url-driver-key", {"DATABASE_URL": f"{KEY}://u:pw@db/x"}),
+    ("database-url-driver-key-dialect", {"DATABASE_URL": f"postgresql+{KEY}://u:pw@db/x"}),
 ]
 CREDENTIALS += MISPLACED
 
@@ -582,6 +609,11 @@ WHOLE_PROCESS = [
         ("public-base-url-encoded-at", "PUBLIC_BASE_URL"),
         ("oidc-issuer-bracketed-key", "OIDC_ISSUER"),
         ("database-url-port-key", "DATABASE_URL"),
+        ("database-url-driver-key", "DATABASE_URL names a driver this image does not ship"),
+        (
+            "database-url-driver-key-dialect",
+            "DATABASE_URL names a driver this image does not ship",
+        ),
     )
 ] + [
     (label, overrides, rule, _PARSER_WORDS)
@@ -627,6 +659,7 @@ TRANSLATIONS = [
     ("postgres-host", config._database_host, f"postgresql://u:{KEY}%40db"),
     ("trusted-proxies", Settings._validate_trusted_proxies, f"127.0.0.1,{KEY}"),
     ("database-url", Settings._validate_database_url, f"postgresql+asyncpg://u:pw@db:{KEY}/x"),
+    ("postgres-host-brackets", config._database_host, f"[{KEY}]"),
     ("web-port", Settings._validate_web_port, "9" * 4301),
 ]
 
@@ -639,3 +672,184 @@ def test_a_translation_carries_nothing_of_the_native_refusal(label, call, value)
     printed = "".join(traceback.format_exception(refused.value))
     for said in (KEY[:8], "digits", "4301"):
         assert said not in printed
+
+
+# --- #110: a host setting is judged whole ------------------------------------------
+#
+# `validate_host_pattern` judged the normalised entry, and `normalize_host` drops
+# everything after a single colon, so an entry holding userinfo lost its password and
+# its host before the grammar saw it: `u:pw@x.home.arpa` was accepted as the host `u`.
+
+#: (setting, what goes in front of the shape, what goes after it, what the refusal names).
+#: A list setting has an accepted entry first, so the refusal must name entry 2.
+HOST_SETTINGS = [
+    ("ALLOWED_HOSTS", "a.home.arpa,", "", "ALLOWED_HOSTS entry 2"),
+    ("WEB_BIND", "", "", "WEB_BIND"),
+    ("PUBLIC_BASE_URL", "https://", "", "PUBLIC_BASE_URL"),
+    ("ALLOWED_ORIGINS", "https://a.home.arpa,https://", "", "ALLOWED_ORIGINS entry 2"),
+]
+#: The acceptance's shapes, the credential in each part that can carry one.
+HOST_SHAPES = {
+    "user-password": f"u:{WORD}@x.home.arpa",
+    "password-alone": f":{WORD}@x.home.arpa",
+    "user-alone": f"{WORD}@x.home.arpa",
+    "port-word": f"x.home.arpa:{WORD}",
+    "port-zero": "x.home.arpa:0",
+    "port-65536": "x.home.arpa:65536",
+    "port-digits": "x.home.arpa:" + "9" * 5000,
+    "path": f"x.home.arpa/{WORD}",
+    "query": f"x.home.arpa?{WORD}",
+    "fragment": f"x.home.arpa#{WORD}",
+}
+HOST_ROWS = [
+    (f"{setting.lower()}-{shape}", setting, before + value + after, named)
+    for setting, before, after, named in HOST_SETTINGS
+    for shape, value in HOST_SHAPES.items()
+]
+
+
+@pytest.mark.parametrize(
+    ("setting", "value", "named"), [r[1:] for r in HOST_ROWS], ids=[r[0] for r in HOST_ROWS]
+)
+def test_a_host_setting_is_refused_whole_and_quotes_nothing(monkeypatch, setting, value, named):
+    refused = _refused(monkeypatch, {setting: value})
+    (error,) = refused.errors(include_input=False)
+    assert error["loc"] == (setting.lower(),) and error["type"] == "value_error"
+    # The setting, and in a list the entry's position, then the rule (or `'s host`).
+    assert re.match(rf"Value error, {re.escape(named)}(?: |'s host )", error["msg"])
+    text = FOOTER.sub("", str(refused))
+    for stretch in (WORD, WORD[:8], WORD[-8:], "x.home.arpa", "65536", "9" * 8):
+        assert stretch not in text
+
+
+#: A redirect pattern is the operator's configuration: a password in it is a password
+#: kept in the open, so userinfo in its authority is refused, as in ALLOWED_ORIGINS.
+@pytest.mark.parametrize(
+    "value",
+    [
+        f"https://u:{WORD}@h.example/cb",
+        f"https://:{WORD}@h.example/cb",
+        f"https://{WORD}@h.example/cb",
+        f"http://u:{WORD}@localhost:*",
+    ],
+    ids=["user-password", "password-alone", "user-alone", "loopback-any-port"],
+)
+def test_a_redirect_pattern_with_userinfo_is_refused(monkeypatch, value):
+    refused = _refused(
+        monkeypatch, {"MCP_OAUTH_ALLOWED_REDIRECT_URIS": f"https://a.example/cb,{value}"}
+    )
+    (error,) = refused.errors(include_input=False)
+    assert (
+        error["msg"]
+        == "Value error, MCP_OAUTH_ALLOWED_REDIRECT_URIS entry 2 carries no credentials"
+    )
+    for stretch in (WORD, WORD[:8], WORD[-8:]):
+        assert stretch not in str(refused)
+
+
+@pytest.mark.parametrize(
+    "value", ["http://localhost:*", "https://*.example.com/*", "https://h.example/realm@x/cb"]
+)
+def test_a_redirect_pattern_without_userinfo_is_kept(monkeypatch, value):
+    for key, setting in {**SECRETS, "MCP_OAUTH_ALLOWED_REDIRECT_URIS": value}.items():
+        monkeypatch.setenv(key, setting)
+    assert Settings(_env_file=None).mcp_oauth_allowed_redirect_uri_patterns == [value]
+
+
+LABEL63 = "a" * 63
+NAME253 = ".".join(["b" * 63, "c" * 63, "d" * 63, "e" * 61])
+
+
+@pytest.mark.parametrize(
+    ("setting", "value"),
+    [
+        ("ALLOWED_HOSTS", "a" * 64),
+        ("ALLOWED_HOSTS", f"{'a' * 64}.home.arpa"),
+        ("ALLOWED_HOSTS", NAME253 + "f"),
+        ("ALLOWED_HOSTS", "9" * 5000),
+        ("WEB_BIND", "a" * 64),
+        ("PUBLIC_BASE_URL", f"https://{NAME253}f"),
+        ("ALLOWED_ORIGINS", f"https://{'a' * 64}.home.arpa"),
+    ],
+    ids=["label-64", "label-64-in-name", "name-254", "digits-5000", "bind", "base", "origins"],
+)
+def test_a_name_longer_than_dns_allows_is_refused(monkeypatch, setting, value):
+    refused = _refused(monkeypatch, {setting: value})
+    assert "is longer than a DNS name may be" in str(refused)
+    assert value[-20:] not in str(refused)
+
+
+@pytest.mark.parametrize(
+    ("setting", "value"),
+    [
+        ("ALLOWED_HOSTS", LABEL63),
+        ("ALLOWED_HOSTS", f"*.{LABEL63}.home.arpa"),
+        ("ALLOWED_HOSTS", NAME253),
+        ("ALLOWED_HOSTS", NAME253 + "."),
+        ("WEB_BIND", NAME253),
+        ("PUBLIC_BASE_URL", f"https://{NAME253}:8443"),
+        ("ALLOWED_ORIGINS", f"https://{LABEL63}.home.arpa"),
+    ],
+    ids=["label-63", "wildcard-label-63", "name-253", "name-253-dotted", "bind", "base", "origins"],
+)
+def test_a_name_at_dns_limits_is_accepted(monkeypatch, setting, value):
+    for key, kept in {**SECRETS, setting: value}.items():
+        monkeypatch.setenv(key, kept)
+    Settings(_env_file=None)
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["[999]", "[" + "9" * 5000 + "]", "[db]", "[192.0.2.1]", "[]", "db]", "[::1"],
+    ids=["digits", "digits-5000", "name", "ipv4", "empty", "stray-close", "unclosed"],
+)
+def test_postgres_host_brackets_hold_an_ipv6_address_alone(monkeypatch, value):
+    text = str(_refused(monkeypatch, {"POSTGRES_HOST": value}))
+    assert "POSTGRES_HOST holds brackets around something other than an IPv6 address" in text
+    assert "999" not in text
+
+
+@pytest.mark.parametrize(
+    ("value", "host"),
+    [
+        ("db", "db"),
+        ("[::1]", "[::1]"),
+        ("::1", "[::1]"),
+        ("[fd00::10]", "[fd00::10]"),
+        ("/var/run/postgresql", "/var/run/postgresql"),
+    ],
+)
+def test_postgres_host_keeps_what_it_accepted(monkeypatch, value, host):
+    for key, kept in {**SECRETS, "POSTGRES_HOST": value}.items():
+        monkeypatch.setenv(key, kept)
+    url = Settings(_env_file=None).database_url
+    assert f"@{host}:5432/" in url
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "placeholder://u:pw@db/x",
+        "postgresql://u:pw@db/x",
+        "postgresql+psycopg2://u:pw@db/x",
+        "POSTGRESQL+ASYNCPG://u:pw@db/x",
+        "sqlite+aiosqlite:///x.db",
+    ],
+)
+def test_database_url_names_the_driver_the_image_ships(monkeypatch, value):
+    refused = _refused(monkeypatch, {"DATABASE_URL": value})
+    (error,) = refused.errors(include_input=False)
+    assert error["msg"] == (
+        "Value error, DATABASE_URL names a driver this image does not ship — "
+        "postgresql+asyncpg://user:password@host:port/database"
+    )
+    driver = value.partition(":")[0]
+    if driver.lower() != "postgresql":
+        assert driver not in str(refused)
+
+
+def test_database_url_accepts_the_shipped_driver(monkeypatch):
+    value = "postgresql+asyncpg://u:pw@db:5432/x"
+    for key, kept in {**SECRETS, "DATABASE_URL": value}.items():
+        monkeypatch.setenv(key, kept)
+    assert Settings(_env_file=None).database_url == value

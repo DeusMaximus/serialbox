@@ -4485,21 +4485,23 @@ _ECHO_SITES61 = [
         _HOSTS61,
         'f"{where} names no host")',
         'f"{where} names no host: {entry}")',
-        (f"{_NOTHING61}[host-names-nothing]", f"{_QUOTES61}[allowed-hosts-names-nothing]"),
+        # #110 refuses the bracketed credential rows before this sentence; no entry with a
+        # credential reaches it now (its host is empty and its port is digits).
+        (f"{_NOTHING61}[host-names-nothing]",),
     ),
     (
         "host-unspecified",
         _HOSTS61,
         'f"{where} is an unspecified address, not a name")',
         'f"{where} is an unspecified address, not a name: {entry}")',
-        (f"{_NOTHING61}[host-unspecified]", f"{_QUOTES61}[allowed-hosts-unspecified]"),
+        (f"{_NOTHING61}[host-unspecified]",),
     ),
     (
         "host-not-a-name",
         _HOSTS61,
         'f"{where} is not a host name, an IP address or a "',
         'f"{where} is not a host name ({entry}), an IP address or a "',
-        (f"{_QUOTES61}[allowed-hosts-userinfo]", f"{_QUOTES61}[allowed-hosts-second-entry-key]"),
+        (f"{_QUOTES61}[allowed-hosts-not-a-name]",),
     ),
     (
         "host-wildcard",
@@ -4577,9 +4579,10 @@ CASES += [
     (
         "file61-ipv6-address-native",
         _CONFIG61,
-        '        except ValueError:\n            raise ValueError(\n                "POSTGRES_HOST',
+        "        except ValueError:\n            raise ValueError(\n"
+        '                "POSTGRES_HOST is a',
         "        except ValueError as native:\n            raise ValueError(\n"
-        '                str(native) or "POSTGRES_HOST',
+        '                str(native) or "POSTGRES_HOST is a',
         _K61,
         (
             f"{_QUOTES61}[postgres-host-encoded-dsn]",
@@ -4589,8 +4592,10 @@ CASES += [
     (
         "file61-database-url-left-to-the-engine",
         _CONFIG61,
-        "            make_url(value)\n        except (ArgumentError, ValueError):\n",
-        "            pass\n        except (ArgumentError, ValueError):\n",
+        "            url = make_url(value)\n        except (ArgumentError, ValueError):\n",
+        # #110 reads the driver from the parsed URL: one that parses is the engine's.
+        '            url = make_url("postgresql+asyncpg://")\n'
+        "        except (ArgumentError, ValueError):\n",
         _K61,
         (
             f"{_FILES61}[database-url]",
@@ -5269,6 +5274,441 @@ CASES += [
         "        type=uuid.UUID,\n",
         _K102,
         (_SIC + "test_the_command_quotes_nothing_typed_into_a_flag",),
+    ),
+]
+
+# --- #110: a host setting is judged whole before it is reduced, by the API and by the web
+# image's startup script alike. Held by the corpus in tests/test_ingress.py, which builds
+# `Settings` and runs the script under `sh` over the same rows with literal verdicts, and by
+# tests/test_settings_errors.py, which holds each refusal to its setting, its position
+# and nothing of the value. One mutant for each new check on each side, for each setting
+# that could skip it (judging `urlsplit`'s host, or trimming any whitespace), and for each
+# new refusal quoting its entry. The script prints no refusal of its own for a host, so
+# its quoting mutant is a line written for a refused entry.
+_HOSTS110 = ROOT / "app/hostnames.py"
+_K110 = "judge_every_host_alike"
+_ROW110 = "tests/test_ingress.py::test_the_script_and_the_api_judge_every_host_alike"
+_WHOLE110 = f"{_T61}test_a_host_setting_is_refused_whole_and_quotes_nothing"
+_HOST_CASES110 = [
+    # (label, file, anchor, replacement, the corpus row that must go red)
+    # -- the API's grammar
+    (
+        "api-alphabet-unchecked",
+        _HOSTS110,
+        "    if not _HOST_ENTRY_ALPHABET.fullmatch(entry):\n",
+        "    if False:\n",
+        "hosts-kelvin-sign",
+    ),
+    (
+        "api-bracket-tail-ignored",
+        _HOSTS110,
+        '                literal = ""  # brackets around more than an address, or never closed\n',
+        "                pass\n",
+        "hosts-brackets-then-text",
+    ),
+    (
+        "api-bracket-unclosed",
+        _HOSTS110,
+        "            elif rest or not closed:\n",
+        "            elif rest:\n",
+        "hosts-brackets-unclosed",
+    ),
+    (
+        "api-port-unchecked",
+        _HOSTS110,
+        "    if port is not None and not _is_port(port):\n",
+        "    if False:\n",
+        "hosts-port-word",
+    ),
+    (
+        "api-port-65536",
+        _HOSTS110,
+        "int(digits) <= 65535",
+        "int(digits) <= 65536",
+        "hosts-port-65536",
+    ),
+    (
+        "api-port-zero",
+        _HOSTS110,
+        '    digits = text.lstrip("0")\n',
+        '    digits = text.lstrip("0") or "0"\n',
+        "hosts-port-zero",
+    ),
+    ("api-label-64", _HOSTS110, "MAX_LABEL = 63", "MAX_LABEL = 64", "hosts-label-64"),
+    ("api-name-254", _HOSTS110, "MAX_NAME = 253", "MAX_NAME = 254", "hosts-name-254"),
+    (
+        "api-length-unchecked",
+        _HOSTS110,
+        "    if len(normalized) > MAX_NAME or any(len(label) > MAX_LABEL for label in "
+        'normalized.split(".")):\n',
+        "    if False:\n",
+        "hosts-digits-5000",
+    ),
+    (
+        "api-unspecified-unchecked",
+        _HOSTS110,
+        "        if address.is_unspecified:\n",
+        "        if False:\n",
+        "hosts-unspecified-v6-long",
+    ),
+    # -- a setting that skips it
+    (
+        "api-base-judges-urlsplits-host",
+        _CONFIG61,
+        '            authority, where="PUBLIC_BASE_URL\'s host"',
+        '            parsed.hostname, where="PUBLIC_BASE_URL\'s host"',
+        "base-tab-in-host",
+    ),
+    (
+        "api-base-scheme-after-controls",
+        _CONFIG61,
+        "    if not separator or not scheme.isascii() or "
+        'scheme.lower() not in ("http", "https"):\n',
+        "    if not separator:\n",
+        "base-c0-before-scheme",
+    ),
+    (
+        "api-base-any-whitespace-trimmed",
+        _CONFIG61,
+        '        value = value.strip(_ASCII_SPACE).rstrip("/")\n',
+        '        value = value.strip().rstrip("/")\n',
+        "base-no-break-space",
+    ),
+    (
+        "api-bind-any-whitespace-trimmed",
+        _CONFIG61,
+        "        value = value.strip(_ASCII_SPACE)\n        if value in (",
+        "        value = value.strip()\n        if value in (",
+        "bind-no-break-space",
+    ),
+    (
+        "api-hosts-any-whitespace-trimmed",
+        _CONFIG61,
+        "    return trusted_proxy_entries(value)\n",
+        "    return split_csv(value)\n",
+        "hosts-no-break-space",
+    ),
+    # -- the script's grammar
+    (
+        "script-bracket-tail-ignored",
+        _ENVSH,
+        "                            serialbox_has_port=1\n                            ;;\n"
+        "                        *) return 1 ;;\n",
+        "                            serialbox_has_port=1\n                            ;;\n"
+        "                        *) ;;\n",
+        "hosts-brackets-then-text",
+    ),
+    (
+        "script-url-bare-ipv6",
+        _ENVSH,
+        '                    [ "$3" != 1 ] || return 1\n',
+        "",
+        "base-bare-v6",
+    ),
+    (
+        "script-bracketed-port-unchecked",
+        _ENVSH,
+        '                serialbox_is_port "$serialbox_port" || return 1\n            fi\n',
+        "            fi\n",
+        "hosts-v6-port-word",
+    ),
+    (
+        "script-port-unchecked",
+        _ENVSH,
+        '            serialbox_is_port "$serialbox_port" || return 1\n            ;;\n',
+        "            ;;\n",
+        "hosts-port-word",
+    ),
+    (
+        "script-port-65536",
+        _ENVSH,
+        '[ "$serialbox_digits" -le 65535 ]',
+        '[ "$serialbox_digits" -le 65536 ]',
+        "hosts-port-65536",
+    ),
+    (
+        "script-port-zero",
+        _ENVSH,
+        '    serialbox_digits="${1#"${1%%[!0]*}"}"\n',
+        '    serialbox_digits="$1"\n',
+        "hosts-port-zero",
+    ),
+    (
+        "script-port-to-test-whole",
+        _ENVSH,
+        '[ "${#serialbox_digits}" -le 5 ] && ',
+        "",
+        "hosts-port-5000-digits",
+    ),
+    (
+        "script-label-64",
+        _ENVSH,
+        '[ "${#serialbox_label}" -le 63 ]',
+        '[ "${#serialbox_label}" -le 64 ]',
+        "hosts-label-64",
+    ),
+    ("script-name-254", _ENVSH, '[ "${#1}" -le 253 ]', '[ "${#1}" -le 254 ]', "hosts-name-254"),
+    (
+        "script-label-characters",
+        _ENVSH,
+        '""|-*|*-|*[!abcdefghijklmnopqrstuvwxyz0123456789_-]*) return 1 ;;',
+        '""|-*|*-) return 1 ;;',
+        "hosts-semicolon-alone",
+    ),
+    (
+        "script-label-hyphens",
+        _ENVSH,
+        '""|-*|*-|*[!abcdefghijklmnopqrstuvwxyz0123456789_-]*) return 1 ;;',
+        '""|*[!abcdefghijklmnopqrstuvwxyz0123456789_-]*) return 1 ;;',
+        "hosts-leading-hyphen",
+    ),
+    (
+        "script-wildcard-anywhere",
+        _ENVSH,
+        '            [ "$2" = 1 ] || return 1\n',
+        "",
+        "bind-wildcard",
+    ),
+    (
+        "script-unspecified-v6",
+        _ENVSH,
+        "                *[123456789abcdefABCDEF]*) ;;\n                *) return 1 ;;\n",
+        "                *) ;;\n",
+        "hosts-unspecified-v6-long",
+    ),
+    (
+        "script-unspecified-v4",
+        _ENVSH,
+        '        [ "$serialbox_host" != 0.0.0.0 ] || return 1\n',
+        "",
+        "hosts-unspecified-v4",
+    ),
+    # -- the script's three inputs
+    (
+        "script-hosts-split-at-a-space",
+        _ENVSH,
+        'serialbox_hosts="${ALLOWED_HOSTS:-},"',
+        "serialbox_hosts=\"$(printf '%s' \"${ALLOWED_HOSTS:-}\" | tr ' ' ','),\"",
+        "hosts-space-inside",
+    ),
+    (
+        "script-untrimmed",
+        _ENVSH,
+        '    serialbox_trimmed="${1#"${1%%[!$serialbox_space]*}"}"\n',
+        '    serialbox_trimmed="$1"\n',
+        "hosts-ascii-space-and-empties",
+    ),
+    (
+        "script-base-any-scheme",
+        _ENVSH,
+        "    [Hh][Tt][Tt][Pp]://*|[Hh][Tt][Tt][Pp][Ss]://*)\n",
+        "    *://*)\n",
+        "base-ftp",
+    ),
+    (
+        "script-base-one-slash-off",
+        _ENVSH,
+        '        */) serialbox_base="${serialbox_base%/}" ;;\n',
+        '        */) serialbox_base="${serialbox_base%/}"; break ;;\n',
+        "base-upper-case",
+    ),
+    (
+        "script-base-wildcard",
+        _ENVSH,
+        'if serialbox_host_name "${serialbox_base#*://}" 0 1; then',
+        'if serialbox_host_name "${serialbox_base#*://}" 1 1; then',
+        "base-wildcard",
+    ),
+    (
+        "script-base-not-a-url",
+        _ENVSH,
+        'if serialbox_host_name "${serialbox_base#*://}" 0 1; then',
+        'if serialbox_host_name "${serialbox_base#*://}" 0 0; then',
+        "base-bare-v6",
+    ),
+    (
+        "script-bind-wildcard",
+        _ENVSH,
+        'if serialbox_host_name "$serialbox_trimmed" 0 0; then',
+        'if serialbox_host_name "$serialbox_trimmed" 1 0; then',
+        "bind-wildcard",
+    ),
+    (
+        "script-hosts-unjudged",
+        _ENVSH,
+        'if serialbox_host_name "$serialbox_trimmed" 1 0; then',
+        'if serialbox_host_name "$serialbox_trimmed" 1 0 || true; then',
+        "hosts-user-password",
+    ),
+    (
+        "script-refusal-quotes-the-entry",
+        _ENVSH,
+        '    if serialbox_host_name "$serialbox_trimmed" 1 0; then\n'
+        '        serialbox_add_name "$serialbox_name"\n    fi\n',
+        '    if serialbox_host_name "$serialbox_trimmed" 1 0; then\n'
+        '        serialbox_add_name "$serialbox_name"\n'
+        '    else\n        echo "serialbox: ALLOWED_HOSTS entry $serialbox_trimmed" >&2\n    fi\n',
+        "hosts-user-password",
+    ),
+]
+CASES += [
+    (f"host110-{label}", path, anchor, mutant, _K110, (f"{_ROW110}[{row}]",))
+    for label, path, anchor, mutant, row in _HOST_CASES110
+]
+CASES += [
+    # The settings the script does not read, and the checks outside the host grammar.
+    (
+        "host110-api-url-bare-ipv6",
+        _HOSTS110,
+        "            if in_url:\n",
+        "            if False:\n",
+        _K61,
+        (f"{_FILES61}[host-bare-ipv6-in-url]",),
+    ),
+    (
+        "host110-api-origins-judge-urlsplits-host",
+        _CONFIG61,
+        '                authority, where=f"{where}\'s host"',
+        '                parsed.hostname, where=f"{where}\'s host"',
+        _K61,
+        (f"{_WHOLE110}[allowed_origins-port-zero]", f"{_FILES61}[host-bare-ipv6-in-url]"),
+    ),
+    (
+        "host110-api-port-digits-unchecked",
+        _HOSTS110,
+        '    if not re.fullmatch(r"[0-9]+", text):\n',
+        "    if not text:\n",
+        _K61,
+        (f"{_WHOLE110}[allowed_hosts-port-word]",),
+    ),
+    (
+        "host110-api-port-length-unchecked",
+        _HOSTS110,
+        "    return 0 < len(digits) <= 5 and int(digits) <= 65535\n",
+        "    return 0 < len(digits) and int(digits) <= 65535\n",
+        _K61,
+        (f"{_WHOLE110}[allowed_hosts-port-digits]",),
+    ),
+    (
+        "host110-api-redirect-credentials-unchecked",
+        _CONFIG61,
+        '            if "@" in parsed.netloc:\n'
+        '                raise ValueError(f"{where} carries no',
+        '            if False:\n                raise ValueError(f"{where} carries no',
+        "redirect_pattern_with_userinfo",
+        (f"{_T61}test_a_redirect_pattern_with_userinfo_is_refused[password-alone]",),
+    ),
+    (
+        "host110-api-driver-unchecked",
+        _CONFIG61,
+        "        if url.drivername != DATABASE_DRIVER:\n",
+        "        if False:\n",
+        _K61,
+        (
+            f"{_PROCESS61}[database-url-driver-key-migrate]",
+            f"{_FILES61}[database-url-driver]",
+        ),
+    ),
+    (
+        "host110-api-postgres-brackets-unchecked",
+        _CONFIG61,
+        '    if bracketed or "[" in host or "]" in host:\n',
+        "    if False:\n",
+        _K61,
+        (f"{_FILES61}[postgres-host-brackets]",),
+    ),
+    (
+        "host110-api-postgres-stray-bracket",
+        _CONFIG61,
+        '    if bracketed or "[" in host or "]" in host:\n',
+        "    if bracketed:\n",
+        _K61,
+        (f"{_T61}test_postgres_host_brackets_hold_an_ipv6_address_alone[stray-close]",),
+    ),
+]
+_ECHO_SITES110 = [
+    # (label, file, the refusal's text as written, the same text quoting the value,
+    #  the tests that see it)
+    (
+        "host-character",
+        _HOSTS110,
+        'f"{where} holds a character no host does: a host is a name or an IP address "',
+        'f"{where} holds a character no host does ({entry}): a host is a name or an IP address "',
+        (f"{_NOTHING61}[host-character]", f"{_QUOTES61}[allowed-hosts-userinfo]"),
+    ),
+    (
+        "host-colons",
+        _HOSTS110,
+        'f"{where} has more than one colon: a URL holds an IPv6 address only in brackets"',
+        'f"{where} has more than one colon ({entry}): a URL holds an IPv6 address only in "\n'
+        '                    "brackets"',
+        (f"{_QUOTES61}[allowed-origins-colons]",),
+    ),
+    (
+        "host-not-ipv6",
+        _HOSTS110,
+        'f"{where} is not an IPv6 address, the one host written in brackets or with "',
+        'f"{where} is not an IPv6 address ({entry}), the one host written in brackets or with "',
+        (f"{_NOTHING61}[host-not-ipv6]", f"{_QUOTES61}[allowed-hosts-brackets]"),
+    ),
+    (
+        "host-port",
+        _HOSTS110,
+        'f"{where} has a port that is not a number from 1 to 65535")',
+        'f"{where} has a port that is not a number from 1 to 65535: {entry}")',
+        (
+            f"{_NOTHING61}[host-port]",
+            f"{_QUOTES61}[allowed-hosts-port]",
+            f"{_QUOTES61}[public-base-url-port-zero]",
+        ),
+    ),
+    (
+        "host-length",
+        _HOSTS110,
+        'f"{where} is longer than a DNS name may be: a label of at most "',
+        'f"{where} is longer than a DNS name may be ({entry}): a label of at most "',
+        (f"{_NOTHING61}[host-length]", f"{_QUOTES61}[allowed-hosts-length]"),
+    ),
+    (
+        "postgres-host-brackets",
+        _CONFIG61,
+        '"POSTGRES_HOST holds brackets around something other than an IPv6 address"\n',
+        'f"POSTGRES_HOST holds brackets around something other than an IPv6 address: {value}"\n',
+        (f"{_NOTHING61}[postgres-host-brackets]", f"{_QUOTES61}[postgres-host-brackets]"),
+    ),
+    (
+        "redirect-uris-credentials",
+        _CONFIG61,
+        'raise ValueError(f"{where} carries no credentials")',
+        'raise ValueError(f"{where} carries no credentials: {entry}")',
+        (f"{_NOTHING61}[redirect-uris-credentials]", f"{_QUOTES61}[redirect-uris-credentials]"),
+    ),
+    (
+        "database-url-driver",
+        _CONFIG61,
+        'f"DATABASE_URL names a driver this image does not ship — "',
+        'f"DATABASE_URL names a driver this image does not ship ({url.drivername}) — "',
+        (
+            f"{_QUOTES61}[database-url-driver-key]",
+            f"{_PROCESS61}[database-url-driver-key-migrate]",
+        ),
+    ),
+]
+CASES += [
+    (f"host110-echo-{label}", path, anchor, echo, _K61, tests)
+    for label, path, anchor, echo, tests in _ECHO_SITES110
+]
+CASES += [
+    # `ipaddress`'s own refusal, which quotes the text it could not read.
+    (
+        "host110-postgres-brackets-native",
+        _CONFIG61,
+        "        except ValueError:\n            raise ValueError(\n"
+        '                "POSTGRES_HOST holds brackets',
+        "        except ValueError as native:\n            raise ValueError(\n"
+        '                str(native) or "POSTGRES_HOST holds brackets',
+        _K61,
+        (f"{_QUOTES61}[postgres-host-brackets]",),
     ),
 ]
 

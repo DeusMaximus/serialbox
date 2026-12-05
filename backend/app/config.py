@@ -71,6 +71,31 @@ def trusted_proxy_entries(value: str) -> list[str]:
     return [entry for entry in trimmed if entry]
 
 
+def allowed_host_entries(value: str) -> list[str]:
+    """ALLOWED_HOSTS as its entries, split and trimmed as TRUSTED_PROXIES' are (#110): the
+    web image's startup script splits it on commas alone and trims ASCII's whitespace,
+    so the two number the entries alike and see the same text in each."""
+    return trusted_proxy_entries(value)
+
+
+#: The one database driver the image ships (#110): the async engine needs an async
+#: driver, and asyncpg is the only one installed. The suite, Alembic and CI all use it.
+#: Any other name reaches SQLAlchemy's plugin loader, whose refusal quotes it whole.
+DATABASE_DRIVER = "postgresql+asyncpg"
+
+
+def _origin_authority(value: str) -> str | None:
+    """The text between an http(s) origin's `scheme://` and its end, as it was written,
+    or None when the value does not start with one (#110). `urlsplit` drops a tab, a
+    carriage return and a newline anywhere and C0 controls in front before it parses,
+    so the host it reports is not always the text the operator wrote, nor the text the
+    web image's startup script reads: the host grammar judges the authority as written."""
+    scheme, separator, rest = value.partition("://")
+    if not separator or not scheme.isascii() or scheme.lower() not in ("http", "https"):
+        return None
+    return rest.rstrip("/")
+
+
 #: WEB_PORT's one refusal, for every way its value fails (#61).
 _WEB_PORT_RULE = "WEB_PORT is a port number from 1 to 65535"
 
@@ -105,7 +130,17 @@ def _database_host(value: str) -> str:
     `%25` would parse and then fail to resolve. A colon anywhere else is refused:
     the port is POSTGRES_PORT, and `db:5433` would otherwise be bracketed as an
     address and fail at the resolver, far from the setting that caused it."""
-    host = value[1:-1] if value.startswith("[") and value.endswith("]") else value
+    bracketed = value.startswith("[") and value.endswith("]")
+    host = value[1:-1] if bracketed else value
+    # Brackets hold an IPv6 address and nothing else (#110): `[999]` named no address,
+    # and went to the resolver as the name `999`.
+    if bracketed or "[" in host or "]" in host:
+        try:
+            IPv6Address(host)
+        except ValueError:
+            raise ValueError(
+                "POSTGRES_HOST holds brackets around something other than an IPv6 address"
+            ) from None
     if ":" in host:
         try:
             IPv6Address(host)
@@ -250,11 +285,13 @@ class Settings(BaseSettings):
     @field_validator("public_base_url")
     @classmethod
     def _validate_public_base_url(cls, value: str) -> str:
-        value = value.strip().rstrip("/")
+        # ASCII's whitespace alone, as the web image's startup script trims it (#110).
+        value = value.strip(_ASCII_SPACE).rstrip("/")
         if not value:
             return ""
         parsed = _url(value, "PUBLIC_BASE_URL")
-        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        authority = _origin_authority(value)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname or authority is None:
             raise ValueError(
                 "PUBLIC_BASE_URL must be an absolute http:// or https:// URL with a host"
             )
@@ -268,17 +305,21 @@ class Settings(BaseSettings):
         if not _port_is_valid(parsed):
             raise ValueError("PUBLIC_BASE_URL has an invalid port")
         # The host joins the allowlist, so it obeys the allowlist grammar — a
-        # `*` here would otherwise admit every Host (upstream PR #196 review, P3-1).
-        validate_host_pattern(parsed.hostname, where="PUBLIC_BASE_URL's host", allow_wildcard=False)
+        # `*` here would otherwise admit every Host (upstream PR #196 review, P3-1). The
+        # authority as written is judged, port and all, not `parsed.hostname` (#110).
+        validate_host_pattern(
+            authority, where="PUBLIC_BASE_URL's host", allow_wildcard=False, in_url=True
+        )
         return value
 
     @field_validator("allowed_hosts")
     @classmethod
     def _validate_allowed_hosts(cls, value: str) -> str:
-        # Judged on the normalised form the guard matches, not the raw spelling:
-        # `*:8080` loses its port on the way to matching and becomes `*` (PR
-        # upstream #196 review, P3-1). `*.example.home.arpa` is the one accepted wildcard.
-        for n, entry in enumerate(split_csv(value), start=1):
+        # Judged whole, and then on the normalised form the guard matches: `*:8080` loses
+        # its port on the way to matching and becomes `*` (PR upstream #196 review, P3-1),
+        # and `u:pw@x.home.arpa` became `u` (#110). `*.example.home.arpa` is the one
+        # accepted wildcard.
+        for n, entry in enumerate(allowed_host_entries(value), start=1):
             validate_host_pattern(entry, where=f"ALLOWED_HOSTS entry {n}", allow_wildcard=True)
         return value
 
@@ -287,8 +328,8 @@ class Settings(BaseSettings):
     def _validate_web_bind(cls, value: str) -> str:
         # Also a name the instance answers to, so the same grammar; the
         # unspecified addresses are the exception — they bind everything and
-        # name nothing.
-        value = value.strip()
+        # name nothing. ASCII's whitespace alone, as the startup script trims it (#110).
+        value = value.strip(_ASCII_SPACE)
         if value in ("", "0.0.0.0", "::", "[::]"):
             return value
         validate_host_pattern(value, where="WEB_BIND", allow_wildcard=False)
@@ -366,6 +407,11 @@ class Settings(BaseSettings):
             parsed = _url(entry, where)
             if parsed.scheme not in ("http", "https") or not parsed.netloc:
                 raise ValueError(f"{where} is not an http(s) URI pattern")
+            # Any `@` in the authority is credentials, as in ALLOWED_ORIGINS (#110). The
+            # pattern is never sent anywhere, but it is the operator's configuration, and
+            # a password in it is a password kept in the open.
+            if "@" in parsed.netloc:
+                raise ValueError(f"{where} carries no credentials")
         return value
 
     @property
@@ -407,7 +453,8 @@ class Settings(BaseSettings):
         for n, entry in enumerate(split_csv(value), start=1):
             where = f"ALLOWED_ORIGINS entry {n}"
             parsed = _url(entry, where)
-            if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            authority = _origin_authority(entry)
+            if parsed.scheme not in ("http", "https") or not parsed.hostname or authority is None:
                 raise ValueError(f"{where} is not an origin — scheme://host[:port]")
             # Any `@` in the authority: `parsed.username` missed a password alone (#61).
             if parsed.path.strip("/") or parsed.query or parsed.fragment or "@" in parsed.netloc:
@@ -415,8 +462,11 @@ class Settings(BaseSettings):
                     f"{where} is not a bare origin — no path, query, fragment or credentials"
                 )
             # Origins are exact: `http://*:8080` would be a wildcard pattern to
-            # the guard's fnmatch (upstream PR #196 review, the P3-1 sweep).
-            validate_host_pattern(parsed.hostname, where=f"{where}'s host", allow_wildcard=False)
+            # the guard's fnmatch (upstream PR #196 review, the P3-1 sweep). The
+            # authority as written is judged, port and all (#110).
+            validate_host_pattern(
+                authority, where=f"{where}'s host", allow_wildcard=False, in_url=True
+            )
         return value
 
     @field_validator("database_url")
@@ -428,12 +478,20 @@ class Settings(BaseSettings):
         if not value:
             return value
         try:
-            make_url(value)
+            url = make_url(value)
         except (ArgumentError, ValueError):
             raise ValueError(
                 "DATABASE_URL is not a URL SQLAlchemy can read — "
                 "driver://user:password@host:port/database"
             ) from None
+        # A driver the image does not ship reaches SQLAlchemy's plugin loader at the
+        # engine, whose refusal quotes the name: a key written where the driver goes
+        # was printed by `migrate` (#110).
+        if url.drivername != DATABASE_DRIVER:
+            raise ValueError(
+                f"DATABASE_URL names a driver this image does not ship — "
+                f"{DATABASE_DRIVER}://user:password@host:port/database"
+            )
         return value
 
     @field_validator("audit_retention_days")

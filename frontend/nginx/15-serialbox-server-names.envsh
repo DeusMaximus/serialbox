@@ -8,12 +8,21 @@
 # something, and ALLOWED_HOSTS. The two derivations are held equal by
 # backend/tests/test_ingress.py, which runs this file under `sh` over one corpus.
 #
-# Normalisation, matching the API's: lowercase; ports dropped (nginx matches
-# server_name on the host alone); an IPv6 literal bracketed; terminal DNS dots
-# dropped (nginx drops them from the request Host before matching, so a dotted
-# server_name would never match — upstream PR #196 review, P3-3); duplicates skipped
-# (nginx warns on a repeated server_name); the one wildcard form is `*.domain`,
-# any other `*` placement is ignored here and refused by the API at startup.
+# Each host entry is judged whole first, by the grammar the API's own check holds
+# (backend/app/hostnames.py, validate_host_pattern; #110): a host and an optional
+# `:port`, in ASCII, with no credentials, path, query, fragment or whitespace. An
+# entry the API refuses renders no name, and the script prints nothing of it: the
+# API refuses it at start, and its refusal, which names the setting and the entry's
+# position, is the one the operator reads (the stack's `web` waits on a healthy `api`).
+# Before #110 the script reduced an entry it had not judged, so `u:pw@x.home.arpa`
+# rendered `u`, a `;` reached the `server_name` directive, and the start line below
+# printed both whole.
+#
+# Normalisation of an accepted entry, matching the API's: lowercase; ports dropped
+# (nginx matches server_name on the host alone); an IPv6 literal bracketed; one
+# terminal DNS dot dropped (nginx drops it from the request Host before matching, so a
+# dotted server_name would never match — upstream PR #196 review, P3-3); duplicates
+# skipped (nginx warns on a repeated server_name); the one wildcard form is `*.domain`.
 # It also renders TRUSTED_PROXIES into `set_real_ip_from` directives, and judges
 # each entry before it renders it (#111): an entry is an IPv4 or IPv6 address
 # with an optional prefix length, the grammar the API's own check holds
@@ -31,48 +40,6 @@
 # variable.
 
 set -e
-
-serialbox_add_name() {
-    name=$(printf '%s' "$1" | tr 'A-Z' 'a-z')
-    case "$name" in
-        "") return ;;
-        \[*) name="${name%%]*}]" ;;                       # [v6]:port -> [v6]
-        *:*:*) name="[$name]" ;;                          # bare v6 -> [v6]
-        *) name="${name%%:*}" ;;                          # host:port -> host
-    esac
-    name="${name%.}"                                      # one terminal DNS dot, as the API
-    case "$name" in
-        ""|"[]") return ;;
-        \*.?*) ;;
-        *\**) return ;;
-    esac
-    case " ${SERIALBOX_SERVER_NAMES} " in
-        *" ${name} "*) return ;;
-    esac
-    SERIALBOX_SERVER_NAMES="${SERIALBOX_SERVER_NAMES} ${name}"
-}
-
-SERIALBOX_SERVER_NAMES="localhost 127.0.0.1 [::1]"
-
-if [ -n "${PUBLIC_BASE_URL:-}" ]; then
-    host="${PUBLIC_BASE_URL#*://}"                        # strip the scheme
-    host="${host%%/*}"                                    # strip any path
-    host="${host##*@}"                                    # strip any userinfo
-    serialbox_add_name "$host"
-fi
-
-case "${WEB_BIND:-}" in
-    ""|0.0.0.0|::|"[::]") ;;                              # binds everything, names nothing
-    *) serialbox_add_name "${WEB_BIND}" ;;               # loopback aliases included (P3-2)
-esac
-
-if [ -n "${ALLOWED_HOSTS:-}" ]; then
-    for entry in $(printf '%s' "${ALLOWED_HOSTS}" | tr ',' ' '); do
-        serialbox_add_name "$entry"
-    done
-fi
-
-export SERIALBOX_SERVER_NAMES
 
 # An IPv4 address: four decimal octets, each 0 to 255, with no leading zero (as
 # Python's ipaddress has it since 3.9.5; nginx would read 010 as ten).
@@ -145,6 +112,173 @@ serialbox_is_ipv6() {
     fi
 }
 
+# The whitespace an entry is trimmed of, as the API trims it: ASCII's six,
+# named byte by byte so that no locale widens the set.
+serialbox_space=$(printf ' \t\n\r\v\f.')
+serialbox_space="${serialbox_space%.}"
+
+# A port as a host entry spells one: decimal digits, any leading zeros, valued 1 to
+# 65535 (backend/app/hostnames.py, _is_port). The zeros come off first, so `test`
+# never reads more than five digits.
+serialbox_is_port() {
+    case "$1" in
+        ""|*[!0123456789]*) return 1 ;;
+    esac
+    serialbox_digits="${1#"${1%%[!0]*}"}"
+    [ -n "$serialbox_digits" ] && [ "${#serialbox_digits}" -le 5 ] && [ "$serialbox_digits" -le 65535 ]
+}
+
+# A DNS name, lowercased, its terminal dot gone: at most 253 characters, `*.` counted,
+# and labels of one to 63 letters, digits, underscores and inner hyphens. With $2 = 1
+# it may be the one wildcard form, `*.` before a name.
+serialbox_is_name() {
+    [ "${#1}" -le 253 ] || return 1
+    serialbox_labels="$1."
+    case "$1" in
+        \*.*)
+            [ "$2" = 1 ] || return 1
+            serialbox_labels="${1#\*.}."
+            ;;
+    esac
+    while [ -n "$serialbox_labels" ]; do
+        serialbox_label="${serialbox_labels%%.*}"
+        serialbox_labels="${serialbox_labels#*.}"
+        case "$serialbox_label" in
+            ""|-*|*-|*[!abcdefghijklmnopqrstuvwxyz0123456789_-]*) return 1 ;;
+        esac
+        [ "${#serialbox_label}" -le 63 ] || return 1
+    done
+}
+
+serialbox_lower() {
+    printf '%s' "$1" | tr ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz
+}
+
+# One host entry, already trimmed, judged whole as the API judges it before it reduces
+# it (backend/app/hostnames.py, validate_host_pattern; #110): a host and an optional
+# `:port`, in ASCII. The host is an IPv4 address, an IPv6 address (bracketed when it
+# carries a port, and always with $3 = 1, a URL's authority), or a DNS name; with
+# $2 = 1, also `*.domain`. Brackets hold an IPv6 address and nothing else, and an
+# address that names nothing is refused. Sets serialbox_name to the entry's
+# server_name spelling: lowercase, port gone, an IPv6 address bracketed, the terminal
+# dot gone. Prints nothing: the API's refusal is the one the operator reads.
+serialbox_host_name() {
+    # No check of the entry's characters comes first, as the API's does: every part is
+    # judged by a set of its own below (a label's, an address's, a port's digits), and
+    # `tr` lowercases ASCII alone, so no character reaches a name it does not belong in.
+    serialbox_port=""
+    serialbox_has_port=0
+    case "$1" in
+        \[*|*:*:*)
+            case "$1" in
+                \[*)
+                    # Never closed, the text after `]` is the whole literal, which is
+                    # no `:port` an IPv6 address can be followed by.
+                    serialbox_literal="${1#\[}"
+                    serialbox_after="${serialbox_literal#*\]}"
+                    serialbox_literal="${serialbox_literal%%\]*}"
+                    case "$serialbox_after" in
+                        "") ;;
+                        :*)
+                            serialbox_port="${serialbox_after#:}"
+                            serialbox_has_port=1
+                            ;;
+                        *) return 1 ;;
+                    esac
+                    ;;
+                *)
+                    [ "$3" != 1 ] || return 1
+                    serialbox_literal="$1"
+                    ;;
+            esac
+            serialbox_is_ipv6 "$serialbox_literal" || return 1
+            if [ "$serialbox_has_port" = 1 ]; then
+                serialbox_is_port "$serialbox_port" || return 1
+            fi
+            # Every digit zero, a tail of four included: `::`, which names nothing.
+            case "$serialbox_literal" in
+                *[123456789abcdefABCDEF]*) ;;
+                *) return 1 ;;
+            esac
+            serialbox_name="[$(serialbox_lower "$serialbox_literal")]"
+            return 0
+            ;;
+    esac
+    serialbox_host="${1%%:*}"
+    case "$1" in
+        *:*)
+            serialbox_port="${1#*:}"
+            serialbox_is_port "$serialbox_port" || return 1
+            ;;
+    esac
+    serialbox_host=$(serialbox_lower "$serialbox_host")
+    serialbox_host="${serialbox_host%.}"                  # one terminal DNS dot, as the API
+    if serialbox_is_ipv4 "$serialbox_host"; then
+        [ "$serialbox_host" != 0.0.0.0 ] || return 1
+        serialbox_name="$serialbox_host"
+        return 0
+    fi
+    [ -n "$serialbox_host" ] || return 1
+    serialbox_is_name "$serialbox_host" "$2" || return 1
+    serialbox_name="$serialbox_host"
+}
+
+serialbox_add_name() {
+    case " ${SERIALBOX_SERVER_NAMES} " in
+        *" $1 "*) return 0 ;;
+    esac
+    SERIALBOX_SERVER_NAMES="${SERIALBOX_SERVER_NAMES} $1"
+}
+
+serialbox_trim() {
+    serialbox_trimmed="${1#"${1%%[!$serialbox_space]*}"}"
+    serialbox_trimmed="${serialbox_trimmed%"${serialbox_trimmed##*[!$serialbox_space]}"}"
+}
+
+SERIALBOX_SERVER_NAMES="localhost 127.0.0.1 [::1]"
+
+# PUBLIC_BASE_URL: an http or https URL, its trailing slashes gone, whose authority is
+# a host and an optional port, as the API's check has it.
+serialbox_trim "${PUBLIC_BASE_URL:-}"
+serialbox_base="$serialbox_trimmed"
+while :; do
+    case "$serialbox_base" in
+        */) serialbox_base="${serialbox_base%/}" ;;
+        *) break ;;
+    esac
+done
+case "$serialbox_base" in
+    [Hh][Tt][Tt][Pp]://*|[Hh][Tt][Tt][Pp][Ss]://*)
+        if serialbox_host_name "${serialbox_base#*://}" 0 1; then
+            serialbox_add_name "$serialbox_name"
+        fi
+        ;;
+esac
+
+serialbox_trim "${WEB_BIND:-}"
+case "$serialbox_trimmed" in
+    ""|0.0.0.0|::|"[::]") ;;                              # binds everything, names nothing
+    *)
+        if serialbox_host_name "$serialbox_trimmed" 0 0; then
+            serialbox_add_name "$serialbox_name"          # loopback aliases included (P3-2)
+        fi
+        ;;
+esac
+
+# Split on commas alone and trimmed of ASCII's whitespace, as the API splits it.
+serialbox_hosts="${ALLOWED_HOSTS:-},"
+while [ -n "$serialbox_hosts" ]; do
+    serialbox_trim "${serialbox_hosts%%,*}"
+    serialbox_hosts="${serialbox_hosts#*,}"
+    [ -n "$serialbox_trimmed" ] || continue
+    if serialbox_host_name "$serialbox_trimmed" 1 0; then
+        serialbox_add_name "$serialbox_name"
+    fi
+done
+
+export SERIALBOX_SERVER_NAMES
+
+
 # One TRUSTED_PROXIES entry, already trimmed: an address, then optionally `/`
 # and a prefix length in decimal with no leading zero, 0 to 32 or 0 to 128. Not
 # a netmask after the slash (Python reads one; nginx does not), and never
@@ -182,11 +316,6 @@ serialbox_is_trusted_proxy() {
         esac
     fi
 }
-
-# The whitespace an entry is trimmed of, as the API trims it: ASCII's six,
-# named byte by byte so that no locale widens the set.
-serialbox_space=$(printf ' \t\n\r\v\f.')
-serialbox_space="${serialbox_space%.}"
 
 SERIALBOX_TRUSTED_PROXY_DIRECTIVES=""
 serialbox_trusts_host=""
