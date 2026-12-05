@@ -18,7 +18,10 @@ host, not a request, so no network path can reach it (upstream §5.6, route bypa
 **Nothing here assumes one administrator** (rule 15). A command acts on the
 principal it is told about — `--login-name`, or `--principal` with an id from
 `list-principals` — and, told about none, on the only administrator there is,
-refusing when there are several. On an unclaimed instance `reset-password
+refusing when there are several. `reset-password` never sets a password a
+principal cannot sign in with: a principal with no sign-in name (one first bound
+in OIDC mode) is refused unless `--login-name` gives it one, beside `--principal`
+(#102). On an unclaimed instance `reset-password
 --login-name NAME --reference-currency CODE` claims it: the first administrator,
 in the default tenant, with the reference currency whoever runs it chose (#58).
 Both are required then, and `--reference-currency` is refused on a claimed
@@ -118,10 +121,22 @@ def _with_its_flag(refusal: InvalidInputError) -> str:
     return f"{refusal} Pass it with {flag}." if flag else str(refusal)
 
 
+def _principal_id(raw: str) -> uuid.UUID:
+    """`--principal`'s value as an id. argparse's own refusal of a type quotes the
+    value it could not read; this one is the server's sentence and quotes nothing
+    (rule 20)."""
+    try:
+        return uuid.UUID(raw)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            "not a principal id (`list-principals` shows them)"
+        ) from None
+
+
 def _principal_argument(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--principal",
-        type=uuid.UUID,
+        type=_principal_id,
         default=None,
         help="the principal's id, from list-principals",
     )
@@ -138,7 +153,12 @@ def main(argv: list[str] | None = None) -> int:
         "reset-password",
         help="set a principal's password and revoke its sessions; claims an unclaimed instance",
     )
-    reset.add_argument("--login-name", default=None, help="the principal's sign-in name")
+    reset.add_argument(
+        "--login-name",
+        default=None,
+        help="the sign-in name of the principal to act on; with --principal, the name "
+        "given to a principal that has none",
+    )
     reset.add_argument(
         "--reference-currency",
         default=None,

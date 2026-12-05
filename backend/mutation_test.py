@@ -5141,6 +5141,137 @@ CASES += [
     ),
 ]
 
+# --- #102: `recovery reset-password` never reports success for a principal that a
+# password would not let sign in. Held by the reset-password tests in
+# tests/test_sign_in_changes.py: the check refusing a principal with no sign-in name gone,
+# or a write made before it; each check on the name `--login-name` gives gone; the name not
+# given; `--login-name` alone naming a principal chosen as the only administrator; and
+# each refusal quoting what was typed (rule 20).
+_K102 = "sign_in_changes and (reset_password or quotes_nothing)"
+_SIC = "tests/test_sign_in_changes.py::"
+_T102_NAMELESS = _SIC + "test_to_local_reset_password_without_a_name_refuses_and_writes_nothing"
+_T102_ROWS = _SIC + "test_reset_password_acts_only_where_the_password_can_be_signed_in_with"
+_NAMELESS_CHECK = (
+    "    elif principal.login_name is None:\n        raise RecoveryError(NO_SIGN_IN_NAME)\n"
+)
+_NAME_HELD_CHECK = (
+    "    if await tenancy.principal_by_login_name(session, name) is not None:\n"
+    "        raise RecoveryError(LOGIN_NAME_HELD)\n"
+)
+CASES += [
+    # --- the check
+    (
+        "reset102-nameless-check-gone",
+        _AUTH58,
+        _NAMELESS_CHECK,
+        "",
+        _K102,
+        (_T102_NAMELESS + "[asyncio-neither-local]",),
+    ),
+    # The password, then the sessions, written and committed before the refusal.
+    (
+        "reset102-password-written-before-the-check",
+        _AUTH58,
+        _NAMELESS_CHECK,
+        "    elif principal.login_name is None:\n"
+        "        await _replace_credential(session, principal, password)\n"
+        "        await session.commit()\n"
+        "        raise RecoveryError(NO_SIGN_IN_NAME)\n",
+        _K102,
+        (_T102_NAMELESS + "[asyncio-neither-local]",),
+    ),
+    (
+        "reset102-sessions-revoked-before-the-check",
+        _AUTH58,
+        _NAMELESS_CHECK,
+        "    elif principal.login_name is None:\n"
+        "        await revoke_all_sessions(session, target='recovery reset-password')\n"
+        "        await session.commit()\n"
+        "        raise RecoveryError(NO_SIGN_IN_NAME)\n",
+        _K102,
+        (_T102_NAMELESS + "[asyncio-neither-local]",),
+    ),
+    # --- the name --login-name gives
+    (
+        "reset102-name-not-given",
+        _AUTH58,
+        "        raise RecoveryError(LOGIN_NAME_HELD)\n    principal.login_name = name\n",
+        "        raise RecoveryError(LOGIN_NAME_HELD)\n",
+        _K102,
+        (_T102_ROWS + "[asyncio-nameless-1admin-principal+login=steward]",),
+    ),
+    # The name another principal holds reaches the database's unique key.
+    (
+        "reset102-held-name-check-gone",
+        _AUTH58,
+        _NAME_HELD_CHECK,
+        "",
+        _K102,
+        (_T102_ROWS + "[asyncio-nameless-1admin-principal+login=lodger]",),
+    ),
+    # A principal that has a name is given another silently, or kept and the flag ignored.
+    (
+        "reset102-other-name-ignored",
+        _AUTH58,
+        "        if principal.login_name != name:\n"
+        "            raise RecoveryError(LOGIN_NAME_DIFFERS)\n",
+        "",
+        _K102,
+        (_T102_ROWS + "[asyncio-warden-1admin-principal+login=steward]",),
+    ),
+    # --login-name alone gives its name to the only administrator, which has none.
+    (
+        "reset102-login-name-alone-names-the-only-administrator",
+        _AUTH58,
+        "    if login_name is not None:\n        raise RecoveryError(NO_SUCH_LOGIN_NAME)\n",
+        "",
+        _K102,
+        (_T102_ROWS + "[asyncio-nameless-1admin-login=warden]",),
+    ),
+    # --- a refusal quotes what was typed
+    (
+        "reset102-held-name-quoted",
+        _AUTH58,
+        "        raise RecoveryError(LOGIN_NAME_HELD)\n",
+        '        raise RecoveryError(f"{LOGIN_NAME_HELD}: {login_name!r}")\n',
+        _K102,
+        (_T102_ROWS + "[asyncio-nameless-1admin-principal+login=lodger]",),
+    ),
+    (
+        "reset102-unknown-name-quoted",
+        _AUTH58,
+        "        raise RecoveryError(NO_SUCH_LOGIN_NAME)\n",
+        '        raise RecoveryError(f"no principal signs in as {login_name!r}")\n',
+        _K102,
+        (_T102_ROWS + "[asyncio-nameless-1admin-login=warden]",),
+    ),
+    (
+        "reset102-unknown-id-quoted",
+        _AUTH58,
+        "            raise RecoveryError(NO_SUCH_PRINCIPAL)\n",
+        '            raise RecoveryError(f"no principal has the id {principal_id}")\n',
+        _K102,
+        (_SIC + "test_reset_password_names_no_principal_id_it_was_given",),
+    ),
+    (
+        "reset102-rebind-unknown-id-quoted",
+        _OIDC58,
+        "            raise auth_service.RecoveryError(auth_service.NO_SUCH_PRINCIPAL)\n",
+        '            raise auth_service.RecoveryError(f"no principal has the id {principal_id}")\n',
+        _K102,
+        (_SIC + "test_reset_password_names_no_principal_id_it_was_given",),
+    ),
+    # argparse's own refusal of a type, which quotes the value typed.
+    (
+        "reset102-principal-flag-quoted",
+        ROOT / "app/auth/recovery.py",
+        "        type=_principal_id,\n",
+        "        type=uuid.UUID,\n",
+        _K102,
+        (_SIC + "test_the_command_quotes_nothing_typed_into_a_flag",),
+    ),
+]
+
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.
 TEST_FILES = ["tests"]
