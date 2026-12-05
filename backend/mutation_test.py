@@ -4610,10 +4610,9 @@ CASES += [
         'if parsed.path or parsed.query or parsed.fragment or "@" in parsed.netloc:',
         "if parsed.path or parsed.query or parsed.fragment or parsed.username:",
         _K61,
-        (
-            f"{_QUOTES61}[public-base-url-password-alone]",
-            f"{_REFUSED61}[PUBLIC_BASE_URL-https://:pw@app.example]",
-        ),
+        # Since #110 the host grammar also refuses the `@`, quoting nothing, so only the
+        # test that asks which rule spoke can see this check go.
+        (f"{_REFUSED61}[PUBLIC_BASE_URL-https://:pw@app.example]",),
     ),
     (
         "file61-oidc-issuer-password-alone",
@@ -4632,10 +4631,9 @@ CASES += [
         'or parsed.fragment or "@" in parsed.netloc:\n                raise',
         "or parsed.fragment or parsed.username:\n                raise",
         _K61,
-        (
-            f"{_QUOTES61}[allowed-origins-password-alone]",
-            f"{_REFUSED61}[ALLOWED_ORIGINS-https://:pw@app.example]",
-        ),
+        # Since #110 the host grammar also refuses the `@`, quoting nothing, so only the
+        # test that asks which rule spoke can see this check go.
+        (f"{_REFUSED61}[ALLOWED_ORIGINS-https://:pw@app.example]",),
     ),
     # The issuer's two halves (the briefed round's P3 at da6b10b).
     (
