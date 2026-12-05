@@ -152,27 +152,34 @@ serialbox_is_ipv6() {
 # backend/tests/test_ingress.py also calls it alone, on generated entries.
 serialbox_is_trusted_proxy() {
     serialbox_address="${1%%/*}"
-    case "$1" in
-        */*) serialbox_prefix="${1#*/}" ;;
-        *) serialbox_prefix="none" ;;
-    esac
     case "$serialbox_address" in
         *255.255.255.255) return 1 ;;
         *:*)
             serialbox_is_ipv6 "$serialbox_address" || return 1
-            case "$serialbox_prefix" in
-                none|[0-9]|[1-9][0-9]|1[01][0-9]|12[0-8]) ;;
-                *) return 1 ;;
-            esac
+            serialbox_family=6
             ;;
         *)
             serialbox_is_ipv4 "$serialbox_address" || return 1
-            case "$serialbox_prefix" in
-                none|[0-9]|[12][0-9]|3[0-2]) ;;
-                *) return 1 ;;
-            esac
+            serialbox_family=4
             ;;
     esac
+    # An entry with no slash has no prefix. No word stands in for an absent
+    # prefix: an entry could spell it after a slash of its own.
+    case "$1" in
+        */*) serialbox_prefix="${1#*/}" ;;
+        *) return 0 ;;
+    esac
+    if [ "$serialbox_family" -eq 6 ]; then
+        case "$serialbox_prefix" in
+            [0-9]|[1-9][0-9]|1[01][0-9]|12[0-8]) ;;
+            *) return 1 ;;
+        esac
+    else
+        case "$serialbox_prefix" in
+            [0-9]|[12][0-9]|3[0-2]) ;;
+            *) return 1 ;;
+        esac
+    fi
 }
 
 # The whitespace an entry is trimmed of, as the API trims it: ASCII's six,

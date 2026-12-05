@@ -1364,6 +1364,9 @@ TRUSTED_PROXY_JUDGEMENTS = [
     ("v4-leading-zero", "010.0.0.5", 1),
     ("v4-prefix-leading-zero", "10.0.0.0/08", 1),
     ("v4-empty-prefix", "10.0.0.5/", 1),
+    # A word where the prefix goes: the script once stood `none` in for an absent
+    # prefix, and an entry could spell it (the Codex connector at `43ba17c`).
+    ("v4-prefix-word", "192.0.2.1/none", 1),
     ("v4-two-prefixes", "10.0.0.0/8/8", 1),
     ("broadcast", "255.255.255.255", 1),
     ("broadcast-prefix", "255.255.255.255/32", 1),
@@ -1384,6 +1387,7 @@ TRUSTED_PROXY_JUDGEMENTS = [
     ("v6-three-colons", ":::1", 1),
     ("v6-zone", "fe80::1%eth0", 1),
     ("v6-prefix-leading-zero", "fd00::/08", 1),
+    ("v6-prefix-word", "2001:db8::1/none", 1),
     ("v6-not-hex", "fd00::g", 1),
     # Whitespace: ASCII's six are trimmed, any other is part of the entry, and an entry
     # is never split at a space.
@@ -1432,17 +1436,25 @@ def test_a_hex_only_key_never_reaches_a_rendered_directive():
         "TRUSTED_PROXIES": f"10.0.0.5,{HEX_KEY},192.0.2.1",
         "SERIALBOX_ROUTE_TABLE": os.devnull,
     }
+    # The directives are read as the shell exits. Under dash and busybox ash (the image's
+    # shell), the refusal's `return 1` with the script's `set -e` ends the shell even
+    # left of `||`, where bash goes on to the next command, so only an exit trap reads
+    # them in every shell CI and the image run.
     command = (
-        f'. "{SERVER_NAMES_SCRIPT}" || printf "refused\\n"; '
-        'printf "%s" "$SERIALBOX_TRUSTED_PROXY_DIRECTIVES"'
+        """trap 'printf "%s" "$SERIALBOX_TRUSTED_PROXY_DIRECTIVES"' EXIT; """
+        f'. "{SERVER_NAMES_SCRIPT}"'
     )
     result = subprocess.run(["sh", "-c", command], env=env, capture_output=True, text=True)
-    assert result.stdout == "refused\nset_real_ip_from 10.0.0.5;\n"
+    assert result.returncode != 0
+    assert result.stdout == "set_real_ip_from 10.0.0.5;\n"
     assert result.stderr == _refusal_line(2)
 
 
 #: Generated entries, near addresses and not: the corpus above names each edge, and these
 #: find the edges nobody named. Seeded, so a failure is the same failure on every run.
+LETTERS = "abcdefghijklmnopqrstuvwxyz"
+
+
 def _generated_entries(count: int, seed: int = 111) -> list[str]:
     rng = random.Random(seed)
     digits = "0123456789abcdefABCDEF"
@@ -1471,10 +1483,16 @@ def _generated_entries(count: int, seed: int = 111) -> list[str]:
         text = v4() if rng.random() < 0.4 else v6()
         if rng.random() < 0.5:
             prefix = rng.choice(["0", "8", "9", "24", "32", "33", "64", "99", "100", "119"])
-            text += "/" + rng.choice([prefix, "120", "128", "129", "08", "", "255.255.255.0"])
+            word = "".join(rng.choice(LETTERS) for _ in range(rng.randrange(1, 5)))
+            text += "/" + rng.choice(
+                [prefix, "120", "128", "129", "08", "", "255.255.255.0", word, "none"]
+            )
         for _ in range(rng.choice([0, 0, 1, 2])):
             at = rng.randrange(len(text) + 1)
-            character = rng.choice(digits + ".:/")
+            # Characters an address never holds, letters past `f` included: a generator
+            # that draws only from the address alphabet cannot spell a word the script
+            # might read as a marker.
+            character = rng.choice(digits + ".:/" + "ghnoxz%-_[]")
             text = rng.choice(
                 [
                     text[:at] + character + text[at:],

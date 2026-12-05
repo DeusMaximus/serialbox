@@ -4620,8 +4620,8 @@ _ROW111 = "tests/test_ingress.py::test_the_script_and_the_api_judge_every_entry_
 _OCTET = "            [0-9]|[1-9][0-9]|1[0-9][0-9]|"
 _GROUP = "            [0-9A-Fa-f]|[0-9A-Fa-f][0-9A-Fa-f]|"
 _V4_TAIL = '[ -z "$serialbox_run" ] && [ "$2" = 1 ] || return 1'
-_V4_PREFIX = "none|[0-9]|[12][0-9]|3[0-2]) ;;"
-_V6_PREFIX = "none|[0-9]|[1-9][0-9]|1[01][0-9]|12[0-8]) ;;"
+_V4_PREFIX = "[0-9]|[12][0-9]|3[0-2]) ;;"
+_V6_PREFIX = "[0-9]|[1-9][0-9]|1[01][0-9]|12[0-8]) ;;"
 _SHAPE = 'r"[0-9A-Fa-f.:]+(?:/(?:0|[1-9][0-9]*))?"'
 _PROXY_CASES111 = [
     # (label, file, anchor, replacement, the corpus row that must go red)
@@ -4698,34 +4698,52 @@ _PROXY_CASES111 = [
         '[ "$serialbox_groups" -le 8 ]',
         "v6-seven-groups-no-gap",
     ),
-    ("v4-prefix-33", _ENVSH, _V4_PREFIX, "none|[0-9]|[12][0-9]|3[0-3]) ;;", "v4-prefix-33"),
+    ("v4-prefix-33", _ENVSH, _V4_PREFIX, "[0-9]|[12][0-9]|3[0-3]) ;;", "v4-prefix-33"),
     (
         "v4-prefix-leading-zero",
         _ENVSH,
         _V4_PREFIX,
-        "none|[0-9]|0[0-9]|[12][0-9]|3[0-2]) ;;",
+        "[0-9]|0[0-9]|[12][0-9]|3[0-2]) ;;",
         "v4-prefix-leading-zero",
     ),
     (
         "v4-prefix-empty",
         _ENVSH,
         _V4_PREFIX,
-        "none|''|[0-9]|[12][0-9]|3[0-2]) ;;",
+        "''|[0-9]|[12][0-9]|3[0-2]) ;;",
         "v4-empty-prefix",
     ),
     (
         "v4-prefix-netmask",
         _ENVSH,
         _V4_PREFIX,
-        "none|*.*.*.*|[0-9]|[12][0-9]|3[0-2]) ;;",
+        "*.*.*.*|[0-9]|[12][0-9]|3[0-2]) ;;",
         "netmask-prefix",
     ),
     ("v6-prefix-129", _ENVSH, "12[0-8]) ;;", "12[0-9]) ;;", "v6-prefix-129"),
+    # A word standing in for an absent prefix again, which an entry can spell after its
+    # own slash (the Codex connector's P1 at `43ba17c`).
+    ("v4-prefix-accepts-none", _ENVSH, _V4_PREFIX, "none|" + _V4_PREFIX, "v4-prefix-word"),
+    ("v6-prefix-accepts-none", _ENVSH, _V6_PREFIX, "none|" + _V6_PREFIX, "v6-prefix-word"),
+    (
+        "prefix-families-swapped",
+        _ENVSH,
+        '[ "$serialbox_family" -eq 6 ]',
+        '[ "$serialbox_family" -eq 4 ]',
+        "v4-prefix-33",
+    ),
+    (
+        "no-slash-judged-as-a-prefix",
+        _ENVSH,
+        "        *) return 0 ;;\n",
+        '        *) serialbox_prefix="" ;;\n',
+        "v4",
+    ),
     (
         "v6-prefix-leading-zero",
         _ENVSH,
         _V6_PREFIX,
-        "none|[0-9]|0[0-9]|[1-9][0-9]|1[01][0-9]|12[0-8]) ;;",
+        "[0-9]|0[0-9]|[1-9][0-9]|1[01][0-9]|12[0-8]) ;;",
         "v6-prefix-leading-zero",
     ),
     ("broadcast", _ENVSH, "        *255.255.255.255) return 1 ;;\n", "", "broadcast-prefix"),
