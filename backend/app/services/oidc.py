@@ -933,7 +933,7 @@ async def recovery_rebind_oidc(
     if principal_id is not None:
         target = await session.get(PrincipalRecord, principal_id, with_for_update=True)
         if target is None:
-            raise auth_service.RecoveryError(f"no principal has the id {principal_id}")
+            raise auth_service.RecoveryError(auth_service.NO_SUCH_PRINCIPAL)
     else:
         bound = list(
             (
