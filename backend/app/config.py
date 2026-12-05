@@ -47,17 +47,19 @@ _ASCII_SPACE = " \t\n\r\x0b\x0c"
 #: A TRUSTED_PROXIES entry's spelling (#111): an address in the characters addresses
 #: are written in, then optionally `/` and a prefix length in decimal with no leading
 #: zero. `ip_network` judges the address and the prefix's range. It also reads a
-#: netmask or a host mask after the slash, a zone after `%` and a prefix with leading
-#: zeros, and nginx reads none of them as an address: it takes the entry for a host
-#: name and quotes it in its own error. The web image's startup script
+#: netmask or a host mask after the slash and a zone after `%`, and nginx reads neither
+#: as an address: it takes the entry for a host name and quotes it in its own error.
+#: Both read a prefix with leading zeros (`/08`); it is refused so that the script's
+#: grammar stays one decimal spelling per prefix. The web image's startup script
 #: (`frontend/nginx/15-serialbox-server-names.envsh`) judges each entry by this
 #: grammar before it renders it, and `tests/test_ingress.py` holds the two equal over
 #: one corpus.
 _TRUSTED_PROXY_SHAPE = re.compile(r"[0-9A-Fa-f.:]+(?:/(?:0|[1-9][0-9]*))?")
 
-#: The limited broadcast address, refused as a TRUSTED_PROXIES entry however it is
-#: written after the address (#111): nginx's IPv4 parser returns it for a failure, so
-#: with a prefix nginx reads it as a host name, and no proxy sends from it.
+#: The limited broadcast address in its dotted spelling, refused as a TRUSTED_PROXIES
+#: entry or as an IPv6 address's tail, with or without a prefix (#111): nginx's IPv4
+#: parser returns it for a failure, so with a prefix nginx reads it as a host name, and
+#: no proxy sends from it. A hex spelling (`::ffff:ffff:ffff`) is read by both.
 _LIMITED_BROADCAST = "255.255.255.255"
 
 
