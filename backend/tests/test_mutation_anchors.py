@@ -12,7 +12,9 @@ classifier's); the second is the control that the counting itself works, so the
 table's contents are not the only thing standing between this file and a vacuous
 pass. The third and fourth do the same for the tests a case names as the ones it
 expects to go red (#78): each must be a test that exists, so a renamed test fails
-the PR that renames it rather than reading ERROR in a later harness run.
+the PR that renames it rather than reading ERROR in a later harness run. The last
+does it for a case's limit (#87) and for the `AnyOf` that says one named test going
+red is enough (#106).
 """
 
 from pathlib import Path
@@ -112,6 +114,40 @@ def test_a_limit_that_is_not_one_is_reported(tmp_path: Path):
         "no time": ((named, limit(0)), "not a positive number of seconds"),
         "less than none": ((named, limit(-1)), "not a positive number of seconds"),
         "not a number": ((named, limit("60")), "not a positive number of seconds"),
+    }
+    cases = good + [(label, target, "a", "b", "k", *rest) for label, (rest, _) in bad.items()]
+    problems = mutation_test.expectation_problems(cases, root=tmp_path)
+    assert [p.split(" — ")[0] for p in problems] == list(bad)
+    for problem, (_, why) in zip(problems, bad.values(), strict=True):
+        assert why in problem, problem
+
+
+def test_an_any_of_that_is_not_one_is_reported(tmp_path: Path):
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "test_probe.py").write_text("def test_a(): ...\n\n\ndef test_b(): ...\n")
+    target = tmp_path / "target.txt"
+    a, b = "tests/test_probe.py::test_a", "tests/test_probe.py::test_b"
+    any_of, limit = mutation_test.AnyOf, mutation_test.Limit
+    good = [
+        ("any of two", target, "a", "b", "k", any_of((a, b), "either is the rule")),
+        ("a hang, any of two", target, "a", "b", "k", any_of((a, b), "why"), limit(5, True)),
+        ("a hang, one", target, "a", "b", "k", (a,), limit(5, hangs=True)),
+        ("two, no hang", target, "a", "b", "k", (a, b), limit(5)),
+    ]
+    # Each malformed marker, and the reason it is reported for (#106).
+    bad = {
+        "any of one": ((any_of((a,), "why"),), "not a tuple of two or more node ids"),
+        "any of none": ((any_of((), "why"),), "not a tuple of two or more node ids"),
+        "any of a string": ((any_of(a, "why"),), "not a tuple of two or more node ids"),
+        "no reason": ((any_of((a, b), ""),), "gives no reason"),
+        "a blank reason": ((any_of((a, b), "  "),), "gives no reason"),
+        "a reason that is not text": ((any_of((a, b), None),), "gives no reason"),
+        "any of a missing test": (
+            (any_of((a, "tests/test_probe.py::test_c"), "why"),),
+            "defines no test_c",
+        ),
+        "a hang naming two": (((a, b), limit(5, hangs=True)), "cannot say which hung"),
     }
     cases = good + [(label, target, "a", "b", "k", *rest) for label, (rest, _) in bad.items()]
     problems = mutation_test.expectation_problems(cases, root=tmp_path)

@@ -55,6 +55,11 @@ def test_only_the_short_summary_is_read_and_its_first_failed_line_wins():
         "1 failed, 3 passed in 0.10s",
     ]
     assert mutation_test.first_failed(lines) == "tests/test_a.py::test_first"
+    # Every FAILED line of the summary, in its order, and none above it (#106).
+    assert mutation_test.failed_tests(lines) == (
+        "tests/test_a.py::test_first",
+        "tests/test_a.py::test_second",
+    )
 
 
 @pytest.mark.parametrize(

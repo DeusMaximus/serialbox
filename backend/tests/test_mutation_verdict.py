@@ -1,4 +1,4 @@
-"""The mutation harness's verdict, the tests a case names (#78), and its limit (#87).
+"""The mutation harness's verdict, the tests a case names (#78, #106), and its limit (#87).
 
 `mutation_test.judge` runs one case: its selection unmutated, then against its
 mutant, and, when the case names the tests it was written for and another test
@@ -7,6 +7,11 @@ drive it against a real pytest run over a probe, the way the harness runs the
 suite, so each verdict is read from what pytest wrote rather than from an
 outcome made up to fit. `main()` is driven too: the verdict it counts as a
 finding decides whether a run fails.
+
+A case that names several tests owes a kill by each (#106): after any kill, its named
+tests run alone against the mutant without `-x`, and each must have a failure that is
+it or under it. One that has none reads BLIND. A case whose named tests are an
+`AnyOf` owes a kill by one, as a case naming one test does.
 
 Every run has a limit, and a run that reaches it is stopped whole, its child
 processes with it (#87). A case may set its own limit, and say that it expects its
@@ -47,7 +52,7 @@ from pathlib import Path
 import pytest
 
 import mutation_test
-from mutation_test import Outcome
+from mutation_test import AnyOf, Outcome
 
 PROBE = """
 import os
@@ -110,6 +115,7 @@ A = "tests/test_probe.py::test_a"
 B = "tests/test_probe.py::test_b"
 BC = "tests/test_probe.py::test_bc"
 C = "tests/test_probe.py::test_c"
+D = "tests/test_probe.py::test_d"
 HANGS = "tests/test_probe.py::test_hangs"
 LEAVES = "tests/test_probe.py::test_leaves"
 
@@ -215,10 +221,96 @@ def test_a_test_whose_name_only_starts_with_the_named_one_is_not_it(probe):
     assert f"-> killed by {BC}, which it does not name" in lines(verdict)
 
 
-def test_one_named_test_going_red_is_enough(probe):
-    verdict = probe.judge("mutant named", named=(C, B))
+@pytest.mark.parametrize(
+    ("mutant", "expr", "stopped_by"),
+    [("named param", "probe and not test_a", None), ("mutant named param", "probe", A)],
+    ids=["a-named-test-first", "another-test-first"],
+)
+def test_a_case_naming_several_tests_reads_red_when_each_goes_red(probe, mutant, expr, stopped_by):
+    # `-x` stops the mutant's run at its first failure, so `test_c` never runs in it.
+    # The named tests then run alone, without `-x`: a run that stopped at `test_b`
+    # would leave `test_c` unseen.
+    verdict = probe.judge(mutant, expr=expr, named=(B, C))
     assert verdict.name == "RED", verdict.report
     assert f"-> killed by {B}" in lines(verdict)
+    if stopped_by:
+        assert f"-> first to fail was {stopped_by}, which it does not name" in lines(verdict)
+    assert lines(verdict)[-1].startswith("-> each test it names went red, run alone: 3 failed")
+    assert probe.runs[-1] == (expr, (B, C))
+    assert len(probe.runs) == 3
+
+
+def test_a_named_test_blind_to_the_mutant_reads_blind_and_is_named(probe):
+    # `test_b` goes red first, and is named; `test_d`, named beside it, never does.
+    verdict = probe.judge("named", expr="probe and not test_a", named=(B, D))
+    assert verdict.name == "BLIND", verdict.report
+    assert lines(verdict)[2] == f"-> killed by {B}"
+    assert lines(verdict)[3].startswith("-> the tests it names, run alone: 1 failed, 1 passed")
+    assert lines(verdict)[-1] == f"-> these pass against the mutant: {D}"
+    assert probe.runs[-1] == ("probe and not test_a", (B, D))
+
+
+def test_a_case_naming_several_none_of_which_sees_the_mutant_reads_wrong(probe):
+    verdict = probe.judge("mutant", named=(B, D))
+    assert verdict.name == "WRONG", verdict.report
+    assert f"-> killed by {A}, which it does not name" in lines(verdict)
+    assert lines(verdict)[-1].startswith(f"-> the tests it names pass against the mutant: {B}, {D}")
+
+
+def test_a_case_marked_any_of_reads_red_when_one_goes_red(probe):
+    # The same blind `test_d` as above, in a case that says one is enough: read as a
+    # case naming one test is, with no run of the named tests after a named kill.
+    any_of = AnyOf((B, D), "the probe's own reason")
+    verdict = probe.judge("named", expr="probe and not test_a", named=any_of)
+    assert verdict.name == "RED", verdict.report
+    assert lines(verdict)[-1] == f"-> killed by {B}"
+    assert len(probe.runs) == 2
+    # And after another test's kill, the named tests alone, stopping at the first.
+    verdict = probe.judge("mutant named", named=AnyOf((C, B), "the probe's own reason"))
+    assert verdict.name == "RED", verdict.report
+    assert f"-> killed by {B}" in lines(verdict)
+    assert probe.runs[-1] == ("probe", (C, B))
+
+
+MORE = """
+from pathlib import Path
+
+TARGET = Path(__file__).parent.parent / "target.txt"
+
+
+def test_e():
+    assert "more" not in TARGET.read_text()
+"""
+
+
+def test_a_named_file_and_a_named_test_are_each_seen_through_a_failure_under_it(probe):
+    # A file is seen through a test in it, and a test named without its parameters
+    # through one of its parametrizations: neither failure is the entry itself.
+    (probe.root / "tests" / "test_probe_more.py").write_text(MORE)
+    named = ("tests/test_probe_more.py", C)
+    verdict = probe.judge("param more", expr="probe and not test_a", named=named)
+    assert verdict.name == "RED", verdict.report
+    assert lines(verdict)[2] == f"-> killed by {C}[1]"
+    assert lines(verdict)[-1].startswith("-> each test it names went red, run alone: 3 failed")
+
+
+def test_named_tests_that_never_end_in_the_run_of_each_are_a_finding(probe):
+    # `test_b` stops the mutant's run before `test_hangs` starts. Run alone without
+    # `-x`, the named tests reach `test_hangs`, which never ends.
+    verdict = probe.judge(
+        "named hang",
+        expr="probe and not test_a",
+        named=(B, HANGS),
+        limit=mutation_test.Limit(LIMIT),
+    )
+    assert verdict.name == "HANG", verdict.report
+    assert lines(verdict)[2] == f"-> killed by {B}"
+    assert (
+        lines(verdict)[-1] == f"-> the tests it names, run alone: stopped at the limit of {LIMIT}s"
+    )
+    assert probe.runs[-1] == ("probe and not test_a", (B, HANGS))
+    pids = probe.pids()
+    assert all(gone(pid) for pid in pids), pids
 
 
 def test_named_tests_the_selection_does_not_run_are_an_error_not_a_verdict(probe):
@@ -278,6 +370,15 @@ def test_a_kill_whose_summary_names_no_test_is_an_error(tmp_path, named):
     assert "no FAILED line named a test" in verdict.report
 
 
+def test_a_run_of_each_whose_summary_names_no_test_is_an_error(tmp_path):
+    target = tmp_path / "target.txt"
+    target.write_text("original")
+    case = ("probe-case", target, "original", "mutant", "probe", (B, C))
+    killed = Outcome(1, "1 failed in 0.10s", B, False, (B,))
+    verdict = mutation_test.judge(case, fake(PASS, killed, Outcome(1, "3 failed in 0.10s", None)))
+    assert verdict.name == "ERROR", verdict.report
+
+
 def test_a_rerun_stopped_by_a_test_it_does_not_name_is_an_error(tmp_path):
     target = tmp_path / "target.txt"
     target.write_text("original")
@@ -317,14 +418,26 @@ def test_a_wrong_case_fails_the_run_and_is_listed(harness):
     assert out.split("FAILURES")[1].splitlines()[1:] == ["  - wrong-case"]
 
 
+def test_a_blind_case_fails_the_run_and_is_listed(harness):
+    code, out = harness(
+        ("each-case", "named param", "probe and not test_a", (B, C)),
+        ("blind-case", "named", "probe and not test_a", (B, D)),
+    )
+    assert code == 1, out
+    assert "\nBLIND blind-case\n" in out
+    assert out.split("FAILURES")[1].splitlines()[1:] == ["  - blind-case"]
+
+
 def test_a_run_whose_named_tests_all_go_red_passes(harness):
     code, out = harness(
         ("red-case", "mutant", "probe", (A,)),
         ("after-case", "mutant named", "probe", (B,)),
         ("plain-case", "mutant", "probe"),
+        ("each-case", "named param", "probe and not test_a", (B, C)),
+        ("any-case", "named", "probe and not test_a", AnyOf((B, D), "the probe's own reason")),
     )
     assert code == 0, out
-    assert out.rstrip().endswith("all 3 mutants were killed")
+    assert out.rstrip().endswith("all 5 mutants were killed")
 
 
 def test_an_unnamed_kill_fails_the_run(harness, monkeypatch):
