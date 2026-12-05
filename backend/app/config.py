@@ -38,6 +38,36 @@ def split_csv(value: str) -> list[str]:
     return [entry.strip() for entry in value.split(",") if entry.strip()]
 
 
+#: The whitespace a TRUSTED_PROXIES entry is trimmed of: ASCII's six, which the web
+#: image's startup script names byte by byte whatever its locale (#111). `str.strip()`
+#: would also take a no-break space or a separator control, which the script cannot
+#: see as whitespace, and the two would judge and number the entries apart.
+_ASCII_SPACE = " \t\n\r\x0b\x0c"
+
+#: A TRUSTED_PROXIES entry's spelling (#111): an address in the characters addresses
+#: are written in, then optionally `/` and a prefix length in decimal with no leading
+#: zero. `ip_network` judges the address and the prefix's range. It also reads a
+#: netmask or a host mask after the slash, a zone after `%` and a prefix with leading
+#: zeros, and nginx reads none of them as an address: it takes the entry for a host
+#: name and quotes it in its own error. The web image's startup script
+#: (`frontend/nginx/15-serialbox-server-names.envsh`) judges each entry by this
+#: grammar before it renders it, and `tests/test_ingress.py` holds the two equal over
+#: one corpus.
+_TRUSTED_PROXY_SHAPE = re.compile(r"[0-9A-Fa-f.:]+(?:/(?:0|[1-9][0-9]*))?")
+
+#: The limited broadcast address, refused as a TRUSTED_PROXIES entry however it is
+#: written after the address (#111): nginx's IPv4 parser returns it for a failure, so
+#: with a prefix nginx reads it as a host name, and no proxy sends from it.
+_LIMITED_BROADCAST = "255.255.255.255"
+
+
+def trusted_proxy_entries(value: str) -> list[str]:
+    """TRUSTED_PROXIES as its non-empty entries, each trimmed of ASCII whitespace. An
+    entry that is empty once trimmed is skipped and not counted, by the script too."""
+    trimmed = (entry.strip(_ASCII_SPACE) for entry in value.split(","))
+    return [entry for entry in trimmed if entry]
+
+
 #: WEB_PORT's one refusal, for every way its value fails (#61).
 _WEB_PORT_RULE = "WEB_PORT is a port number from 1 to 65535"
 
@@ -413,13 +443,16 @@ class Settings(BaseSettings):
     @field_validator("trusted_proxies")
     @classmethod
     def _validate_trusted_proxies(cls, value: str) -> str:
-        for n, entry in enumerate(split_csv(value), start=1):
+        for n, entry in enumerate(trusted_proxy_entries(value), start=1):
+            refusal = f"TRUSTED_PROXIES entry {n} is not an IP address or a CIDR range"
+            if not _TRUSTED_PROXY_SHAPE.fullmatch(entry):
+                raise ValueError(refusal)
+            if entry.partition("/")[0].endswith(_LIMITED_BROADCAST):
+                raise ValueError(refusal)
             try:
                 ip_network(entry, strict=False)
             except ValueError:
-                raise ValueError(
-                    f"TRUSTED_PROXIES entry {n} is not an IP address or a CIDR range"
-                ) from None
+                raise ValueError(refusal) from None
         return value
 
     @model_validator(mode="after")

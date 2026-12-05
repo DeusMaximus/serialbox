@@ -34,6 +34,7 @@ in `app/ingress.py` cannot drift from the guard it is meant to agree with.
 from __future__ import annotations
 
 import os
+import random
 import subprocess
 from contextlib import asynccontextmanager
 from ipaddress import ip_network
@@ -1274,16 +1275,255 @@ def test_the_gateway_rule_reads_canonical_loopback_spellings_only(tmp_path):
 
 @pytest.mark.parametrize("value", ["all", "10.0.0.1;return", "10.0.0.1\nallow", "*"])
 def test_the_generator_refuses_trusted_proxy_config_injection(value):
-    env = {"PATH": os.environ["PATH"], "TRUSTED_PROXIES": value}
-    result = subprocess.run(
-        ["sh", "-c", f'. "{SERVER_NAMES_SCRIPT}" >/dev/null'],
+    result = _run_the_script_on_trusted_proxies(value)
+    assert result.returncode != 0
+    assert result.stderr == _refusal_line(1)
+
+
+# --- #111: the script judges each TRUSTED_PROXIES entry as the API does -------------
+
+#: The API's sentence for a refused entry, which the script writes after `serialbox: `.
+_PROXY_REFUSAL = "TRUSTED_PROXIES entry {n} is not an IP address or a CIDR range"
+
+#: A key pasted onto the wrong line, made only of hex digits: it passed the script's old
+#: character check and reached nginx, which quoted it (#111).
+HEX_KEY = "5f3a" * 16
+#: A credential of the kind a password manager makes, as a list entry.
+CREDENTIAL = "pw-61c0-a9e4-secret"
+
+
+def _refusal_line(position: int) -> str:
+    return f"serialbox: {_PROXY_REFUSAL.format(n=position)}\n"
+
+
+def _run_the_script_on_trusted_proxies(value: str) -> subprocess.CompletedProcess:
+    """The script sourced as the entrypoint sources it, with TRUSTED_PROXIES alone set and
+    an empty route table, all it writes captured: the entrypoint's stdout and stderr are
+    both the container's log."""
+    env = {
+        "PATH": os.environ["PATH"],
+        "TRUSTED_PROXIES": value,
+        "SERIALBOX_ROUTE_TABLE": os.devnull,
+    }
+    return subprocess.run(
+        ["sh", "-c", f'. "{SERVER_NAMES_SCRIPT}"'],
         env=env,
         capture_output=True,
         text=True,
         check=False,
     )
+
+
+def _the_apis_refusal(value: str) -> str | None:
+    """The API's refusal of TRUSTED_PROXIES, or None when `Settings` accepts it."""
+    try:
+        make_settings(trusted_proxies=value)
+    except ValidationError as refused:
+        (error,) = refused.errors(include_input=False)
+        assert error["loc"] == ("trusted_proxies",) and error["type"] == "value_error"
+        return error["msg"].removeprefix("Value error, ")
+    return None
+
+
+#: One corpus, judged by the script and by `Settings` (#111's acceptance): (id, value,
+#: the position of the refused entry, or None when every entry is an address). The
+#: verdicts are literals, never either side's answer.
+TRUSTED_PROXY_JUDGEMENTS = [
+    # The issue's rows: a credential and a hex-only key as the second entry.
+    ("credential-second", f"10.0.0.5,{CREDENTIAL}", 2),
+    ("placeholder-key-second", "10.0.0.5,placeholder-key", 2),
+    ("hex-key-second", f"127.0.0.1,{HEX_KEY}", 2),
+    ("hex-key-alone", HEX_KEY, 1),
+    # The readiness comment's rows.
+    ("netmask-prefix", "10.0.0.5/255.255.255.0", 1),
+    ("hostmask-prefix", "10.0.0.5/0.0.0.255", 1),
+    ("v4-prefix-33", "10.0.0.0/33", 1),
+    ("v6-prefix-129", "fd00::/129", 1),
+    ("octet-256", "10.0.0.256", 1),
+    ("two-gaps", "fd00::1::2", 1),
+    ("nine-groups", "1:2:3:4:5:6:7:8:9", 1),
+    ("v4-tail", "::ffff:192.0.2.1", None),
+    ("v4-tail-with-prefix", "64:ff9b::192.0.2.1/96", None),
+    ("v4-tail-six-groups", "1:2:3:4:5:6:192.0.2.1", None),
+    ("v4-tail-seven-groups", "1:2:3:4:5:6:7:192.0.2.1", 1),
+    ("v4-tail-before-gap", "192.0.2.1::", 1),
+    ("v4-tail-not-last", "::192.0.2.1:1", 1),
+    ("v4-tail-leading-zero", "::ffff:192.0.2.01", 1),
+    ("empty-between-commas", "10.0.0.5,,192.0.2.0/24", None),
+    ("empty-not-counted", "10.0.0.5,, ,nope", 2),
+    # Each part of the grammar at its edge.
+    ("v4", "10.0.0.5", None),
+    ("v4-prefix-0", "0.0.0.0/0", None),
+    ("v4-prefix-32", "10.0.0.5/32", None),
+    ("v4-low-bits", "10.0.0.5/8", None),
+    ("v4-octet-255", "10.255.0.1", None),
+    ("v4-three-octets", "10.0.0", 1),
+    ("v4-five-octets", "10.0.0.0.5", 1),
+    ("v4-empty-octet", "10..0.5", 1),
+    ("v4-trailing-dot", "10.0.0.5.", 1),
+    ("v4-leading-zero", "010.0.0.5", 1),
+    ("v4-prefix-leading-zero", "10.0.0.0/08", 1),
+    ("v4-empty-prefix", "10.0.0.5/", 1),
+    ("v4-two-prefixes", "10.0.0.0/8/8", 1),
+    ("broadcast", "255.255.255.255", 1),
+    ("broadcast-prefix", "255.255.255.255/32", 1),
+    ("broadcast-v4-tail", "::ffff:255.255.255.255/128", 1),
+    ("v6-loopback", "::1", None),
+    ("v6-unspecified", "::", None),
+    ("v6-prefix-0", "::/0", None),
+    ("v6-prefix-128", "fd00::1/128", None),
+    ("v6-upper-case", "FD00::ABCD", None),
+    ("v6-eight-groups", "2001:db8:0:0:0:0:0:1", None),
+    ("v6-gap-for-one-group", "1:2:3:4:5:6:7::", None),
+    ("v6-seven-groups-no-gap", "1:2:3:4:5:6:7", 1),
+    ("v6-eight-groups-and-gap", "1:2:3:4:5:6:7::8", 1),
+    ("v6-five-hex-digits", "fd000::1", 1),
+    ("v6-four-hex-digits", "0fd0::1", None),
+    ("v6-leading-colon", ":1:2:3:4:5:6:7", 1),
+    ("v6-trailing-colon", "1:2:3:4:5:6:7:", 1),
+    ("v6-three-colons", ":::1", 1),
+    ("v6-zone", "fe80::1%eth0", 1),
+    ("v6-prefix-leading-zero", "fd00::/08", 1),
+    ("v6-not-hex", "fd00::g", 1),
+    # Whitespace: ASCII's six are trimmed, any other is part of the entry, and an entry
+    # is never split at a space.
+    ("ascii-space-around", " \t10.0.0.5\r\n,\x0b::1\x0c", None),
+    ("no-break-space", "10.0.0.5,\xa0::1", 2),
+    ("separator-control", "10.0.0.5,::1\x1f", 2),
+    ("space-inside", "10.0.0.5 10.0.0.6", 1),
+    ("glob", "*", 1),
+]
+
+
+@pytest.mark.parametrize(
+    ("value", "refused_at"),
+    [row[1:] for row in TRUSTED_PROXY_JUDGEMENTS],
+    ids=[row[0] for row in TRUSTED_PROXY_JUDGEMENTS],
+)
+def test_the_script_and_the_api_judge_every_entry_alike(value, refused_at):
+    script = _run_the_script_on_trusted_proxies(value)
+    api = _the_apis_refusal(value)
+    if refused_at is None:
+        assert script.returncode == 0, script.stderr
+        assert "is not an IP address" not in script.stderr
+        assert api is None
+    else:
+        assert script.returncode != 0
+        assert script.stderr == _refusal_line(refused_at)
+        assert api == _PROXY_REFUSAL.format(n=refused_at)
+
+
+@pytest.mark.parametrize("entry", [CREDENTIAL, "placeholder-key", HEX_KEY, f"fe80::1%{CREDENTIAL}"])
+def test_a_refused_entry_is_named_by_its_position_and_never_quoted(entry):
+    """Everything the script writes on a refusal is the one line naming the position: the
+    entrypoint's output is `docker compose logs web`, a kept record (rule 20)."""
+    result = _run_the_script_on_trusted_proxies(f"10.0.0.5,{entry}")
     assert result.returncode != 0
-    assert "invalid TRUSTED_PROXIES entry" in result.stderr
+    assert result.stdout + result.stderr == _refusal_line(2)
+    for stretch in (entry, entry[:8], entry[-8:]):
+        assert stretch not in result.stdout + result.stderr
+
+
+def test_a_hex_only_key_never_reaches_a_rendered_directive():
+    """The script stops before it renders the entry it refused, so nginx never reads it:
+    nginx takes a value it cannot read as an address for a host name, and quotes it."""
+    env = {
+        "PATH": os.environ["PATH"],
+        "TRUSTED_PROXIES": f"10.0.0.5,{HEX_KEY},192.0.2.1",
+        "SERIALBOX_ROUTE_TABLE": os.devnull,
+    }
+    command = (
+        f'. "{SERVER_NAMES_SCRIPT}" || printf "refused\\n"; '
+        'printf "%s" "$SERIALBOX_TRUSTED_PROXY_DIRECTIVES"'
+    )
+    result = subprocess.run(["sh", "-c", command], env=env, capture_output=True, text=True)
+    assert result.stdout == "refused\nset_real_ip_from 10.0.0.5;\n"
+    assert result.stderr == _refusal_line(2)
+
+
+#: Generated entries, near addresses and not: the corpus above names each edge, and these
+#: find the edges nobody named. Seeded, so a failure is the same failure on every run.
+def _generated_entries(count: int, seed: int = 111) -> list[str]:
+    rng = random.Random(seed)
+    digits = "0123456789abcdefABCDEF"
+
+    def v4() -> str:
+        return ".".join(
+            str(rng.choice([0, 9, 10, 99, 100, 199, 200, 249, 250, 255, 256, rng.randrange(256)]))
+            for _ in range(4)
+        )
+
+    def v6() -> str:
+        groups = [
+            "".join(rng.choice(digits) for _ in range(rng.randrange(1, 6)))
+            for _ in range(rng.randrange(0, 10))
+        ]
+        if len(groups) >= 2 and rng.random() < 0.3:
+            groups[-2:] = [v4()]
+        text = ":".join(groups)
+        if rng.random() < 0.6:
+            at = rng.randrange(len(text) + 1)
+            text = text[:at] + "::" + text[at:]
+        return text
+
+    entries = set()
+    while len(entries) < count:
+        text = v4() if rng.random() < 0.4 else v6()
+        if rng.random() < 0.5:
+            prefix = rng.choice(["0", "8", "9", "24", "32", "33", "64", "99", "100", "119"])
+            text += "/" + rng.choice([prefix, "120", "128", "129", "08", "", "255.255.255.0"])
+        for _ in range(rng.choice([0, 0, 1, 2])):
+            at = rng.randrange(len(text) + 1)
+            character = rng.choice(digits + ".:/")
+            text = rng.choice(
+                [
+                    text[:at] + character + text[at:],
+                    text[:at] + text[at + 1 :],
+                    text[:at] + character + text[at + 1 :],
+                ]
+            )
+        if text:
+            entries.add(text)
+    return sorted(entries)
+
+
+def _the_api_accepts(entry: str) -> bool:
+    """`Settings`' own check of TRUSTED_PROXIES, called alone: building `Settings`
+    thousands of times is most of a run, and the corpus above builds it whole."""
+    try:
+        Settings._validate_trusted_proxies(entry)
+    except ValueError:
+        return False
+    return True
+
+
+def test_the_script_and_the_api_agree_on_generated_entries():
+    """The script's check (`serialbox_is_trusted_proxy`), called on each entry in one
+    shell, against the API's on the same entry."""
+    entries = _generated_entries(3000)
+    command = (
+        f'. "{SERVER_NAMES_SCRIPT}" >/dev/null; while IFS= read -r entry; do '
+        'if serialbox_is_trusted_proxy "$entry"; then echo yes; else echo no; fi; done'
+    )
+    result = subprocess.run(
+        ["sh", "-c", command],
+        input="\n".join(entries) + "\n",
+        env={"PATH": os.environ["PATH"]},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    script = result.stdout.split()
+    assert len(script) == len(entries)
+    accepted = [entry for entry, said in zip(entries, script, strict=True) if said == "yes"]
+    # Both verdicts are well represented, or the comparison says little.
+    assert 300 < len(accepted) < len(entries) - 300
+    disagreements = [
+        entry
+        for entry, said in zip(entries, script, strict=True)
+        if (said == "yes") != _the_api_accepts(entry)
+    ]
+    assert disagreements == []
 
 
 def test_the_refusal_bodies_are_the_error_envelope():

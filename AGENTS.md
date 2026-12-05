@@ -386,6 +386,12 @@ mechanism.
     and never kept or chained (#61). A file a refusal points at is one a release bundle's operator has:
     `.env`.
 
+    **The web image's startup script** (`frontend/nginx/15-serialbox-server-names.envsh`)
+    writes a kept record too: what it writes is `docker compose logs web`. It refuses a
+    `TRUSTED_PROXIES` entry in the API's sentence, by its position, and judges each
+    entry by the API's grammar before it renders it, so nginx, which quotes a value it
+    cannot read as an address, never parses one the API would refuse (#111).
+
     (brief → *Architecture carried over*.)
     *Prevents:* a service that only works behind HTTP; an MCP client getting a 500
     for bad input; a 422 that hands back a password sent in the wrong field, under a

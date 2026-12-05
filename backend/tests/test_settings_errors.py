@@ -134,6 +134,8 @@ STARTUP_REFUSALS = {
     "audit-retention": {"AUDIT_RETENTION_DAYS": "0"},
     "database-url": {"DATABASE_URL": "postgresql+asyncpg://u:pw@db:notaport/x"},
     "trusted-proxies": {"TRUSTED_PROXIES": "proxy"},
+    "trusted-proxies-broadcast": {"TRUSTED_PROXIES": "255.255.255.255/32"},
+    "trusted-proxies-not-an-address": {"TRUSTED_PROXIES": "10.0.0.256"},
     "oidc-missing": {"AUTH_MODE": "oidc"},
     "oidc-plain-http": {**OIDC, "PUBLIC_BASE_URL": "http://nas.home.arpa:8080"},
 }
@@ -285,6 +287,9 @@ CREDENTIALS = [
     ("web-bind-wildcard", {"WEB_BIND": f"[*.home.arpa]u:{WORD}@app.example"}),
     ("postgres-host-userinfo", {"POSTGRES_HOST": f"u:{WORD}@db"}),
     ("trusted-proxies-userinfo", {"TRUSTED_PROXIES": f"u:{WORD}@10.0.0.1"}),
+    # A zone after `%` can hold any text: `ip_network` read one as an address until #111,
+    # and the web image's startup script quoted it when it refused it.
+    ("trusted-proxies-zone", {"TRUSTED_PROXIES": f"10.0.0.1,fe80::1%{WORD}"}),
     ("web-port-userinfo", {"WEB_PORT": f"u:{WORD}@8080"}),
     ("auth-mode-userinfo", {"AUTH_MODE": f"u:{WORD}@oidc"}),
 ]

@@ -358,7 +358,7 @@ past its digit limit) and DATABASE_URL left to the engine, each translation's `f
 dropped (`file61-chained-*`), a pointer extended past the file it names, each check that let a credential in through
 `parsed.username` put back, the issuer refusing any `@` (its path may hold one) or no
 longer checking its port, each list refusal losing its entry's position, and the test's
-list of refusals losing a row. Each case is a label, a file, an exact source string, its replacement, and the
+list of refusals losing a row. #111 added the web image's startup script's (`proxy111-*`, held by the corpus in `tests/test_ingress.py`, which runs the script under `sh` and builds `Settings` over the same rows): each part of the `TRUSTED_PROXIES` grammar on each side (an octet, a group, an IPv4 group in an IPv6 address, the group counts, each prefix, the limited broadcast address, the split, the trim and the empty entry), the script skipping its check, its refusal quoting the entry or losing its position, and a refused entry rendered anyway; it re-anchored two of #61's on the validator's new shape. Each case is a label, a file, an exact source string, its replacement, and the
 `-k` expression over `tests/` that must go red. A PR adds the cases for the rules it
 implements. `uv run python mutation_test.py` runs every case, `-k <label part>` some;
 it refuses to start on a dirty tree (`app/`, `tests/`, `alembic/` and the paths in
