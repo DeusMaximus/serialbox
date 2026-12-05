@@ -4567,10 +4567,9 @@ CASES += [
     (
         "file61-ip-network-native",
         _CONFIG61,
-        "            except ValueError:\n                raise ValueError(\n"
-        '                    f"TRUSTED_PROXIES entry',
-        "            except ValueError as native:\n                raise ValueError(\n"
-        '                    str(native) or f"TRUSTED_PROXIES entry',
+        "            except ValueError:\n                raise ValueError(refusal) from None\n",
+        "            except ValueError as native:\n"
+        "                raise ValueError(str(native) or refusal) from None\n",
         _K61,
         (
             f"{_QUOTES61}[trusted-proxies-second-entry-key]",
@@ -4737,7 +4736,7 @@ _CHAINED61 = [
     # (label, the translation's end as written)
     ("url", 'f"{where} is not a URL that can be read") from None\n'),
     ("postgres-host", '"port is POSTGRES_PORT"\n            ) from None\n'),
-    ("trusted-proxies", 'or a CIDR range"\n                ) from None\n'),
+    ("trusted-proxies", "raise ValueError(refusal) from None\n"),
     ("database-url", '"driver://user:password@host:port/database"\n            ) from None\n'),
     ("web-port", "raise ValueError(_WEB_PORT_RULE) from None\n"),
 ]
@@ -4822,6 +4821,278 @@ CASES += [
         "        pass\n",
         _BIND103,
         (f"{_BANNER}test_the_banner_refuses_to_print_a_binding_in_local_mode",),
+    ),
+]
+
+# --- #111: the web image's startup script judges each TRUSTED_PROXIES entry as the API
+# does, and names a refused one by its position alone. Held by the corpus in
+# tests/test_ingress.py, which runs the script under `sh` and builds `Settings` over the
+# same rows with literal verdicts: one mutant for each part of the grammar on each side
+# (an octet, a group, an IPv4 group in an IPv6 address, the group counts, each prefix,
+# the limited broadcast address, the split and the trim), the refusal quoting its entry
+# or losing its position, and a refused entry rendered anyway.
+_ENVSH = ROOT.parent / "frontend/nginx/15-serialbox-server-names.envsh"
+_JUDGE111 = "judge_every_entry_alike"
+_ROW111 = "tests/test_ingress.py::test_the_script_and_the_api_judge_every_entry_alike"
+_OCTET = "            [0-9]|[1-9][0-9]|1[0-9][0-9]|"
+_GROUP = "            [0-9A-Fa-f]|[0-9A-Fa-f][0-9A-Fa-f]|"
+_V4_TAIL = '[ -z "$serialbox_run" ] && [ "$2" = 1 ] || return 1'
+_V4_PREFIX = "[0-9]|[12][0-9]|3[0-2]) ;;"
+_V6_PREFIX = "[0-9]|[1-9][0-9]|1[01][0-9]|12[0-8]) ;;"
+_SHAPE = 'r"[0-9A-Fa-f.:]+(?:/(?:0|[1-9][0-9]*))?"'
+_PROXY_CASES111 = [
+    # (label, file, anchor, replacement, the corpus row that must go red)
+    ("octet-over-255", _ENVSH, "2[0-4][0-9]|25[0-5]) ;;", "2[0-4][0-9]|25[0-9]) ;;", "octet-256"),
+    (
+        "octet-leading-zero",
+        _ENVSH,
+        _OCTET,
+        "            [0-9]|[0-9][0-9]|[01][0-9][0-9]|",
+        "v4-leading-zero",
+    ),
+    (
+        "octet-empty",
+        _ENVSH,
+        _OCTET,
+        "            ''|[0-9]|[1-9][0-9]|1[0-9][0-9]|",
+        "v4-empty-octet",
+    ),
+    (
+        "octet-count",
+        _ENVSH,
+        '[ "$serialbox_octets" -eq 4 ]',
+        '[ "$serialbox_octets" -ge 4 ]',
+        "v4-five-octets",
+    ),
+    (
+        "group-five-digits",
+        _ENVSH,
+        "|[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f])\n",
+        "|[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]|[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]"
+        "[0-9A-Fa-f])\n",
+        "v6-five-hex-digits",
+    ),
+    (
+        "group-empty",
+        _ENVSH,
+        _GROUP,
+        "            ''|[0-9A-Fa-f]|[0-9A-Fa-f][0-9A-Fa-f]|",
+        "v6-leading-colon",
+    ),
+    ("v4-group-not-last", _ENVSH, _V4_TAIL, '[ "$2" = 1 ] || return 1', "v4-tail-not-last"),
+    (
+        "v4-group-before-gap",
+        _ENVSH,
+        _V4_TAIL,
+        '[ -z "$serialbox_run" ] || return 1',
+        "v4-tail-before-gap",
+    ),
+    (
+        "v4-group-counts-one",
+        _ENVSH,
+        "serialbox_groups=$((serialbox_groups + 2))",
+        "serialbox_groups=$((serialbox_groups + 1))",
+        "v4-tail-six-groups",
+    ),
+    (
+        "v4-group-unchecked",
+        _ENVSH,
+        '                serialbox_is_ipv4 "$serialbox_group" || return 1\n',
+        "",
+        "v4-tail-leading-zero",
+    ),
+    (
+        "gap-allows-eight",
+        _ENVSH,
+        '[ "$serialbox_groups" -le 7 ]',
+        '[ "$serialbox_groups" -le 8 ]',
+        "v6-eight-groups-and-gap",
+    ),
+    (
+        "no-gap-allows-fewer",
+        _ENVSH,
+        '[ "$serialbox_groups" -eq 8 ]',
+        '[ "$serialbox_groups" -le 8 ]',
+        "v6-seven-groups-no-gap",
+    ),
+    ("v4-prefix-33", _ENVSH, _V4_PREFIX, "[0-9]|[12][0-9]|3[0-3]) ;;", "v4-prefix-33"),
+    (
+        "v4-prefix-leading-zero",
+        _ENVSH,
+        _V4_PREFIX,
+        "[0-9]|0[0-9]|[12][0-9]|3[0-2]) ;;",
+        "v4-prefix-leading-zero",
+    ),
+    (
+        "v4-prefix-empty",
+        _ENVSH,
+        _V4_PREFIX,
+        "''|[0-9]|[12][0-9]|3[0-2]) ;;",
+        "v4-empty-prefix",
+    ),
+    (
+        "v4-prefix-netmask",
+        _ENVSH,
+        _V4_PREFIX,
+        "*.*.*.*|[0-9]|[12][0-9]|3[0-2]) ;;",
+        "netmask-prefix",
+    ),
+    ("v6-prefix-129", _ENVSH, "12[0-8]) ;;", "12[0-9]) ;;", "v6-prefix-129"),
+    # A word standing in for an absent prefix again, which an entry can spell after its
+    # own slash (the Codex connector's P1 at `43ba17c`).
+    ("v4-prefix-accepts-none", _ENVSH, _V4_PREFIX, "none|" + _V4_PREFIX, "v4-prefix-word"),
+    ("v6-prefix-accepts-none", _ENVSH, _V6_PREFIX, "none|" + _V6_PREFIX, "v6-prefix-word"),
+    (
+        "prefix-families-swapped",
+        _ENVSH,
+        '[ "$serialbox_family" -eq 6 ]',
+        '[ "$serialbox_family" -eq 4 ]',
+        "v4-prefix-33",
+    ),
+    (
+        "no-slash-judged-as-a-prefix",
+        _ENVSH,
+        "        *) return 0 ;;\n",
+        '        *) serialbox_prefix="" ;;\n',
+        "v4",
+    ),
+    (
+        "v6-prefix-leading-zero",
+        _ENVSH,
+        _V6_PREFIX,
+        "[0-9]|0[0-9]|[1-9][0-9]|1[01][0-9]|12[0-8]) ;;",
+        "v6-prefix-leading-zero",
+    ),
+    ("broadcast", _ENVSH, "        *255.255.255.255) return 1 ;;\n", "", "broadcast-prefix"),
+    (
+        "prefix-after-the-last-slash",
+        _ENVSH,
+        '*/*) serialbox_prefix="${1#*/}" ;;',
+        '*/*) serialbox_prefix="${1##*/}" ;;',
+        "v4-two-prefixes",
+    ),
+    (
+        "whitespace-a-space-alone",
+        _ENVSH,
+        "serialbox_space=$(printf ' \\t\\n\\r\\v\\f.')",
+        "serialbox_space=$(printf ' .')",
+        "ascii-space-around",
+    ),
+    (
+        "leading-whitespace-kept",
+        _ENVSH,
+        '        entry="${entry#"${entry%%[!$serialbox_space]*}"}"\n',
+        "",
+        "ascii-space-around",
+    ),
+    (
+        "trailing-whitespace-kept",
+        _ENVSH,
+        '        entry="${entry%"${entry##*[!$serialbox_space]}"}"\n',
+        "",
+        "ascii-space-around",
+    ),
+    (
+        "split-at-a-space",
+        _ENVSH,
+        '    serialbox_rest="${TRUSTED_PROXIES},"\n',
+        "    serialbox_rest=\"$(printf '%s' \"${TRUSTED_PROXIES}\" | tr ' ' ','),\"\n",
+        "space-inside",
+    ),
+    (
+        "empty-counted",
+        _ENVSH,
+        '        [ -n "$entry" ] || continue\n'
+        "        serialbox_position=$((serialbox_position + 1))\n",
+        "        serialbox_position=$((serialbox_position + 1))\n"
+        '        [ -n "$entry" ] || continue\n',
+        "empty-not-counted",
+    ),
+    ("empty-judged", _ENVSH, '        [ -n "$entry" ] || continue\n', "", "empty-between-commas"),
+    (
+        "script-skips-the-check",
+        _ENVSH,
+        '        if ! serialbox_is_trusted_proxy "$entry"; then\n',
+        "        if false; then\n",
+        "credential-second",
+    ),
+    (
+        "api-shape-unchecked",
+        _CONFIG61,
+        "            if not _TRUSTED_PROXY_SHAPE.fullmatch(entry):\n",
+        "            if False:\n",
+        "netmask-prefix",
+    ),
+    (
+        "api-prefix-leading-zero",
+        _CONFIG61,
+        _SHAPE,
+        'r"[0-9A-Fa-f.:]+(?:/[0-9]+)?"',
+        "v4-prefix-leading-zero",
+    ),
+    ("api-zone", _CONFIG61, _SHAPE, 'r"[^/]+(?:/(?:0|[1-9][0-9]*))?"', "v6-zone"),
+    (
+        "api-broadcast-unchecked",
+        _CONFIG61,
+        '            if entry.partition("/")[0].endswith(_LIMITED_BROADCAST):\n',
+        "            if False:\n",
+        "broadcast",
+    ),
+    (
+        "api-broadcast-on-the-whole-entry",
+        _CONFIG61,
+        '            if entry.partition("/")[0].endswith(_LIMITED_BROADCAST):\n',
+        "            if entry.endswith(_LIMITED_BROADCAST):\n",
+        "broadcast-prefix",
+    ),
+    (
+        "api-any-whitespace-trimmed",
+        _CONFIG61,
+        'entry.strip(_ASCII_SPACE) for entry in value.split(",")',
+        'entry.strip() for entry in value.split(",")',
+        "no-break-space",
+    ),
+    (
+        "api-empty-judged",
+        _CONFIG61,
+        "    return [entry for entry in trimmed if entry]\n",
+        # An empty entry between commas is judged; an empty setting is still nothing,
+        # or every `Settings()` fails and pytest cannot load its conftest.
+        '    return [entry for entry in trimmed if entry or "," in value]\n',
+        "empty-between-commas",
+    ),
+]
+CASES += [
+    (f"proxy111-{label}", path, anchor, mutant, _JUDGE111, (f"{_ROW111}[{row}]",))
+    for label, path, anchor, mutant, row in _PROXY_CASES111
+]
+_REFUSED111 = (
+    "tests/test_ingress.py::test_a_refused_entry_is_named_by_its_position_and_never_quoted"
+)
+CASES += [
+    (
+        "proxy111-refusal-quotes-the-entry",
+        _ENVSH,
+        'is not an IP address or a CIDR range" >&2',
+        'is not an IP address or a CIDR range: $entry" >&2',
+        "refused_entry_is_named_by_its_position",
+        (_REFUSED111,),
+    ),
+    (
+        "proxy111-refusal-without-position",
+        _ENVSH,
+        "TRUSTED_PROXIES entry $serialbox_position is not",
+        "TRUSTED_PROXIES entry is not",
+        "refused_entry_is_named_by_its_position",
+        (_REFUSED111,),
+    ),
+    (
+        "proxy111-refused-entry-rendered",
+        _ENVSH,
+        "            return 1\n        fi\n        SERIALBOX_TRUSTED_PROXY_DIRECTIVES=",
+        "        fi\n        SERIALBOX_TRUSTED_PROXY_DIRECTIVES=",
+        "hex_only_key_never_reaches",
+        ("tests/test_ingress.py::test_a_hex_only_key_never_reaches_a_rendered_directive",),
     ),
 ]
 

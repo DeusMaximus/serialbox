@@ -14,11 +14,21 @@
 # server_name would never match — upstream PR #196 review, P3-3); duplicates skipped
 # (nginx warns on a repeated server_name); the one wildcard form is `*.domain`,
 # any other `*` placement is ignored here and refused by the API at startup.
-# It also renders TRUSTED_PROXIES into `set_real_ip_from` directives. Only the
-# IP/CIDR character set is admitted here; the API performs the authoritative
-# address validation and nginx itself rejects a malformed address. A loopback
-# entry additionally trusts this container's default gateway — the address a
-# proxy on the host arrives from (see the comment at the rule).
+# It also renders TRUSTED_PROXIES into `set_real_ip_from` directives, and judges
+# each entry before it renders it (#111): an entry is an IPv4 or IPv6 address
+# with an optional prefix length, the grammar the API's own check holds
+# (backend/app/config.py, _TRUSTED_PROXY_SHAPE and _validate_trusted_proxies;
+# backend/tests/test_ingress.py runs both over one corpus). nginx never parses an
+# entry this script has not judged to be an address: it reads a value it cannot
+# take as an address as a host name, and quotes it in its own error. A refusal
+# names the entry's position and nothing of the entry, in the API's sentence: the
+# entrypoint's output is `docker compose logs web` (rule 20). A loopback entry
+# additionally trusts this container's default gateway — the address a proxy on
+# the host arrives from (see the comment at the rule).
+#
+# The entrypoint sources this file, so every name it sets outlives it there: the
+# new ones are prefixed `serialbox_`, and none is the entrypoint's own loop
+# variable.
 
 set -e
 
@@ -64,16 +74,138 @@ fi
 
 export SERIALBOX_SERVER_NAMES
 
+# An IPv4 address: four decimal octets, each 0 to 255, with no leading zero (as
+# Python's ipaddress has it since 3.9.5; nginx would read 010 as ten).
+serialbox_is_ipv4() {
+    serialbox_v4="$1."
+    serialbox_octets=0
+    while [ -n "$serialbox_v4" ]; do
+        case "${serialbox_v4%%.*}" in
+            [0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5]) ;;
+            *) return 1 ;;
+        esac
+        serialbox_v4="${serialbox_v4#*.}"
+        serialbox_octets=$((serialbox_octets + 1))
+    done
+    [ "$serialbox_octets" -eq 4 ]
+}
+
+# Adds to serialbox_groups the 16-bit groups of a colon-separated run of IPv6
+# groups ($1), each one to four hex digits. With $2 = 1 the run's last group may
+# be an IPv4 address instead, which counts as two.
+serialbox_count_groups() {
+    serialbox_run="$1:"
+    while [ -n "$serialbox_run" ]; do
+        serialbox_group="${serialbox_run%%:*}"
+        serialbox_run="${serialbox_run#*:}"
+        case "$serialbox_group" in
+            [0-9A-Fa-f]|[0-9A-Fa-f][0-9A-Fa-f]|[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]|[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f])
+                serialbox_groups=$((serialbox_groups + 1))
+                ;;
+            *.*)
+                [ -z "$serialbox_run" ] && [ "$2" = 1 ] || return 1
+                serialbox_is_ipv4 "$serialbox_group" || return 1
+                serialbox_groups=$((serialbox_groups + 2))
+                ;;
+            *) return 1 ;;
+        esac
+    done
+}
+
+# An IPv6 address: eight groups, or at most seven around one `::`, the last
+# group optionally an IPv4 address. No zone (`%eth0`): nginx reads one only
+# when the interface exists, and quotes one it cannot resolve. A second `::`
+# leaves an empty group after the first, which no group matches.
+serialbox_is_ipv6() {
+    case "$1" in
+        *::*)
+            serialbox_head="${1%%::*}"
+            serialbox_tail="${1#*::}"
+            serialbox_gap=1
+            ;;
+        *)
+            serialbox_head="$1"
+            serialbox_tail=""
+            serialbox_gap=0
+            ;;
+    esac
+    serialbox_groups=0
+    if [ "$serialbox_gap" -eq 1 ]; then
+        # The groups before `::` never end in an IPv4 address; those after it may.
+        if [ -n "$serialbox_head" ]; then
+            serialbox_count_groups "$serialbox_head" 0 || return 1
+        fi
+        if [ -n "$serialbox_tail" ]; then
+            serialbox_count_groups "$serialbox_tail" 1 || return 1
+        fi
+        [ "$serialbox_groups" -le 7 ]
+    else
+        serialbox_count_groups "$serialbox_head" 1 || return 1
+        [ "$serialbox_groups" -eq 8 ]
+    fi
+}
+
+# One TRUSTED_PROXIES entry, already trimmed: an address, then optionally `/`
+# and a prefix length in decimal with no leading zero, 0 to 32 or 0 to 128. Not
+# a netmask after the slash (Python reads one; nginx does not), and never
+# 255.255.255.255, which nginx cannot read with a prefix (it is the value its
+# address parser returns for a failure) and no proxy sends from.
+# backend/tests/test_ingress.py also calls it alone, on generated entries.
+serialbox_is_trusted_proxy() {
+    serialbox_address="${1%%/*}"
+    case "$serialbox_address" in
+        *255.255.255.255) return 1 ;;
+        *:*)
+            serialbox_is_ipv6 "$serialbox_address" || return 1
+            serialbox_family=6
+            ;;
+        *)
+            serialbox_is_ipv4 "$serialbox_address" || return 1
+            serialbox_family=4
+            ;;
+    esac
+    # An entry with no slash has no prefix. No word stands in for an absent
+    # prefix: an entry could spell it after a slash of its own.
+    case "$1" in
+        */*) serialbox_prefix="${1#*/}" ;;
+        *) return 0 ;;
+    esac
+    if [ "$serialbox_family" -eq 6 ]; then
+        case "$serialbox_prefix" in
+            [0-9]|[1-9][0-9]|1[01][0-9]|12[0-8]) ;;
+            *) return 1 ;;
+        esac
+    else
+        case "$serialbox_prefix" in
+            [0-9]|[12][0-9]|3[0-2]) ;;
+            *) return 1 ;;
+        esac
+    fi
+}
+
+# The whitespace an entry is trimmed of, as the API trims it: ASCII's six,
+# named byte by byte so that no locale widens the set.
+serialbox_space=$(printf ' \t\n\r\v\f.')
+serialbox_space="${serialbox_space%.}"
+
 SERIALBOX_TRUSTED_PROXY_DIRECTIVES=""
 serialbox_trusts_host=""
 if [ -n "${TRUSTED_PROXIES:-}" ]; then
-    for entry in $(printf '%s' "${TRUSTED_PROXIES}" | tr ',' ' '); do
-        case "$entry" in
-            *[!0-9A-Fa-f.:/]*)
-                echo "serialbox: invalid TRUSTED_PROXIES entry: $entry" >&2
-                return 1
-                ;;
-        esac
+    # Split on commas alone, never on whitespace or by globbing; an entry that is
+    # empty once trimmed is skipped and not counted, as the API skips it.
+    serialbox_rest="${TRUSTED_PROXIES},"
+    serialbox_position=0
+    while [ -n "$serialbox_rest" ]; do
+        entry="${serialbox_rest%%,*}"
+        serialbox_rest="${serialbox_rest#*,}"
+        entry="${entry#"${entry%%[!$serialbox_space]*}"}"
+        entry="${entry%"${entry##*[!$serialbox_space]}"}"
+        [ -n "$entry" ] || continue
+        serialbox_position=$((serialbox_position + 1))
+        if ! serialbox_is_trusted_proxy "$entry"; then
+            echo "serialbox: TRUSTED_PROXIES entry $serialbox_position is not an IP address or a CIDR range" >&2
+            return 1
+        fi
         SERIALBOX_TRUSTED_PROXY_DIRECTIVES="${SERIALBOX_TRUSTED_PROXY_DIRECTIVES}set_real_ip_from ${entry};
 "
         # A loopback entry means "a proxy on this host" (.env.example,

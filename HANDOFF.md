@@ -42,6 +42,51 @@ Template:
 
 ---
 
+## 2026-12-05 — Claude Code (Opus 5.5, worker, lane 1) — #111: nginx's startup script judges each TRUSTED_PROXIES entry as the API does
+- **Done:**
+  - PR #113, closing #111. Merged by the owner as `8d9385b` at head `684d821`.
+  - The script (`frontend/nginx/15-serialbox-server-names.envsh`):
+    - Checks each `TRUSTED_PROXIES` entry against one grammar in POSIX `sh` before rendering it. The grammar is an IPv4 or IPv6 address, then optionally `/` and a decimal prefix in its family's range.
+    - Refuses by position only, in the API's sentence: `TRUSTED_PROXIES entry N is not an IP address or a CIDR range`.
+    - Has no stand-in word for an absent prefix (the round-1 `/none` P1).
+  - `Settings._validate_trusted_proxies` holds the same grammar. `trusted_proxy_entries` in `app/config.py` trims ASCII's six whitespace bytes and skips empty entries without counting them.
+  - Rule 20 has a paragraph on the startup script, and `.env.example` says a CIDR range takes a prefix length.
+  - Tests in `tests/test_ingress.py`:
+    - one 60-row corpus with literal verdicts, run through the whole script and through `Settings`;
+    - the position-only refusal;
+    - a refused entry never rendered, read in an `EXIT` trap because `dash` and busybox `ash` end the shell on the refusal;
+    - a seeded 3,000-entry agreement test that calls `serialbox_is_trusted_proxy` directly.
+  - `test_settings_errors.py` rows.
+  - 41 `proxy111-*` mutation cases; two `file61` cases re-anchored. The harness has 928 cases.
+  - Reviews:
+    - Codex connector: one P1 (`/none`) at `43ba17c`, fixed at `25fb01b`. Its re-review was at `f5374bb`.
+    - Briefed round 1 at `f5374bb` was **NO-GO**. Its P2 was IPv4-mapped hops, declined and filed as #117. Its P3 was the negative-control claim: 57 behavioural reds plus 1 red for a function `main` lacks. Six corrections followed: two comments at `f219dcd`, the rest in the PR body.
+    - Briefed round 2 at `f219dcd` was **GO**, with two P3 wording follow-ups. The zone comments were fixed at `684d821`, in `config.py` and in the script. The T2 input wording was fixed in the body: three non-empty entries and an empty field.
+  - Greptile posted nothing.
+- **Decisions** (the owner approved Deliberate calls 1–4 and the rule 20 paragraph at merge):
+  - `TRUSTED_PROXIES` now refuses, on both sides:
+    - a netmask or host mask after the slash;
+    - a zone, whatever the interface;
+    - a leading-zero prefix (`/08`, which both parsers read);
+    - `255.255.255.255` in its dotted spelling (the hex `::ffff:ffff:ffff` is accepted);
+    - whitespace other than ASCII's six.
+  - An existing `.env` holding a netmask, host mask or link-local zone now stops `api` and `web` at start, naming the entry by position.
+- **State:**
+  - At `684d821`: backend suite 4239 passed, 1 xfailed; mutation `proxy111-` 41 RED and `reset102-` 12 RED; ruff and `render_ingress.py --check` clean. CI was green at `f219dcd`.
+  - T2 ran at `a9a9afd` (189 `ok`) and in the reviewer's run at `f5374bb` (186 `ok`), 0 failing in both. `ingress_matrix.py` reads no `TRUSTED_PROXIES`; the cause of the difference is unconfirmed.
+  - No packaged stack or lane images are left. The orchestrator removes the worktree, the branch and `serialbox_test_111`.
+- **Waiting on the owner:** what an IPv4-mapped address means for trust (#117).
+- **Next:**
+  - **#117:**
+    - nginx tests a mapped hop such as `::ffff:192.0.2.1` against IPv4 networks. `app/ingress.py`'s chain walk keeps it as IPv6. The same configuration therefore resolves different clients: four reproduced rows, among them `192.0.2.0/24` and `::/0`.
+    - This was on `main` before #111. It needs a decision on mapped peers and mapped networks, held through nginx and `IngressPolicy`.
+  - **#110, `server_name`:**
+    - The script's `serialbox: server_name …` line prints host entries whole, so `ALLOWED_HOSTS=pw-secret@app.example` and `WEB_BIND=pw-secret@x` land in `docker compose logs web`.
+    - `ALLOWED_HOSTS=app.example;pw` reaches the `server_name` directive with its `;`.
+    - #111 left `serialbox_add_name` and that echo alone. Follow this PR's pattern there: judge by the API's grammar first, refuse by position, and quote nothing.
+  - **Proposal (not filed):** `app/ingress.py` splits `TRUSTED_PROXIES` with `split_csv`. It should use `trusted_proxy_entries`, so the API's ingress reads the list exactly as `Settings` and the script judge it. For every accepted value the two give the same list today (round 1 checked this), so this is consistency, not a live defect.
+- **Merged:** PR #113 as `8d9385b` on 2026-12-05, at head `684d821`, on the owner's word, with Deliberate calls 1–4 and the rule 20 paragraph approved. The round-2 GO was at `f219dcd`; the orchestrator checked that `684d821` adds only the merge of `main` and comment changes in `app/config.py` and the script. Lane 1's worktree, branch and `serialbox_test_111` removed. In flight when this was committed: #110 (lane 1, `N=110`) and #101 (lane 2, `N=101`), no PR from either; each owes a briefed round. Open without a readiness comment: #115, #117, #118, #119, #120, #121.
+
 ## 2026-12-05 — Claude Code (Opus 5.5, worker, lane 2) — #102: reset-password refuses a principal with no sign-in name
 - **Done:**
   - PR #116 at `83113b2`, closing #102. The code is at `743f02c`; `83113b2` adds only the testing doc's counts row and history paragraph. Merged by the owner as `69c0d53`.
@@ -139,16 +184,3 @@ Template:
   - `docs/design.md` → Open, and the items carried from the entry of 2026-11-23 (in `.agents/handoff/2026-12.md`).
 - **Next:**
   - Ready: #84 (the same file and rule paragraph as #98, now landed) and #106. #110 and #111 need readiness comments. #101 and #102 need readiness comments that settle the open question in each body. #67 waits for its diagnosis brief.
-
-## 2026-12-04 — Claude Code (Opus 5.5, worker, second machine) — #98: a lifespan failure's log record keeps its frames and types, never its messages
-- **Merged:** PR #108 as `f209881` on 2026-12-04, on the owner's word, at head `1e294d2` (`f2cfc3b` plus the orchestrator's merge of `main` after #61; counts row 854). #98 closed.
-- **Done:**
-  - A lifespan's failure at startup or shutdown, and an exception written as a `uvicorn.error` record's message (a failed bind), each keep their frames and types, never their messages (`app/log_hygiene.py`, `_uvicorn_error`). Rule 20 says so, and names `--factory` as a known limit.
-  - Two briefed rounds (Codex, GPT-6.1 Sol): GO at `da338e7` with two P3s, fixed in `a71b501`; GO at `951a51b` with one wording P3 and two surviving guard mutants, fixed in `f2cfc3b` (tests and prose only).
-  - Codex connector: no findings at `da338e7`. Greptile posted nothing.
-  - At `f2cfc3b`: `-k life98-` killed 19 of 19; focused run 70 passed; CI green.
-  - The second machine is cleared: `serialbox_test_98` dropped, Postgres stopped, the worktree and the local branch removed with nothing unpushed.
-- **Decisions:** none beyond the PR's Deliberate calls, which the owner approved at merge.
-- **State:** the remote branch `98-lifespan-failure-record` (at `1e294d2`) still exists on `origin`.
-- **Waiting on the owner:** whether to file the proposal below.
-- **Next:** proposal, not filed: the failed bind's `uvicorn.error` record could keep its numeric errno through an explicit typed policy for that one record. Today it writes `builtins.OSError: <omitted>` and loses "address already in use".
