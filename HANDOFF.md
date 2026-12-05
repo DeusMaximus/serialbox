@@ -42,6 +42,26 @@ Template:
 
 ---
 
+## 2026-12-05 — Claude Code (Opus 5.5, worker, lane 2) — #106: a mutation case naming several tests owes a kill by each
+- **Merged:** PR #114 as `f3b2912` on 2026-12-05, at head `8694c73`, on the owner's word. #106 closed. The Codex connector's one pass (`8694c73`) found nothing; no briefed round. The orchestrator judged `url75-caller-hard-codes-the-port` three ways at that head: RED as written, BLIND with a named test added that cannot see the mutant, RED again as an `AnyOf`. Proposed to the owner and not filed: when a case's `-k` does not select one of several named tests, BLIND says that test "passes against the mutant" though it never ran (read from the code, not run). Lane 2's worktree, local branch and databases are gone. In flight when this was committed: #111 (lane 1), PR #113 at `43ba17c`, back with its worker for a failed Backend job and the Codex connector's P1; it needs `main` merged in again and then its briefed round. #110 depends on #111.
+- **Done:**
+  - PR #114 at `8694c73`, closing #106. `main` (`18e88ad`, with #84) is merged in as `c73e322`. CI is green, and the Codex connector found nothing at `8694c73`. Greptile posted nothing.
+  - `judge()` and `_verdict()` now run the named tests of a case naming several alone after any kill, without `-x`. A named entry that nothing failed under reads BLIND, fails the run and is named.
+  - `AnyOf(tests, why)` means "any one of these". The anchors test refuses an `AnyOf` of fewer than two tests, one with no reason, and a case that expects a hang while naming several tests in a plain tuple.
+  - 17 new `mut78-` cases. `mut87-rerun-hang-unread` names a second test. The harness now has 875 cases, and the counts row and the named-tests paragraph in `.agents/testing-and-review.md` are updated.
+  - The 90 cases (plus two new ones) gave 90 RED and 2 BLIND, both on `url75-` cases through `test_the_api_sees_the_address_web_publishes`, which Compose keeps from ever seeing a blank port or the default. It is dropped from both cases' names with the reason in a comment, and both are RED at `8694c73`.
+  - The harness's other 43 cases are RED. `redact-context-custom-words` reads BLIND with the pre-#105 test file and RED with today's.
+- **Decisions (the owner's at merge, listed under Deliberate calls in PR #114):**
+  - The new verdict is named BLIND.
+  - `AnyOf`'s reason is a field, not only a comment.
+  - A case that expects a hang may not name several tests in a plain tuple.
+  - When every named test passes alone, the verdict stays WRONG.
+- **State:**
+  - The backend suite passes on the merged tree (4130 passed, 1 xfailed), and ruff is clean.
+  - The 90-case run was made at `08f44e2`, before the merge; the affected cases were rerun at `8694c73`. Nobody has run all 875 cases end to end.
+- **Waiting on the owner:** nothing from #106.
+- **Next:** none from #106. The `ci-*`, `login-*`, `pw-*` and `tokname-*` cases still name no test, a proposal not yet put to the owner.
+
 ## 2026-12-05 — Claude Code (Opus 5.5, worker, lane 1) — #84: log hygiene goes in before `app.main` imports anything else
 - **Merged:** PR #112 as `fac7667` on 2026-12-05, at head `60edf54`, on the owner's word, with rule 20's narrowed known limit and the E402 exemption approved at merge. #84 closed. The Codex connector's two passes (`41aa889`, `60edf54`) found nothing; no briefed round. No follow-up issue filed. Lane 1's `serialbox_test_84`, worktree and local branch are gone. In flight when this was committed: #106 (lane 2) and #111 (lane 1, `N=111`), no PR from either; readiness comments posted on #84, #106, #110 and #111, and #110 depends on #111. The orchestrator's entry of 2026-12-04 below holds the rest of the live state.
 - **Done:**
@@ -108,15 +128,3 @@ Template:
 - **State:** the full suite last ran at `aff8024`: 4,073 passed, 1 xfailed. At `561f13b` the settings and mutation-anchor tests passed (271) and ruff was clean. A limit the round judged acceptable: `https://u:1234/x@id.example.com` is accepted as an issuer with host `u`.
 - **Waiting on the owner:** nothing.
 - **Next:** none for #61.
-
-## 2026-12-04 — Claude Code (Opus 5.5, worker, lane 1) — #90: the e2e suite claims an empty instance through the real setup form
-- **Merged:** PR #109 as `22e55f0` on 2026-12-04, at head `697b8c7`, by the owner. #90 closed.
-- **Done:**
-  - `frontend/e2e/first-claim.spec.ts`: its own database (`<suite db>_first_claim`, dropped, created and migrated by a script run under `uv run` through `get_settings()`), its own API (`uv run uvicorn`) and Vite on ports the system hands out. It reads the token from that API's output by its line's shape, drives the real form, and asserts the request (name, currency), the 200, the signed-in page and session, and the stored administrator and `reference_currency`. At the end it stops both processes and drops the database. Project `first-claim` in `playwright.config.ts`, no dependencies; `app` ignores it.
-  - Docs: the E2E row in `.agents/testing-and-review.md` (~25, needs a Postgres user that may create databases) and a note under the from-empty recipe; the `e2e/` line under Layout in `AGENTS.md`; header comments in `auth.setup.ts` and `setup.spec.ts`.
-  - Mutants, all killed, each at its own layer: the form sends no currency, the form sends `AUD`, the API stores `AUD`, a wrong token (403).
-  - Codex at `39918a4`: one P2 (the claim currency could equal `E2E_REFERENCE_CURRENCY=NZD`), fixed at `697b8c7` and answered on the PR. Codex at `697b8c7`: no findings (second and last pass). Greptile posted nothing.
-- **Decisions:** `setup` keeps the recovery command, because the suite's API may be a reused one whose token no process in the run printed. A second Vite rather than routing `/api` in the page. The stored currency is read from the database, since no endpoint returns it. `backend/app/` untouched.
-- **State:** e2e 25 passed locally three times (from empty; again against the claimed database; `CI=1` from empty), and in CI's Integration leg. No backend change, so the backend suite was not run; lint clean; no migration.
-- **Waiting on the owner:** nothing.
-- **Next:** none for #90.
