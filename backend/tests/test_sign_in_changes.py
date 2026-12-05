@@ -228,11 +228,13 @@ async def _events() -> list[SecurityEvent]:
 
 
 async def _events_since(seen: list[SecurityEvent]) -> list[tuple[str, str | None, str]]:
-    """The security events written since `seen`: (type, target, detail)."""
+    """The security events written since `seen`: (type, target, detail), a transaction
+    at a time. `occurred_at` is the transaction's `now()`, so the rows one transaction
+    writes tie and come back in no fixed order; within a transaction they are sorted."""
     known = {row.id for row in seen}
-    return [
-        (row.event_type, row.target, row.detail) for row in await _events() if row.id not in known
-    ]
+    rows = [row for row in await _events() if row.id not in known]
+    rows.sort(key=lambda row: (row.occurred_at, row.event_type, row.target or "", row.detail))
+    return [(row.event_type, row.target, row.detail) for row in rows]
 
 
 async def _state_keys() -> set[tuple[str, str]]:
@@ -364,11 +366,14 @@ async def test_a_new_issuer_ends_what_the_old_one_opened_at_the_start_that_sees_
         assert await _session_state(live, cookie) == ("anonymous", 401)
         assert await _mcp_reaches(client, linked["body"]["access_token"]) == 401
         assert await _bearer_reaches(client, pat) == (200, 200)
-    assert await _events_since(seen) == [
-        _grant_ended(linked["client_id"]),
-        (audit.SESSIONS_REVOKED, "startup", "count=1"),
-        _binding_changed("oidc", sessions=1, grants=1),
-    ]
+    # One transaction: its rows come back sorted (`_events_since`).
+    assert await _events_since(seen) == sorted(
+        [
+            _grant_ended(linked["client_id"]),
+            (audit.SESSIONS_REVOKED, "startup", "count=1"),
+            _binding_changed("oidc", sessions=1, grants=1),
+        ]
+    )
     async with get_sessionmaker()() as session:
         caller = await tenancy.caller_for(session, admin.id)
     [grant_row] = [r for r in await _events() if r.event_type == audit.MCP_GRANT_REVOKED]
@@ -399,9 +404,9 @@ async def test_a_new_issuer_ends_the_codes_and_the_consent_transactions_in_fligh
         answered = await _exchange_pending(client, pending)
         assert answered.status_code == 401, answered.text
         assert answered.json()["error"] == "invalid_grant"
-    assert (await _events_since(seen))[-1] == _binding_changed(
+    assert _binding_changed(
         "oidc", sessions=1, grants=1, codes=1, transactions=1
-    )
+    ) in await _events_since(seen)
 
 
 async def test_without_the_sweep_a_new_issuer_still_refuses_the_session_and_ends_the_grant(
@@ -823,8 +828,9 @@ async def test_a_start_in_local_mode_unlinks_every_mcp_client_for_good(
         assert await _mcp_reaches(client, linked["body"]["access_token"]) == 401
         assert await _bearer_reaches(client, pat) == (200, 200)
     assert not (set(GRANT_COLLECTIONS) | {TRANSACTION_COLLECTION}) & await _collections()
-    # The other mode's session first, as the switch always signed it out (upstream #191).
-    [revoked, mode, (kind, target, detail), changed] = await _events_since(seen)
+    # The mode's sweep first, as the switch always signed the other mode's session out
+    # (upstream #191), then the binding's; each transaction's rows sorted (`_events_since`).
+    [mode, revoked, changed, (kind, target, detail)] = await _events_since(seen)
     assert (revoked[0], mode[0]) == (audit.SESSIONS_REVOKED, audit.AUTH_MODE_CHANGED)
     # The grant's own row, read or not: whether the record could be read for its client
     # and tenant depends on the signing key a switch to local mode left in place.
@@ -964,7 +970,7 @@ async def test_only_what_another_issuer_opened_is_ended_across_principals_and_te
 
     grants, written = await start_at(new, (second_cookie, first_cookie), (second_link, first_link))
     assert grants == [(audit.MCP_GRANT_REVOKED, first_tenant)]
-    assert written[-1] == _binding_changed("oidc", sessions=1, grants=1)
+    assert _binding_changed("oidc", sessions=1, grants=1) in written
     # The other way round: the first administrator signs in and links again at the old
     # issuer, the sweep left out again, and a start there ends the second's alone.
     monkeypatch.setattr(oidc, "end_what_another_binding_opened", _no_sweep, raising=False)
@@ -976,7 +982,7 @@ async def test_only_what_another_issuer_opened_is_ended_across_principals_and_te
     monkeypatch.undo()
     grants, written = await start_at(old, (first_cookie, second_cookie), (first_link, second_link))
     assert grants == [(audit.MCP_GRANT_REVOKED, other)]
-    assert written[-1] == _binding_changed("oidc", sessions=1, grants=1)
+    assert _binding_changed("oidc", sessions=1, grants=1) in written
     assert second_id != first.id
 
 
