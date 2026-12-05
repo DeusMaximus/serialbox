@@ -42,6 +42,42 @@ Template:
 
 ---
 
+## 2026-12-05 — Claude Code (Opus 5.5, worker, lane 2) — #102: reset-password refuses a principal with no sign-in name
+- **Done:**
+  - PR #116 at `83113b2`, closing #102. The code is at `743f02c`; `83113b2` adds only the testing doc's counts row and history paragraph. Merged by the owner as `69c0d53`.
+  - `recovery_reset_password` refuses a principal with no sign-in name unless `--login-name` gives it one beside `--principal`. The refusal comes after the write gate and before any write.
+  - `_name_for_its_password` gives the name. It refuses a name another principal holds (`LOGIN_NAME_HELD`, the server's sentence, not the unique key's error) and a name that differs from the principal's own (`LOGIN_NAME_DIFFERS`).
+  - `recovery_principal`'s two refusals, and `rebind-oidc`'s unknown-id refusal, quote nothing typed (rule 20). `--principal`'s argparse type is `_principal_id`, a fixed sentence.
+  - Tests in `tests/test_sign_in_changes.py`:
+    - the headline refusal: 4 rows, no flag or `--principal` alone × local/oidc;
+    - the both-flags success, by mode;
+    - a 29-row literal matrix;
+    - an unknown id, for reset and rebind;
+    - a CLI echo test.
+  - Against `067cad9`: 18 red, 31 green, each red for its intended reason.
+  - 12 `reset102-` mutation cases, all RED on their one named test. The harness has 887 cases. The older `-k recovery` cases: 10 of 10 RED.
+  - Reviews:
+    - The Codex connector found nothing at `83113b2`. That was its one pass; there was no fix commit.
+    - Greptile posted nothing.
+    - The briefed round (GPT-6.1 Sol) gave **GO** at `83113b2`, with one P3 and three pre-existing notes. The author's reply is on the PR thread.
+- **Decisions (Deliberate calls in PR #116; the reviewer overruled none, and the owner merged):**
+  - A `--login-name` that differs from the principal's own is refused, not ignored.
+  - `rebind-oidc`'s unknown-id sentence was changed in this PR.
+  - argparse's `--principal` refusal is replaced.
+  - `--login-name` alone on a name a user holds acts on that user, as before.
+- **State:**
+  - Backend: 4166 passed, 1 xfailed at `743f02c`; CI green at `83113b2`; ruff clean. No migration, no frontend change.
+  - The packaged-stack leg (`docker compose exec api python -m app.auth.recovery …` and the provider network) is run by nobody: the tests drive the command in-process.
+  - Lane 2's worktree and `serialbox_test_102` are left for the orchestrator to remove.
+- **Waiting on the owner:** nothing from #102.
+- **Next:**
+  - #118 (P3, filed on the owner's word): pin `_name_for_its_password`'s canonicalisation. A mutant `name = login_name` survives the matrix (49 passed), because the matrix's names are already canonical. Add non-canonical variants (case, surrounding whitespace, a held name in another spelling) and a mutation case at the helper.
+  - #119: argparse still echoes what was typed: `--older-than-days`, `--password-stdin=<value>`, unknown options, extra positionals, an unknown subcommand.
+  - #120: a CRLF line on `--password-stdin` keeps its carriage return.
+  - #121: `rebind-oidc` on a non-administrator; a rebind leaving two administrators unbound; a principal with no membership. None is reachable in M0.
+  - #101 follows #102. It should decide whether a reset ends MCP grants: today the reset ends only that principal's browser sessions.
+- **Merged:** `69c0d53` on 2026-12-05, at the owner's word, with the briefed round's GO at `83113b2`. #118, #119, #120 and #121 filed. Lane 2's worktree, branch and `serialbox_test_102` removed. #111 (PR #113) has a round-2 GO at `f219dcd` and is taking `main` in; #110 follows it, and #101 is free to start.
+
 ## 2026-12-05 — Claude Code (Opus 5.5, worker, lane 2) — #106: a mutation case naming several tests owes a kill by each
 - **Merged:** PR #114 as `f3b2912` on 2026-12-05, at head `8694c73`, on the owner's word. #106 closed. The Codex connector's one pass (`8694c73`) found nothing; no briefed round. The orchestrator judged `url75-caller-hard-codes-the-port` three ways at that head: RED as written, BLIND with a named test added that cannot see the mutant, RED again as an `AnyOf`. Proposed to the owner and not filed: when a case's `-k` does not select one of several named tests, BLIND says that test "passes against the mutant" though it never ran (read from the code, not run). Lane 2's worktree, local branch and databases are gone. In flight when this was committed: #111 (lane 1), PR #113 at `43ba17c`, back with its worker for a failed Backend job and the Codex connector's P1; it needs `main` merged in again and then its briefed round. #110 depends on #111.
 - **Done:**
@@ -116,15 +152,3 @@ Template:
 - **State:** the remote branch `98-lifespan-failure-record` (at `1e294d2`) still exists on `origin`.
 - **Waiting on the owner:** whether to file the proposal below.
 - **Next:** proposal, not filed: the failed bind's `uvicorn.error` record could keep its numeric errno through an explicit typed policy for that one record. Today it writes `builtins.OSError: <omitted>` and loses "address already in use".
-
-## 2026-12-04 — Claude Code (Opus 5.5, worker, lane 2) — #61: a startup refusal names `.env` and quotes nothing of the value
-- **Merged:** PR #99 as `3491628` on 2026-12-04, on the owner's word, at head `6afdfca` (the orchestrator's merge of `main` at `22e55f0`, on the worker's `561f13b`). #61 closed.
-- **Done:**
-  - A startup refusal (`app/config.py`, `app/hostnames.py`) names the setting, its rule and a list entry's position, and quotes nothing; every conversion's own message is translated and never chained. Rule 20 gained the "A startup refusal" paragraph. 48 `file61-` cases.
-  - Three briefed rounds: NO-GO at `da6b10b` (quoting with parts withheld cannot keep a pasted key out; overruled in favour of quoting nothing), GO at `7328865` with one P3 (`int()`'s digit-limit message), GO at `aff8024` with no findings. Replied to each on the PR.
-  - The PR body limits the raise-site test to driven refusals, as round 3 measured: a new conversion still needs its own row and mutant.
-  - The two sibling drafts in `.dev/61/`, with round 2's facts folded in, were filed as #110 and #111.
-- **Decisions:** none beyond the PR's Deliberate calls.
-- **State:** the full suite last ran at `aff8024`: 4,073 passed, 1 xfailed. At `561f13b` the settings and mutation-anchor tests passed (271) and ruff was clean. A limit the round judged acceptable: `https://u:1234/x@id.example.com` is accepted as an issuer with host `u`.
-- **Waiting on the owner:** nothing.
-- **Next:** none for #61.
