@@ -4248,13 +4248,16 @@ CASES += [
         _URL75,
         (f"{_URL_TESTS}test_the_line_names_the_bind_address_localhost_cannot_reach",),
     ),
+    # Not `_URL_COMPOSE` (#106): Compose hands the api `${WEB_PORT:-8080}`, never a
+    # blank or missing WEB_PORT, so that test never reaches the blank branch or the
+    # default. It holds the Compose lines, which have cases of their own.
     (
         "url75-blank-port-refused",
         _CONFIG,
         "        if not text:\n            return DEFAULT_WEB_PORT\n",
         "",
         _URL75,
-        (_URL_COMPOSE, f"{_URL_TESTS}test_a_blank_web_port_is_compose_s_default"),
+        (f"{_URL_TESTS}test_a_blank_web_port_is_compose_s_default",),
     ),
     (
         "url75-port-range-unchecked",
@@ -4273,13 +4276,16 @@ CASES += [
         _URL75,
         (f"{_URL_TESTS}test_a_web_port_that_is_not_a_port_is_refused_naming_it",),
     ),
+    # Not `_URL_COMPOSE` (#106): Compose hands the api `${WEB_PORT:-8080}`, never a
+    # blank or missing WEB_PORT, so that test never reaches the default. It holds the
+    # Compose lines, which have cases of their own.
     (
         "url75-default-port",
         _CONFIG,
         "DEFAULT_WEB_PORT = 8080\n",
         "DEFAULT_WEB_PORT = 8000\n",
         _URL75,
-        (_URL_LINE, _URL_COMPOSE, f"{_URL_TESTS}test_the_defaults_are_compose_s"),
+        (_URL_LINE, f"{_URL_TESTS}test_the_defaults_are_compose_s"),
     ),
     (
         "url75-caller-hard-codes-the-port",

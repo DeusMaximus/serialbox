@@ -375,13 +375,33 @@ every suite run, so a change that moves an anchored line fails in its own PR.
 A case may name the tests it was written for, as a sixth element: a tuple of node ids,
 each a test file under `tests/`, a test in it, or one parametrization of a test
 (`tests/test_auth_tokens.py::test_use_after_revoke_describes_the_token_from_its_row`). A
-kill whose first failure is a named test, or a parametrization of one, reads RED. A kill
-that `-x` stopped at another test runs the named tests alone against the same mutant,
-under the case's own `-k`: RED if one goes red, naming it as the kill and the test that
-stopped the run on a line of its own, and **WRONG** if they all pass, which fails the
-run like GREEN, since the test the case was written for does not see its mutant. A named
-test the `-k` doesn't select is an ERROR. The extra run happens only on a mismatch, so a
-full run's length barely moves. A case naming no test reads as before. Name the test
+case naming one test reads RED when its kill's first failure is that test, or a
+parametrization of it. A kill that `-x` stopped at another test runs the named test alone
+against the same mutant, under the case's own `-k`: RED if it goes red, naming it as the
+kill and the test that stopped the run on a line of its own, and **WRONG** if it passes,
+which fails the run like GREEN, since the test the case was written for does not see its
+mutant. A named test the `-k` doesn't select is an ERROR. The extra run happens only on a
+mismatch. A case naming no test reads as before.
+
+**A case naming several tests owes a kill by each of them** (#106). After any kill it
+runs the tests it names alone against the same mutant, under its own `-k` and without
+`-x`, and reads every `FAILED` line of the summary. Each named entry must be seen: at
+least one failure is that entry, a test in the file it names, or a parametrization of
+the test it names. Then it reads RED, naming the kill as above and the named tests' own
+summary; a named entry that nothing failed under makes it **BLIND**, which fails the run
+like WRONG and names each entry that passed; named tests that all pass are WRONG, and
+named tests that never end in that run are HANG. That is one more run on every kill, of
+the named tests alone: measured over the 92 cases naming several tests when #106
+landed, 450 seconds in all (a median of 4, at most 22), against 3,167 for their
+unmutated and mutant runs. Where any one of several tests going red is what a case
+means, its sixth element is `AnyOf((…), "why")` in place of the tuple. The case then
+reads as one naming one test does (RED on a named first failure, the named tests alone
+under `-x` after a mismatch), and `why` carries the reason in the case itself.
+`tests/test_mutation_anchors.py` refuses an `AnyOf` of fewer than two tests or with no
+reason, and a case that expects a hang and names several tests in a plain tuple, since a
+stopped run cannot say which of them hung. #106 added a case for each branch it made
+(`mut78-each-*`, `mut78-blind-*`, `mut78-any-of-*`, `mut78-seen-*`, and their kin), held
+by `tests/test_mutation_verdict.py` against the probe. Name the test
 whenever the `-k` selects more than the one test a case is about: a file, a group of
 tests, or a word several share. `tests/test_mutation_anchors.py` checks on every suite
 run that each named test exists, so renaming a test fails the PR that renames it (#78).
