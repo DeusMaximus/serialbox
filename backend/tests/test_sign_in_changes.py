@@ -35,8 +35,10 @@ two, each combination of the two flags, and the instance in each mode.
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import io
+import json
 import sys
 import uuid
 from contextlib import asynccontextmanager
@@ -50,7 +52,15 @@ from sqlalchemy import text as sa_text
 
 from app import error_codes
 from app.auth import credentials, recovery
-from app.auth.mcp_oauth_state import GRANT_COLLECTIONS, TRANSACTION_COLLECTION
+from app.auth.mcp_oauth_state import (
+    CODE_COLLECTION,
+    GRANT_COLLECTIONS,
+    JTI_COLLECTION,
+    MCP_OAUTH_STATE_TABLE,
+    REFRESH_COLLECTION,
+    TRANSACTION_COLLECTION,
+    build_state_store,
+)
 from app.auth.sessions import PLAIN_COOKIE_NAME
 from app.auth.setup_token import setup_token_state
 from app.config import Settings
@@ -64,7 +74,14 @@ from app.services.auth import RecoveryError
 from app.services.oidc import CallbackError
 from app.services.write_gate import acquire_write_gate
 from tests.conftest import claim_principal, second_tenant
-from tests.oidc_fake import BASE, ORIGIN, OWNER_SUB, FakeIdp, oidc_settings
+from tests.oidc_fake import (
+    BASE,
+    ORIGIN,
+    OTHER_SIGNING_KEY_HEX,
+    OWNER_SUB,
+    FakeIdp,
+    oidc_settings,
+)
 from tests.test_auth_oidc import _auth_error, _sign_in
 from tests.test_mcp_oauth import (
     INITIALIZE,
@@ -101,9 +118,9 @@ def _provider(issuer: str | None = None) -> FakeIdp:
 
 
 @asynccontextmanager
-async def _oidc_start(fake: FakeIdp):
+async def _oidc_start(fake: FakeIdp, **overrides):
     """The API started in oidc mode with `OIDC_ISSUER` naming `fake`'s issuer."""
-    async with oauth_app(fake, issuer=fake.issuer) as (live, client):
+    async with oauth_app(fake, issuer=fake.issuer, **overrides) as (live, client):
         yield live, client
 
 
@@ -339,6 +356,24 @@ def _binding_changed(mode: str, sessions=0, grants=0, codes=0, transactions=0) -
     )
 
 
+def _jti(token: str) -> str:
+    """The token id an access or refresh token the proxy issued carries, read unverified:
+    the key of its mapping."""
+    payload = token.split(".")[1]
+    return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))["jti"]
+
+
+async def _sql(statement: str, **params) -> None:
+    async with get_sessionmaker()() as session:
+        await session.execute(sa_text(statement), params)
+        await session.commit()
+
+
+#: An `auth.mcp_grant_revoked` row for a grant record this instance could not read: it
+#: names no client, and its row no tenant (#122 round 1).
+UNREAD_GRANT_ENDED = (audit.MCP_GRANT_REVOKED, "startup", "ended_by=binding_changed")
+
+
 def _grant_ended(client_id: str, target: str = "startup") -> tuple:
     return (
         audit.MCP_GRANT_REVOKED,
@@ -388,15 +423,31 @@ async def test_a_new_issuer_ends_what_the_old_one_opened_at_the_start_that_sees_
     assert (await _what_recovery_writes(), await _state_keys()) == settled
 
 
+async def _drop_the_id_token(code: str) -> None:
+    """The code's stored provider response, written back without its id_token: a code
+    whose issuer cannot be read."""
+    store, wrapped = build_state_store(oidc_settings())
+    try:
+        record = await wrapped.get(key=code, collection=CODE_COLLECTION)
+        assert isinstance(record, dict) and record["idp_tokens"].pop("id_token")
+        await wrapped.put(key=code, value=record, collection=CODE_COLLECTION, ttl=300)
+    finally:
+        await store.close()
+
+
+@pytest.mark.parametrize("id_token", ["names_the_old_issuer", "absent"])
 async def test_a_new_issuer_ends_the_codes_and_the_consent_transactions_in_flight(
-    claimed_through_the_provider,
+    claimed_through_the_provider, id_token
 ):
     """An authorization code the old issuer's provider answered and nobody exchanged,
     and a consent transaction whose browser never came back from it, go at the start at
-    the new issuer, counted in its row; the code is then refused at the exchange."""
+    the new issuer, counted in its row; the code is then refused at the exchange. A code
+    whose response holds no id_token names no issuer, and goes with them."""
     old, _, _, linked = claimed_through_the_provider
     async with _oidc_start(old) as (_, client):
         pending, txn_id = await _pending_code_and_transaction(client, old)
+    if id_token == "absent":
+        await _drop_the_id_token(pending["code"])
     assert ("mcp-oauth-transactions", txn_id) in await _state_keys()
     seen = await _events()
     async with _oidc_start(_provider(ISSUER_B)) as (_, client):
@@ -407,6 +458,113 @@ async def test_a_new_issuer_ends_the_codes_and_the_consent_transactions_in_fligh
     assert _binding_changed(
         "oidc", sessions=1, grants=1, codes=1, transactions=1
     ) in await _events_since(seen)
+
+
+@pytest.mark.parametrize("credential", ["access", "refresh", "code"])
+async def test_what_a_new_issuer_cannot_read_under_a_new_key_never_comes_back(
+    claimed_through_the_provider, credential
+):
+    """Issuer A under signing key K1, then B under K2, then A and K1 again (#122 round
+    1): the old grant's record, its mappings and a code nobody exchanged are another
+    key's at B's start, and unreadable, so their binding cannot be told. They are ended
+    there all the same, the grant's row naming no client and no tenant, since nothing
+    about it can be read. Back at A with K1, the old access token, the old refresh token
+    (the provider would honour it, and sends no id_token) and the old code are all
+    refused, and the provider is asked nothing."""
+    old, _, _, linked = claimed_through_the_provider
+    pending = None
+    if credential == "code":
+        async with _oidc_start(old) as (_, client):
+            pending, _ = await _pending_code_and_transaction(client, old)
+    seen = await _events()
+    async with _oidc_start(_provider(ISSUER_B), mcp_oauth_signing_key=OTHER_SIGNING_KEY_HEX):
+        pass
+    old.refresh_tokens.add(linked["body"]["refresh_token"])
+    old.next_refresh = _provider_refresh(old, id_token=None)
+    async with _oidc_start(old) as (_, client):
+        if credential == "access":
+            assert await _mcp_reaches(client, linked["body"]["access_token"]) == 401
+        else:
+            if credential == "refresh":
+                answered = await refresh(
+                    client, linked["client_id"], linked["body"]["refresh_token"]
+                )
+            else:
+                answered = await _exchange_pending(client, pending)
+            assert answered.status_code == 401, answered.text
+            assert answered.json()["error"] == "invalid_grant"
+    assert [f for f in old.token_requests if f.get("grant_type") == "refresh_token"] == []
+    assert not ENDED & await _collections()
+    in_flight = int(pending is not None)
+    assert await _events_since(seen) == sorted(
+        [
+            UNREAD_GRANT_ENDED,
+            (audit.SESSIONS_REVOKED, "startup", "count=1"),
+            _binding_changed("oidc", sessions=1, grants=1, codes=in_flight, transactions=in_flight),
+        ]
+    )
+    [grant_row] = [
+        row
+        for row in await _events()
+        if row.id not in {e.id for e in seen} and row.event_type == audit.MCP_GRANT_REVOKED
+    ]
+    assert grant_row.tenant_id is None
+
+
+async def test_a_code_alone_of_the_old_issuer_takes_the_consent_transactions_with_it(
+    claimed_through_the_provider,
+):
+    """The old issuer's session and grant already ended some other way, and only a code
+    it answered is left: the start at the new issuer purges it, and the consent
+    transactions in flight with it, as a start that ends anything does."""
+    old, _, _, _ = claimed_through_the_provider
+    async with _oidc_start(old) as (_, client):
+        await _pending_code_and_transaction(client, old)
+    await _sql("UPDATE session SET revoked_at = now()")
+    await _sql(
+        f"DELETE FROM {MCP_OAUTH_STATE_TABLE} WHERE collection IN (:grants, :jtis)",
+        grants="mcp-upstream-tokens",
+        jtis=JTI_COLLECTION,
+    )
+    seen = await _events()
+    async with _oidc_start(_provider(ISSUER_B)):
+        pass
+    assert not {CODE_COLLECTION, TRANSACTION_COLLECTION} & await _collections()
+    assert await _events_since(seen) == [_binding_changed("oidc", codes=1, transactions=1)]
+
+
+async def test_a_start_leaves_an_expired_row_to_the_cull(claimed_through_the_provider):
+    """A row the store reads as absent because it expired is no credential, and not
+    one this instance cannot read either: a start at the same issuer lists live rows
+    only, so an expired grant record, mapping or code is not ended, counted or
+    audited. The proxy's cull removes it."""
+    fake, _, _, _ = claimed_through_the_provider
+    async with _oidc_start(fake) as (_, client):
+        await _pending_code_and_transaction(client, fake)
+    await _sql(
+        f"UPDATE {MCP_OAUTH_STATE_TABLE} SET expires_at = now() - interval '1 minute' "
+        "WHERE collection IN (:grants, :jtis, :codes)",
+        grants="mcp-upstream-tokens",
+        jtis=JTI_COLLECTION,
+        codes=CODE_COLLECTION,
+    )
+    assert ENDED <= await _collections()
+    before = (await _what_recovery_writes(), await _state_keys())
+    async with _oidc_start(fake):
+        assert (await _what_recovery_writes(), await _state_keys()) == before
+
+
+async def test_a_session_whose_principal_is_bound_nowhere_is_ended_in_oidc_mode(
+    claimed_through_the_provider,
+):
+    """An OIDC-mode browser session whose principal has no stored issuer (SQL NULL) is
+    not the configured issuer's: the start's sweep revokes it, as the resolver refuses
+    it."""
+    fake, cookie, _, _ = claimed_through_the_provider
+    await _sql("UPDATE principal SET oidc_issuer = NULL, oidc_subject = NULL")
+    async with _oidc_start(fake) as (live, _):
+        assert await _sessions() == [("oidc", True)]
+        assert await _session_state(live, cookie) == ("unclaimed", 401)
 
 
 async def test_without_the_sweep_a_new_issuer_still_refuses_the_session_and_ends_the_grant(
@@ -425,6 +583,9 @@ async def test_without_the_sweep_a_new_issuer_still_refuses_the_session_and_ends
         assert await _bearer_reaches(client, pat) == (200, 200)
     assert await _sessions() == [("oidc", False)]
     assert "mcp-upstream-tokens" not in await _collections()
+    # The presented token's own mapping goes with the record (its sibling's is left
+    # pointing at nothing, as `/mcp/revoke` leaves it).
+    assert (JTI_COLLECTION, _jti(linked["body"]["access_token"])) not in await _state_keys()
     assert await _events_since(seen) == [_grant_ended(linked["client_id"], "/mcp/")]
 
 
@@ -452,8 +613,9 @@ async def test_a_grant_is_never_refreshed_under_a_new_issuer(monkeypatch, path, 
             answered = await refresh(client, linked["client_id"], linked["body"]["refresh_token"])
             assert answered.status_code == 401, answered.text
             assert answered.json()["error"] == "invalid_grant"
-            # Ended by the refresh itself, not only by the use that follows.
-            assert "mcp-upstream-tokens" not in await _collections()
+            # Ended by the refresh itself, not only by the use that follows, and the
+            # refresh token's own entry with it.
+            assert not {"mcp-upstream-tokens", REFRESH_COLLECTION} & await _collections()
         else:
             assert await _mcp_reaches(client, linked["body"]["access_token"]) == 401
         assert await _mcp_reaches(client, linked["body"]["access_token"]) == 401

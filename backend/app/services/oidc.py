@@ -1033,10 +1033,11 @@ async def end_what_another_binding_opened(
 
     - In OIDC mode (`oidc_issuer`, the configured provider's): every live session
       of OIDC mode whose principal is not bound at it is revoked; every grant whose
-      record names another issuer, and every code whose response does, is purged
-      (`_purge_mcp_grants`); and when any of those ended, the consent transactions in
-      flight go too, since they name no issuer and were begun by the process the old
-      configuration ran.
+      record names another issuer, and every code whose response does, is purged, and
+      so is every grant record, token-id mapping and code this instance cannot read,
+      which another signing key wrote (`_purge_mcp_grants`); and when any of those
+      ended, the consent transactions in flight go too, since they name no issuer and
+      were begun by the process the old configuration ran.
     - In local mode (None), which issues no grant: every grant, code and consent
       transaction is purged. The other mode's sessions are
       `revoke_sessions_of_other_modes`'s.
@@ -1156,21 +1157,27 @@ async def _purge_mcp_grants(
     unread.
 
     `keep_issuer` None purges every grant and code, and every row of the grant
-    collections (the rebind; a start in local mode). An issuer keeps what belongs to
-    it (a start in OIDC mode, #101): a grant whose record's binding names that
-    issuer, with its token-id mappings; a code whose provider response names it;
-    and any row this instance cannot read, whose binding nobody can tell and which
-    the proxy cannot use either. The rest goes: the grant record and the token-id
-    mappings that point at it, which is what makes its access and its refresh token
-    name nothing; and the code. A refresh token's own metadata row names no grant,
-    so it stays until its expiry, holding no credential and reaching none.
+    collections, read or not (the rebind; a start in local mode). An issuer keeps
+    what it can read as its own (a start in OIDC mode, #101): a grant whose record's
+    binding names that issuer, with the token-id mappings that point at it, and a
+    code whose provider response names it. The rest of the live rows goes: a grant
+    record naming another issuer and the mappings that point at it, which is what
+    makes its access and its refresh token name nothing; a code naming another; and
+    every grant record, mapping and code this instance cannot read. An unreadable
+    row is another signing key's, and its binding cannot be told; kept, it would
+    come back to life with that key, at that key's issuer (#122 round 1). It is
+    ended as a grant or a code like any other, and a grant's row names no tenant and
+    no client, as the rebind's does for a record it cannot read. Only live rows are
+    listed: the store reads an expired row as absent, so it is neither readable nor
+    a credential, and the proxy's cull removes it. A refresh token's own metadata
+    row names no grant, so it stays until its expiry, holding no credential and
+    reaching none once the mapping is gone.
 
     Returns the grants and codes ended and the upstream material."""
-    rows = await session.execute(
-        text(f"SELECT key FROM {MCP_OAUTH_STATE_TABLE} WHERE collection = :grants ORDER BY key"),
-        {"grants": GRANT_COLLECTION},
-    )
-    grant_ids = [row[0] for row in rows]
+    # A selective purge lists live rows only: an expired one reads as absent, which a
+    # row under another signing key also does, and only the latter is a credential.
+    selective = keep_issuer is not None
+    grant_ids = await _keys(session, GRANT_COLLECTION, live=selective)
     for grant_id in grant_ids:
         await session.execute(
             text(
@@ -1178,24 +1185,14 @@ async def _purge_mcp_grants(
             ),
             {"namespace": GRANT_LOCK_NAMESPACE, "key": lock_key(grant_id)},
         )
-    codes = await session.execute(
-        text(f"SELECT key FROM {MCP_OAUTH_STATE_TABLE} WHERE collection = :codes ORDER BY key"),
-        {"codes": CODE_COLLECTION},
-    )
     # This collection's keys are the authorization codes themselves — secrets,
     # read off the result and never bound as a parameter (T10, the log).
-    code_keys = [row[0] for row in codes]
-    jti_keys: list[str] = []
-    if keep_issuer is not None and grant_ids:
-        jtis = await session.execute(
-            text(f"SELECT key FROM {MCP_OAUTH_STATE_TABLE} WHERE collection = :jtis ORDER BY key"),
-            {"jtis": JTI_COLLECTION},
-        )
-        jti_keys = [row[0] for row in jtis]
+    code_keys = await _keys(session, CODE_COLLECTION, live=selective)
+    jti_keys = await _keys(session, JTI_COLLECTION, live=True) if selective else []
     records: dict[str, dict] = {}
     pending: dict[str, dict] = {}
     mappings: dict[str, dict] = {}
-    if (grant_ids or code_keys) and settings.mcp_oauth_signing_key:
+    if (grant_ids or code_keys or jti_keys) and settings.mcp_oauth_signing_key:
         store, wrapped = build_state_store(settings)
         try:
             for grant_id in grant_ids:
@@ -1221,15 +1218,22 @@ async def _purge_mcp_grants(
             {"collections": sorted(GRANT_COLLECTIONS)},
         )
     else:
+        # A row this instance cannot read is ended with what names another issuer.
         ended_grants = [
-            grant_id for grant_id, record in records.items() if _grant_issuer(record) != keep_issuer
+            grant_id
+            for grant_id in grant_ids
+            if grant_id not in records or _grant_issuer(records[grant_id]) != keep_issuer
         ]
         ended_codes = [
-            code for code, record in pending.items() if _code_issuer(record) != keep_issuer
+            code
+            for code in code_keys
+            if code not in pending or _code_issuer(pending[code]) != keep_issuer
         ]
         ending = set(ended_grants)
         ended_jtis = [
-            jti for jti, mapping in mappings.items() if mapping.get("upstream_token_id") in ending
+            jti
+            for jti in jti_keys
+            if jti not in mappings or mappings[jti].get("upstream_token_id") in ending
         ]
         await _delete_rows(session, GRANT_COLLECTION, ended_grants)
         await _delete_rows(session, JTI_COLLECTION, ended_jtis)
@@ -1265,6 +1269,16 @@ async def _purge_mcp_grants(
             client_id = str(record.get("client_id") or "")
             upstream.append(PurgedGrant(client_id=client_id, token=token, token_type_hint=hint))
     return _Purged(grants=len(ended_grants), codes=len(ended_codes), upstream=upstream)
+
+
+async def _keys(session: AsyncSession, collection: str, *, live: bool) -> list[str]:
+    """The keys of `collection`'s rows, in order; with `live`, only those that have
+    not expired, since the store reads an expired row as absent."""
+    query = f"SELECT key FROM {MCP_OAUTH_STATE_TABLE} WHERE collection = :collection"
+    if live:
+        query += " AND (expires_at IS NULL OR expires_at > now())"
+    rows = await session.execute(text(query + " ORDER BY key"), {"collection": collection})
+    return [row[0] for row in rows]
 
 
 async def _delete_rows(session: AsyncSession, collection: str, keys: list[str]) -> None:

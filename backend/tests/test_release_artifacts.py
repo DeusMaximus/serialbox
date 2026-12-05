@@ -321,6 +321,7 @@ WARNED_IN_BOTH_TEMPLATES = {
         "not revoked at the provider",
     ),
     "OIDC_ISSUER": (
+        "exactly as the provider's discovery document spells it",
         "next sign-in is refused",
         "signs out every browser session and unlinks every MCP client the old issuer opened",
         "not revoked at the old provider",

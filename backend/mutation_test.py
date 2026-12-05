@@ -5293,6 +5293,21 @@ _T101_LOCAL = _SIC + "test_a_start_in_local_mode_unlinks_every_mcp_client_for_go
 _T101_UNCHANGED = _SIC + "test_a_start_with_nothing_changed_ends_nothing_and_writes_nothing"
 _T101_TWO = _SIC + "test_only_what_another_issuer_opened_is_ended_across_principals_and_tenants"
 _T101_GATE = _SIC + "test_the_sweep_takes_the_write_gate_before_it_reads"
+# The OIDC-mode sweep's three choices: which grant records, codes and mappings end.
+_SWEPT_GRANT = (
+    "            if grant_id not in records or _grant_issuer(records[grant_id]) != keep_issuer\n"
+)
+_SWEPT_CODE = "            if code not in pending or _code_issuer(pending[code]) != keep_issuer\n"
+_SWEPT_MAPPING = (
+    '            if jti not in mappings or mappings[jti].get("upstream_token_id") in ending\n'
+)
+# #122 round 1's: the restored key, a code alone, an expired row, a principal bound nowhere.
+_T101_REKEYED = _SIC + "test_what_a_new_issuer_cannot_read_under_a_new_key_never_comes_back"
+_T101_CODE_ALONE = (
+    _SIC + "test_a_code_alone_of_the_old_issuer_takes_the_consent_transactions_with_it"
+)
+_T101_EXPIRED = _SIC + "test_a_start_leaves_an_expired_row_to_the_cull"
+_T101_UNBOUND = _SIC + "test_a_session_whose_principal_is_bound_nowhere_is_ended_in_oidc_mode"
 _T101_TENANT = (
     "tests/test_mcp_oauth_tenancy.py::"
     "test_every_grant_ending_records_the_principal_and_tenant_it_was_issued_to"
@@ -5413,8 +5428,8 @@ CASES += [
     (
         "bind101-sweep-grants-left",
         _OIDC,
-        "if _grant_issuer(record) != keep_issuer\n",
-        "if False\n",
+        _SWEPT_GRANT,
+        "            if False\n",
         "ends_what_the_old_one_opened or across_principals "
         "or (every_grant_ending and start_at_another_issuer)",
         (_T101_ISSUER, _T101_TWO, _T101_TENANT + "[asyncio-start_at_another_issuer-as_issued]"),
@@ -5422,8 +5437,8 @@ CASES += [
     (
         "bind101-sweep-grants-of-every-issuer",
         _OIDC,
-        "if _grant_issuer(record) != keep_issuer\n",
-        "if True\n",
+        _SWEPT_GRANT,
+        "            if True\n",
         "nothing_changed_ends_nothing or across_principals",
         (_T101_UNCHANGED, _T101_TWO),
     ),
@@ -5438,8 +5453,8 @@ CASES += [
     (
         "bind101-sweep-token-mappings-left",
         _OIDC,
-        'if mapping.get("upstream_token_id") in ending\n',
-        "if False\n",
+        _SWEPT_MAPPING,
+        "            if False\n",
         "ends_what_the_old_one_opened",
         (_T101_ISSUER,),
     ),
@@ -5447,16 +5462,16 @@ CASES += [
     (
         "bind101-sweep-codes-left",
         _OIDC,
-        "if _code_issuer(record) != keep_issuer\n",
-        "if False\n",
+        _SWEPT_CODE,
+        "            if False\n",
         "codes_and_the_consent",
         (_T101_PENDING,),
     ),
     (
         "bind101-sweep-codes-of-every-issuer",
         _OIDC,
-        "if _code_issuer(record) != keep_issuer\n",
-        "if True\n",
+        _SWEPT_CODE,
+        "            if True\n",
         "nothing_changed_ends_nothing",
         (_T101_UNCHANGED,),
     ),
@@ -5476,6 +5491,127 @@ CASES += [
         "        if True:\n",
         "nothing_changed_ends_nothing",
         (_T101_UNCHANGED,),
+    ),
+    # --- #122 round 1: what this instance cannot read goes too (under another signing
+    # key, its binding cannot be told, and the key may come back)…
+    (
+        "bind101-sweep-unread-grant-kept",
+        _OIDC,
+        _SWEPT_GRANT,
+        "            if grant_id in records and _grant_issuer(records[grant_id]) != keep_issuer\n",
+        "never_comes_back and access",
+        (_T101_REKEYED + "[asyncio-access]",),
+    ),
+    (
+        "bind101-sweep-unread-mapping-kept",
+        _OIDC,
+        _SWEPT_MAPPING,
+        '            if jti in mappings and mappings[jti].get("upstream_token_id") in ending\n',
+        "never_comes_back and access",
+        (_T101_REKEYED + "[asyncio-access]",),
+    ),
+    (
+        "bind101-sweep-unread-code-kept",
+        _OIDC,
+        _SWEPT_CODE,
+        "            if code in pending and _code_issuer(pending[code]) != keep_issuer\n",
+        "never_comes_back and code",
+        (_T101_REKEYED + "[asyncio-code]",),
+    ),
+    (
+        "bind101-sweep-unread-grant-row-gone",
+        _OIDC,
+        '        record = records.get(grant_id)\n        detail = f"ended_by={ended_by}"\n',
+        "        record = records.get(grant_id)\n        if record is None:\n            continue\n"
+        '        detail = f"ended_by={ended_by}"\n',
+        "never_comes_back and refresh",
+        (_T101_REKEYED + "[asyncio-refresh]",),
+    ),
+    (
+        "bind101-sweep-mappings-not-listed",
+        _OIDC,
+        "    jti_keys = await _keys(session, JTI_COLLECTION, live=True) if selective else []\n",
+        "    jti_keys = []\n",
+        "ends_what_the_old_one_opened",
+        (_T101_ISSUER,),
+    ),
+    # …but an expired row is neither readable nor a credential, and stays for the cull.
+    (
+        "bind101-sweep-expired-grants-listed",
+        _OIDC,
+        "    grant_ids = await _keys(session, GRANT_COLLECTION, live=selective)\n",
+        "    grant_ids = await _keys(session, GRANT_COLLECTION, live=False)\n",
+        "expired_row_to_the_cull",
+        (_T101_EXPIRED,),
+    ),
+    (
+        "bind101-sweep-expired-codes-listed",
+        _OIDC,
+        "    code_keys = await _keys(session, CODE_COLLECTION, live=selective)\n",
+        "    code_keys = await _keys(session, CODE_COLLECTION, live=False)\n",
+        "expired_row_to_the_cull",
+        (_T101_EXPIRED,),
+    ),
+    (
+        "bind101-sweep-expired-mappings-listed",
+        _OIDC,
+        "_keys(session, JTI_COLLECTION, live=True)",
+        "_keys(session, JTI_COLLECTION, live=False)",
+        "expired_row_to_the_cull",
+        (_T101_EXPIRED,),
+    ),
+    (
+        "bind101-sweep-liveness-never-asked",
+        _OIDC,
+        "    if live:\n        query +=",
+        "    if False:\n        query +=",
+        "expired_row_to_the_cull",
+        (_T101_EXPIRED,),
+    ),
+    # …and the gaps round 1's mutants found: a code alone takes the transactions, a code
+    # naming no issuer goes, a principal bound nowhere is not bound at the issuer, and an
+    # ending on refresh or on use takes the presented token's own entry.
+    (
+        "bind101-sweep-transactions-not-for-a-code",
+        _OIDC,
+        "        if revoked or purged.grants or purged.codes:\n",
+        "        if revoked or purged.grants:\n",
+        "code_alone_of_the_old_issuer",
+        (_T101_CODE_ALONE,),
+    ),
+    (
+        "bind101-sweep-code-naming-no-issuer-kept",
+        _OIDC,
+        "_code_issuer(pending[code]) != keep_issuer\n",
+        "_code_issuer(pending[code]) not in (None, keep_issuer)\n",
+        "codes_and_the_consent and absent",
+        (_T101_PENDING + "[asyncio-absent]",),
+    ),
+    (
+        "bind101-sweep-sessions-of-a-principal-bound-nowhere-kept",
+        _AUTH,
+        "PrincipalRecord.oidc_issuer.is_distinct_from(oidc_issuer)",
+        "PrincipalRecord.oidc_issuer != oidc_issuer",
+        "principal_is_bound_nowhere",
+        (_T101_UNBOUND,),
+    ),
+    (
+        "bind101-grant-refresh-entry-left",
+        _MCP_OAUTH,
+        "        if refresh_hash is not None:\n"
+        "            await self._refresh_token_store.delete(key=refresh_hash)\n",
+        "",
+        "never_refreshed and explicit",
+        (_T101_REFRESH + "[asyncio-explicit-omitted-run]",),
+    ),
+    (
+        "bind101-grant-use-mapping-left",
+        _MCP_OAUTH,
+        "                await self._upstream_token_store.delete(key=mapping.upstream_token_id)\n"
+        "                await self._jti_mapping_store.delete(key=jti)\n",
+        "                await self._upstream_token_store.delete(key=mapping.upstream_token_id)\n",
+        "without_the_sweep",
+        (_T101_UNSWEPT,),
     ),
     # --- the purge in local mode: the grants and codes, and the transactions.
     (
@@ -5601,6 +5737,23 @@ CASES += [
         _RELEASE_ENV,
         "; their tokens are not revoked at the old provider.",
         ".",
+        f"{_WARNED} and OIDC_ISSUER and bundle",
+    ),
+    (
+        "env101-source-issuer-spelling-dropped",
+        _SOURCE_ENV,
+        ": write it exactly as the provider's discovery\n"
+        "# document spells it, since another spelling (a trailing slash, a capital letter)\n"
+        "# is another issuer.",
+        ".",
+        f"{_WARNED} and OIDC_ISSUER and source",
+    ),
+    (
+        "env101-release-issuer-spelling-dropped",
+        _RELEASE_ENV,
+        "# OIDC_ISSUER is written exactly as the provider's discovery document spells it:\n"
+        "# another spelling is another issuer.\n",
+        "",
         f"{_WARNED} and OIDC_ISSUER and bundle",
     ),
 ]
