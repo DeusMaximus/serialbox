@@ -1180,8 +1180,8 @@ async def _purge_mcp_grants(
     its expiry, holding no credential and reaching none once the mapping is gone.
 
     Returns the grants and codes ended and the upstream material."""
-    # A selective purge lists live rows only: an expired one reads as absent, which a
-    # row under another signing key also does, and only the latter is a credential.
+    # A selective purge lists live rows only: an expired row is no credential, and its
+    # record is left to the cull, as the store would read it as absent.
     selective = keep_issuer is not None
     grant_ids = await _keys(session, GRANT_COLLECTION, live=selective)
     for grant_id in grant_ids:
@@ -1278,7 +1278,7 @@ _LIVE = "(expires_at IS NULL OR expires_at > now())"
 
 async def _keys(session: AsyncSession, collection: str, *, live: bool) -> list[str]:
     """The keys of `collection`'s rows, in order; with `live`, only those that have
-    not expired, since the store reads an expired row as absent."""
+    not expired by the database's clock (`_LIVE`)."""
     query = f"SELECT key FROM {MCP_OAUTH_STATE_TABLE} WHERE collection = :collection"
     if live:
         query += f" AND {_LIVE}"
