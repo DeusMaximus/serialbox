@@ -163,9 +163,15 @@ serialbox_lower() {
 # server_name spelling: lowercase, port gone, an IPv6 address bracketed, the terminal
 # dot gone. Prints nothing: the API's refusal is the one the operator reads.
 serialbox_host_name() {
-    # No check of the entry's characters comes first, as the API's does: every part is
-    # judged by a set of its own below (a label's, an address's, a port's digits), and
-    # `tr` lowercases ASCII alone, so no character reaches a name it does not belong in.
+    # The entry's characters come first, as the API's do, before any command
+    # substitution reads a part of it: `$(…)` drops the line feeds that end its output,
+    # so a line feed before the colon would leave the name it ended (#110, review 1).
+    # Every character is spelled out, so no locale widens a range.
+    case "$1" in
+        *[!]abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._*:[-]*)
+            return 1
+            ;;
+    esac
     serialbox_port=""
     serialbox_has_port=0
     case "$1" in
@@ -218,7 +224,6 @@ serialbox_host_name() {
         serialbox_name="$serialbox_host"
         return 0
     fi
-    [ -n "$serialbox_host" ] || return 1
     serialbox_is_name "$serialbox_host" "$2" || return 1
     serialbox_name="$serialbox_host"
 }

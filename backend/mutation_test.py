@@ -5874,6 +5874,15 @@ _HOST_CASES110 = [
     ),
     # -- the script's grammar
     (
+        "script-alphabet-unchecked",
+        _ENVSH,
+        "        *[!]abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._*:[-]*)\n"
+        "            return 1\n",
+        "        *[!]abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._*:[-]*)\n"
+        "            :\n",
+        "hosts-lf-before-port",
+    ),
+    (
         "script-bracket-tail-ignored",
         _ENVSH,
         "                            serialbox_has_port=1\n                            ;;\n"
@@ -5937,7 +5946,7 @@ _HOST_CASES110 = [
         _ENVSH,
         '""|-*|*-|*[!abcdefghijklmnopqrstuvwxyz0123456789_-]*) return 1 ;;',
         '""|-*|*-) return 1 ;;',
-        "hosts-semicolon-alone",
+        "hosts-star-inside",
     ),
     (
         "script-label-hyphens",

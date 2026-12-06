@@ -1608,8 +1608,17 @@ HOST_JUDGEMENTS = [
             ("unspecified-v6", f"{prefix}[0:0::0]"),
             ("percent", f"{prefix}x%2ehome.arpa"),
             ("kelvin-sign", f"{prefix}\u212a.home.arpa"),
+            # A command substitution drops the line feeds that end its output, so the
+            # script once read the host before this colon as `x.home.arpa` (review 1).
+            # A carriage return it keeps, and refused already.
+            ("lf-before-port", f"{prefix}x.home.arpa\n:80"),
+            ("cr-before-port", f"{prefix}x.home.arpa\r:80"),
         )
     ],
+    ("hosts-ipv4-lf-before-port", "ALLOWED_HOSTS", "10.0.0.5\n:80", REFUSED),
+    # Characters the alphabet admits, in a place only the label check refuses.
+    ("hosts-star-inside", "ALLOWED_HOSTS", "x*y.home.arpa", REFUSED),
+    ("hosts-bracket-inside", "ALLOWED_HOSTS", "x.ho]me.arpa", REFUSED),
     # #111's review: a `;` in a host entry reached the `server_name` directive.
     ("hosts-semicolon-alone", "ALLOWED_HOSTS", "x.home.arpa;return 444", REFUSED),
     ("hosts-v6-port-word", "ALLOWED_HOSTS", f"[fd00::10]:{PW}", REFUSED),
