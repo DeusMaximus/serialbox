@@ -202,7 +202,7 @@ stashes, worktrees, ports, databases, temp directories. If the round finds somet
 real, the record still has to reach the PR: fix it, and note the pre-review and its
 finding in the PR body's coverage record.
 
-**Claude Code (Opus or Fable),** only for a PR the manual fallback model wrote part
+**Claude Code (Opus or Fable),** only for a PR the refusal fallback model wrote part
 of (`orchestration.md` → "When a model refuses"). Then the author is from the Codex
 reviewer's family, and a Claude model that didn't write the PR reviews it instead.
 Say in the brief which model wrote which commits.

@@ -122,7 +122,7 @@ in `.agents/testing-and-review.md` → "Which reviewer" once it has one.
 | Implementer | Claude Opus 5.5, high | Every issue with code in it |
 | Design and spec work | Claude Fable 5.2, high | Issues whose work is deciding what to build (the schema design), under the rule below for moving work up to Fable |
 | Briefed reviewer | GPT-6.1 Sol through Codex, high | Every briefed round |
-| Manual fallback | Daybreak Blue, run by the owner in the Codex app | Work or a review a model here has refused |
+| Refusal fallback | GPT-6 Sol with Daybreak Blue through Codex, high | A review or work a model here has refused |
 
 - **Sonnet has no seat,** as in the sibling project this process comes from.
 - **Every PR gets a read from outside the author's model family:** the implementers
@@ -130,8 +130,10 @@ in `.agents/testing-and-review.md` → "Which reviewer" once it has one.
 - **Move an issue up to the design seat** when the work is deciding what to build (a
   schema design, a spike's write-up, a spec change), or when an implementer's PR has
   failed two briefed rounds. Say which in the readiness comment's Seat line.
-- **The manual fallback** is Sol for defensive security work. T3 Code can't reach it,
-  so no session here can start it. See "When a model refuses".
+- **The refusal fallback** is Sol with OpenAI's access programme for defensive security
+  work. T3 Code reaches it: `delegate_task` with model `gpt-6-sol` and the option
+  `cyberAccessProgram: daybreakBlue`. The option exists on `gpt-6-sol` and `gpt-6-luna`
+  only, not on the briefed reviewer's `gpt-6.1-sol`. See "When a model refuses".
 
 ## The worker brief
 
@@ -270,19 +272,32 @@ though it's the owner's own instance: OAuth and token handling, ingress and
 rate-limit tests that send hostile input, and security scans and their follow-ups. A
 worker, a reviewer or you may be refused or cut off partway through.
 
-A refusal is a hand-over to the owner, who continues the work in the Codex app with
-Daybreak Blue enabled.
+A refusal goes to the owner first: say what was refused, at which step, and the
+refusal message word for word. On the owner's word the work continues on the refusal
+fallback (Roster), started from T3 Code. The owner can also run it in the Codex app
+with Daybreak Blue enabled.
 
-**A refused review round** needs no new file. Give the owner the one line naming the
-brief (*"Follow the review brief at `<absolute path>`"*), and say which step was
-refused. The reviewer is still from outside the author's model family, so the round
-counts like any other.
+**A refused review round** needs no new file, and it is run again whole, not continued.
+A refused run posts nothing, and a verdict has to come from one run that saw
+everything. On the owner's word, start the round as `.agents/testing-and-review.md` →
+"Starting a round" says, with the same brief and this target: model `gpt-6-sol`,
+options `reasoningEffort: high` and `cyberAccessProgram: daybreakBlue`. Later rounds
+on the same PR use the same target. The reviewer is still from outside the author's
+model family, so the round counts like any other. The refused run's partial draft and
+logs are evidence for the author, never a review: nothing in them is a finding until a
+posted review carries it. Check what the refused run left behind (worktrees,
+databases, images) before the rerun takes its lane.
+
+PR #123's round 1 went this way on 2026-12-06: GPT-6.1 Sol was cut off during the
+mutation replay, and the rerun and round 2 both completed on the fallback.
 
 **Refused work on an issue:**
 
 1. Leave the branch as it is, with everything committed and pushed.
 2. Write `.dev/<issue>/manual-handover.md` in the main checkout. The session that
-   picks it up has no context, so the file stands alone:
+   picks it up, whether the owner starts it in the Codex app or you start it on the
+   fallback through T3 Code on the owner's word, has no context, so the file stands
+   alone:
    - the repository, the branch and the issue number, with "read `AGENTS.md` and the
      issue first";
    - what is done, by commit;

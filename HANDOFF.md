@@ -48,19 +48,17 @@ Template:
   - Filed on the owner's word: #115, #117 to #121 (earlier in the session), #124 to #126 from #101, and #127 to #132 from #110.
   - Every lane is closed out: no worker or reviewer worktree, local branch or lane database is left. `main` is at `ff44a86` plus this entry.
 - **Decisions:**
-  - **A reviewer that is refused is rerun, not continued.** GPT-6.1 Sol was cut off by its safety filter during PR #123's mutation replay. The owner had the round rerun whole on `gpt-6-sol` with the `cyberAccessProgram` option set to `daybreakBlue`, through T3 Code, and both of #123's rounds ran that way. That option exists on `gpt-6-sol` and `gpt-6-luna` only. `.agents/orchestration.md` → "When a model refuses" still says the owner continues in the Codex app; it has not been edited.
+  - **A reviewer that is refused is rerun, not continued.** GPT-6.1 Sol was cut off by its safety filter during PR #123's mutation replay. The owner had the round rerun whole on `gpt-6-sol` with the `cyberAccessProgram` option set to `daybreakBlue`, through T3 Code, and both of #123's rounds ran that way. `.agents/orchestration.md` → "When a model refuses" and the roster now say so.
   - The owner started PR #123's round 1 from the worker's thread, with a brief the worker wrote. The orchestrator ran no second round beside it.
 - **State:**
   - Suite on `main` after #110, by CI at `de8e039`: 4533 passed, 1 xfailed. The mutation harness has 1032 cases.
   - No PR is open. No session is running.
-  - Left on the machine, origin unknown, untouched: the worktree `t3-4c41ba4b-…` (detached at `ee2319d`) and the images `serialbox-api:sbx-r1`, `serialbox-web:sbx-r1`, `serialbox-api:local` and `serialbox-web:local`.
-  - Merged PRs' remote branches still exist on `origin`.
+  - Cleaned up on the owner's word: the leftover worktree (it held PR #97's merged head), the local `t3/*` review branches, the four local `serialbox-*` images, and the six merged PRs' remote branches. `origin` has `main` alone.
 - **Waiting on the owner:**
   - **Decisions inside filed issues, each labelled `owner`:** #124 (attribution outside the encrypted record, or a rule 17 exception), #126 (whether `reset-password` ends a principal's MCP grants), #127 (one port representation, or a raw-length bound), #128 and #131 (narrowings of `OIDC_ISSUER` and `WEB_BIND`), and #117 (which side is right about an IPv4-mapped hop; not labelled `owner`).
   - **Readiness comments** are owed before any of #115, #117 to #121 and #124 to #132 is started. #118 and #115 carry no labels.
   - #111's worker proposed that `app/ingress.py` read `TRUSTED_PROXIES` through `trusted_proxy_entries`; not filed.
   - #67 awaits its diagnosis brief.
-  - Whether to delete merged PRs' remote branches and the leftovers above, and whether "When a model refuses" should name the Daybreak Blue rerun.
 - **Next:** nothing is in flight. The next wave is the owner's to pick. The recovery command's issues (#118 to #121, #126) share `backend/app/auth/recovery.py`, and the host-setting issues (#127 to #132, #117) share `backend/app/config.py`, `backend/app/hostnames.py` and the web image's startup script, so run at most one of each group at a time.
 
 ## 2026-12-06 — Claude Code (Opus 5.5, worker, lane 1) — #110: a host setting is judged whole before it is reduced, by the API and the web image's startup script

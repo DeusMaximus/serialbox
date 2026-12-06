@@ -641,7 +641,9 @@ orchestrator:
    `reasoningEffort: high` (T3 Code's default for Sol is lower, so set it), `role:
    review` and `isolation: worktree`. The task is the one line, *"Follow the review
    brief at `<absolute path>`"*. The file stays in the main checkout, and the worktree
-   reads it by that path.
+   reads it by that path. A round the reviewer's safety filter refused is run again on
+   another target, on the owner's word: `.agents/orchestration.md` → "When a model
+   refuses".
 3. Tell the owner in a few lines what the round asks, and link the thread. Completion
    wakes the session, so don't poll.
 4. Read the posted review, and check what the run left behind: `git worktree list`
