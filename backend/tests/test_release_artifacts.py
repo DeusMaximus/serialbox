@@ -307,7 +307,8 @@ WARNED_IN_BOTH_TEMPLATES = {
         RE_AUTHORISES,
     ),
     "MCP_OAUTH_SIGNING_KEY": ("Installation identity like PUBLIC_BASE_URL", RE_AUTHORISES),
-    # #60, each phrase measured by tests/test_sign_in_changes.py.
+    # #60, and what a change ends since #101; each phrase measured by
+    # tests/test_sign_in_changes.py.
     "AUTH_MODE": (
         "docker compose exec api python -m app.auth.recovery",
         "signs out every browser session the other mode opened",
@@ -316,11 +317,14 @@ WARNED_IN_BOTH_TEMPLATES = {
         "the administrator has no password",
         "reset-password --principal <id> --login-name <name>",
         "`list-principals`",
-        "Linked MCP clients are refused in local mode",
+        "A start in local mode unlinks every MCP client",
+        "not revoked at the provider",
     ),
     "OIDC_ISSUER": (
+        "exactly as the provider's discovery document spells it",
         "next sign-in is refused",
-        "ends no browser session or linked MCP client",
+        "signs out every browser session and unlinks every MCP client the old issuer opened",
+        "not revoked at the old provider",
         "`rebind-oidc` first",
         "sign in at the new provider with the setup token the API prints",
     ),

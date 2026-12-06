@@ -47,7 +47,7 @@ from starlette.requests import Request
 
 from app import error_codes
 from app.auth import tokens as token_format
-from app.auth.mode import auth_mode_of
+from app.auth.mode import auth_mode_of, configured_issuer
 from app.auth.principal import Principal, anonymous
 from app.auth.sessions import cookie_is_secure, cookie_name
 from app.config import get_settings
@@ -104,7 +104,10 @@ async def resolve_principal(request: Request, session: AsyncSession) -> Principa
     from app.services import auth as auth_service
 
     row = await auth_service.resolve_session(
-        session, raw_token, auth_mode=auth_mode_of(request.app)
+        session,
+        raw_token,
+        auth_mode=auth_mode_of(request.app),
+        oidc_issuer=configured_issuer(request.app),
     )
     if row is None:
         return anonymous()

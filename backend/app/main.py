@@ -47,7 +47,7 @@ from app.auth.mcp_oauth import (
     prune_child_well_known,
     root_discovery_routes,
 )
-from app.auth.mode import OIDC_PROVIDER_ATTR, auth_mode_of
+from app.auth.mode import OIDC_PROVIDER_ATTR, auth_mode_of, configured_issuer
 from app.auth.prerouting import DispatchTable, PreRoutingAuthMiddleware
 from app.auth.registry import build_route_index
 from app.config import Settings, get_settings
@@ -430,6 +430,12 @@ def create_app(config: Settings | None = None, *, authorization: bool = False) -
                 # out for good, audited (upstream #191; Codex upstream #209 round 1, f1).
                 await auth_service.revoke_sessions_of_other_modes(
                     session, auth_mode=auth_mode_of(app_)
+                )
+                # And only in the binding that opened it: what a provider other than
+                # the configured one opened, or the MCP grants local mode never
+                # issues, ends here, audited (#101).
+                await oidc_service.end_what_another_binding_opened(
+                    session, settings=config, oidc_issuer=configured_issuer(app_)
                 )
                 # In OIDC mode an administrator with no binding needs the token
                 # too — the next provider login binds (a mode switch, a rebind).

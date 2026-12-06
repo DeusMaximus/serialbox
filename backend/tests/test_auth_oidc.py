@@ -487,7 +487,9 @@ async def test_a_bound_identity_signs_in_as_its_own_principal_in_its_own_tenant(
             from app.services import auth as auth_service
 
             async with get_sessionmaker()() as session:
-                row = await auth_service.resolve_session(session, raw, auth_mode=AuthMode.OIDC)
+                row = await auth_service.resolve_session(
+                    session, raw, auth_mode=AuthMode.OIDC, oidc_issuer=fake.issuer
+                )
                 principal = await auth_service.principal_for_session(session, row)
             assert principal.principal_id == expected
             seen[sub] = principal.tenant_id

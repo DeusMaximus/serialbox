@@ -165,24 +165,29 @@ def new_session_row(now: datetime, *, principal_id, auth_mode: AuthMode) -> tupl
 
 
 async def resolve_session(
-    session: AsyncSession, raw_token: str, *, auth_mode: AuthMode
+    session: AsyncSession, raw_token: str, *, auth_mode: AuthMode, oidc_issuer: str | None
 ) -> SessionRow | None:
     """The live session row a presented cookie names, or None when it names no
-    session, a revoked one, an expired one (idle or absolute), or one minted in
+    session, a revoked one, an expired one (idle or absolute), one minted in
     an authentication mode other than `auth_mode` — the one the app is running
-    in. A session is authority only in the mode that minted it: a password-flow
-    cookie kept across a switch to OIDC mode is not authority there, nor a
-    provider-minted one after the switch back (Codex upstream #209 round 1, f1); the
-    start-up sweep (`revoke_sessions_of_other_modes`) revokes them, this is
-    the per-request refusal that does not depend on it having run. Touches
-    `last_used_at` at most every `LAST_USED_WRITE_INTERVAL`; the caller's
-    transaction commits that."""
+    in — or, in OIDC mode, one whose principal is not bound at `oidc_issuer`, the
+    configured issuer (`mode.configured_issuer`). A session is authority only in
+    the binding that opened it: a password-flow cookie kept across a switch to
+    OIDC mode is not authority there, nor a provider-minted one after the switch
+    back (Codex upstream #209 round 1, f1), nor one a provider opened after
+    `OIDC_ISSUER` names another (#101). The start-up sweeps
+    (`revoke_sessions_of_other_modes`, `oidc.end_what_another_binding_opened`)
+    revoke them; this is the per-request refusal that does not depend on either
+    having run. Touches `last_used_at` at most every `LAST_USED_WRITE_INTERVAL`;
+    the caller's transaction commits that."""
     row = (
         await session.execute(
             select(SessionRow).where(SessionRow.token_hash == credentials.digest(raw_token))
         )
     ).scalar_one_or_none()
     if row is None or row.revoked_at is not None or row.auth_mode != auth_mode:
+        return None
+    if auth_mode == AuthMode.OIDC and await _bound_issuer(session, row.principal_id) != oidc_issuer:
         return None
     now = _now()
     if row.expires_at is not None and now >= row.expires_at:
@@ -267,6 +272,36 @@ async def revoke_sessions_of_other_modes(session: AsyncSession, *, auth_mode: Au
         )
     await session.commit()
     return revoked
+
+
+async def _bound_issuer(session: AsyncSession, principal_id) -> str | None:
+    """The issuer a principal is bound at, as stored: None for one bound nowhere."""
+    return (
+        await session.execute(
+            select(PrincipalRecord.oidc_issuer).where(PrincipalRecord.id == principal_id)
+        )
+    ).scalar_one_or_none()
+
+
+async def revoke_sessions_of_another_issuer(session: AsyncSession, *, oidc_issuer: str) -> int:
+    """Every live OIDC-mode session whose principal is not bound at `oidc_issuer`,
+    revoked: `resolve_session`'s refusal made durable, in the caller's transaction,
+    which holds the write gate and writes the audit rows
+    (`oidc.end_what_another_binding_opened`, #101). A principal bound nowhere is not
+    bound at it. Returns how many were live."""
+    elsewhere = select(PrincipalRecord.id).where(
+        PrincipalRecord.oidc_issuer.is_distinct_from(oidc_issuer)
+    )
+    result = await session.execute(
+        update(SessionRow)
+        .where(
+            SessionRow.revoked_at.is_(None),
+            SessionRow.auth_mode == AuthMode.OIDC,
+            SessionRow.principal_id.in_(elsewhere),
+        )
+        .values(revoked_at=_now())
+    )
+    return result.rowcount or 0
 
 
 # --- the flows ------------------------------------------------------------------
