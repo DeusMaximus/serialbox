@@ -60,6 +60,7 @@ import math
 import secrets
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -85,8 +86,8 @@ from app.auth.mcp_oauth_state import (
     GRANT_LOCK_NAMESPACE,
     JTI_COLLECTION,
     TRANSACTION_COLLECTION,
-    build_state_store,
     lock_key,
+    state_value_opener,
 )
 from app.auth.principal import anonymous, internal
 from app.auth.setup_token import SetupCase, SetupToken
@@ -1168,10 +1169,15 @@ async def _purge_mcp_grants(
     come back to life with that key, at that key's issuer (#122 round 1). It is
     ended as a grant or a code like any other, and a grant's row names no tenant and
     no client, as the rebind's does for a record it cannot read. Only live rows are
-    listed: the store reads an expired row as absent, so it is neither readable nor
-    a credential, and the proxy's cull removes it. A refresh token's own metadata
-    row names no grant, so it stays until its expiry, holding no credential and
-    reaching none once the mapping is gone.
+    listed, and each is read in the caller's transaction by the same clock, the
+    database's `now()` (`_read`, #125), so the read that decides a deletion has three
+    answers: a record read, kept or ended by the binding it names; a live row this
+    instance cannot read, ended as above; and a row gone since the listing (deleted,
+    by the proxy's cull or an exchange), which is no answer about any binding and is
+    neither ended, counted nor audited, and so triggers nothing. An expired row is
+    never listed; it is neither readable nor a credential, and the proxy's cull
+    removes it. A refresh token's own metadata row names no grant, so it stays until
+    its expiry, holding no credential and reaching none once the mapping is gone.
 
     Returns the grants and codes ended and the upstream material."""
     # A selective purge lists live rows only: an expired one reads as absent, which a
@@ -1189,26 +1195,14 @@ async def _purge_mcp_grants(
     # read off the result and never bound as a parameter (T10, the log).
     code_keys = await _keys(session, CODE_COLLECTION, live=selective)
     jti_keys = await _keys(session, JTI_COLLECTION, live=True) if selective else []
-    records: dict[str, dict] = {}
-    pending: dict[str, dict] = {}
-    mappings: dict[str, dict] = {}
-    if (grant_ids or code_keys or jti_keys) and settings.mcp_oauth_signing_key:
-        store, wrapped = build_state_store(settings)
-        try:
-            for grant_id in grant_ids:
-                record = await wrapped.get(key=grant_id, collection=GRANT_COLLECTION)
-                if isinstance(record, dict):
-                    records[grant_id] = record
-            for code in code_keys:
-                record = await wrapped.get(key=code, collection=CODE_COLLECTION)
-                if isinstance(record, dict):
-                    pending[code] = record
-            for jti in jti_keys:
-                mapping = await wrapped.get(key=jti, collection=JTI_COLLECTION)
-                if isinstance(mapping, dict):
-                    mappings[jti] = mapping
-        finally:
-            await store.close()
+    # Read in this transaction, by the clock that listed (#125), never through the store,
+    # which reads on its own connection and judges expiry by the process's clock. Without
+    # a signing key (local mode) nothing can be opened.
+    open_value = state_value_opener(settings) if settings.mcp_oauth_signing_key else None
+    grants_read = await _read(session, GRANT_COLLECTION, grant_ids, open_value)
+    codes_read = await _read(session, CODE_COLLECTION, code_keys, open_value)
+    mappings_read = await _read(session, JTI_COLLECTION, jti_keys, open_value)
+    records, pending, mappings = grants_read.records, codes_read.records, mappings_read.records
     if keep_issuer is None:
         ended_grants, ended_codes = grant_ids, code_keys
         await session.execute(
@@ -1218,7 +1212,12 @@ async def _purge_mcp_grants(
             {"collections": sorted(GRANT_COLLECTIONS)},
         )
     else:
-        # A row this instance cannot read is ended with what names another issuer.
+        # A row gone since the listing is no answer about any binding (#125): it is not
+        # ended, counted or audited, and triggers nothing. A live row this instance
+        # cannot read is ended with what names another issuer.
+        grant_ids = [grant_id for grant_id in grant_ids if grant_id in grants_read.live]
+        code_keys = [code for code in code_keys if code in codes_read.live]
+        jti_keys = [jti for jti in jti_keys if jti in mappings_read.live]
         ended_grants = [
             grant_id
             for grant_id in grant_ids
@@ -1271,14 +1270,66 @@ async def _purge_mcp_grants(
     return _Purged(grants=len(ended_grants), codes=len(ended_codes), upstream=upstream)
 
 
+#: A row of the state table is live until its expiry by the database's clock, `now()`:
+#: the instant the caller's transaction began, so that the listing and the read a
+#: deletion is decided from (`_keys`, `_read`) judge a row by one clock (#125).
+_LIVE = "(expires_at IS NULL OR expires_at > now())"
+
+
 async def _keys(session: AsyncSession, collection: str, *, live: bool) -> list[str]:
     """The keys of `collection`'s rows, in order; with `live`, only those that have
     not expired, since the store reads an expired row as absent."""
     query = f"SELECT key FROM {MCP_OAUTH_STATE_TABLE} WHERE collection = :collection"
     if live:
-        query += " AND (expires_at IS NULL OR expires_at > now())"
+        query += f" AND {_LIVE}"
     rows = await session.execute(text(query + " ORDER BY key"), {"collection": collection})
     return [row[0] for row in rows]
+
+
+@dataclass(frozen=True)
+class _Read:
+    """What `_read` found of the keys it was given: those still live, and the records
+    among them this instance could open. A key in neither is gone."""
+
+    live: frozenset[str]
+    records: dict[str, dict]
+
+
+async def _read(
+    session: AsyncSession,
+    collection: str,
+    keys: list[str],
+    open_value: Callable[[str], dict | None] | None,
+) -> _Read:
+    """The rows of `collection` under `keys`, read in the caller's transaction and live
+    by the clock `_keys` listed them by (`_LIVE`), so that a row listed live is read
+    live unless it was deleted since (#125). Each live row's value is opened by
+    `open_value`; one it cannot open, or every one when there is none, is live and
+    unread. A key is matched by its digest, never bound itself (T10)."""
+    if not keys:
+        return _Read(live=frozenset(), records={})
+    rows = await session.execute(
+        text(
+            f"SELECT key, value::text FROM {MCP_OAUTH_STATE_TABLE} "
+            f"WHERE collection = :collection AND {_LIVE} "
+            "AND encode(sha256(convert_to(key, 'UTF8')), 'hex') IN :digests"
+        ).bindparams(bindparam("digests", expanding=True)),
+        {"collection": collection, "digests": _digests(keys)},
+    )
+    live: set[str] = set()
+    records: dict[str, dict] = {}
+    for key, stored in rows:
+        live.add(key)
+        record = open_value(stored) if open_value is not None else None
+        if record is not None:
+            records[key] = record
+    return _Read(live=frozenset(live), records=records)
+
+
+def _digests(keys: list[str]) -> list[str]:
+    """Each key's SHA-256, in hex: what a query matches a key by, computed on both sides,
+    so that a key, which can be an authorization code, is never bound (T10)."""
+    return sorted(hashlib.sha256(key.encode()).hexdigest() for key in keys)
 
 
 async def _delete_rows(session: AsyncSession, collection: str, keys: list[str]) -> None:
@@ -1292,10 +1343,7 @@ async def _delete_rows(session: AsyncSession, collection: str, keys: list[str]) 
             f"DELETE FROM {MCP_OAUTH_STATE_TABLE} WHERE collection = :collection "
             "AND encode(sha256(convert_to(key, 'UTF8')), 'hex') IN :digests"
         ).bindparams(bindparam("digests", expanding=True)),
-        {
-            "collection": collection,
-            "digests": sorted(hashlib.sha256(key.encode()).hexdigest() for key in keys),
-        },
+        {"collection": collection, "digests": _digests(keys)},
     )
 
 

@@ -5761,6 +5761,102 @@ CASES += [
     ),
 ]
 
+# --- #125: the read a start's sweep decides a deletion from tells three answers apart, a
+# record read, a live row this instance cannot read, and a row gone since the listing, by
+# one clock, the database's, in the sweep's own transaction. Held by
+# tests/test_sign_in_changes.py: each answer merged back into another (gone read as
+# unreadable, per collection and in the helper; unreadable read as gone; a record read as
+# unreadable, and as gone), and the read judged by the process's clock. A mapping gone
+# read as unreadable has no case: deleting a row that is gone deletes nothing, and a
+# mapping is never counted.
+_T125_GONE = _SIC + "test_a_row_gone_between_the_listing_and_the_read_is_not_one_it_cannot_read"
+_T125_CLOCK = _SIC + "test_the_process_clock_never_decides_which_rows_are_live"
+_READ125_LOOP = (
+    "    for key, stored in rows:\n"
+    "        live.add(key)\n"
+    "        record = open_value(stored) if open_value is not None else None\n"
+    "        if record is not None:\n"
+    "            records[key] = record\n"
+)
+CASES += [
+    (
+        "sweep125-gone-grant-ended-as-unreadable",
+        _OIDC,
+        "        grant_ids = [grant_id for grant_id in grant_ids "
+        "if grant_id in grants_read.live]\n",
+        "",
+        "gone_between and upstream and culled",
+        (_T125_GONE + "[asyncio-mcp-upstream-tokens-is_culled]",),
+    ),
+    (
+        "sweep125-gone-code-ended-as-unreadable",
+        _OIDC,
+        "        code_keys = [code for code in code_keys if code in codes_read.live]\n",
+        "",
+        "gone_between and codes and culled",
+        (_T125_GONE + "[asyncio-mcp-authorization-codes-is_culled]",),
+    ),
+    (
+        "sweep125-gone-read-as-live",
+        _OIDC,
+        "    return _Read(live=frozenset(live), records=records)\n",
+        "    return _Read(live=frozenset(keys), records=records)\n",
+        "gone_between and culled",
+        (
+            _T125_GONE + "[asyncio-mcp-upstream-tokens-is_culled]",
+            _T125_GONE + "[asyncio-mcp-authorization-codes-is_culled]",
+        ),
+    ),
+    (
+        "sweep125-unreadable-read-as-gone",
+        _OIDC,
+        _READ125_LOOP,
+        "    for key, stored in rows:\n"
+        "        record = open_value(stored) if open_value is not None else None\n"
+        "        if record is not None:\n"
+        "            live.add(key)\n"
+        "            records[key] = record\n",
+        "never_comes_back",
+        (_T101_REKEYED,),
+    ),
+    (
+        "sweep125-readable-read-as-unreadable",
+        _OIDC,
+        _READ125_LOOP,
+        "    for key, stored in rows:\n"
+        "        live.add(key)\n"
+        "        record = open_value(stored) if open_value is not None else None\n",
+        "nothing_changed_ends_nothing",
+        (_T101_UNCHANGED,),
+    ),
+    (
+        "sweep125-readable-read-as-gone",
+        _OIDC,
+        _READ125_LOOP,
+        "    for key, stored in rows:\n"
+        "        record = open_value(stored) if open_value is not None else None\n"
+        "        if record is None:\n"
+        "            live.add(key)\n",
+        "ends_what_the_old_one_opened",
+        (_T101_ISSUER,),
+    ),
+    (
+        "sweep125-read-by-the-process-clock",
+        _OIDC,
+        '            f"WHERE collection = :collection AND {_LIVE} "\n'
+        "            \"AND encode(sha256(convert_to(key, 'UTF8')), 'hex') IN :digests\"\n"
+        '        ).bindparams(bindparam("digests", expanding=True)),\n'
+        '        {"collection": collection, "digests": _digests(keys)},\n',
+        '            "WHERE collection = :collection "\n'
+        '            "AND (expires_at IS NULL OR expires_at > :clock) "\n'
+        "            \"AND encode(sha256(convert_to(key, 'UTF8')), 'hex') IN :digests\"\n"
+        '        ).bindparams(bindparam("digests", expanding=True)),\n'
+        '        {"collection": collection, "digests": _digests(keys), "clock": _now()},\n',
+        "process_clock and new",
+        (_T125_CLOCK + "[asyncio-new]",),
+    ),
+]
+
 # --- #110: a host setting is judged whole before it is reduced, by the API and by the web
 # image's startup script alike. Held by the corpus in tests/test_ingress.py, which builds
 # `Settings` and runs the script under `sh` over the same rows with literal verdicts, and by

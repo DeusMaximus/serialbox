@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 import asyncpg
@@ -196,3 +198,28 @@ def build_state_store(settings: Settings) -> tuple[OAuthStateStore, FernetEncryp
         raise_on_decryption_error=False,
     )
     return store, wrapped
+
+
+def state_value_opener(settings: Settings) -> Callable[[str], dict | None]:
+    """A row's stored value opened as the store opens it, for a reader that reads the row
+    in its own transaction (`oidc._purge_mcp_grants`, #125): the JSON the adapter keeps
+    in `value`, decrypted by the wrapper `build_state_store` builds for `settings`, which
+    connects to nothing until it is used. None for a value this instance cannot open,
+    which another signing key wrote. It says nothing of expiry: the store would read an
+    expired row as absent by the process's clock, and the reader's own query decides
+    which rows are live, by the database's."""
+    _, wrapped = build_state_store(settings)
+
+    def open_value(stored: str) -> dict | None:
+        try:
+            value = json.loads(stored)
+        except ValueError:
+            return None
+        if not isinstance(value, dict):
+            return None
+        # The wrapper's own decryption, which its `get` applies to what the store reads;
+        # it answers None for what it cannot decrypt (`raise_on_decryption_error=False`).
+        opened = wrapped._decrypt_value(value)  # noqa: SLF001
+        return opened if isinstance(opened, dict) else None
+
+    return open_value
