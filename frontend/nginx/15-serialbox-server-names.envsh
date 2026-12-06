@@ -13,7 +13,9 @@
 # `:port`, in ASCII, with no credentials, path, query, fragment or whitespace. An
 # entry the API refuses renders no name, and the script prints nothing of it: the
 # API refuses it at start, and its refusal, which names the setting and the entry's
-# position, is the one the operator reads (the stack's `web` waits on a healthy `api`).
+# position, is the one the operator reads. A coordinated start waits on a healthy
+# `api`; a `web` started alone, or left running while `api` is recreated, still
+# renders nothing of the entry (#110, review 1).
 # Before #110 the script reduced an entry it had not judged, so `u:pw@x.home.arpa`
 # rendered `u`, a `;` reached the `server_name` directive, and the start line below
 # printed both whole.

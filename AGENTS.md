@@ -397,8 +397,9 @@ mechanism.
     cannot read as an address, never parses one the API would refuse (#111). It judges
     each host entry (`PUBLIC_BASE_URL`'s authority, `WEB_BIND`, `ALLOWED_HOSTS`) whole by
     the API's host grammar too, and renders no `server_name` for one the API refuses and
-    writes nothing of it: the API's refusal, by position, is the one the operator reads,
-    and `web` never starts without a healthy `api` (#110).
+    writes nothing of it: the API's refusal, by position, is the one the operator reads.
+    A coordinated start runs no `web` without a healthy `api`; a `web` started alone, or
+    left running while `api` is recreated, still renders nothing of the entry (#110).
 
     (brief → *Architecture carried over*.)
     *Prevents:* a service that only works behind HTTP; an MCP client getting a 500
