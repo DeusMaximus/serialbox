@@ -23,7 +23,7 @@ from fastapi.responses import RedirectResponse
 from app import error_codes
 from app.auth import credentials
 from app.auth.budget import FailureBudgets
-from app.auth.mode import OIDC_PROVIDER_ATTR, auth_mode_of
+from app.auth.mode import OIDC_PROVIDER_ATTR, auth_mode_of, configured_issuer
 from app.auth.principal import Principal
 from app.auth.resolver import RAW_SESSION_TOKEN_ATTR
 from app.auth.sessions import (
@@ -125,7 +125,12 @@ async def _session_read(
 async def _signed_in_read(request: Request, session, raw: str) -> SessionRead:
     """The session read for a cookie just minted: resolved like any other, so the
     response names the principal the new session belongs to."""
-    row = await auth_service.resolve_session(session, raw, auth_mode=auth_mode_of(request.app))
+    row = await auth_service.resolve_session(
+        session,
+        raw,
+        auth_mode=auth_mode_of(request.app),
+        oidc_issuer=configured_issuer(request.app),
+    )
     principal = await auth_service.principal_for_session(session, row) if row else None
     return await _session_read(
         request,
@@ -300,7 +305,10 @@ async def logout(request: Request, response: Response, session: SessionDep) -> R
     raw_token = getattr(request.state, RAW_SESSION_TOKEN_ATTR, None)
     if raw_token:
         row = await auth_service.resolve_session(
-            session, raw_token, auth_mode=auth_mode_of(request.app)
+            session,
+            raw_token,
+            auth_mode=auth_mode_of(request.app),
+            oidc_issuer=configured_issuer(request.app),
         )
         if row is not None:
             principal = getattr(request.state, "principal", None)

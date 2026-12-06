@@ -1131,6 +1131,7 @@ CASES += [
 # --- #60: what changing AUTH_MODE or OIDC_ISSUER does to the bound administrator, said in
 # both templates in the comment above the sign-in settings. Held by
 # tests/test_release_artifacts.py; what each sentence says, by tests/test_sign_in_changes.py.
+# #101 re-anchored three on what a change now ends.
 CASES += [
     (
         "env60-release-switch-sign-out-dropped",
@@ -1159,16 +1160,17 @@ CASES += [
     (
         "env60-source-mcp-refusal-dropped",
         _SOURCE_ENV,
-        " Linked MCP\n#   clients are refused in local mode;",
+        " A start in local\n#   mode unlinks every MCP client, since local mode links none;",
         "",
         f"{_WARNED} and AUTH_MODE and source",
     ),
     (
         "env60-release-issuer-warning-dropped",
         _RELEASE_ENV,
-        "# A new OIDC_ISSUER: the administrator's next sign-in is refused, and the change\n"
-        "# ends no browser session or linked MCP client.",
-        "# A new OIDC_ISSUER:",
+        ", and the start\n"
+        "# signs out every browser session and unlinks every MCP client the old issuer\n"
+        "# opened;",
+        ";",
         f"{_WARNED} and OIDC_ISSUER and bundle",
     ),
     (
@@ -1181,9 +1183,9 @@ CASES += [
     (
         "env60-release-issuer-recovery-dropped",
         _RELEASE_ENV,
-        " Run `rebind-oidc` first, then\n"
-        "# change the line and sign in at the new provider with the setup token the API\n"
-        "# prints.",
+        " Run `rebind-oidc`\n"
+        "# first, then change the line and sign in at the new provider with the setup\n"
+        "# token the API prints.",
         "",
         f"{_WARNED} and OIDC_ISSUER and bundle",
     ),
@@ -5272,6 +5274,490 @@ CASES += [
         "        type=uuid.UUID,\n",
         _K102,
         (_SIC + "test_the_command_quotes_nothing_typed_into_a_flag",),
+    ),
+]
+
+# --- #101: a change of issuer or of sign-in mode ends what the old binding opened. Held
+# by tests/test_sign_in_changes.py and, for the audit row each ended grant writes in its
+# tenant, tests/test_mcp_oauth_tenancy.py: the predicate on each path (the session, the
+# grant's use, the grant's refresh) gone, and each path's ending; each thing the start's
+# sweep ends left alone, or ended whatever its binding; its audit rows; the purge in local
+# mode; the write gate taken after the read; the lifespan's call; and the templates'
+# sentences about what is left at the old provider.
+_MAIN101 = ROOT / "app/main.py"
+_RESOLVER101 = ROOT / "app/auth/resolver.py"
+_T101_ISSUER = _SIC + "test_a_new_issuer_ends_what_the_old_one_opened_at_the_start_that_sees_it"
+_T101_PENDING = _SIC + "test_a_new_issuer_ends_the_codes_and_the_consent_transactions_in_flight"
+_T101_UNSWEPT = (
+    _SIC + "test_without_the_sweep_a_new_issuer_still_refuses_the_session_and_ends_the_grant"
+)
+_T101_REFRESH = _SIC + "test_a_grant_is_never_refreshed_under_a_new_issuer"
+_T101_LOCAL = _SIC + "test_a_start_in_local_mode_unlinks_every_mcp_client_for_good"
+_T101_UNCHANGED = _SIC + "test_a_start_with_nothing_changed_ends_nothing_and_writes_nothing"
+_T101_TWO = _SIC + "test_only_what_another_issuer_opened_is_ended_across_principals_and_tenants"
+_T101_GATE = _SIC + "test_the_sweep_takes_the_write_gate_before_it_reads"
+# The OIDC-mode sweep's three choices: which grant records, codes and mappings end.
+_SWEPT_GRANT = (
+    "            if grant_id not in records or _grant_issuer(records[grant_id]) != keep_issuer\n"
+)
+_SWEPT_CODE = "            if code not in pending or _code_issuer(pending[code]) != keep_issuer\n"
+_SWEPT_MAPPING = (
+    '            if jti not in mappings or mappings[jti].get("upstream_token_id") in ending\n'
+)
+# #122 round 1's: the restored key, a code alone, an expired row, a principal bound nowhere.
+_T101_REKEYED = _SIC + "test_what_a_new_issuer_cannot_read_under_a_new_key_never_comes_back"
+_T101_CODE_ALONE = (
+    _SIC + "test_a_code_alone_of_the_old_issuer_takes_the_consent_transactions_with_it"
+)
+_T101_EXPIRED = _SIC + "test_a_start_leaves_an_expired_row_to_the_cull"
+_T101_UNBOUND = _SIC + "test_a_session_whose_principal_is_bound_nowhere_is_ended_in_oidc_mode"
+_T101_TENANT = (
+    "tests/test_mcp_oauth_tenancy.py::"
+    "test_every_grant_ending_records_the_principal_and_tenant_it_was_issued_to"
+)
+_SESSION_PREDICATE = (
+    "    if auth_mode == AuthMode.OIDC and await _bound_issuer(session, row.principal_id) "
+    "!= oidc_issuer:\n        return None\n"
+)
+_USE_ENDING = (
+    "            await self._end_for_another_binding(\n"
+    '                payload["jti"],\n'
+    "                binding,\n"
+)
+_REFRESH_ENDING = (
+    "            await self._end_for_another_binding(\n"
+    '                payload["jti"],\n'
+    "                carried,\n"
+)
+_LOCAL_PURGE = (
+    "        purged = await _purge_mcp_grants(\n"
+    '            session, settings, target="startup", ended_by=ENDED_BY_BINDING_CHANGE\n'
+    "        )\n"
+)
+CASES += [
+    # --- the predicate on each path, and each path's ending
+    (
+        "bind101-session-predicate-gone",
+        _AUTH,
+        _SESSION_PREDICATE,
+        "",
+        "without_the_sweep",
+        (_T101_UNSWEPT,),
+    ),
+    (
+        "bind101-session-callers-name-no-issuer",
+        _RESOLVER101,
+        "        oidc_issuer=configured_issuer(request.app),\n",
+        "        oidc_issuer=None,\n",
+        "nothing_changed_ends_nothing or across_principals",
+        AnyOf(
+            (_T101_UNCHANGED, _T101_TWO),
+            "every OIDC-mode session is refused, so the first test that keeps one sees it",
+        ),
+    ),
+    (
+        "bind101-grant-use-predicate-gone",
+        _MCP_OAUTH,
+        "        if not self._of_the_configured_issuer(binding):\n",
+        "        if False:\n",
+        "without_the_sweep or (every_grant_ending and another_issuer_on_use)",
+        (_T101_UNSWEPT, _T101_TENANT + "[asyncio-another_issuer_on_use-as_issued]"),
+    ),
+    (
+        "bind101-grant-use-not-ended",
+        _MCP_OAUTH,
+        _USE_ENDING,
+        "            await self._end_for_another_binding(\n"
+        '                "",\n'
+        "                binding,\n",
+        "without_the_sweep or (every_grant_ending and another_issuer_on_use)",
+        (_T101_UNSWEPT, _T101_TENANT + "[asyncio-another_issuer_on_use-as_issued]"),
+    ),
+    (
+        "bind101-grant-refresh-predicate-gone",
+        _MCP_OAUTH,
+        "        if not self._of_the_configured_issuer(carried):\n",
+        "        if False:\n",
+        "never_refreshed or (every_grant_ending and another_issuer_on_refresh)",
+        (
+            _T101_REFRESH + "[asyncio-explicit-omitted-left_out]",
+            _T101_TENANT + "[asyncio-another_issuer_on_refresh-as_issued]",
+        ),
+    ),
+    (
+        "bind101-grant-refresh-not-ended",
+        _MCP_OAUTH,
+        _REFRESH_ENDING,
+        "            await self._end_for_another_binding(\n"
+        '                "",\n'
+        "                carried,\n",
+        "never_refreshed or (every_grant_ending and another_issuer_on_refresh)",
+        (
+            _T101_REFRESH + "[asyncio-explicit-omitted-left_out]",
+            _T101_TENANT + "[asyncio-another_issuer_on_refresh-as_issued]",
+        ),
+    ),
+    (
+        "bind101-grant-predicate-always-holds",
+        _MCP_OAUTH,
+        "        return binding.issuer == self._provider().issuer\n",
+        "        return True\n",
+        "without_the_sweep or never_refreshed",
+        AnyOf(
+            (_T101_UNSWEPT, _T101_REFRESH),
+            "both paths read the one predicate, so whichever runs first sees it",
+        ),
+    ),
+    # --- what the start's sweep ends: the sessions…
+    (
+        "bind101-sweep-sessions-left",
+        _OIDC,
+        "        revoked = await auth_service.revoke_sessions_of_another_issuer(\n"
+        "            session, oidc_issuer=oidc_issuer\n"
+        "        )\n",
+        "        revoked = 0\n",
+        "ends_what_the_old_one_opened or across_principals",
+        (_T101_ISSUER, _T101_TWO),
+    ),
+    (
+        "bind101-sweep-sessions-of-every-bound-principal",
+        _AUTH,
+        "PrincipalRecord.oidc_issuer.is_distinct_from(oidc_issuer)",
+        "PrincipalRecord.oidc_issuer.is_not(None)",
+        "nothing_changed_ends_nothing or across_principals",
+        (_T101_UNCHANGED, _T101_TWO),
+    ),
+    # …the grants…
+    (
+        "bind101-sweep-grants-left",
+        _OIDC,
+        _SWEPT_GRANT,
+        "            if False\n",
+        "ends_what_the_old_one_opened or across_principals "
+        "or (every_grant_ending and start_at_another_issuer)",
+        (_T101_ISSUER, _T101_TWO, _T101_TENANT + "[asyncio-start_at_another_issuer-as_issued]"),
+    ),
+    (
+        "bind101-sweep-grants-of-every-issuer",
+        _OIDC,
+        _SWEPT_GRANT,
+        "            if True\n",
+        "nothing_changed_ends_nothing or across_principals",
+        (_T101_UNCHANGED, _T101_TWO),
+    ),
+    (
+        "bind101-sweep-grant-issuer-unread",
+        _OIDC,
+        '    issuer = identity.get("issuer") if isinstance(identity, dict) else None\n',
+        "    issuer = None\n",
+        "nothing_changed_ends_nothing or across_principals",
+        (_T101_UNCHANGED, _T101_TWO),
+    ),
+    (
+        "bind101-sweep-token-mappings-left",
+        _OIDC,
+        _SWEPT_MAPPING,
+        "            if False\n",
+        "ends_what_the_old_one_opened",
+        (_T101_ISSUER,),
+    ),
+    # …the codes…
+    (
+        "bind101-sweep-codes-left",
+        _OIDC,
+        _SWEPT_CODE,
+        "            if False\n",
+        "codes_and_the_consent",
+        (_T101_PENDING,),
+    ),
+    (
+        "bind101-sweep-codes-of-every-issuer",
+        _OIDC,
+        _SWEPT_CODE,
+        "            if True\n",
+        "nothing_changed_ends_nothing",
+        (_T101_UNCHANGED,),
+    ),
+    # …and the consent transactions.
+    (
+        "bind101-sweep-transactions-left",
+        _OIDC,
+        "        if revoked or purged.grants or purged.codes:\n",
+        "        if False:\n",
+        "codes_and_the_consent",
+        (_T101_PENDING,),
+    ),
+    (
+        "bind101-sweep-transactions-at-every-start",
+        _OIDC,
+        "        if revoked or purged.grants or purged.codes:\n",
+        "        if True:\n",
+        "nothing_changed_ends_nothing",
+        (_T101_UNCHANGED,),
+    ),
+    # --- #122 round 1: what this instance cannot read goes too (under another signing
+    # key, its binding cannot be told, and the key may come back)…
+    (
+        "bind101-sweep-unread-grant-kept",
+        _OIDC,
+        _SWEPT_GRANT,
+        "            if grant_id in records and _grant_issuer(records[grant_id]) != keep_issuer\n",
+        "never_comes_back and access",
+        (_T101_REKEYED + "[asyncio-access]",),
+    ),
+    (
+        "bind101-sweep-unread-mapping-kept",
+        _OIDC,
+        _SWEPT_MAPPING,
+        '            if jti in mappings and mappings[jti].get("upstream_token_id") in ending\n',
+        "never_comes_back and access",
+        (_T101_REKEYED + "[asyncio-access]",),
+    ),
+    (
+        "bind101-sweep-unread-code-kept",
+        _OIDC,
+        _SWEPT_CODE,
+        "            if code in pending and _code_issuer(pending[code]) != keep_issuer\n",
+        "never_comes_back and code",
+        (_T101_REKEYED + "[asyncio-code]",),
+    ),
+    (
+        "bind101-sweep-unread-grant-row-gone",
+        _OIDC,
+        '        record = records.get(grant_id)\n        detail = f"ended_by={ended_by}"\n',
+        "        record = records.get(grant_id)\n        if record is None:\n            continue\n"
+        '        detail = f"ended_by={ended_by}"\n',
+        "never_comes_back and refresh",
+        (_T101_REKEYED + "[asyncio-refresh]",),
+    ),
+    (
+        "bind101-sweep-mappings-not-listed",
+        _OIDC,
+        "    jti_keys = await _keys(session, JTI_COLLECTION, live=True) if selective else []\n",
+        "    jti_keys = []\n",
+        "ends_what_the_old_one_opened",
+        (_T101_ISSUER,),
+    ),
+    # …but an expired row is neither readable nor a credential, and stays for the cull.
+    (
+        "bind101-sweep-expired-grants-listed",
+        _OIDC,
+        "    grant_ids = await _keys(session, GRANT_COLLECTION, live=selective)\n",
+        "    grant_ids = await _keys(session, GRANT_COLLECTION, live=False)\n",
+        "expired_row_to_the_cull",
+        (_T101_EXPIRED,),
+    ),
+    (
+        "bind101-sweep-expired-codes-listed",
+        _OIDC,
+        "    code_keys = await _keys(session, CODE_COLLECTION, live=selective)\n",
+        "    code_keys = await _keys(session, CODE_COLLECTION, live=False)\n",
+        "expired_row_to_the_cull",
+        (_T101_EXPIRED,),
+    ),
+    (
+        "bind101-sweep-expired-mappings-listed",
+        _OIDC,
+        "_keys(session, JTI_COLLECTION, live=True)",
+        "_keys(session, JTI_COLLECTION, live=False)",
+        "expired_row_to_the_cull",
+        (_T101_EXPIRED,),
+    ),
+    (
+        "bind101-sweep-liveness-never-asked",
+        _OIDC,
+        "    if live:\n        query +=",
+        "    if False:\n        query +=",
+        "expired_row_to_the_cull",
+        (_T101_EXPIRED,),
+    ),
+    # …and the gaps round 1's mutants found: a code alone takes the transactions, a code
+    # naming no issuer goes, a principal bound nowhere is not bound at the issuer, and an
+    # ending on refresh or on use takes the presented token's own entry.
+    (
+        "bind101-sweep-transactions-not-for-a-code",
+        _OIDC,
+        "        if revoked or purged.grants or purged.codes:\n",
+        "        if revoked or purged.grants:\n",
+        "code_alone_of_the_old_issuer",
+        (_T101_CODE_ALONE,),
+    ),
+    (
+        "bind101-sweep-code-naming-no-issuer-kept",
+        _OIDC,
+        "_code_issuer(pending[code]) != keep_issuer\n",
+        "_code_issuer(pending[code]) not in (None, keep_issuer)\n",
+        "codes_and_the_consent and absent",
+        (_T101_PENDING + "[asyncio-absent]",),
+    ),
+    (
+        "bind101-sweep-sessions-of-a-principal-bound-nowhere-kept",
+        _AUTH,
+        "PrincipalRecord.oidc_issuer.is_distinct_from(oidc_issuer)",
+        "PrincipalRecord.oidc_issuer != oidc_issuer",
+        "principal_is_bound_nowhere",
+        (_T101_UNBOUND,),
+    ),
+    (
+        "bind101-grant-refresh-entry-left",
+        _MCP_OAUTH,
+        "        if refresh_hash is not None:\n"
+        "            await self._refresh_token_store.delete(key=refresh_hash)\n",
+        "",
+        "never_refreshed and explicit",
+        (_T101_REFRESH + "[asyncio-explicit-omitted-run]",),
+    ),
+    (
+        "bind101-grant-use-mapping-left",
+        _MCP_OAUTH,
+        "                await self._upstream_token_store.delete(key=mapping.upstream_token_id)\n"
+        "                await self._jti_mapping_store.delete(key=jti)\n",
+        "                await self._upstream_token_store.delete(key=mapping.upstream_token_id)\n",
+        "without_the_sweep",
+        (_T101_UNSWEPT,),
+    ),
+    # --- the purge in local mode: the grants and codes, and the transactions.
+    (
+        "bind101-local-purge-gone",
+        _OIDC,
+        _LOCAL_PURGE,
+        "        purged = _Purged(grants=0, codes=0, upstream=[])\n",
+        "local_mode_unlinks or (every_grant_ending and start_in_local_mode)",
+        (_T101_LOCAL, _T101_TENANT + "[asyncio-start_in_local_mode-as_issued]"),
+    ),
+    (
+        "bind101-local-transactions-left",
+        _OIDC,
+        _LOCAL_PURGE + "        transactions = await _purge_transactions(session)\n",
+        _LOCAL_PURGE + "        transactions = 0\n",
+        "local_mode_unlinks",
+        (_T101_LOCAL,),
+    ),
+    # --- the audit rows: the one with the counts, a count, the sessions' row, and each
+    # ended grant's, by what ended it.
+    (
+        "bind101-audit-row-gone",
+        _OIDC,
+        "            audit.SIGN_IN_BINDING_CHANGED,\n",
+        "            audit.AUTH_MODE_CHANGED,\n",
+        "ends_what_the_old_one_opened or local_mode_unlinks",
+        (_T101_ISSUER, _T101_LOCAL),
+    ),
+    (
+        "bind101-audit-row-miscounts-grants",
+        _OIDC,
+        'f"auth_mode={mode} sessions_revoked={revoked} grants_purged={purged.grants} "',
+        'f"auth_mode={mode} sessions_revoked={revoked} grants_purged=0 "',
+        "ends_what_the_old_one_opened or local_mode_unlinks",
+        (_T101_ISSUER, _T101_LOCAL),
+    ),
+    (
+        "bind101-audit-row-claims-the-provider-was-asked",
+        _OIDC,
+        '                "provider_tokens=not_revoked"\n',
+        '                "provider_tokens=revoked"\n',
+        "ends_what_the_old_one_opened",
+        (_T101_ISSUER,),
+    ),
+    (
+        "bind101-audit-sessions-row-gone",
+        _OIDC,
+        "        if revoked:\n            await audit.record_event(\n",
+        "        if False:\n            await audit.record_event(\n",
+        "ends_what_the_old_one_opened",
+        (_T101_ISSUER,),
+    ),
+    (
+        "bind101-audit-local-grant-row-says-rebind",
+        _OIDC,
+        '            session, settings, target="startup", ended_by=ENDED_BY_BINDING_CHANGE\n',
+        '            session, settings, target="startup", ended_by=ENDED_BY_REBIND\n',
+        "local_mode_unlinks",
+        (_T101_LOCAL,),
+    ),
+    (
+        "bind101-audit-oidc-grant-row-says-rebind",
+        _OIDC,
+        "            ended_by=ENDED_BY_BINDING_CHANGE,\n            keep_issuer=oidc_issuer,\n",
+        "            ended_by=ENDED_BY_REBIND,\n            keep_issuer=oidc_issuer,\n",
+        "ends_what_the_old_one_opened",
+        (_T101_ISSUER,),
+    ),
+    (
+        "bind101-audit-ending-row-says-upstream",
+        _MCP_OAUTH,
+        'ended_by={ENDED_BY_BINDING_CHANGE}"',
+        'ended_by={ENDED_BY_UPSTREAM}"',
+        "without_the_sweep",
+        (_T101_UNSWEPT,),
+    ),
+    # --- the write gate, taken after the read it decides from (rule 18)…
+    (
+        "bind101-gate-after-the-read",
+        _OIDC,
+        "    await acquire_write_gate(session)\n    if oidc_issuer is None:\n",
+        "    if oidc_issuer is None:\n",
+        "write_gate_before_it_reads",
+        (_T101_GATE,),
+    ),
+    # …and the lifespan that never sweeps.
+    (
+        "bind101-lifespan-never-sweeps",
+        _MAIN101,
+        "                await oidc_service.end_what_another_binding_opened(\n"
+        "                    session, settings=config, oidc_issuer=configured_issuer(app_)\n"
+        "                )\n",
+        "",
+        "ends_what_the_old_one_opened or local_mode_unlinks",
+        (_T101_ISSUER, _T101_LOCAL),
+    ),
+    # --- the templates: what is left at the old provider, in each.
+    (
+        "env101-source-to-local-provider-tokens-dropped",
+        _SOURCE_ENV,
+        " The\n#   tokens the provider issued behind those clients are not revoked at the\n"
+        "#   provider: revoke them there if they matter.",
+        "",
+        f"{_WARNED} and AUTH_MODE and source",
+    ),
+    (
+        "env101-release-to-local-provider-tokens-dropped",
+        _RELEASE_ENV,
+        "; the tokens\n# the provider issued behind them are not revoked at the provider.",
+        ".",
+        f"{_WARNED} and AUTH_MODE and bundle",
+    ),
+    (
+        "env101-source-issuer-provider-tokens-dropped",
+        _SOURCE_ENV,
+        " Their tokens are not revoked at the old provider, which this\n"
+        "# instance no longer asks anything: revoke them there if they matter.",
+        "",
+        f"{_WARNED} and OIDC_ISSUER and source",
+    ),
+    (
+        "env101-release-issuer-provider-tokens-dropped",
+        _RELEASE_ENV,
+        "; their tokens are not revoked at the old provider.",
+        ".",
+        f"{_WARNED} and OIDC_ISSUER and bundle",
+    ),
+    (
+        "env101-source-issuer-spelling-dropped",
+        _SOURCE_ENV,
+        ": write it exactly as the provider's discovery\n"
+        "# document spells it, since another spelling (a trailing slash, a capital letter)\n"
+        "# is another issuer.",
+        ".",
+        f"{_WARNED} and OIDC_ISSUER and source",
+    ),
+    (
+        "env101-release-issuer-spelling-dropped",
+        _RELEASE_ENV,
+        "# OIDC_ISSUER is written exactly as the provider's discovery document spells it:\n"
+        "# another spelling is another issuer.\n",
+        "",
+        f"{_WARNED} and OIDC_ISSUER and bundle",
     ),
 ]
 

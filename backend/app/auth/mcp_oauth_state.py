@@ -61,6 +61,11 @@ GRANT_COLLECTIONS: frozenset[str] = frozenset(
 #: What an `auth.mcp_grant_revoked` row's `ended_by` says when the rebind, not a
 #: client at `/mcp/revoke` or the provider's refresh response, ended the grant.
 ENDED_BY_REBIND = "rebind"
+#: …and when a change of sign-in binding ended it (#101): `OIDC_ISSUER` names another
+#: issuer than the grant's, or the instance runs in local mode, which issues none. The
+#: start that sees the change purges the grant, and a use or a refresh that meets it
+#: first ends it there; neither asks the old provider anything.
+ENDED_BY_BINDING_CHANGE = "binding_changed"
 
 # --- the client records' bounds (upstream #221 item 2)
 # ---------------------------------------------

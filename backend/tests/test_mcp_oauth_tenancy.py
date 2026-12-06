@@ -4,8 +4,10 @@ The grant's tenant travels in the encrypted grant record, written when the
 grant is issued and carried across every refresh. Every path that ends a
 grant — a client's revocation of either half, a refresh that names another
 identity (on the client's exchange or behind a request), the host-side rebind
-purge — writes `auth.mcp_grant_revoked` with the tenant the grant was issued
-in. Nothing consults the membership to find it, so a grant whose principal has
+purge, and a change of sign-in binding (#101: met on the grant's use or its
+refresh, or swept at a start at another issuer or in local mode) — writes
+`auth.mcp_grant_revoked` with the tenant the grant was issued in. Nothing
+consults the membership to find it, so a grant whose principal has
 lost its membership, its binding or its provider can still be ended and its row
 still names the tenant. And the tenant id is never in an issued token: a
 proxy-issued JWT is signed, not encrypted, and its payload is the client's to
@@ -24,12 +26,14 @@ import uuid
 import pytest
 from sqlalchemy import delete
 
+from app.config import Settings
 from app.db import get_sessionmaker
+from app.main import create_app
 from app.models import Membership, PrincipalRecord, Role, Tenant
 from app.services import audit, tenancy
 from app.services import oidc as oidc_module
 from tests.conftest import give_reference_currency, second_tenant
-from tests.oidc_fake import ISSUER, OWNER_SUB, FakeIdp, oidc_settings
+from tests.oidc_fake import ISSUER, OWNER_SUB, SIGNING_KEY_HEX, FakeIdp, oidc_settings
 from tests.test_mcp_oauth import (
     _audit_reference,
     _bind_administrator,
@@ -48,6 +52,8 @@ pytestmark = pytest.mark.anyio
 
 #: The second tenant's principal, bound at the same provider.
 SECOND_SUB = "second-tenant-subject-3"
+#: The issuer `OIDC_ISSUER` names after a change (#101).
+OTHER_ISSUER = "https://idp-b.test"
 
 #: Every path that ends a grant and writes `auth.mcp_grant_revoked` — a literal,
 #: never read from the code under test (an emptied list would be a skip).
@@ -57,7 +63,21 @@ ENDINGS = [
     "upstream_identity_on_exchange",
     "upstream_identity_on_request",
     "rebind_purge",
+    "another_issuer_on_use",
+    "another_issuer_on_refresh",
+    "start_at_another_issuer",
+    "start_in_local_mode",
 ]
+#: The endings a change of sign-in binding makes (#101): met by the API restarted under
+#: the new one, after the grants were linked under the old.
+UNDER_ANOTHER_BINDING = {
+    "another_issuer_on_use",
+    "another_issuer_on_refresh",
+    "start_at_another_issuer",
+    "start_in_local_mode",
+}
+#: The endings that end every grant at once, run by the host and not by a client.
+BY_THE_HOST = {"rebind_purge", "start_at_another_issuer", "start_in_local_mode"}
 
 
 async def _two_tenants() -> dict[str, tuple[uuid.UUID, uuid.UUID]]:
@@ -127,6 +147,42 @@ async def _end(client, fake: FakeIdp, ending: str, grant: dict, other_sub: str) 
         raise AssertionError(ending)
 
 
+async def _no_sweep(*_args, **_kwargs) -> oidc_module.BindingSweep:
+    return oidc_module.BindingSweep()
+
+
+async def _end_under_another_binding(ending: str, grants: dict[str, dict], monkeypatch) -> None:
+    """The API restarted under another binding than the one the grants were issued
+    under: at another issuer, or in local mode. A start ends them all; a use or a
+    refresh, with the start's sweep left out, ends the one it meets."""
+    if ending == "start_in_local_mode":
+        # The signing key kept, as a switch of AUTH_MODE alone leaves it: the purge
+        # reads each record for its tenant.
+        live = create_app(
+            Settings(auth_mode="local", mcp_oauth_signing_key=SIGNING_KEY_HEX),
+            authorization=True,
+        )
+        async with live.router.lifespan_context(live):
+            pass
+        return
+    other = FakeIdp()
+    other.issuer = OTHER_ISSUER
+    if ending == "start_at_another_issuer":
+        async with oauth_app(other, issuer=OTHER_ISSUER):
+            pass
+        return
+    monkeypatch.setattr(oidc_module, "end_what_another_binding_opened", _no_sweep, raising=False)
+    async with oauth_app(other, issuer=OTHER_ISSUER) as (_, client):
+        for grant in grants.values():
+            if ending == "another_issuer_on_use":
+                answered = await initialize(client, grant["body"]["access_token"])
+                assert answered.status_code == 401, answered.text[:300]
+            else:
+                answered = await refresh(client, grant["client_id"], grant["body"]["refresh_token"])
+                assert answered.status_code == 401, answered.text
+                assert answered.json()["error"] == "invalid_grant"
+
+
 @pytest.mark.parametrize("renewed_first", [False, True], ids=["as_issued", "after_a_refresh"])
 @pytest.mark.parametrize("ending", ENDINGS)
 async def test_every_grant_ending_records_the_principal_and_tenant_it_was_issued_to(
@@ -157,17 +213,19 @@ async def test_every_grant_ending_records_the_principal_and_tenant_it_was_issued
                     session, principal_id=owner_principal
                 )
             assert outcome.grants_purged == 2
-        else:
+        elif ending not in UNDER_ANOTHER_BINDING:
             for sub, other in ((OWNER_SUB, SECOND_SUB), (SECOND_SUB, OWNER_SUB)):
                 await _end(client, fake, ending, grants[sub], other)
-        assert "mcp-upstream-tokens" not in {c for c, _ in await _state_rows()}
+    if ending in UNDER_ANOTHER_BINDING:
+        await _end_under_another_binding(ending, grants, monkeypatch)
+    assert "mcp-upstream-tokens" not in {c for c, _ in await _state_rows()}
     rows = await _events(audit.MCP_GRANT_REVOKED)
     assert len(rows) == 2
     by_client = {row.detail.split(" ")[0]: row for row in rows}
     for sub, (principal_id, tenant_id) in principals.items():
         row = by_client[f"client={_audit_reference(grants[sub]['client_id'])}"]
         assert row.tenant_id == tenant_id
-        if ending == "rebind_purge":
+        if ending in BY_THE_HOST:
             # The host ran it: no principal of its own, the grant's tenant.
             assert (row.principal_kind, row.principal_id) == ("internal", None)
         else:

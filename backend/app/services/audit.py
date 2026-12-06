@@ -77,6 +77,12 @@ OIDC_REBIND = "auth.oidc_rebind"
 #: the live browser sessions — a mode switch — and revoked them (T7's sibling;
 #: Codex upstream #209 round 1, f1). `detail` names the mode now running and the count.
 AUTH_MODE_CHANGED = "auth.mode_changed"
+#: The API started under a sign-in binding other than the one that opened live
+#: credentials — `OIDC_ISSUER` names another issuer, or local mode, which issues no MCP
+#: grant — and ended them (#101). `detail` names the mode now running and each count:
+#: browser sessions revoked, MCP grants, authorization codes and consent transactions
+#: purged, and that the previous provider's own tokens were not revoked.
+SIGN_IN_BINDING_CHANGED = "auth.binding_changed"
 
 # --- MCP OAuth (upstream #192) -------------------------------------------------
 #: The MCP OAuth proxy issued an access/refresh token pair to a client after the
