@@ -14,12 +14,24 @@ because nginx drops them from the request Host before matching and a name
 configured as `nas.home.arpa.` must mean `nas.home.arpa` at both layers. FastMCP's guard is
 handed the dotted spellings as well (`IngressPolicy.mcp_allowed_hosts`), so the
 two guards still agree on every request.
+
+A configured entry is judged whole before it is reduced (#110): `normalize_host` drops
+everything after a single colon and after a closing bracket, so `u:pw@x.home.arpa` came
+out as the name `u`, the password and the host the operator meant both gone before the
+grammar saw anything. `validate_host_pattern` therefore reads the entry as it was
+written first, and only an entry that is a host and an optional port is reduced. The
+request side is not judged this way: `normalize_host` reduces a Host header as it always
+has, and the guard accepts and refuses exactly the headers it did before.
+
+The web image's startup script (`frontend/nginx/15-serialbox-server-names.envsh`) holds
+the same grammar in POSIX `sh` and renders no `server_name` for an entry refused here;
+`tests/test_ingress.py` runs both over one corpus and over generated entries.
 """
 
 from __future__ import annotations
 
 import re
-from ipaddress import ip_address
+from ipaddress import IPv4Address, IPv6Address, ip_address
 
 #: The names every install answers to. A literal, equal by test to FastMCP's
 #: `DEFAULT_HOSTS`, so the two guards' built-ins cannot drift apart unnoticed.
@@ -29,6 +41,18 @@ LOOPBACK_HOSTS: tuple[str, ...] = ("127.0.0.1", "localhost", "::1")
 # container names carry them), optionally led by the one wildcard form `*.`.
 _LABEL = r"[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?"
 _HOSTNAME_RE = re.compile(rf"^(?:\*\.)?{_LABEL}(?:\.{_LABEL})*$")
+
+#: Every character a configured host entry may hold (#110): a name's, an address's, the
+#: wildcard's, the brackets around an IPv6 address and the colon before a port. ASCII
+#: alone, named range by range, so that no `str.lower()` folds a lookalike into a letter
+#: (`\u212a`, the Kelvin sign, lowercases to `k`) and no locale widens the script's set.
+#: `@`, `/`, `?`, `#`, `%` and whitespace are refused here, before anything is dropped:
+#: `%` is an IPv6 zone (`%eth0`), which `ipaddress` reads and the script and nginx do not.
+_HOST_ENTRY_ALPHABET = re.compile(r"[A-Za-z0-9._*:\[\]-]+")
+#: DNS's own limits (RFC 1035 §2.3.4): a label of at most 63 octets, a name of at most 253
+#: in its text form, measured without the terminal dot and with a leading `*.`.
+MAX_LABEL = 63
+MAX_NAME = 253
 
 
 def normalize_host(host: str) -> str:
@@ -78,21 +102,94 @@ def is_unspecified_host(host: str) -> bool:
         return False
 
 
-def validate_host_pattern(entry: str, *, where: str, allow_wildcard: bool) -> str:
+def _is_port(text: str) -> bool:
+    """A port as a host entry spells one: decimal digits, any leading zeros, valued 1 to
+    65535. The digits are counted before `int()` reads them, so no length reaches it."""
+    if not re.fullmatch(r"[0-9]+", text):
+        return False
+    digits = text.lstrip("0")
+    return 0 < len(digits) <= 5 and int(digits) <= 65535
+
+
+def _ipv6(text: str) -> IPv6Address | None:
+    try:
+        return IPv6Address(text)
+    except ValueError:
+        return None
+
+
+def _ipv4(text: str) -> IPv4Address | None:
+    try:
+        return IPv4Address(text)
+    except ValueError:
+        return None
+
+
+def validate_host_pattern(
+    entry: str, *, where: str, allow_wildcard: bool, in_url: bool = False
+) -> str:
     """The normalised form of one configured host, or a `ValueError` naming `where`
     (the setting, and in a list the entry's position) and never the entry (#61).
-    Accepted: an IP address that names something, or a DNS name;
-    with `allow_wildcard`, also the one wildcard form `*.domain`. Refused: a
-    bare or port-qualified `*`, `**`, `[*]`, a wildcard anywhere but the leading
-    label, a leading dot, empty labels — anything whose normalised form would
-    admit more than the operator wrote."""
-    normalized = normalize_host(entry)
-    if not normalized:
-        raise ValueError(f"{where} names no host")
-    if is_ip_literal(normalized):
-        if ip_address(normalized).is_unspecified:
+
+    The entry is judged whole before it is reduced (#110): a host and an optional
+    `:port` of digits valued 1 to 65535, in ASCII, and nothing else. The host is an
+    IPv4 address, an IPv6 address (bracketed when it carries a port, and always
+    `in_url`, where a URL's authority holds one only in brackets), or a DNS name of
+    labels of at most 63 characters and at most 253 in all; with `allow_wildcard`,
+    also the one wildcard form `*.domain`. Brackets hold an IPv6 address and nothing
+    else. Refused besides: an address that names nothing (`0.0.0.0`, `::`), a bare or
+    port-qualified `*`, `**`, `[*]`, a wildcard anywhere but the leading label, a
+    leading dot, empty labels — anything whose normalised form would admit more than
+    the operator wrote, or something other than what was written."""
+    if not _HOST_ENTRY_ALPHABET.fullmatch(entry):
+        raise ValueError(
+            f"{where} holds a character no host does: a host is a name or an IP address "
+            "with an optional :port, and carries no credentials, path, query, fragment or "
+            "whitespace"
+        )
+    port: str | None = None
+    address: IPv4Address | IPv6Address | None
+    if entry.startswith("[") or entry.count(":") >= 2:
+        if not entry.startswith("["):
+            if in_url:
+                raise ValueError(
+                    f"{where} has more than one colon: a URL holds an IPv6 address only in brackets"
+                )
+            literal = entry
+        else:
+            literal, closed, rest = entry[1:].partition("]")
+            if rest.startswith(":"):
+                port = rest[1:]
+            elif rest or not closed:
+                literal = ""  # brackets around more than an address, or never closed
+        address = _ipv6(literal)
+        if address is None:
+            raise ValueError(
+                f"{where} is not an IPv6 address, the one host written in brackets or with "
+                "more than one colon"
+            )
+        normalized = literal.lower()
+    else:
+        host, colon, rest = entry.partition(":")
+        if colon:
+            port = rest
+        # One terminal dot is the DNS root and names the same host; two is not a name.
+        normalized = host.lower().removesuffix(".")
+        address = _ipv4(normalized)
+    if port is not None and not _is_port(port):
+        raise ValueError(f"{where} has a port that is not a number from 1 to 65535")
+    if address is not None:
+        if address.is_unspecified:
             raise ValueError(f"{where} is an unspecified address, not a name")
         return normalized
+    if not normalized:
+        raise ValueError(f"{where} names no host")
+    # Measured before the grammar reads it, so no length reaches the expression.
+    if len(normalized) > MAX_NAME or any(len(label) > MAX_LABEL for label in normalized.split(".")):
+        raise ValueError(
+            f"{where} is longer than a DNS name may be: a label of at most "
+            f"{MAX_LABEL} characters, a name of at most {MAX_NAME}"
+        )
     if not _HOSTNAME_RE.fullmatch(normalized):
         raise ValueError(
             f"{where} is not a host name, an IP address or a "

@@ -339,6 +339,16 @@ async def test_hostile_host_is_421_on_a_safe_method_too():
             ["nas.home.arpa.."],
             id="allowed_hosts-dotted-request",
         ),
+        pytest.param(
+            # #110 narrows what a *setting* may hold and leaves the request side alone:
+            # a Host header is reduced as it always was, so a non-digit port still comes
+            # off, and userinfo still leaves the text before its colon, which is no
+            # listed name. Each verdict is the one `main` gave at `8d9385b`.
+            {"allowed_hosts": "nas.home.arpa"},
+            ["nas.home.arpa:http", "NAS.home.arpa:0", "nas.home.arpa:99999"],
+            ["u:pw@nas.home.arpa", "u@nas.home.arpa", "nas.home.arpa@evil.example"],
+            id="allowed_hosts-request-userinfo-and-ports-unchanged",
+        ),
     ],
 )
 async def test_the_allowlist_is_the_configured_names(settings_kwargs, allowed, refused):
@@ -602,6 +612,10 @@ def test_loopback_names_equal_fastmcps_defaults():
         "",
         "  spaced.home.arpa  ",
         "[unterminated",
+        # #110: the request side reduces these as it did; only the settings refuse them.
+        "u:pw@nas.home.arpa",
+        "nas.home.arpa:http",
+        "[::1]junk",
     ],
 )
 def test_host_normalisation_mirrors_fastmcp(value):
@@ -1541,6 +1555,314 @@ def test_the_script_and_the_api_agree_on_generated_entries():
         for entry, said in zip(entries, script, strict=True)
         if (said == "yes") != _the_api_accepts(entry)
     ]
+    assert disagreements == []
+
+
+# --- #110: a host setting is judged whole, by the API and by the script alike ---------
+
+#: A credential of the kind a password manager makes, where a host entry's parts go.
+PW = "pw-110a-7c3e-secret"
+LABEL63 = "a" * 63
+#: A name of exactly 253 characters, and one of 254: four labels and three dots.
+NAME253 = ".".join(["b" * 63, "c" * 63, "d" * 63, "e" * 61])
+NAME254 = NAME253 + "f"
+REFUSED = None
+
+#: One corpus, judged by `Settings` and by the web image's startup script (#110's
+#: acceptance): (id, the setting, its value, the names it adds to the allowlist in their
+#: comparable form, or REFUSED). The verdicts are literals, never either side's answer.
+HOST_JUDGEMENTS = [
+    # The issue's body: userinfo was read as the text before its colon.
+    ("hosts-user-password", "ALLOWED_HOSTS", f"u:{PW}@x.home.arpa", REFUSED),
+    ("bind-user-password", "WEB_BIND", f"u:{PW}@x.home.arpa", REFUSED),
+    ("base-user-password", "PUBLIC_BASE_URL", f"https://u:{PW}@x.home.arpa", REFUSED),
+    # The acceptance's shapes, in each of the three settings the script reads.
+    *[
+        (f"{key}-{shape}", setting, value, REFUSED)
+        for key, setting, prefix in (
+            ("hosts", "ALLOWED_HOSTS", "a.home.arpa,"),
+            ("bind", "WEB_BIND", ""),
+            ("base", "PUBLIC_BASE_URL", "https://"),
+        )
+        for shape, value in (
+            ("password-alone", f"{prefix}:{PW}@x.home.arpa"),
+            ("user-alone", f"{prefix}{PW}@x.home.arpa"),
+            ("port-word", f"{prefix}x.home.arpa:{PW}"),
+            ("port-zero", f"{prefix}x.home.arpa:0"),
+            ("port-65536", f"{prefix}x.home.arpa:65536"),
+            ("port-empty", f"{prefix}x.home.arpa:"),
+            ("path", f"{prefix}x.home.arpa/{PW}"),
+            ("query", f"{prefix}x.home.arpa?{PW}"),
+            ("fragment", f"{prefix}x.home.arpa#{PW}"),
+            ("semicolon", f"{prefix}x.home.arpa;{PW}"),
+            ("space-inside", f"{prefix}x.home.arpa {PW}"),
+            ("label-64", f"{prefix}{'a' * 64}.home.arpa"),
+            ("name-254", f"{prefix}{NAME254}"),
+            ("digits-5000", f"{prefix}{'9' * 5000}"),
+            ("brackets-name", f"{prefix}[x.home.arpa]"),
+            ("brackets-ipv4", f"{prefix}[192.0.2.1]"),
+            ("brackets-digits", f"{prefix}[{'9' * 40}]"),
+            ("brackets-then-text", f"{prefix}[fd00::10]{PW}"),
+            ("brackets-unclosed", f"{prefix}[fd00::10"),
+            ("zone", f"{prefix}[fe80::1%{PW}]"),
+            ("unspecified-v6", f"{prefix}[0:0::0]"),
+            ("percent", f"{prefix}x%2ehome.arpa"),
+            ("kelvin-sign", f"{prefix}\u212a.home.arpa"),
+            # A command substitution drops the line feeds that end its output, so the
+            # script once read the host before this colon as `x.home.arpa` (review 1).
+            # A carriage return it keeps, and refused already.
+            ("lf-before-port", f"{prefix}x.home.arpa\n:80"),
+            ("cr-before-port", f"{prefix}x.home.arpa\r:80"),
+        )
+    ],
+    ("hosts-ipv4-lf-before-port", "ALLOWED_HOSTS", "10.0.0.5\n:80", REFUSED),
+    # Characters the alphabet admits, in a place only the label check refuses.
+    ("hosts-star-inside", "ALLOWED_HOSTS", "x*y.home.arpa", REFUSED),
+    ("hosts-bracket-inside", "ALLOWED_HOSTS", "x.ho]me.arpa", REFUSED),
+    # #111's review: a `;` in a host entry reached the `server_name` directive.
+    ("hosts-semicolon-alone", "ALLOWED_HOSTS", "x.home.arpa;return 444", REFUSED),
+    ("hosts-v6-port-word", "ALLOWED_HOSTS", f"[fd00::10]:{PW}", REFUSED),
+    # Past five digits the script never hands a port to `test`, which would write it
+    # into its own error on stderr: the container's log.
+    ("hosts-port-5000-digits", "ALLOWED_HOSTS", "x.home.arpa:" + "9" * 5000, REFUSED),
+    ("bind-no-break-space", "WEB_BIND", "\xa0192.168.1.10", REFUSED),
+    ("hosts-unspecified-v4", "ALLOWED_HOSTS", "0.0.0.0", REFUSED),
+    ("hosts-unspecified-v6-long", "ALLOWED_HOSTS", "0:0:0:0:0:0:0:0", REFUSED),
+    ("hosts-unspecified-v6-tail", "ALLOWED_HOSTS", "::0.0.0.0", REFUSED),
+    ("hosts-bare-wildcard", "ALLOWED_HOSTS", "*", REFUSED),
+    ("hosts-wildcard-port", "ALLOWED_HOSTS", "*:8080", REFUSED),
+    ("hosts-two-dots", "ALLOWED_HOSTS", "nas.home.arpa..", REFUSED),
+    ("hosts-leading-hyphen", "ALLOWED_HOSTS", "-nas.home.arpa", REFUSED),
+    ("hosts-trailing-hyphen", "ALLOWED_HOSTS", "nas-.home.arpa", REFUSED),
+    ("hosts-no-break-space", "ALLOWED_HOSTS", "a.home.arpa,\xa0x.home.arpa", REFUSED),
+    ("hosts-tab-inside", "ALLOWED_HOSTS", "x.home\t.arpa", REFUSED),
+    ("bind-wildcard", "WEB_BIND", "*.home.arpa", REFUSED),
+    ("bind-unspecified-long", "WEB_BIND", "0:0::0", REFUSED),
+    ("base-wildcard", "PUBLIC_BASE_URL", "https://*.home.arpa", REFUSED),
+    # A URL holds an IPv6 address only in brackets: `urlsplit` read this one as the host
+    # `fd00::1` and the port 80, and the script rendered `[fd00::1:80]`.
+    ("base-bare-v6", "PUBLIC_BASE_URL", "http://fd00::1:80", REFUSED),
+    ("base-colons", "PUBLIC_BASE_URL", "http://a.home.arpa:1:2", REFUSED),
+    # `urlsplit` drops a tab anywhere and C0 controls in front, so the host it reports
+    # is not the text the script reads: the authority as written is judged.
+    ("base-tab-in-host", "PUBLIC_BASE_URL", "https://x.home\t.arpa", REFUSED),
+    ("base-c0-before-scheme", "PUBLIC_BASE_URL", "\x01https://x.home.arpa", REFUSED),
+    ("base-no-break-space", "PUBLIC_BASE_URL", "\xa0https://x.home.arpa", REFUSED),
+    ("base-ftp", "PUBLIC_BASE_URL", "ftp://x.home.arpa", REFUSED),
+    ("base-no-host", "PUBLIC_BASE_URL", "https://:8443", REFUSED),
+    # Accepted, and kept green: what the setting has always held.
+    ("hosts-v6-port", "ALLOWED_HOSTS", "[::1]:8080", ()),
+    ("hosts-terminal-dot", "ALLOWED_HOSTS", "nas.home.arpa.", ("nas.home.arpa",)),
+    ("hosts-wildcard", "ALLOWED_HOSTS", "*.home.arpa", ("*.home.arpa",)),
+    ("hosts-underscore", "ALLOWED_HOSTS", "my_container", ("my_container",)),
+    ("hosts-label-63", "ALLOWED_HOSTS", f"{LABEL63}.home.arpa", (f"{LABEL63}.home.arpa",)),
+    ("hosts-name-253", "ALLOWED_HOSTS", NAME253, (NAME253,)),
+    ("hosts-name-253-dotted", "ALLOWED_HOSTS", NAME253 + ".", (NAME253,)),
+    ("hosts-upper-case-port", "ALLOWED_HOSTS", "NAS.Home.ARPA:8080", ("nas.home.arpa",)),
+    ("hosts-port-zeros", "ALLOWED_HOSTS", "nas.home.arpa:080", ("nas.home.arpa",)),
+    ("hosts-port-65535", "ALLOWED_HOSTS", "nas.home.arpa:65535", ("nas.home.arpa",)),
+    ("hosts-v4-port", "ALLOWED_HOSTS", "192.0.2.1:8080", ("192.0.2.1",)),
+    ("hosts-v4-dotted", "ALLOWED_HOSTS", "192.0.2.1.", ("192.0.2.1",)),
+    # Not an address (a leading zero), so a name of four numeric labels, on both sides.
+    ("hosts-v4-leading-zero", "ALLOWED_HOSTS", "010.0.0.5", ("010.0.0.5",)),
+    ("hosts-bare-v6", "ALLOWED_HOSTS", "FD00::10", ("fd00::10",)),
+    ("hosts-v6-tail", "ALLOWED_HOSTS", "[::ffff:192.0.2.1]:80", ("::ffff:192.0.2.1",)),
+    (
+        "hosts-ascii-space-and-empties",
+        "ALLOWED_HOSTS",
+        " \tnas.home.arpa\r\n,, \x0b,b.home.arpa\x0c",
+        ("nas.home.arpa", "b.home.arpa"),
+    ),
+    ("hosts-loopback-names", "ALLOWED_HOSTS", "localhost., [::1]:80, 127.0.0.1", ()),
+    ("bind-unspecified", "WEB_BIND", "0.0.0.0", ()),
+    ("bind-unspecified-v6-bracketed", "WEB_BIND", "[::]", ()),
+    ("bind-address", "WEB_BIND", " 192.168.1.10 ", ("192.168.1.10",)),
+    ("bind-bare-v6", "WEB_BIND", "fd00::10", ("fd00::10",)),
+    ("bind-name-port", "WEB_BIND", "nas.home.arpa:8080", ("nas.home.arpa",)),
+    ("base-https", "PUBLIC_BASE_URL", "https://app.example", ("app.example",)),
+    ("base-upper-case", "PUBLIC_BASE_URL", "HTTPS://NAS.home.arpa.:8443///", ("nas.home.arpa",)),
+    ("base-v6", "PUBLIC_BASE_URL", "http://[FD00::10]:8080/", ("fd00::10",)),
+    ("base-ascii-space", "PUBLIC_BASE_URL", "\t https://app.example/ \n", ("app.example",)),
+    ("base-slashes-alone", "PUBLIC_BASE_URL", "///", ()),
+]
+
+_FIELD = {
+    "ALLOWED_HOSTS": "allowed_hosts",
+    "WEB_BIND": "web_bind",
+    "PUBLIC_BASE_URL": "public_base_url",
+}
+_LOOPBACK_NAMES = "localhost 127.0.0.1 [::1]"
+
+
+def _run_the_script_on_hosts(setting: str, value: str) -> subprocess.CompletedProcess:
+    """The script sourced as the entrypoint sources it, with one host setting set and
+    the others empty, everything it writes captured: both streams are the container's
+    log. The names it renders follow its own start line, on stdout."""
+    env = {"PATH": os.environ["PATH"], "PUBLIC_BASE_URL": "", "WEB_BIND": "", "ALLOWED_HOSTS": ""}
+    env[setting] = value
+    command = f'. "{SERVER_NAMES_SCRIPT}"; printf "%s" "$SERIALBOX_SERVER_NAMES"'
+    return subprocess.run(
+        ["sh", "-c", command], env=env, capture_output=True, text=True, check=False
+    )
+
+
+def _the_apis_host_allowlist(setting: str, value: str) -> tuple[str, ...] | None:
+    """The names `Settings` adds to the allowlist for one setting, or None when it
+    refuses the setting. A refusal is asserted to be the setting's own value error."""
+    kwargs = {"public_base_url": "", "web_bind": "", "allowed_hosts": ""}
+    kwargs[_FIELD[setting]] = value
+    try:
+        settings = make_settings(**kwargs)
+    except ValidationError as refused:
+        (error,) = refused.errors(include_input=False)
+        assert error["loc"] == (_FIELD[setting],) and error["type"] == "value_error"
+        assert error["msg"].startswith(f"Value error, {setting}")
+        return None
+    return IngressPolicy.from_settings(settings).extra_hosts
+
+
+@pytest.mark.parametrize(
+    ("setting", "value", "names"),
+    [row[1:] for row in HOST_JUDGEMENTS],
+    ids=[row[0] for row in HOST_JUDGEMENTS],
+)
+def test_the_script_and_the_api_judge_every_host_alike(setting, value, names):
+    script = _run_the_script_on_hosts(setting, value)
+    assert script.returncode == 0 and script.stderr == "", script.stderr
+    start, _, rendered = script.stdout.partition("\n")
+    assert start == f"serialbox: server_name {rendered}"
+    api = _the_apis_host_allowlist(setting, value)
+    if names is REFUSED:
+        assert api is None
+        # No name of the refused entry is rendered, and nothing of it is written: the
+        # start line names the loopback names and the accepted entry before it alone
+        # (#111's review found it printed an entry whole, `;` and all).
+        accepted_before = " a.home.arpa" if value.startswith("a.home.arpa,") else ""
+        assert rendered == _LOOPBACK_NAMES + accepted_before
+    else:
+        assert api is not None and set(api) == set(names)
+        rendered_names = rendered.split()
+        assert len(rendered_names) == len(set(rendered_names))
+        ours = {normalize_host(h) for h in (*LOOPBACK_HOSTS, *names)}
+        assert {normalize_host(name) for name in rendered_names} == ours
+        for name in rendered_names:
+            assert not name.endswith(".") and name == name.lower()
+            assert name.startswith("[") or ":" not in name
+
+
+def test_a_refused_host_entry_is_named_by_its_position_and_never_quoted():
+    """The API's refusal is the one the operator reads: it names the setting and the
+    entry's position, and holds no part of the entry."""
+    with pytest.raises(ValidationError) as refused:
+        make_settings(allowed_hosts=f"a.home.arpa, u:{PW}@x.home.arpa", web_bind="")
+    text = str(refused.value)
+    assert "ALLOWED_HOSTS entry 2 holds a character no host does" in text
+    for stretch in (PW, PW[:8], PW[-8:], "x.home.arpa", "u:"):
+        assert stretch not in text
+
+
+#: Generated host entries, near hosts and not, for the two checks called alone: the
+#: corpus above names each edge, and these find the edges nobody named. Seeded.
+def _generated_hosts(count: int, seed: int = 110) -> list[str]:
+    rng = random.Random(seed)
+    hex_digits = "0123456789abcdefABCDEF"
+
+    def label() -> str:
+        size = rng.choice([1, 2, 3, 5, 62, 63, 64])
+        alphabet = rng.choice([LETTERS, LETTERS + "0123456789", LETTERS + "-_", "0123456789"])
+        return "".join(rng.choice(alphabet) for _ in range(size))
+
+    def name() -> str:
+        text = ".".join(label() for _ in range(rng.randrange(1, 6)))
+        if rng.random() < 0.15:
+            text = "*." + text
+        if rng.random() < 0.15:
+            text += "."
+        return text
+
+    def v4() -> str:
+        return ".".join(str(rng.choice([0, 1, 10, 255, 256, rng.randrange(256)])) for _ in range(4))
+
+    def v6() -> str:
+        groups = [
+            "".join(rng.choice(hex_digits) for _ in range(rng.randrange(1, 6)))
+            for _ in range(rng.randrange(0, 9))
+        ]
+        if len(groups) >= 2 and rng.random() < 0.2:
+            groups[-2:] = [v4()]
+        text = ":".join(groups)
+        if rng.random() < 0.6:
+            at = rng.randrange(len(text) + 1)
+            text = text[:at] + "::" + text[at:]
+        if rng.random() < 0.1:
+            text = rng.choice(["0::0", "::", "0:0:0:0:0:0:0:0", "::0.0.0.0"])
+        return f"[{text}]" if rng.random() < 0.7 else text
+
+    entries = set()
+    while len(entries) < count:
+        text = rng.choice([name, name, v4, v6])()
+        if rng.random() < 0.4:
+            text += ":" + rng.choice(
+                ["80", "080", "0", "00", "65535", "65536", "99999", "123456", "", "http", "*"]
+            )
+        for _ in range(rng.choice([0, 0, 0, 1, 2])):
+            at = rng.randrange(len(text) + 1)
+            # Characters no host holds besides the grammar's own: letters a generator
+            # drawing only from the host alphabet could never place.
+            character = rng.choice(".:-_*[]0aZ" + "@/?#%; \t,\xa0\u212a")
+            text = rng.choice(
+                [
+                    text[:at] + character + text[at:],
+                    text[:at] + text[at + 1 :],
+                    text[:at] + character + text[at + 1 :],
+                ]
+            )
+        if text and "\n" not in text:
+            entries.add(text)
+    return sorted(entries)
+
+
+def _the_api_judges_host(entry: str, wildcard: bool, in_url: bool) -> str | None:
+    try:
+        return validate_host_pattern(entry, where="X", allow_wildcard=wildcard, in_url=in_url)
+    except ValueError:
+        return None
+
+
+@pytest.mark.parametrize(
+    ("wildcard", "in_url"),
+    [(True, False), (False, False), (False, True)],
+    ids=["allowed-hosts", "web-bind", "url-authority"],
+)
+def test_the_script_and_the_api_agree_on_generated_hosts(wildcard, in_url):
+    """The script's check (`serialbox_host_name`), called on each entry in one shell,
+    against the API's on the same entry: the verdict and the name."""
+    entries = _generated_hosts(3000)
+    flags = f"{int(wildcard)} {int(in_url)}"
+    command = (
+        f'. "{SERVER_NAMES_SCRIPT}" >/dev/null; while IFS= read -r entry; do '
+        f'if serialbox_host_name "$entry" {flags}; then echo "yes $serialbox_name"; '
+        "else echo no; fi; done"
+    )
+    result = subprocess.run(
+        ["sh", "-c", command],
+        input="\n".join(entries) + "\n",
+        env={"PATH": os.environ["PATH"]},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    script = result.stdout.splitlines()
+    assert len(script) == len(entries)
+    accepted = [said for said in script if said.startswith("yes ")]
+    # Both verdicts are well represented, or the comparison says little.
+    assert 300 < len(accepted) < len(entries) - 300
+    disagreements = []
+    for entry, said in zip(entries, script, strict=True):
+        ours = _the_api_judges_host(entry, wildcard, in_url)
+        theirs = normalize_host(said.removeprefix("yes ")) if said != "no" else None
+        if ours != theirs:
+            disagreements.append((entry, ours, said))
     assert disagreements == []
 
 
