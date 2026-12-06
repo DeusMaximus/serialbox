@@ -42,6 +42,40 @@ Template:
 
 ---
 
+## 2026-12-06 — Claude Code (Opus 5.5, worker, lane 2) — #101: a change of issuer or sign-in mode ends the sessions and MCP grants the old binding opened
+- **Merged:** PR #122 as `1c07bc9` on 2026-12-06, on the owner's word, at head `81dfc50`, after briefed round 2's GO there (Codex, GPT-6.1 Sol). #101 closed. The owner approved the fourteen Deliberate calls at merge. The orchestrator closed the lane: the worktree, the local branch and `serialbox_test_101`, `_101b` and `_101c` are gone.
+- **Done:**
+  - PR #122 (closes #101) is at `81dfc50`, one commit on `5b1d1ae`. The round-1 reply is posted: https://github.com/DeusMaximus/serialbox/pull/122#issuecomment-7440475565. The PR body is updated: What, the matrix, deliberate call 5 rewritten, calls 13 and 14, Tests, and the Coverage record.
+  - **Finding 1 (P2), fixed.** `_purge_mcp_grants` in OIDC mode now ends every live grant record, token-id mapping and code it cannot read (another signing key's), alongside what names another issuer.
+    - Only live rows are listed (`_keys`), so an expired row is never taken for an unreadable one.
+    - An unreadable grant counts in `grants_purged` and gets its `auth.mcp_grant_revoked` row with no tenant and no client. An unreadable code counts in `codes_purged`. An unreadable mapping is counted nowhere.
+    - A change of signing key alone now purges the old key's rows at the start that sees it.
+    - The class is swept in call 5: `rebind-oidc` and the local-mode start delete whole collections, so they are not instances.
+  - **Templates:** both say `OIDC_ISSUER` is written exactly as the provider's discovery document spells it.
+  - **New tests:**
+    - K1/A → K2/B → K1/A × {access, refresh, code};
+    - a code alone takes the transactions;
+    - an expired row is left to the cull;
+    - an OIDC session of a principal whose issuer is NULL is revoked;
+    - a code with no id_token goes;
+    - assertions on the refresh token's own entry and on the presented token's mapping.
+  - **Mutation cases:** 14 new `bind101-*` and 2 new `env101-*`; 5 sweep cases re-anchored. The harness has 976 cases.
+- **Decisions:**
+  - Unreadable rows are ended, and audited as above (call 5, which the reviewer overruled).
+  - A code naming no issuer goes (call 13).
+  - The spelling sentence is in both templates (call 14).
+  - Finding 2 is not fixed here, per the orchestrator.
+- **State:**
+  - Full suite at `81dfc50`: 4268 passed, 1 xfailed. Ruff and the ingress check are clean.
+  - Negative control on `main` (`b4a5d35`): 28 red / 161 green. The three restored-key tests go red as `200 == 401`.
+  - Mutation: `bind101-`, `env101-` and `env60-`, 56/56 RED. The 14 older cases on `services/oidc.py` are 14/14 RED.
+  - CI at `81dfc50`: all 5 checks passed.
+  - Lane databases `serialbox_test_101`, `_101b` and `_101c` are left for the orchestrator. The scratch worktrees are removed.
+  - Codex had no findings on its opening pass and was not asked again. Greptile has posted nothing.
+- **Round 2 (after this entry was written):** GO at `81dfc50` with one new P3, a row that expires between the sweep's listing and its read is purged as unreadable. Filed as #125. Round 1's P3 is filed as #124.
+- **Waiting on the owner:** the remedy for #124 (attribution kept outside the encrypted record, or an exception declared in rule 17), and whether `reset-password` ends a principal's MCP grants (#126). Both carry `owner`.
+- **Next:** #124, #125 and #126 are filed and unstarted. Out of scope and untouched: #117 to #121. The remote branch `101-binding-change-ends-credentials` still exists on `origin`.
+
 ## 2026-12-05 — Claude Code (Opus 5.5, worker, lane 1) — #111: nginx's startup script judges each TRUSTED_PROXIES entry as the API does
 - **Done:**
   - PR #113, closing #111. Merged by the owner as `8d9385b` at head `684d821`.
@@ -156,31 +190,3 @@ Template:
 - **State:** backend 4,120 passed, 1 xfailed at `41aa889`. At `60edf54` the outside-logging and anchors tests pass (48) and `-k log84-` kills 4 of 4; that round touched no app code, so the full suite was not re-run there. ruff clean; no migration; no frontend change.
 - **Waiting on the owner:** nothing.
 - **Next:** if #106 or #111 merges after this, it takes `main` in: `mutation_test.py`'s appended cases, the counts row and the "Mutation testing" history paragraph may conflict.
-
-## 2026-12-04 — Claude Code (Fable 5.2, orchestrator) — #103, #90, #61 and #98 merged; #110 and #111 filed; every lane free
-- **Done:**
-  - PR #107 (#103) merged as `2e548f1`, PR #99 (#61) as `3491628` and PR #108 (#98) as `f209881`, each on the owner's word at the head the orchestrator checked. The owner merged PR #109 (#90) as `22e55f0`. The workers' entries are below, each with its `Merged:` line.
-  - PR #99 (#61): round 3 (`.dev/61/review-brief-3.md`, `review-3.md`) was GO at `aff8024` with no findings. The orchestrator merged `main` (`22e55f0`) in as `6afdfca`, CI green, and that head was merged.
-  - PR #108 (#98): two briefed rounds (`.dev/98/`), both GO; every P3 fixed. The orchestrator checked the last commit `f2cfc3b` itself, with no third round: its diff is the reviewer's sentence, "two kinds", two test rows and two cases; the test file and the anchors test pass (70); the reviewer's two surviving guard mutants each now fail a test. After #61 landed the orchestrator merged `main` in as `1e294d2` (the counts row only conflicted), CI green, and that head was merged.
-  - Filed at the owner's direction, both M0 with `briefed-review`: #110 (a host setting holding userinfo is accepted as the text before its colon; rule 22) and #111 (nginx's startup script prints a refused `TRUSTED_PROXIES` entry; rule 20). Bodies in `.dev/61/`.
-  - Lanes closed out: #61's worktree, local branch and `serialbox_test_61`; the reviewer worktrees of #61's and #98's rounds; the orchestrator's scratch worktrees and databases. The second machine's worker dropped its database, stopped Postgres and removed its worktree.
-- **Decisions (the owner's, 2026-12-04):** #107, #99 and #108 merged, with rule 20's "A startup refusal" paragraph and its `uvicorn.error` changes approved at merge; #110 and #111 filed.
-- **State:**
-  - `main` is `f209881` plus this entry: three migrations, one head. The harness has 854 cases, counted from `mutation_test.py` on the merged tree. Nobody ran the whole backend suite locally on `main` with #61 and #98 together; CI's Backend job passed on `1e294d2`, which is that tree.
-  - Every lane is free, on both machines. No PR is open and none is watched.
-  - A failed bind now logs `OSError: <omitted>` and no longer says "address already in use"; the frames still point at the bind. The owner accepted that at merge.
-  - One reviewer worktree T3 made (`t3-4c41ba4b…`, detached at `ee2319d`, a commit on no remote branch) is still in `git worktree list`; the orchestrator did not know what it belongs to and left it.
-  - Remote branches of merged PRs are still on `origin` (`61-startup-refusal-file`, `98-lifespan-failure-record` and older ones). Stale local branches from review rounds (`t3/review-brief…`) and from merged issues (#19 to #57) are still in the main checkout. The second machine's main checkout has a stale local `main` (`37693ce`); a worktree there is cut from `origin/main`, so it does not matter.
-  - Greptile posted on none of PRs #51 to #109. Whether it is still enabled is unchecked.
-- **Waiting on the owner:**
-  - Proposals not yet put to the owner:
-    - from #98's worker and its reviewer: the failed bind's record keeps its numeric errno through a typed policy for that one record;
-    - from #103's worker: `routers/auth.py` reads the setup case from `oidc.setup_case`, as the banner does;
-    - from #82's worker: name the tests for `ci-*`, `login-*`, `pw-*` and `tokname-*`, and rewrite the docstrings of four redaction tests that no longer see their `redact-` mutants;
-    - from #93's worker: a suite test that enforces "a test never starts a process in a session of its own";
-    - from #75's worker: a source-run setup line that points at Vite's port.
-  - Whether to delete the merged PRs' remote branches.
-  - #89's question. #62 (the docs site). #47's question. #39's two questions. #33's question, #27 and #11.
-  - `docs/design.md` → Open, and the items carried from the entry of 2026-11-23 (in `.agents/handoff/2026-12.md`).
-- **Next:**
-  - Ready: #84 (the same file and rule paragraph as #98, now landed) and #106. #110 and #111 need readiness comments. #101 and #102 need readiness comments that settle the open question in each body. #67 waits for its diagnosis brief.
