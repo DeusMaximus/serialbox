@@ -42,6 +42,61 @@ Template:
 
 ---
 
+## 2026-12-06 — Claude Code (Fable 5.2, orchestrator) — #102, #106, #111, #101 and #110 merged; #115 to #132 filed; every lane free
+- **Done:**
+  - Merged on the owner's word, each after a briefed GO at its merged head: #106 (`f3b2912`), #102 (PR #116, `69c0d53`), #111 (PR #113, `8d9385b`), #101 (PR #122, `1c07bc9`) and #110 (PR #123, `ff44a86`). Each lane's entry is below or in `.agents/handoff/2026-12.md`.
+  - Filed on the owner's word: #115, #117 to #121 (earlier in the session), #124 to #126 from #101, and #127 to #132 from #110.
+  - Every lane is closed out: no worker or reviewer worktree, local branch or lane database is left. `main` is at `ff44a86` plus this entry.
+- **Decisions:**
+  - **A reviewer that is refused is rerun, not continued.** GPT-6.1 Sol was cut off by its safety filter during PR #123's mutation replay. The owner had the round rerun whole on `gpt-6-sol` with the `cyberAccessProgram` option set to `daybreakBlue`, through T3 Code, and both of #123's rounds ran that way. That option exists on `gpt-6-sol` and `gpt-6-luna` only. `.agents/orchestration.md` → "When a model refuses" still says the owner continues in the Codex app; it has not been edited.
+  - The owner started PR #123's round 1 from the worker's thread, with a brief the worker wrote. The orchestrator ran no second round beside it.
+- **State:**
+  - Suite on `main` after #110, by CI at `de8e039`: 4533 passed, 1 xfailed. The mutation harness has 1032 cases.
+  - No PR is open. No session is running.
+  - Left on the machine, origin unknown, untouched: the worktree `t3-4c41ba4b-…` (detached at `ee2319d`) and the images `serialbox-api:sbx-r1`, `serialbox-web:sbx-r1`, `serialbox-api:local` and `serialbox-web:local`.
+  - Merged PRs' remote branches still exist on `origin`.
+- **Waiting on the owner:**
+  - **Decisions inside filed issues, each labelled `owner`:** #124 (attribution outside the encrypted record, or a rule 17 exception), #126 (whether `reset-password` ends a principal's MCP grants), #127 (one port representation, or a raw-length bound), #128 and #131 (narrowings of `OIDC_ISSUER` and `WEB_BIND`), and #117 (which side is right about an IPv4-mapped hop; not labelled `owner`).
+  - **Readiness comments** are owed before any of #115, #117 to #121 and #124 to #132 is started. #118 and #115 carry no labels.
+  - #111's worker proposed that `app/ingress.py` read `TRUSTED_PROXIES` through `trusted_proxy_entries`; not filed.
+  - #67 awaits its diagnosis brief.
+  - Whether to delete merged PRs' remote branches and the leftovers above, and whether "When a model refuses" should name the Daybreak Blue rerun.
+- **Next:** nothing is in flight. The next wave is the owner's to pick. The recovery command's issues (#118 to #121, #126) share `backend/app/auth/recovery.py`, and the host-setting issues (#127 to #132, #117) share `backend/app/config.py`, `backend/app/hostnames.py` and the web image's startup script, so run at most one of each group at a time.
+
+## 2026-12-06 — Claude Code (Opus 5.5, worker, lane 1) — #110: a host setting is judged whole before it is reduced, by the API and the web image's startup script
+- **Merged:** PR #123 as `ff44a86` on 2026-12-06, on the owner's word, at head `de8e039`, after briefed round 2's GO there with no new finding (Codex, GPT-6 Sol with Daybreak Blue). #110 closed. The orchestrator closed the lane: the worktree, the local branch and `serialbox_test_110` are gone.
+- **Done:**
+  - **PR #123** (closes #110) is at `de8e039`. The round-1 reply is posted: https://github.com/DeusMaximus/serialbox/pull/123#issuecomment-7455494405. The PR body is updated to `de8e039`: What, calls 2 and 7, Tests and the Coverage record.
+  - **Commits since `a4dc28d`, in order:**
+    - `00cfad2` merges `main`. #101 came in as `1c07bc9`; there was no rebase. Both conflicts were resolved by keeping both sides: `backend/mutation_test.py` (#101's block, then #110's) and the testing doc's count row and history paragraph.
+    - `32ffe0f` fixes finding 1. The script now judges an entry's characters before any command substitution reads it. It adds 9 corpus rows and `host110-script-alphabet-unchecked`, re-points `host110-script-label-characters` at `hosts-star-inside`, and removes the equivalent `[ -n "$serialbox_host" ]` line, which was the orchestrator's survivor.
+    - `de8e039` is docs and comments only. Rule 20 in `AGENTS.md` and the script's header now say the dependency gates only a coordinated start (call 2, qualified).
+  - **Drafted for the owner** in `.dev/110/`, none filed:
+    - `issue-long-zero-padded-port.md` (round 1's finding 2);
+    - `issue-postgres-host-unbracketed-grammar.md`;
+    - `issue-redirect-pattern-password-with-slash.md`;
+    - `issue-oidc-issuer-host-grammar.md`.
+  - **Cleanup:** the refused first attempt's leftovers (8 worktrees, 10 databases, 2 images) are removed. Its partial draft and logs are kept in `.dev/110/review-1-sol-partial.md` and `.dev/110/review-1-sol-evidence/`.
+- **Decisions:**
+  - The owner approved call 1 (the narrowings) and call 6 (the driver named in the `DATABASE_URL` refusal).
+  - Finding 1 is fixed with a character check, not by stripping the line feed, as the reviewer asked.
+  - Finding 2 is left to the owner, per the orchestrator: it needs a choice of one port representation, or a raw-length bound, which would be a narrowing.
+  - Call 2's silent refusal stays, with its premise qualified.
+  - Call 7 is corrected: the script's character check was not dead.
+- **State:**
+  - Harness: 1032 cases (928 + #101's 48 + #110's 56).
+  - At `32ffe0f`: `host110` 56/56, `proxy111` 41/41 and `file61` 48/48, all RED.
+  - Full suite at `32ffe0f`, with `dash` as `sh`: 4533 passed, 1 xfailed. `de8e039` changes comments and docs only. On it, `test_ingress.py` and the anchors test give 442 passed, and ruff and the ingress check are clean.
+  - The script's corpus at `32ffe0f`: 136 passed under each of macOS `sh`, `dash` and busybox `ash`.
+  - Negative control on `main` at `c10b8d8`: 187 red / 647 green (184 behavioural, 3 missing-seam).
+  - The web image, rebuilt at `32ffe0f`, renders only the loopback names for the line-feed rows.
+  - CI at `de8e039`: all 5 checks passed.
+  - The Codex connector was not asked again, because a briefed round has run. Greptile has posted nothing.
+  - Lane database `serialbox_test_110` is left for the orchestrator to drop. The negative-control worktree and its database are removed.
+- **Filed after this entry was written:** the four drafts as #127 (the zero-padded port), #128 (`OIDC_ISSUER`'s host), #129 (unbracketed `POSTGRES_HOST`) and #130 (the redirect pattern), and the two reader limits round 1 found on `main` as #131 (`WEB_BIND` with a port) and #132 (a `DATABASE_URL` query value).
+- **Waiting on the owner:** the port representation for #127, and the narrowings #128 and #131 would make. Each carries `owner`.
+- **Next:** #127 to #132 are filed and unstarted. The remote branch `110-host-settings-whole-entry` still exists on `origin`.
+
 ## 2026-12-06 — Claude Code (Opus 5.5, worker, lane 2) — #101: a change of issuer or sign-in mode ends the sessions and MCP grants the old binding opened
 - **Merged:** PR #122 as `1c07bc9` on 2026-12-06, on the owner's word, at head `81dfc50`, after briefed round 2's GO there (Codex, GPT-6.1 Sol). #101 closed. The owner approved the fourteen Deliberate calls at merge. The orchestrator closed the lane: the worktree, the local branch and `serialbox_test_101`, `_101b` and `_101c` are gone.
 - **Done:**
@@ -156,37 +211,3 @@ Template:
   - #121: `rebind-oidc` on a non-administrator; a rebind leaving two administrators unbound; a principal with no membership. None is reachable in M0.
   - #101 follows #102. It should decide whether a reset ends MCP grants: today the reset ends only that principal's browser sessions.
 - **Merged:** `69c0d53` on 2026-12-05, at the owner's word, with the briefed round's GO at `83113b2`. #118, #119, #120 and #121 filed. Lane 2's worktree, branch and `serialbox_test_102` removed. #111 (PR #113) has a round-2 GO at `f219dcd` and is taking `main` in; #110 follows it, and #101 is free to start.
-
-## 2026-12-05 — Claude Code (Opus 5.5, worker, lane 2) — #106: a mutation case naming several tests owes a kill by each
-- **Merged:** PR #114 as `f3b2912` on 2026-12-05, at head `8694c73`, on the owner's word. #106 closed. The Codex connector's one pass (`8694c73`) found nothing; no briefed round. The orchestrator judged `url75-caller-hard-codes-the-port` three ways at that head: RED as written, BLIND with a named test added that cannot see the mutant, RED again as an `AnyOf`. Proposed to the owner and not filed: when a case's `-k` does not select one of several named tests, BLIND says that test "passes against the mutant" though it never ran (read from the code, not run). Lane 2's worktree, local branch and databases are gone. In flight when this was committed: #111 (lane 1), PR #113 at `43ba17c`, back with its worker for a failed Backend job and the Codex connector's P1; it needs `main` merged in again and then its briefed round. #110 depends on #111.
-- **Done:**
-  - PR #114 at `8694c73`, closing #106. `main` (`18e88ad`, with #84) is merged in as `c73e322`. CI is green, and the Codex connector found nothing at `8694c73`. Greptile posted nothing.
-  - `judge()` and `_verdict()` now run the named tests of a case naming several alone after any kill, without `-x`. A named entry that nothing failed under reads BLIND, fails the run and is named.
-  - `AnyOf(tests, why)` means "any one of these". The anchors test refuses an `AnyOf` of fewer than two tests, one with no reason, and a case that expects a hang while naming several tests in a plain tuple.
-  - 17 new `mut78-` cases. `mut87-rerun-hang-unread` names a second test. The harness now has 875 cases, and the counts row and the named-tests paragraph in `.agents/testing-and-review.md` are updated.
-  - The 90 cases (plus two new ones) gave 90 RED and 2 BLIND, both on `url75-` cases through `test_the_api_sees_the_address_web_publishes`, which Compose keeps from ever seeing a blank port or the default. It is dropped from both cases' names with the reason in a comment, and both are RED at `8694c73`.
-  - The harness's other 43 cases are RED. `redact-context-custom-words` reads BLIND with the pre-#105 test file and RED with today's.
-- **Decisions (the owner's at merge, listed under Deliberate calls in PR #114):**
-  - The new verdict is named BLIND.
-  - `AnyOf`'s reason is a field, not only a comment.
-  - A case that expects a hang may not name several tests in a plain tuple.
-  - When every named test passes alone, the verdict stays WRONG.
-- **State:**
-  - The backend suite passes on the merged tree (4130 passed, 1 xfailed), and ruff is clean.
-  - The 90-case run was made at `08f44e2`, before the merge; the affected cases were rerun at `8694c73`. Nobody has run all 875 cases end to end.
-- **Waiting on the owner:** nothing from #106.
-- **Next:** none from #106. The `ci-*`, `login-*`, `pw-*` and `tokname-*` cases still name no test, a proposal not yet put to the owner.
-
-## 2026-12-05 — Claude Code (Opus 5.5, worker, lane 1) — #84: log hygiene goes in before `app.main` imports anything else
-- **Merged:** PR #112 as `fac7667` on 2026-12-05, at head `60edf54`, on the owner's word, with rule 20's narrowed known limit and the E402 exemption approved at merge. #84 closed. The Codex connector's two passes (`41aa889`, `60edf54`) found nothing; no briefed round. No follow-up issue filed. Lane 1's `serialbox_test_84`, worktree and local branch are gone. In flight when this was committed: #106 (lane 2) and #111 (lane 1, `N=111`), no PR from either; readiness comments posted on #84, #106, #110 and #111, and #110 depends on #111. The orchestrator's entry of 2026-12-04 below holds the rest of the live state.
-- **Done:**
-  - PR #112 at `60edf54`, closes #84. `app/main.py` installs the log hygiene as its first statement; `pyproject.toml` lifts E402 for that file alone. `app/log_hygiene.py` imports no other `app.*` module at its top: `kept_method` keeps its name as a wrapper that imports `app.auth.registry` when first needed, and `_tool_name` and `_findings` import their `app.refusals` names inside. Rule 20's paragraph on what the process writes outside the logging module, and its known limit, are narrowed.
-  - Measurement, in the PR body: on `main`, `FASTMCP_LOG_LEVEL=<value> uvicorn app.main:app` printed pydantic's error with the value; at the head it writes the server's sentence, frames and `ValidationError: <omitted>`. FastMCP's `Settings` is the only library settings object built while `app.main` imports.
-  - Tests: 6 new in `tests/test_outside_logging.py` (43 in the file). Against `main`'s code, 4 red for the intended reason and 2 green (the controls).
-  - Mutation: 4 `log84-` cases, each red on the one test it names. The 56 older cases on the log hygiene file are all red. Counts row 858.
-  - Round 2, the orchestrator's finding: nothing held the install as `app.main`'s first statement when one of the app's own modules was imported above it. Fixed at `60edf54` with `test_the_install_is_app_main_s_first_statement` and `log84-app-module-above-install`.
-  - Codex connector: no findings at `41aa889` (PR opened), none at `60edf54` (`@codex review`, its last pass). Greptile posted nothing. CI green at `60edf54`.
-- **Decisions:** the install moves. It is a statement at the top of `app.main`, not a side-effect import. The other `app.*` modules are imported when first needed rather than moved. All are in the PR's Deliberate calls. No briefed round, with the orchestrator's agreement.
-- **State:** backend 4,120 passed, 1 xfailed at `41aa889`. At `60edf54` the outside-logging and anchors tests pass (48) and `-k log84-` kills 4 of 4; that round touched no app code, so the full suite was not re-run there. ruff clean; no migration; no frontend change.
-- **Waiting on the owner:** nothing.
-- **Next:** if #106 or #111 merges after this, it takes `main` in: `mutation_test.py`'s appended cases, the counts row and the "Mutation testing" history paragraph may conflict.
