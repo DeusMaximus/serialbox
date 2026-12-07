@@ -5471,7 +5471,6 @@ _T101_REKEYED = _SIC + "test_what_a_new_issuer_cannot_read_under_a_new_key_never
 _T101_CODE_ALONE = (
     _SIC + "test_a_code_alone_of_the_old_issuer_takes_the_consent_transactions_with_it"
 )
-_T101_EXPIRED = _SIC + "test_a_start_leaves_an_expired_row_to_the_cull"
 _T101_UNBOUND = _SIC + "test_a_session_whose_principal_is_bound_nowhere_is_ended_in_oidc_mode"
 _T101_TENANT = (
     "tests/test_mcp_oauth_tenancy.py::"
@@ -5695,44 +5694,14 @@ CASES += [
     (
         "bind101-sweep-mappings-not-listed",
         _OIDC,
-        "    jti_keys = await _keys(session, JTI_COLLECTION, live=True) if selective else []\n",
+        "    jti_keys = await _keys(session, JTI_COLLECTION) if selective else []\n",
         "    jti_keys = []\n",
         "ends_what_the_old_one_opened",
         (_T101_ISSUER,),
     ),
     # …but an expired row is neither readable nor a credential, and stays for the cull.
-    (
-        "bind101-sweep-expired-grants-listed",
-        _OIDC,
-        "    grant_ids = await _keys(session, GRANT_COLLECTION, live=selective)\n",
-        "    grant_ids = await _keys(session, GRANT_COLLECTION, live=False)\n",
-        "expired_row_to_the_cull",
-        (_T101_EXPIRED,),
-    ),
-    (
-        "bind101-sweep-expired-codes-listed",
-        _OIDC,
-        "    code_keys = await _keys(session, CODE_COLLECTION, live=selective)\n",
-        "    code_keys = await _keys(session, CODE_COLLECTION, live=False)\n",
-        "expired_row_to_the_cull",
-        (_T101_EXPIRED,),
-    ),
-    (
-        "bind101-sweep-expired-mappings-listed",
-        _OIDC,
-        "_keys(session, JTI_COLLECTION, live=True)",
-        "_keys(session, JTI_COLLECTION, live=False)",
-        "expired_row_to_the_cull",
-        (_T101_EXPIRED,),
-    ),
-    (
-        "bind101-sweep-liveness-never-asked",
-        _OIDC,
-        "    if live:\n        query +=",
-        "    if False:\n        query +=",
-        "expired_row_to_the_cull",
-        (_T101_EXPIRED,),
-    ),
+    # #125 moved that decision from the listings into the read (`sweep125-expired-read-
+    # as-live`), so the four cases that listed expired rows here have no anchor left.
     # …and the gaps round 1's mutants found: a code alone takes the transactions, a code
     # naming no issuer goes, a principal bound nowhere is not bound at the issuer, and an
     # ending on refresh or on use takes the presented token's own entry.
@@ -5920,6 +5889,124 @@ CASES += [
         "# another spelling is another issuer.\n",
         "",
         f"{_WARNED} and OIDC_ISSUER and bundle",
+    ),
+]
+
+# --- #125: the read a start's sweep decides a deletion from tells three answers apart, a
+# record read, a live row this instance cannot read, and a row that is gone (expired, or
+# deleted since the listing), by one clock, the database's, in the sweep's own
+# transaction. Held by tests/test_sign_in_changes.py: each answer merged back into another
+# (gone read as unreadable, per collection and in the helper; unreadable read as gone; a
+# record read as unreadable, and as gone; an expired row read as live), and the read
+# judged by the process's clock. A mapping gone read as unreadable is seen only for an
+# expired mapping, which is still stored (briefed round 1): one already culled is absent,
+# and deleting it again deletes nothing. An expired row read as live stands for #101's four
+# cases that listed one: the read, not the listing, now says which rows are live.
+_T125_GONE = _SIC + "test_a_row_gone_between_the_listing_and_the_read_is_not_one_it_cannot_read"
+_T125_CLOCK = _SIC + "test_the_process_clock_never_decides_which_rows_are_live"
+_T125_EXPIRED = _SIC + "test_an_expired_row_is_gone_at_a_start_that_changes_the_binding"
+_READ125_LIVE = (
+    '            "WHERE collection = :collection AND (expires_at IS NULL OR expires_at > now()) "\n'
+)
+_READ125_LOOP = (
+    "    for key, stored in rows:\n"
+    "        live.add(key)\n"
+    "        record = open_value(stored) if open_value is not None else None\n"
+    "        if record is not None:\n"
+    "            records[key] = record\n"
+)
+CASES += [
+    (
+        "sweep125-gone-grant-ended-as-unreadable",
+        _OIDC,
+        "        grant_ids = [grant_id for grant_id in grant_ids "
+        "if grant_id in grants_read.live]\n",
+        "",
+        "gone_between and upstream and culled",
+        (_T125_GONE + "[asyncio-mcp-upstream-tokens-is_culled]",),
+    ),
+    (
+        "sweep125-gone-code-ended-as-unreadable",
+        _OIDC,
+        "        code_keys = [code for code in code_keys if code in codes_read.live]\n",
+        "",
+        "gone_between and codes and culled",
+        (_T125_GONE + "[asyncio-mcp-authorization-codes-is_culled]",),
+    ),
+    (
+        "sweep125-gone-mapping-ended-as-unreadable",
+        _OIDC,
+        "        jti_keys = [jti for jti in jti_keys if jti in mappings_read.live]\n",
+        "",
+        "expired_row_is_gone",
+        (_T125_EXPIRED,),
+    ),
+    (
+        "sweep125-gone-read-as-live",
+        _OIDC,
+        "    return _Read(live=frozenset(live), records=records)\n",
+        "    return _Read(live=frozenset(keys), records=records)\n",
+        "gone_between and culled",
+        (
+            _T125_GONE + "[asyncio-mcp-upstream-tokens-is_culled]",
+            _T125_GONE + "[asyncio-mcp-authorization-codes-is_culled]",
+        ),
+    ),
+    (
+        "sweep125-expired-read-as-live",
+        _OIDC,
+        _READ125_LIVE,
+        '            "WHERE collection = :collection "\n',
+        "expired_row_is_gone",
+        (_T125_EXPIRED,),
+    ),
+    (
+        "sweep125-unreadable-read-as-gone",
+        _OIDC,
+        _READ125_LOOP,
+        "    for key, stored in rows:\n"
+        "        record = open_value(stored) if open_value is not None else None\n"
+        "        if record is not None:\n"
+        "            live.add(key)\n"
+        "            records[key] = record\n",
+        "never_comes_back",
+        (_T101_REKEYED,),
+    ),
+    (
+        "sweep125-readable-read-as-unreadable",
+        _OIDC,
+        _READ125_LOOP,
+        "    for key, stored in rows:\n"
+        "        live.add(key)\n"
+        "        record = open_value(stored) if open_value is not None else None\n",
+        "nothing_changed_ends_nothing",
+        (_T101_UNCHANGED,),
+    ),
+    (
+        "sweep125-readable-read-as-gone",
+        _OIDC,
+        _READ125_LOOP,
+        "    for key, stored in rows:\n"
+        "        record = open_value(stored) if open_value is not None else None\n"
+        "        if record is None:\n"
+        "            live.add(key)\n",
+        "ends_what_the_old_one_opened",
+        (_T101_ISSUER,),
+    ),
+    (
+        "sweep125-read-by-the-process-clock",
+        _OIDC,
+        _READ125_LIVE
+        + "            \"AND encode(sha256(convert_to(key, 'UTF8')), 'hex') IN :digests\"\n"
+        '        ).bindparams(bindparam("digests", expanding=True)),\n'
+        '        {"collection": collection, "digests": _digests(keys)},\n',
+        '            "WHERE collection = :collection "\n'
+        '            "AND (expires_at IS NULL OR expires_at > :clock) "\n'
+        "            \"AND encode(sha256(convert_to(key, 'UTF8')), 'hex') IN :digests\"\n"
+        '        ).bindparams(bindparam("digests", expanding=True)),\n'
+        '        {"collection": collection, "digests": _digests(keys), "clock": _now()},\n',
+        "process_clock and new",
+        (_T125_CLOCK + "[asyncio-new]",),
     ),
 ]
 

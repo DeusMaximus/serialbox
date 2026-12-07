@@ -32,11 +32,15 @@ Run these steps in order. Each step ends when its last line is true.
    milestone lands through one (`AGENTS.md` → Git conventions). Done when the thread
    reports a run in progress.
 6. **Wait** for the worker's final message. The worker answers its own review
-   findings, and the PR is its work until it hands back. Watch the PR once it opens:
-   you're woken when its checks or reviews change. A wake isn't a hand-back, so read
-   the worker's last message each time, and use the wait to read the diff. Done when
-   the final message has the PR URL, the head sha, the review states and a hand-off
-   entry.
+   findings, and the PR is its work until it hands back. A launched thread doesn't
+   wake you when it finishes, so the brief has the worker message your thread when the
+   PR opens, when it hands back and when it is stopped. Watch the PR
+   (`watch_pull_request`) when the worker reports it open: you're then woken when its
+   checks or reviews change. A wake isn't a hand-back, so read the worker's last
+   message each time, and use the wait to read the diff. A worker that says it has no
+   `t3_thread_send` can't wake you: read its thread whenever something else does. Done
+   when the final message has the PR URL, the head sha, the review states and a
+   hand-off entry.
 7. **Review.** A PR whose issue carries `briefed-review` gets a briefed round (below).
    Add the label yourself, and say so in your report, when the work turns out bigger
    than the issue looked: the diff reaches a shared mechanism or a second writer, adds
@@ -160,6 +164,7 @@ Rules beyond `AGENTS.md`:
 - The owner merges. List any issue worth filing in your final message; file none.
 - Leave `HANDOFF.md` alone on your branch. End your final message with your hand-off entry, written to its template.
 - If a safety filter or a refusal stops you on a step, stop there. Push what you have, and report the step, the message you got word for word, and what is left on the acceptance list.
+- Tell the orchestrator when it has something to do. Its T3 Code thread id is `‹thread id›`. Send it one short message with `t3_thread_send` (load the tool with ToolSearch if it is deferred) at each of these points and no others: when the PR opens, with its number; when you hand back, with the PR's head sha; and when you are stopped and need the owner. If the tool is not available to you, say so in your final message and carry on.
 
 Finish with: the PR URL, its head sha, the state of CI, the commit each automatic review covered, each acceptance line you could not verify and why, the issues you propose, then the hand-off entry.
 ```
