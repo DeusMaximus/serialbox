@@ -29,6 +29,7 @@ import re
 import sys
 import uuid
 from pathlib import Path
+from types import MappingProxyType
 from typing import Annotated, Any, Literal
 
 import pytest
@@ -55,6 +56,7 @@ from app.schemas.auth import TokenCreate
 from app.services import audit
 from app.services.text import UNSTORABLE_MESSAGE
 from tests import test_ingress as ingress
+from tests.declared import declare_at_startup, declare_routes
 from tests.test_auth_tokens import (
     INITIALIZE,
     MCP_HEADERS,
@@ -348,6 +350,7 @@ def probe_tools(monkeypatch):
         monkeypatch.setitem(MCP_TOOL_SCOPES, fn.__name__, Scope.READ)
         mcp.tool(fn)
         names.append(fn.__name__)
+    declare_at_startup(monkeypatch)
     yield
     for name in names:
         mcp.local_provider.remove_tool(name)
@@ -443,17 +446,24 @@ class _Provenance(BaseModel):
     style: Literal["short", "long"] | None = None
 
 
+#: The probe rule's registered value (#67: a rule registers its values).
+_EVEN_MOST = {"most": 8}
+
+
 @pytest.fixture
 async def probe(monkeypatch):
     from app import refusals
 
     if hasattr(refusals, "RULES"):  # absent on a tree without the registry
-        monkeypatch.setitem(refusals.RULES, _EVEN[0], refusals.Rule(*_EVEN, params=("most",)))
+        rule = refusals.Rule(*_EVEN, params=_EVEN_MOST)
+        monkeypatch.setattr(refusals, "RULES", MappingProxyType({**refusals.RULES, _EVEN[0]: rule}))
     probe_app = create_app()
 
     @probe_app.post("/probe")
     async def probe_route(body: _Provenance) -> dict:
         return {}
+
+    declare_routes(probe_app)
 
     async with AsyncClient(
         transport=ASGITransport(app=probe_app, raise_app_exceptions=False),
@@ -480,8 +490,9 @@ async def test_pydantic_s_own_type_name_does_not_make_a_parameter_the_schema_s(p
 
 
 async def test_a_literal_built_from_another_field_echoes_nothing(probe):
-    """The secret is in `allowed`, which no finding was raised on: only the whole
-    request finds it."""
+    """The secret is in `allowed`, which no finding was raised on: no declaration states
+    it, so it is withheld (#67; the backstop that used to find it in the request is
+    gone)."""
     finding = await _refused(probe, {"derived": {"allowed": [SECRET], "choice": "other"}})
     assert finding == {
         "type": "literal_error",
@@ -503,9 +514,8 @@ async def test_a_literal_built_from_another_field_s_numbers_echoes_nothing(probe
 
 @pytest.mark.parametrize("value", [pytest.param("q", id="short"), pytest.param(SECRET, id="long")])
 async def test_a_literal_built_from_a_mapping_s_keys_echoes_nothing(probe, value):
-    """The backstop searches the request's keys at every depth: here a key nested two
-    levels down is the only place the parameter's text came from (#64: the discriminator,
-    which used to hold this, is now the declared schema's)."""
+    """A key nested two levels down is the only place the parameter's text came from:
+    the search that used to find it there is gone, and no declaration states it (#67)."""
     finding = await _refused(probe, {"keyed": {"allowed": {value: 1}, "choice": "other"}})
     assert finding == {
         "type": "literal_error",
@@ -549,17 +559,23 @@ async def test_no_shape_reaches_a_probe_field(probe, name, shape):
         assert not _echoes(resp.text), f"{name} {field}: {resp.text[:300]}"
 
 
-def test_a_schema_built_in_a_tool_body_from_the_request_echoes_nothing():
+def test_a_schema_built_in_a_tool_body_from_the_request_echoes_nothing(monkeypatch):
+    declare_at_startup(monkeypatch, _Provenance)
     with pytest.raises(ToolError) as caught:
         _build(_Provenance, "data", derived={"allowed": [SECRET], "choice": "other"})
     assert str(caught.value) == "invalid data.derived: Input should be …"
 
 
-def test_a_registered_rule_refuses_a_parameter_it_did_not_register():
+def test_a_registered_rule_s_error_carries_its_registered_values_only():
+    """#67: a rule registers its values, not only its parameters' names. Its error is
+    built from them, and a value that is not a constant is refused where the rule is
+    declared."""
     from app.refusals import Rule
 
+    error = Rule(*_EVEN, params=_EVEN_MOST).error()
+    assert (error.type, error.context) == (_EVEN[0], _EVEN_MOST)
     with pytest.raises(TypeError):
-        Rule(*_EVEN, params=("most",)).error(most=8, value=SECRET)
+        Rule(*_EVEN, params={"most": [8]})
 
 
 def test_a_registered_rule_s_words_reach_an_mcp_refusal():
@@ -974,9 +990,9 @@ def test_a_library_record_s_exception_keeps_its_frames_and_types_only():
 #
 # The backstop searched the whole request for a kept parameter's text, so a short valid
 # value withheld a bound the schema declares: the name `1` hid `scopes`' `min_length`
-# (the round's finding 4). A parameter the declared schema states is trusted before the
-# backstop runs; one built from the request still goes to it, and a kept record, which
-# never sees the request, keeps only what the declared schema states (finding 1).
+# (the round's finding 4). A parameter the declared schema states is trusted; since #67
+# any other is withheld, in a response and in a kept record alike (finding 1), and the
+# request is never searched.
 
 #: `TokenCreate.scopes`' refusal for an empty list, every parameter shown.
 SCOPES_TOO_SHORT = {
@@ -1044,6 +1060,8 @@ async def test_a_bound_declared_on_a_dependency_s_query_parameter_is_shown(note)
     async def bounded(limit: Annotated[int, Depends(_paged)], note: str = "") -> dict:
         return {}
 
+    declare_routes(probe_app)
+
     async with AsyncClient(
         transport=ASGITransport(app=probe_app, raise_app_exceptions=False),
         base_url="http://test",
@@ -1091,6 +1109,7 @@ def bound_tools(monkeypatch):
     for fn in tools:
         monkeypatch.setitem(MCP_TOOL_SCOPES, fn.__name__, Scope.READ)
         mcp.tool(fn)
+    declare_at_startup(monkeypatch)
     yield
     for fn in tools:
         mcp.local_provider.remove_tool(fn.__name__)
@@ -1156,8 +1175,8 @@ async def test_an_envelope_refusal_shows_what_the_envelope_declares(anon_client,
     )
 
 
-#: A bound built from the request: short (so only the backstop or the declared-only
-#: rule can catch it) and long.
+#: A bound built from the request: short (so only the declared-only rule can catch it)
+#: and long.
 RUNTIME_VALUES = [pytest.param("q", id="short"), pytest.param(SECRET, id="long")]
 
 
@@ -1247,26 +1266,56 @@ async def test_a_type_built_from_the_input_reaches_no_kept_record(bound_tools):
     _no_line_echoes(lines)
 
 
-def _policy_lines(size: int, transformed: bool) -> int:
+#: The shapes the line count is driven with: each finding carrying a parameter no
+#: declaration states. #64's: a short bound beside the field's value, or beside a value
+#: the request never carried (a validator transformed it). #67's: a long `expected` of
+#: its own on each finding, beside a long request value (the review of PR #66, finding
+#: 5), which made #64's backstop scan every request string for each distinct text.
+COST_SHAPES = [
+    pytest.param("short", id="the field's value"),
+    pytest.param("transformed", id="transformed"),
+    pytest.param("long", id="a long parameter beside a long value"),
+]
+
+
+def _policy_lines(size: int, shape: str) -> tuple[int, list]:
     """How many lines of `app/refusals.py` one refusal runs, for a request of `size`
-    fields with a finding on each, every finding carrying a parameter of its own that
-    the declared schema does not state (so each meets the backstop, searched afresh).
-    Each finding's input is the field's value, or one the request never carried (a
-    value a validator transformed). A count, not a time."""
+    fields with a finding on each, every finding carrying a parameter of its own that no
+    declaration states, so none may be shown. A count, not a time."""
+    import inspect
+
     from app import refusals
 
-    request = {f"field{index}": f"value{index}" for index in range(size)}
-    raw = [
-        {
-            "type": "string_too_short",
-            "loc": (key,),
-            "input": value.upper() if transformed else value,
-            "ctx": {"min_length": 1000 + index},
-        }
-        for index, (key, value) in enumerate(request.items())
-    ]
-    # Absent on a tree before #64, which takes no `stated`.
-    stated = {"stated": frozenset()} if hasattr(refusals, "declared") else {}
+    if shape == "long":
+        request = {f"field{index:03d}": f"{index:03d}" + "v" * 3102 for index in range(size)}
+        raw = [
+            {
+                "type": "literal_error",
+                "loc": (key,),
+                "input": value,
+                "ctx": {"expected": "X" * 4096 + str(index)},
+            }
+            for index, (key, value) in enumerate(request.items())
+        ]
+    else:
+        request = {f"field{index}": f"value{index}" for index in range(size)}
+        raw = [
+            {
+                "type": "string_too_short",
+                "loc": (key,),
+                "input": value.upper() if shape == "transformed" else value,
+                "ctx": {"min_length": 1000 + index},
+            }
+            for index, (key, value) in enumerate(request.items())
+        ]
+    # A tree before #67 searches the request (`sent`), and one before #64 takes no
+    # `stated`: hand each what it takes.
+    parameters = inspect.signature(refusals.findings).parameters
+    arguments: dict[str, Any] = {}
+    if "sent" in parameters:
+        arguments["sent"] = request
+    if "stated" in parameters:
+        arguments["stated"] = {} if "sent" not in parameters else frozenset()
     count = 0
 
     def tracer(frame, event, _arg):
@@ -1280,23 +1329,24 @@ def _policy_lines(size: int, transformed: bool) -> int:
     previous = sys.gettrace()
     sys.settrace(tracer)
     try:
-        rendered = refusals.findings(raw, sent=request, **stated)
+        rendered = refusals.findings(raw, **arguments)
     finally:
         sys.settrace(previous)
-    assert [finding["ctx"] for finding in rendered] == [
-        {"min_length": 1000 + index} for index in range(size)
-    ]
-    return count
+    return count, [finding.get("ctx") for finding in rendered]
 
 
-@pytest.mark.parametrize("transformed", [False, True], ids=["the field's value", "transformed"])
-def test_a_refusal_s_cost_follows_the_request_not_the_request_times_its_findings(transformed):
+@pytest.mark.parametrize("shape", COST_SHAPES)
+def test_a_refusal_s_cost_follows_the_request_not_the_request_times_its_findings(shape):
     """The round's measured limit: 10,000 findings took about 4 seconds, because each
-    finding copied the request's strings and searched every one of them. Four times the
-    request (and so four times the findings) must cost about four times the lines, not
-    sixteen."""
-    small, large = _policy_lines(100, transformed), _policy_lines(400, transformed)
+    finding copied the request's strings and searched every one of them; and a long
+    parameter on each finding, beside long values, read 28,628 lines at 100 findings and
+    354,428 at 400 (PR #66's review, finding 5). Four times the request (and so four
+    times the findings) must cost about four times the lines, not sixteen."""
+    (small, _), (large, shown) = _policy_lines(100, shape), _policy_lines(400, shape)
     assert large <= 5 * small, (small, large)
+    # Each undeclared parameter is withheld, so the count is of the work a refusal does,
+    # not of one that stopped early (#67).
+    assert shown == [None] * 400
 
 
 # --- #64: the transport rebuilds an error over several lines and under any type ----------

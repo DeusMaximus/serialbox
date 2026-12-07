@@ -20,8 +20,8 @@ registration, and it fails closed:
   library's source) keeps its words, and each of its arguments goes through the
   policy registered for its position: a declared tool's name, or validation findings
   rendered by `app.refusals` with their location as a kept record may spell it and only
-  the parameters a declared tool's arguments state (#64): the record is written without
-  the call, so nothing it holds can be checked against what the caller sent.
+  the parameters a declared tool's arguments state (#64), read from the snapshot the
+  server fixed before its first request (#67).
 - **Any other record** keeps its logger, level and code location, and its words and
   arguments are replaced by `WITHHELD`.
 - **An exception** on either keeps its traceback's frames and its type, and loses its
@@ -114,20 +114,20 @@ def _findings(value: Any) -> Any:
     """Validation findings as `app.refusals` renders them, each location spelled with
     the names the declared tools recognise (rule 20: a kept record never holds a key in
     the caller's spelling). The record is written without the call it refused, so a
-    finding keeps only the parameters a declared tool's arguments state, and the request
-    is `UNSEEN`: nothing hands it the call through a second channel. Anything else, a
-    string included, is withheld."""
+    finding keeps only the parameters the declared tools' arguments state, from the
+    snapshot the server fixed before its first request (`app.mcp.declarations`).
+    Anything else, a string included, is withheld."""
     if isinstance(value, ValidationError):
         value = value.errors(include_url=False)
     if not _is_findings(value):
         return OMITTED
     from app.mcp import declared_parameter_names, declared_tool_parameters
-    from app.refusals import UNSEEN, findings, recorded_location
+    from app.refusals import findings, recorded_location
 
     recognised = declared_parameter_names()
     return [
         {**entry, "loc": recorded_location(entry.get("loc", ()), recognised)}
-        for entry in findings(value, sent=UNSEEN, stated=declared_tool_parameters())
+        for entry in findings(value, stated=declared_tool_parameters())
     ]
 
 

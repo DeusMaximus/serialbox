@@ -61,7 +61,8 @@ from app.refusals import ENVELOPE_REFUSAL, declared, jsonrpc_data, jsonrpc_messa
 #: refusal falls back to the code's own sentence, which names no field.
 TEE_LIMIT = 1024 * 1024
 
-#: What the SDK's envelope schema states: the parameters its refusal may name.
+#: What the SDK's envelope schema states: the parameters its refusal may name, copied
+#: once, at import, before any request (rule 20; #67).
 ENVELOPE_STATED = declared(jsonrpc_message_adapter.core_schema)
 
 #: The byte-order mark an event stream may open with, which a client reads past.
@@ -108,31 +109,31 @@ class _Request:
         sent = raw.get("id") if isinstance(raw, dict) else None
         return sent if isinstance(sent, str | int) and not isinstance(sent, bool) else None
 
-    def envelope(self) -> tuple[ValidationError | None, Any]:
-        """The SDK's envelope refusal of this body again, and the body as it parsed."""
+    def envelope(self) -> ValidationError | None:
+        """The SDK's envelope refusal of this body again, or None."""
         if not self.whole:
-            return None, None
+            return None
         try:
             raw = pydantic_core.from_json(bytes(self.body))
         except ValueError:
-            return None, None
+            return None
         try:
             jsonrpc_message_adapter.validate_python(raw, by_name=False)
         except ValidationError as exc:
-            return exc, raw
-        return None, raw
+            return exc
+        return None
 
 
 def _error(message: dict, request: _Request) -> dict:
     error = message["error"]
     code = error.get("code")
     library = error.get("message")
-    envelope, sent = (None, None)
+    envelope = None
     if isinstance(library, str) and library.startswith(ENVELOPE_REFUSAL):
-        envelope, sent = request.envelope()
+        envelope = request.envelope()
     rebuilt: dict[str, Any] = {
         "code": code,
-        "message": jsonrpc_message(code, library, envelope, sent, ENVELOPE_STATED),
+        "message": jsonrpc_message(code, library, envelope, ENVELOPE_STATED),
     }
     data = jsonrpc_data(code, error.get("data"))
     if data is not None:

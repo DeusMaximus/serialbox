@@ -11,7 +11,9 @@ install_log_hygiene()
 import asyncio
 import contextlib
 import json
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import asynccontextmanager
+from types import MappingProxyType
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -20,6 +22,7 @@ from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.routing import APIRoute
 from fastmcp import settings as fastmcp_settings
 from fastmcp.server.http import create_streamable_http_app
 from sqlalchemy import text
@@ -71,9 +74,9 @@ from app.ingress import (
     IngressPolicy,
     is_internal_peer,
 )
-from app.mcp import mcp
+from app.mcp import freeze_declarations, mcp
 from app.mcp_transport import JsonRpcRefusals
-from app.refusals import declared
+from app.refusals import NOTHING, Declared, declared
 from app.refusals import findings as refusal_findings
 from app.routers import auth, meta, settings, tokens
 from app.schemas.errors import ERROR_RESPONSES
@@ -189,8 +192,8 @@ class _EchoResponse(JSONResponse):
 def route_schemas(route: Any) -> list[Any]:
     """The core schema of every input a route declares: its body and each path, query,
     header and cookie parameter, its dependencies' included, each as FastAPI validates
-    it (the field's annotation with its metadata). What a refusal's parameters are
-    trusted from (rule 20); a route FastAPI didn't match declares nothing."""
+    it (the field's annotation with its metadata). Read when the app is built
+    (`route_declarations`), never for a request."""
     dependant = getattr(route, "dependant", None)
     schemas: list[Any] = []
     pending = [dependant] if dependant is not None else []
@@ -210,6 +213,43 @@ def route_schemas(route: Any) -> list[Any]:
     return schemas
 
 
+#: Where an app keeps what its routes declared when it was built (rule 20; #67).
+ROUTE_DECLARATIONS_ATTR = "route_declarations"
+
+#: What an app's routes declared: each route's identity, the route itself, and what its
+#: inputs state. Read-only.
+RouteDeclarations = Mapping[int, tuple[APIRoute, Declared]]
+
+
+def _api_routes(routes: Iterable[Any]) -> Iterator[APIRoute]:
+    """Every route FastAPI validates a request for: the app's own, and each included
+    router's, which FastAPI runs as the router's own route objects. A mount's routes are
+    its own app's (the MCP transport), refused by its own policy."""
+    for route in routes:
+        if type(route).__name__ == "_IncludedRouter":
+            yield from _api_routes(route.original_router.routes)  # type: ignore[attr-defined]
+        elif isinstance(route, APIRoute):
+            yield route
+
+
+def route_declarations(app_: FastAPI) -> RouteDeclarations:
+    """What each of `app_`'s routes declares now, copied into a read-only snapshot.
+    `create_app` keeps one per app, built before any request; a route added afterwards
+    is in none, so its refusals show no parameter of pydantic's."""
+    return MappingProxyType(
+        {id(route): (route, declared(*route_schemas(route))) for route in _api_routes(app_.routes)}
+    )
+
+
+def _declared_by_route(request: Request) -> Declared:
+    """What the route `request` matched declared when its app was built: the very route
+    object the snapshot holds, or nothing."""
+    snapshot: RouteDeclarations = getattr(request.app.state, ROUTE_DECLARATIONS_ATTR, {})
+    route = request.scope.get("route")
+    entry = snapshot.get(id(route))
+    return entry[1] if entry is not None and entry[0] is route else NOTHING
+
+
 async def request_validation_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
     """FastAPI's 422, in the envelope. `detail` stays the default list body —
     its list-vs-string shape against a service 422 is load-bearing for clients
@@ -219,12 +259,11 @@ async def request_validation_handler(request: Request, exc: RequestValidationErr
     which rule, never a value the caller sent. That holds on every route and for
     every source (body, query, path, header, cookie), whatever the field is named.
     `loc` spells the caller's own keys, which go back only to this caller: nothing
-    the server keeps records a 422's findings (rule 20). `sent` is what the request
-    carried in its body, query and path, for the policy's backstop, and `stated` what
-    the route's declared parameters state (`route_schemas`)."""
-    sent = [exc.body, list(request.query_params.values()), list(request.path_params.values())]
-    stated = declared(*route_schemas(request.scope.get("route")))
-    findings = jsonable_encoder(refusal_findings(exc.errors(), sent=sent, stated=stated))
+    the server keeps records a 422's findings (rule 20). Its parameters are only those
+    the matched route declared when the app was built (`route_declarations`); nothing of
+    the request is read for them (#67)."""
+    stated = _declared_by_route(request)
+    findings = jsonable_encoder(refusal_findings(exc.errors(), stated=stated))
     return _EchoResponse(
         status_code=422,
         content={
@@ -575,6 +614,10 @@ def create_app(config: Settings | None = None, *, authorization: bool = False) -
         policy=policy,
         rejection_recorder=record_ingress_rejection if authorization else None,
     )
+    # What a refusal may show, fixed before the first request (rule 20; #67): the
+    # process's tools and request models once, and this app's routes as built.
+    freeze_declarations()
+    setattr(app.state, ROUTE_DECLARATIONS_ATTR, route_declarations(app))
     return app
 
 

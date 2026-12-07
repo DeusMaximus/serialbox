@@ -269,13 +269,19 @@ mechanism.
     under** (`app/refusals.py`):
     - **its words and parameters** are pydantic's template for its own error type,
       rendered from the parameters it keeps, or a registered rule's (`RULES`), or a fixed
-      sentence. A parameter is kept when the declared schema states it: the route's
-      inputs, the tool's arguments, the model a tool body builds, the JSON-RPC envelope.
-      Any other is withheld when it holds anything the request carried, as a backstop,
-      and always in a kept record, which never sees the request. Every validator a
-      request model, a REST parameter or a tool argument runs, at any depth, is a
-      registered rule (`VALIDATORS`); a schema or an error context built from a request
-      is never trusted. A service never formats a submitted value into a `DomainError`;
+      sentence. A parameter is kept only when it is one of the server's public
+      declarations, fixed before the first request (#67): what each route's inputs, each
+      tool's arguments, each request model and the JSON-RPC envelope state, copied when
+      the app is built into a read-only snapshot that nothing added or changed later
+      joins, and each registered rule's own registered values. It is shown as the
+      snapshot's constant, never as the object the error carried. Any other is withheld,
+      in the response and in every kept record alike, and the request is never searched.
+      Every validator a request model, a REST parameter or a tool argument runs, at any
+      depth, is a registered rule (`VALIDATORS`); a schema or an error context built
+      from a request is never trusted. A tool body builds only a request model the
+      snapshot holds (`_build` refuses any other class with a fixed sentence), and a
+      choice that depends on data is checked in the service, with a registered sentence.
+      A service never formats a submitted value into a `DomainError`;
     - **its type** is pydantic's own or a registered rule's, and the fixed label
       `unregistered` otherwise: whoever raised an error chose its type;
     - **its field path** (`detail[].loc`, `params.errors[].field`, an MCP refusal's
