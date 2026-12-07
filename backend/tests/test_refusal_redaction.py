@@ -69,6 +69,7 @@ from app.schemas.auth import TokenCreate
 from app.schemas.settings import InstanceSettingsUpdate
 from app.services.instance_settings import update_instance_settings
 from tests.conftest import claim_principal
+from tests.declared import declare_at_startup, declare_routes
 from tests.oidc_fake import ORIGIN as OIDC_ORIGIN
 from tests.oidc_fake import FakeIdp, oidc_app, oidc_settings
 from tests.test_auth_tokens import (
@@ -863,10 +864,9 @@ def _formats_its_numbers(value: list[int]) -> list[int]:
 
 
 def _clean_rule(value: int) -> int:
-    # Words that share no string with the request (`{"even": 3}`), so the backstop has
-    # nothing to withhold them for and only the policy can: "must be even" held the
-    # field's own name, and the backstop hid the words whether the policy did or not
-    # (#82, `redact-context-custom-words`).
+    # Words that share no string with the request (`{"even": 3}`), so only the policy can
+    # withhold them: "must be even" held the field's own name, and #64's backstop hid the
+    # words whether the policy did or not (#82, `redact-context-custom-words`).
     if value % 2:
         raise ValueError("odd numbers are refused")
     return value
@@ -908,6 +908,7 @@ async def probe_client():
     async def probe_route(body: _Probe) -> dict:
         return {}
 
+    declare_routes(probe)
     async with AsyncClient(
         transport=ASGITransport(app=probe, raise_app_exceptions=False), base_url="http://test"
     ) as client:
@@ -924,8 +925,8 @@ async def _probe(client, body) -> dict:
 
 @pytest.mark.parametrize("shape", SHAPES)
 async def test_a_validator_s_message_that_holds_the_value_is_withheld(probe_client, shape):
-    """`message` and `context` look for the value's strings at every depth: the secret
-    nested three levels down in a dict is still found in the sentence."""
+    """A validator's words never reach a refusal, wherever the value sits: here the
+    secret is nested three levels down in a dict, and the sentence formats it."""
     finding = await _probe(probe_client, {"note": {"wrapped": shape}})
     assert finding == {"type": "value_error", "loc": ["body", "note"], "msg": "Value error"}
 
@@ -965,8 +966,8 @@ async def test_a_custom_error_type_keeps_neither_its_context_nor_a_message_with_
 
 
 async def test_a_custom_error_type_keeps_no_parameter_even_under_a_schema_name(probe_client):
-    """`SCHEMA_CONTEXT` names pydantic's parameters for pydantic's types: a custom type
-    chose its own, whatever it called them."""
+    """Pydantic's parameters are shown for pydantic's types only: a custom type chose its
+    own, whatever it called them."""
     assert await _probe(probe_client, {"named": SECRET}) == {
         "type": "unregistered",
         "loc": ["body", "named"],
@@ -978,8 +979,8 @@ async def test_a_discriminator_s_tag_is_the_caller_s_value(probe_client):
     finding = await _probe(probe_client, {"pet": {"kind": SECRET}})
     assert finding["type"] == "union_tag_invalid"
     # The discriminator's name is the schema's, though the caller sent it too (the key
-    # `kind`): the declared schema states it, so the backstop never sees it (#64). The
-    # tag is the caller's alone.
+    # `kind`): the declared schema states it, so it is shown (#64). The tag is the
+    # caller's alone.
     assert finding["msg"] == (
         "Input tag … found using 'kind' does not match any of the expected tags: 'cat', 'dog'"
     )
@@ -1025,6 +1026,7 @@ PROBE_ARGUMENTS = ("label", "style", "names", "when", "count")
 def probe_tool(monkeypatch):
     monkeypatch.setitem(MCP_TOOL_SCOPES, "_probe_arguments", Scope.READ)
     mcp.tool(_probe_arguments)
+    declare_at_startup(monkeypatch)
     yield "_probe_arguments"
     mcp.local_provider.remove_tool("_probe_arguments")
 
@@ -1075,9 +1077,11 @@ async def test_a_tool_s_refusal_names_the_argument_and_the_rule(probe_tool):
         (_Probe, "custom"),
     ],
 )
-async def test_a_schema_built_in_a_tool_body_echoes_nothing(schema, field):
+async def test_a_schema_built_in_a_tool_body_echoes_nothing(monkeypatch, schema, field):
     """A shape the schema accepts builds (a string is a valid setting until the service
-    reads it); every other is refused, naming the argument it came from."""
+    reads it); every other is refused, naming the argument it came from. The probe is a
+    model the server declared at startup (#67)."""
+    declare_at_startup(monkeypatch, _Probe)
     refused = 0
     for name, shape in SHAPE_VALUES:
         try:
@@ -1089,7 +1093,8 @@ async def test_a_schema_built_in_a_tool_body_echoes_nothing(schema, field):
     assert refused >= len(SHAPE_VALUES) // 2
 
 
-def test_a_schema_built_in_a_tool_body_withholds_a_discriminator_s_tag():
+def test_a_schema_built_in_a_tool_body_withholds_a_discriminator_s_tag(monkeypatch):
+    declare_at_startup(monkeypatch, _Probe)
     with pytest.raises(ToolError) as caught:
         _build(_Probe, "data", pet={"kind": SECRET})
     assert str(caught.value) == (

@@ -1728,7 +1728,6 @@ _T_REST_BODIES = (
     f"{_REDACTION_TESTS}test_no_shape_in_any_field_is_echoed",
 )
 _T_PARSER = (f"{_REDACTION_TESTS}test_a_parser_s_reading_of_the_input_is_withheld",)
-_T_PATH = (f"{_REDACTION_TESTS}test_a_path_parameter_echoes_nothing",)
 _T_CUSTOM_TYPE = (f"{_PROV}test_a_custom_type_shows_no_parameter_and_no_words_of_its_own",)
 _T_MAPPING_KEYS = (f"{_PROV}test_a_literal_built_from_a_mapping_s_keys_echoes_nothing",)
 _T_TOOL_ARGUMENTS = (f"{_REDACTION_TESTS}test_no_shape_in_any_tool_argument_is_echoed",)
@@ -1753,21 +1752,13 @@ CASES += [
         _REDACT,
         _T_REST_BODIES,
     ),
-    # The parameters pydantic read from the input survive (a UUID's wrong character, a tag).
-    (
-        "redact-context-input-keys",
-        _REFUSALS,
-        "        names = SCHEMA_CONTEXT",
-        "        names = ctx.keys()",
-        _REDACT,
-        _T_PARSER + _T_PATH,
-    ),
     # A custom error type's parameters pass by name, as if pydantic had chosen them.
     (
         "redact-context-custom-type",
         _REFUSALS,
-        "    else:\n        return {}\n    return {",
-        "    else:\n        names = ctx.keys()\n    return {",
+        "    else:\n        return {}\n    shown = {}",
+        "    else:\n        declared_here = {(key, _spelled(item)): item for"
+        " key, item in ctx.items()}\n    shown = {}",
         _PROVENANCE,
         _T_CUSTOM_TYPE,
     ),
@@ -1785,16 +1776,6 @@ CASES += [
         _PROVENANCE,
         _T_CUSTOM_TYPE,
     ),
-    # A validator's own words travel in pydantic's `value_error` as its `error` parameter,
-    # and a parser's reading of the input in its own type's.
-    (
-        "redact-context-custom-words",
-        _REFUSALS,
-        '        "class",\n',
-        '        "class",\n        "error",\n',
-        _REDACT,
-        (f"{_REDACTION_TESTS}test_an_unregistered_validator_s_own_words_are_withheld", *_T_PARSER),
-    ),
     # Pydantic's own sentence is passed on instead of rendered from the kept parameters.
     (
         "redact-message-own-sentence",
@@ -1804,40 +1785,11 @@ CASES += [
         _REDACT,
         _T_PARSER,
     ),
-    # The value is searched one level deep, not at every depth.
-    (
-        "redact-leaves-depth",
-        _REFUSALS,
-        "                for key, inner in item.items():\n"
-        "                    stack.append(key)\n"
-        "                    stack.append(inner)",
-        "                continue",
-        f"{_REDACT} or mapping_s_keys",
-        _T_MAPPING_KEYS,
-    ),
-    # A mapping key in the value is not looked for.
-    (
-        "redact-leaves-keys",
-        _REFUSALS,
-        "                stack.append(key)\n",
-        "",
-        f"{_REDACT} or mapping_s_keys",
-        _T_MAPPING_KEYS,
-    ),
-    # A number in the value is not looked for.
-    (
-        "redact-leaves-numbers",
-        _REFUSALS,
-        "            yield str(item)",
-        "            continue",
-        f"{_REDACT} or {_PROVENANCE}",
-        (f"{_PROV}test_a_literal_built_from_another_field_s_numbers_echoes_nothing",),
-    ),
     # REST's 422 handler bypasses the policy.
     (
         "redact-rest-handler",
         ROOT / "app/main.py",
-        "findings = jsonable_encoder(refusal_findings(exc.errors(), sent=sent, stated=stated))",
+        "findings = jsonable_encoder(refusal_findings(exc.errors(), stated=stated))",
         "findings = jsonable_encoder(exc.errors())",
         _REDACT,
         _T_REST_BODIES,
@@ -1856,7 +1808,7 @@ CASES += [
     (
         "redact-mcp-build",
         ROOT / "app/mcp.py",
-        "raise ToolError(sentence(exc, argument, sent=fields, stated=stated)) from None",
+        "raise ToolError(sentence(exc, argument, stated=stated)) from None",
         "raise ToolError(str(exc)) from None",
         _REDACT,
         (f"{_REDACTION_TESTS}test_a_schema_built_in_a_tool_body_echoes_nothing",),
@@ -1874,7 +1826,7 @@ CASES += [
     (
         "redact-log-findings",
         ROOT / "app/log_hygiene.py",
-        "        for entry in findings(value, sent=UNSEEN, stated=declared_tool_parameters())",
+        "        for entry in findings(value, stated=declared_tool_parameters())",
         "        for entry in value",
         _REDACT,
         _T_TOOL_ARGUMENTS,
@@ -2017,52 +1969,6 @@ _T_NAMES_FIELDS = (f"{_PROV}test_an_envelope_refusal_still_names_its_fields",)
 _T_REFUSED_TOKEN_ROW = (f"{_PROV}test_a_refused_token_s_row_names_the_route_template",)
 _T_NO_TARGET = (f"{_PROV}test_an_event_recorded_with_no_target_names_the_request_s_template",)
 CASES += [
-    # A kept parameter is no longer checked against what the caller sent.
-    (
-        "prov34-backstop",
-        _REFUSALS,
-        "    return sent is not UNSEEN and not sent.found_in(str(item))",
-        "    return sent is not UNSEEN",
-        _PROVENANCE,
-        _T_FROM_ANOTHER_FIELD,
-    ),
-    # The backstop sees each finding's own input only, not the whole request.
-    (
-        "prov34-backstop-request",
-        _REFUSALS,
-        "    collected = Sent(sent)\n",
-        "    collected = Sent()\n",
-        _PROVENANCE,
-        _T_FROM_ANOTHER_FIELD,
-    ),
-    # REST's handler hands the policy nothing of the request.
-    (
-        "prov34-rest-sent",
-        ROOT / "app/main.py",
-        "    sent = [exc.body, list(request.query_params.values()), "
-        "list(request.path_params.values())]",
-        "    sent = None",
-        _PROVENANCE,
-        _T_FROM_ANOTHER_FIELD,
-    ),
-    # MCP's argument refusal hands the policy nothing of the call.
-    (
-        "prov34-mcp-sent",
-        ROOT / "app/mcp.py",
-        "            sent = context.message.arguments",
-        "            sent = None",
-        _PROVENANCE,
-        (f"{_PROV}test_a_tool_argument_s_schema_built_from_the_request_echoes_nothing",),
-    ),
-    # A schema built in a tool body hands the policy nothing of its fields.
-    (
-        "prov34-build-sent",
-        ROOT / "app/mcp.py",
-        "sentence(exc, argument, sent=fields, stated=stated)",
-        "sentence(exc, argument, sent=None, stated=stated)",
-        _PROVENANCE,
-        (f"{_PROV}test_a_schema_built_in_a_tool_body_from_the_request_echoes_nothing",),
-    ),
     # A registered rule's words are not shown.
     (
         "prov34-registered-words",
@@ -2076,8 +1982,10 @@ CASES += [
     (
         "prov34-registered-params",
         _REFUSALS,
-        "        names: Collection[str] = rule.params",
-        "        names: Collection[str] = ()",
+        "        declared_here: Declared = {\n"
+        "            (name, _spelled(value)): value for name, value in rule.params.items()\n"
+        "        }\n",
+        "        declared_here: Declared = {}\n",
         _PROVENANCE,
         _T_REGISTERED,
     ),
@@ -2164,7 +2072,7 @@ CASES += [
     (
         "prov34-transport-envelope",
         _REFUSALS,
-        "            return ENVELOPE_REFUSAL + sentence(envelope, sent=sent, stated=stated)",
+        "            return ENVELOPE_REFUSAL + sentence(envelope, stated=stated)",
         "            return library",
         _PROVENANCE,
         _T_MALFORMED + _T_NAMES_FIELDS,
@@ -2173,8 +2081,8 @@ CASES += [
     (
         "prov34-transport-envelope-blank",
         _TRANSPORT,
-        "        envelope, sent = request.envelope()",
-        "        envelope, sent = (None, None)",
+        "        envelope = request.envelope()",
+        "        envelope = None",
         _PROVENANCE,
         _T_NAMES_FIELDS,
     ),
@@ -2299,27 +2207,24 @@ CASES += [
 # tests/test_refusal_provenance.py (the discriminator by test_refusal_redaction.py). One case
 # per place: the trust, each writer that hands the policy its declared schema, each part of
 # reading a schema, the kept record's declared-only rule, the type's label, each reading of
-# the validator walk (the test file's own: the walk is the check), the two costs, and each
-# shape the transport rebuilds.
+# the validator walk (the test file's own: the walk is the check), and each shape the
+# transport rebuilds. #67 retired the backstop's cases and its two costs' with the backstop.
 _PROVENANCE_TESTS = ROOT / "tests/test_refusal_provenance.py"
 #: The tests #64 wrote, each for one place the declared schema reaches (#82).
 _T_SHORT_VALUE = (f"{_PROV}test_a_short_valid_value_does_not_hide_a_declared_bound",)
 _T_BESIDE = (f"{_PROV}test_a_value_beside_a_declared_bound_does_not_hide_it",)
 _T_TOOL_BOUND = (f"{_PROV}test_a_tool_argument_s_declared_bound_is_shown_and_kept",)
 _T_ENVELOPE = (f"{_PROV}test_an_envelope_refusal_shows_what_the_envelope_declares",)
-_T_UNSEEN = (
-    f"{_PROV}test_a_bound_the_request_supplied_is_withheld_from_a_tool_s_refusal_and_record",
-)
 _T_ROUTE_WALK = (f"{_PROV}test_the_check_fails_for_a_route_s_unregistered_validator",)
 _T_COST = (f"{_PROV}test_a_refusal_s_cost_follows_the_request_not_the_request_times_its_findings",)
 _T_SPREAD = (f"{_PROV}test_an_error_spread_over_an_event_s_lines_is_rebuilt",)
 CASES += [
-    # A parameter the declared schema states is no longer trusted: the backstop decides.
+    # A parameter the declared schema states is no longer trusted: nothing is shown.
     (
         "prov64-declared-trust",
         _REFUSALS,
-        "    if (key, _spelled(item)) in stated:\n        return True\n",
-        "",
+        "        if spelled is not None and (key, spelled) in declared_here:\n",
+        "        if False:\n",
         "short_valid_value or beside_a_declared_bound or declared_bound_is_shown",
         _T_SHORT_VALUE + _T_BESIDE + _T_TOOL_BOUND,
     ),
@@ -2327,8 +2232,8 @@ CASES += [
     (
         "prov64-rest-stated",
         ROOT / "app/main.py",
-        '    stated = declared(*route_schemas(request.scope.get("route")))',
-        "    stated = frozenset()",
+        "    stated = _declared_by_route(request)",
+        "    stated = NOTHING",
         "short_valid_value or beside_a_declared_bound",
         _T_SHORT_VALUE + _T_BESIDE,
     ),
@@ -2354,8 +2259,8 @@ CASES += [
     (
         "prov64-mcp-stated",
         ROOT / "app/mcp.py",
-        "            stated = declared(*tool_argument_schemas(context.message.name))",
-        "            stated = frozenset()",
+        "            stated = declarations().tools.get(context.message.name, NOTHING)",
+        "            stated = NOTHING",
         "tool_argument_s_declared_bound",
         _T_TOOL_BOUND,
     ),
@@ -2363,8 +2268,8 @@ CASES += [
     (
         "prov64-build-stated",
         ROOT / "app/mcp.py",
-        "        stated = declared(schema.__pydantic_core_schema__)",
-        "        stated = frozenset()",
+        "raise ToolError(sentence(exc, argument, stated=stated)) from None",
+        "raise ToolError(sentence(exc, argument, stated=NOTHING)) from None",
         "tool_body_shows_its_declared_bound",
         (f"{_PROV}test_a_schema_built_in_a_tool_body_shows_its_declared_bound",),
     ),
@@ -2372,8 +2277,8 @@ CASES += [
     (
         "prov64-envelope-stated",
         _TRANSPORT,
-        '"message": jsonrpc_message(code, library, envelope, sent, ENVELOPE_STATED),',
-        '"message": jsonrpc_message(code, library, envelope, sent),',
+        '"message": jsonrpc_message(code, library, envelope, ENVELOPE_STATED),',
+        '"message": jsonrpc_message(code, library, envelope),',
         "envelope_refusal_shows_what",
         _T_ENVELOPE,
     ),
@@ -2381,34 +2286,16 @@ CASES += [
     (
         "prov64-log-stated",
         _HYGIENE,
-        "        for entry in findings(value, sent=UNSEEN, stated=declared_tool_parameters())",
-        "        for entry in findings(value, sent=UNSEEN, stated=frozenset())",
+        "        for entry in findings(value, stated=declared_tool_parameters())",
+        "        for entry in findings(value, stated={})",
         "tool_argument_s_declared_bound",
         _T_TOOL_BOUND,
-    ),
-    # A kept record checks its findings against their own inputs again (finding 1).
-    (
-        "prov64-log-unseen",
-        _HYGIENE,
-        "        for entry in findings(value, sent=UNSEEN, stated=declared_tool_parameters())",
-        "        for entry in findings(value, sent=None, stated=declared_tool_parameters())",
-        "bound_the_request_supplied or tool_body_built_from_the_request",
-        _T_UNSEEN,
-    ),
-    # A request nobody handed the policy is treated as one that carried nothing.
-    (
-        "prov64-unseen-kept",
-        _REFUSALS,
-        "    return sent is not UNSEEN and not sent.found_in(str(item))",
-        "    return not sent.found_in(str(item))",
-        "bound_the_request_supplied or tool_body_built_from_the_request",
-        _T_UNSEEN,
     ),
     # A schema's own bounds are not read.
     (
         "prov64-declared-bounds",
         _REFUSALS,
-        "                    stated.add((key, _spelled(node[key])))",
+        "                    state(key, node[key])",
         "                    pass",
         "short_valid_value or beside_a_declared_bound",
         _T_SHORT_VALUE + _T_BESIDE,
@@ -2417,7 +2304,7 @@ CASES += [
     (
         "prov64-declared-field-type",
         _REFUSALS,
-        '                stated.add(("field_type", _FIELD_TYPES[kind]))',
+        '                state("field_type", _FIELD_TYPES[kind])',
         "                pass",
         "short_valid_value",
         _T_SHORT_VALUE,
@@ -2426,7 +2313,7 @@ CASES += [
     (
         "prov64-declared-expected",
         _REFUSALS,
-        '                    stated.add(("expected", expected))',
+        '                    state("expected", expected)',
         "                    pass",
         "envelope_refusal_shows_what",
         _T_ENVELOPE,
@@ -2435,7 +2322,7 @@ CASES += [
     (
         "prov64-declared-tags",
         _REFUSALS,
-        "                stated |= _tags(node)",
+        "                for key, value in _tags(node):\n                    state(key, value)",
         "                pass",
         "discriminator_s_tag",
         (f"{_REDACTION_TESTS}test_a_discriminator_s_tag_is_the_caller_s_value",),
@@ -2485,24 +2372,6 @@ CASES += [
         "            *dependant.cookie_params,\n",
         "check_fails_for_a_route_s_unregistered_validator and body",
         _T_ROUTE_WALK,
-    ),
-    # Each finding collects the request's strings again.
-    (
-        "prov64-collect-per-finding",
-        _REFUSALS,
-        "    return [finding(entry, collected, stated) for entry in entries]",
-        '    return [finding(entry, Sent(sent, entry.get("input")), stated) for entry in entries]',
-        "cost_follows",
-        _T_COST,
-    ),
-    # Each parameter is searched for every string the request carried.
-    (
-        "prov64-scan-every-string",
-        _REFUSALS,
-        "        if size * len(lengths) > len(self.leaves):",
-        "        if True:",
-        "cost_follows",
-        _T_COST,
     ),
     # Only a body labelled JSON is read whole: an error under another type passes.
     (
@@ -2646,6 +2515,357 @@ CASES += [
         "True else None",
         "request_s_id",
         (f"{_PROV}test_a_refusal_answers_the_request_s_id_only_when_it_held_one",),
+    ),
+]
+
+# --- #67: a refusal trusts only what the server declared before its first request, held
+# by tests/test_declared_only.py (the shared provenance tests where they already hold the
+# part). One case per part of the snapshot (the tools, the models, the routes, the rules'
+# values, the constant shown, its read-only form, freezing once and at build) and per
+# refusal of `_build` (a class it does not hold, by identity, from the snapshot), each
+# reader that could read live again (the argument refusal, the kept record's parameters
+# and names, REST's handler), the cost, and the call-site check's own reach.
+_MCP = ROOT / "app/mcp.py"
+_MAIN = ROOT / "app/main.py"
+_DECLARED_TESTS = ROOT / "tests/test_declared_only.py"
+_DECL = "tests/test_declared_only.py::"
+_DECLARED = "declared_only"
+_T_BUILT = (f"{_DECL}test_a_model_a_tool_body_builds_from_an_argument_is_refused",)
+_T_LATE_TOOL = (f"{_DECL}test_a_tool_registered_after_startup_gets_no_declared_trust",)
+_T_LATE_ROUTE = (f"{_DECL}test_a_route_added_after_startup_gets_no_declared_trust",)
+_T_FIXED_ONCE = (f"{_DECL}test_the_snapshot_is_read_only_and_fixed_once",)
+_T_REGISTERED_VALUE = (f"{_DECL}test_a_registered_rule_shows_only_the_value_it_registered",)
+_T_DECLARED_BOUND = (f"{_DECL}test_build_still_names_a_declared_model_s_bound",)
+_T_CHECK_REACH = (f"{_DECL}test_the_call_site_check_reaches_each_way_to_hand_build_another_class",)
+_T_CHECK_RE_EXPORT = (
+    f"{_DECL}test_the_call_site_check_reaches_build_re_exported_under_another_name",
+)
+_T_CHECK_PASSES_REACHED = (
+    f"{_DECL}test_the_call_site_check_passes_a_declared_model_however_build_is_reached",
+)
+CASES += [
+    # A parameter no declaration states is shown again, whatever it holds: the trust the
+    # backstop used to give a parameter it could not find in the request.
+    (
+        "decl67-undeclared-shown",
+        _REFUSALS,
+        "            shown[key] = declared_here[(key, spelled)]\n",
+        "            shown[key] = declared_here[(key, spelled)]\n"
+        "        else:\n"
+        "            shown[key] = item\n",
+        f"{_PROVENANCE} or {_DECLARED}",
+        (
+            *_T_FROM_ANOTHER_FIELD,
+            *_T_MAPPING_KEYS,
+            f"{_DECL}test_a_422_is_the_same_whatever_the_value",
+        ),
+    ),
+    # The object the error carried is shown, not the constant the snapshot holds.
+    (
+        "decl67-constant",
+        _REFUSALS,
+        "            shown[key] = declared_here[(key, spelled)]\n",
+        "            shown[key] = item\n",
+        _DECLARED,
+        (
+            f"{_DECL}test_a_parameter_shown_is_the_declared_object_not_the_one_the_error_carried",
+            f"{_DECL}test_every_parameter_emitted_is_a_declared_constant_whatever_the_value",
+        ),
+    ),
+    # A registered rule shows whatever travels under a name it registered.
+    (
+        "decl67-rule-name-only",
+        _REFUSALS,
+        "            (name, _spelled(value)): value for name, value in rule.params.items()\n",
+        "            (name, _spelled(item)): item for name, item in ctx.items()\n",
+        _DECLARED,
+        _T_REGISTERED_VALUE,
+    ),
+    # A rule's error carries no registered value.
+    (
+        "decl67-rule-error-values",
+        _REFUSALS,
+        "        return PydanticCustomError(self.type, self.message, dict(self.params) or None)",
+        "        return PydanticCustomError(self.type, self.message, None)",
+        f"{_PROVENANCE} or {_DECLARED}",
+        (f"{_PROV}test_a_registered_rule_s_error_carries_its_registered_values_only",),
+    ),
+    # A rule registers a value that is not a constant.
+    (
+        "decl67-rule-value-type",
+        _REFUSALS,
+        "            if type(value) not in _CONSTANT_TYPES:\n",
+        "            if False:\n",
+        _PROVENANCE,
+        (f"{_PROV}test_a_registered_rule_s_error_carries_its_registered_values_only",),
+    ),
+    # The rules can be changed at run time.
+    (
+        "decl67-rules-writable",
+        _REFUSALS,
+        "RULES: Mapping[str, Rule] = MappingProxyType({rule.type: rule for"
+        " rule in (TEXT_UNSTORABLE,)})",
+        "RULES: Mapping[str, Rule] = {rule.type: rule for rule in (TEXT_UNSTORABLE,)}",
+        _DECLARED,
+        _T_FIXED_ONCE,
+    ),
+    # What a declaration states can be changed after it is read.
+    (
+        "decl67-declared-writable",
+        _REFUSALS,
+        "    return MappingProxyType(stated)\n",
+        "    return stated\n",
+        _DECLARED,
+        _T_FIXED_ONCE,
+    ),
+    # `_build` builds a class it does not hold, rendering it against what it states.
+    (
+        "decl67-build-unheld",
+        _MCP,
+        "    if stated is None:\n        raise ToolError(UNDECLARED_MODEL)\n",
+        "    if stated is None:\n        stated = declared(schema.__pydantic_core_schema__)\n",
+        _DECLARED,
+        _T_BUILT,
+    ),
+    # `_build` reads the class's schema now, not the snapshot.
+    (
+        "decl67-build-live",
+        _MCP,
+        "    stated = declarations().model(schema)\n",
+        "    stated = declarations().model(schema) and declared(schema.__pydantic_core_schema__)\n",
+        _DECLARED,
+        (
+            f"{_DECL}test_a_model_rebuilt_after_startup_gets_no_declared_trust",
+            f"{_DECL}test_a_core_schema_changed_after_startup_changes_nothing",
+        ),
+    ),
+    # A model is held by its name, not by its identity.
+    (
+        "decl67-model-by-name",
+        _MCP,
+        "        entry = self.models.get(id(schema))\n"
+        "        return entry[1] if entry is not None and entry[0] is schema else None",
+        "        name = getattr(schema, '__name__', None)\n"
+        "        entry = next((e for e in self.models.values() if e[0].__name__ == name), None)\n"
+        "        return entry[1] if entry is not None else None",
+        _DECLARED,
+        (f"{_DECL}test_build_refuses_a_class_named_as_a_declared_one",),
+    ),
+    # No request model is held.
+    (
+        "decl67-no-models",
+        _MCP,
+        "    chosen = request_models() if models is None else list(models)\n",
+        "    chosen = [] if models is None else list(models)\n",
+        _DECLARED,
+        _T_DECLARED_BOUND,
+    ),
+    # The models can be changed at run time.
+    (
+        "decl67-models-writable",
+        _MCP,
+        "        models=MappingProxyType(\n"
+        "            {id(model): (model,"
+        " declared(model.__pydantic_core_schema__)) for model in chosen}\n"
+        "        ),",
+        "        models={id(model): (model,"
+        " declared(model.__pydantic_core_schema__)) for model in chosen},",
+        _DECLARED,
+        _T_FIXED_ONCE,
+    ),
+    # Freezing again reads the tools and models again.
+    (
+        "decl67-freeze-again",
+        _MCP,
+        "    if _declarations is NONE_DECLARED:\n        _declarations = read_declarations()\n",
+        "    _declarations = read_declarations()\n",
+        _DECLARED,
+        _T_FIXED_ONCE,
+    ),
+    # Building the app fixes no declarations: nothing is ever trusted.
+    (
+        "decl67-never-frozen",
+        _MAIN,
+        "    freeze_declarations()\n",
+        "",
+        _DECLARED,
+        _T_DECLARED_BOUND,
+    ),
+    # A tool's argument refusal reads the tools FastMCP holds now.
+    (
+        "decl67-arguments-live",
+        _MCP,
+        "            stated = declarations().tools.get(context.message.name, NOTHING)",
+        "            stated = read_declarations().tools.get(context.message.name, NOTHING)",
+        _DECLARED,
+        _T_LATE_TOOL,
+    ),
+    # The record kept beside a refused call shows what the tools FastMCP holds now state.
+    (
+        "decl67-kept-live",
+        _MCP,
+        "    return declarations().every_tool\n",
+        "    return read_declarations().every_tool\n",
+        _DECLARED,
+        _T_LATE_TOOL,
+    ),
+    # ...or spells a location with the names they declare.
+    (
+        "decl67-names-live",
+        _MCP,
+        "    return declarations().names\n",
+        "    return read_declarations().names\n",
+        _DECLARED,
+        _T_LATE_TOOL,
+    ),
+    # REST's handler reads the matched route's schema now.
+    (
+        "decl67-route-live",
+        _MAIN,
+        "    stated = _declared_by_route(request)",
+        '    stated = declared(*route_schemas(request.scope.get("route")))',
+        _DECLARED,
+        _T_LATE_ROUTE,
+    ),
+    # A route is looked up by its path, not by its identity.
+    (
+        "decl67-route-by-path",
+        _MAIN,
+        "    entry = snapshot.get(id(route))\n"
+        "    return entry[1] if entry is not None and entry[0] is route else NOTHING",
+        '    path = getattr(route, "path", None)\n'
+        "    entry = next((e for e in snapshot.values() if e[0].path == path), None)\n"
+        "    return entry[1] if entry is not None else NOTHING",
+        _DECLARED,
+        (f"{_DECL}test_a_route_added_after_startup_at_a_declared_path_gets_no_declared_trust",),
+    ),
+    # Building the app keeps no snapshot of its routes: no route's bound is shown.
+    (
+        "decl67-routes-unkept",
+        _MAIN,
+        "    setattr(app.state, ROUTE_DECLARATIONS_ATTR, route_declarations(app))\n",
+        "",
+        "short_valid_value",
+        _T_SHORT_VALUE,
+    ),
+    # The routes' snapshot can be changed at run time.
+    (
+        "decl67-routes-writable",
+        _MAIN,
+        "    return MappingProxyType(\n"
+        "        {id(route): (route, declared(*route_schemas(route))) for"
+        " route in _api_routes(app_.routes)}\n"
+        "    )",
+        "    return {id(route): (route, declared(*route_schemas(route))) for"
+        " route in _api_routes(app_.routes)}",
+        _DECLARED,
+        _T_FIXED_ONCE,
+    ),
+    # An included router's routes are not read: their bounds are not shown.
+    (
+        "decl67-included-routes",
+        _MAIN,
+        "            yield from _api_routes(route.original_router.routes)  #"
+        " type: ignore[attr-defined]\n",
+        "            continue\n",
+        "short_valid_value",
+        _T_SHORT_VALUE,
+    ),
+    # A refusal checks each parameter against every finding's input again: the backstop's
+    # cost, brought back over the findings.
+    (
+        "decl67-cost-search-inputs",
+        _REFUSALS,
+        "    return [finding(entry, stated) for entry in raw]",
+        "    entries = list(raw)\n"
+        "    return [\n"
+        "        finding(entry, stated)\n"
+        "        for entry in entries\n"
+        '        if not any(str(other.get("input")) in str(entry.get("ctx"))'
+        " for other in entries)\n"
+        "        or True\n"
+        "    ]",
+        "cost_follows",
+        _T_COST,
+    ),
+    # The call-site check misses a declared model's name shadowed in the body.
+    (
+        "decl67-check-shadowed",
+        _DECLARED_TESTS,
+        "        if isinstance(node, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):\n",
+        "        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):\n",
+        "call_site_check_reaches and shadowed",
+        _T_CHECK_REACH,
+    ),
+    # ...misses `_build` taken as a value.
+    (
+        "decl67-check-alias",
+        _DECLARED_TESTS,
+        '            found.append(f"line {node.lineno}: _build taken as a value")\n',
+        "            pass\n",
+        "call_site_check_reaches and value",
+        _T_CHECK_REACH,
+    ),
+    # ...trusts any module-level name.
+    (
+        "decl67-check-held",
+        _DECLARED_TESTS,
+        "            if id(namespace.get(first.id)) not in held:\n",
+        "            if namespace.get(first.id) is None:\n",
+        "call_site_check_reaches and module",
+        _T_CHECK_REACH,
+    ),
+    # ...misses `_build` imported under another name inside a body (#67's review, round 1:
+    # the check matched only the spelling `_build`).
+    (
+        "decl67-check-import-alias",
+        _DECLARED_TESTS,
+        "            or node.id in aliases\n",
+        "",
+        "call_site_check_reaches and imported",
+        _T_CHECK_REACH,
+    ),
+    # ...misses a name another module bound to `_build`, read from the namespace.
+    (
+        "decl67-check-name-resolved",
+        _DECLARED_TESTS,
+        "            or (target is not None and _resolved(node, namespace) is target)\n",
+        "",
+        "re_exported",
+        _T_CHECK_RE_EXPORT,
+    ),
+    # ...misses `_build` as the attribute of a module it cannot resolve.
+    (
+        "decl67-check-attribute-name",
+        _DECLARED_TESTS,
+        '        return node.attr == "_build" or (\n',
+        "        return False or (\n",
+        "call_site_check_reaches and attribute",
+        _T_CHECK_REACH,
+    ),
+    # ...misses an attribute that names `_build` under another name.
+    (
+        "decl67-check-attribute-resolved",
+        _DECLARED_TESTS,
+        '        return node.attr == "_build" or (\n'
+        "            target is not None and _resolved(node, namespace) is target\n"
+        "        )\n",
+        '        return node.attr == "_build"\n',
+        "re_exported",
+        _T_CHECK_RE_EXPORT,
+    ),
+    # ...reads a call through an attribute as `_build` taken as a value.
+    (
+        "decl67-check-called-attribute",
+        _DECLARED_TESTS,
+        "    called = {id(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}\n",
+        "    called = {\n"
+        "        id(node.func)\n"
+        "        for node in ast.walk(tree)\n"
+        "        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)\n"
+        "    }\n",
+        "passes_a_declared_model_however",
+        _T_CHECK_PASSES_REACHED,
     ),
 ]
 
