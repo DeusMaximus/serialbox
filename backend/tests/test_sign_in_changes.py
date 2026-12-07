@@ -1222,8 +1222,9 @@ def _hold_after_the_listing(monkeypatch, collection: str, key: str, between: str
     listings: list[bool] = []
     listed_by = oidc._keys
 
-    async def held(session, listed: str, *, live: bool) -> list[str]:
-        keys = await listed_by(session, listed, live=live)
+    # `**listing`: `main`'s listing took `live`, which this branch's does not (#125).
+    async def held(session, listed: str, **listing) -> list[str]:
+        keys = await listed_by(session, listed, **listing)
         if listed != collection:
             return keys
         listings.append(key in keys)
@@ -1280,6 +1281,48 @@ async def test_a_row_gone_between_the_listing_and_the_read_is_not_one_it_cannot_
     left = rows if between == "expires" else rows - {(collection, key)}
     assert await _state_keys() == left
     assert await _what_recovery_writes() == writes
+
+
+@pytest.mark.parametrize("change", ["signing_key", "issuer"])
+async def test_an_expired_row_is_gone_at_a_start_that_changes_the_binding(
+    claimed_through_the_provider, change
+):
+    """An expired grant record, mapping and code are gone, not unreadable and not
+    another issuer's, at a start under another signing key or at another issuer (#125):
+    none is ended, counted or audited, and the cull is left to remove them. Under
+    another key the start writes nothing, and the consent transaction in flight
+    survives. At another issuer the browser session is still signed out, and the
+    transactions go with it, as at any start that ends something; the binding change's
+    row counts no grant and no code. Only a live row is the read's to answer for: an
+    expired row read as live would be ended as one this instance cannot read, or as
+    the old issuer's."""
+    fake, _, _, _ = claimed_through_the_provider
+    async with _oidc_start(fake) as (_, client):
+        _, txn_id = await _pending_code_and_transaction(client, fake)
+    await _sql(
+        f"UPDATE {MCP_OAUTH_STATE_TABLE} SET expires_at = now() - interval '1 minute' "
+        "WHERE collection IN (:grants, :jtis, :codes)",
+        grants=GRANT_COLLECTION,
+        jtis=JTI_COLLECTION,
+        codes=CODE_COLLECTION,
+    )
+    seen, writes, rows = await _events(), await _what_recovery_writes(), await _state_keys()
+    assert ENDED <= {collection for collection, _ in rows}
+    if change == "signing_key":
+        async with _oidc_start(fake, mcp_oauth_signing_key=OTHER_SIGNING_KEY_HEX):
+            pass
+        assert await _events_since(seen) == []
+        assert (await _what_recovery_writes(), await _state_keys()) == (writes, rows)
+        return
+    async with _oidc_start(_provider(ISSUER_B)):
+        pass
+    assert await _events_since(seen) == sorted(
+        [
+            (audit.SESSIONS_REVOKED, "startup", "count=1"),
+            _binding_changed("oidc", sessions=1, transactions=1),
+        ]
+    )
+    assert await _state_keys() == rows - {(TRANSACTION_COLLECTION, txn_id)}
 
 
 @pytest.mark.parametrize("issuer", ["unchanged", "new"])
