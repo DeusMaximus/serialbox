@@ -489,18 +489,20 @@ Two rules hold from the first case:
   instead, so the required name sits on a job without a matrix. That job is skipped,
   under its own name, exactly when the legs are.
 
-**What runs on which event.** The repository is private, so its Actions minutes come
-out of the plan's allowance. Until it is public, a change runs only the jobs it
-touches:
+**What runs on which event.** The repository is public, so its standard runners are
+not metered. A change that runs one job runs all three, and a docs-only change runs
+none:
 
 | Event | Diff classified | Jobs that run |
 | --- | --- | --- |
-| Pull request push | the PR's merge commit against its first parent (the base branch's tip) | the jobs the changed paths ask for |
-| Push to `main` (a squash merge, a hand-off) | `before`..`after`, the whole push | the jobs the changed paths ask for, so a docs-only hand-off runs none |
+| Pull request push | the PR's merge commit against its first parent (the base branch's tip) | all three if any changed path asks for a job, else none |
+| Push to `main` (a squash merge, a hand-off) | `before`..`after`, the whole push | all three if any changed path asks for a job, so a docs-only hand-off runs none |
 | `workflow_dispatch` (Actions → CI → Run workflow, or `gh workflow run ci.yml --ref <branch>`) | none | all three, on that branch's head |
 | `release-candidate.yml` calling CI (the release gate) | none | all three, Integration on amd64 **and arm64** |
 
-What a path asks for (`RULES` in `backend/ci_changes.py`; first match wins):
+What a path asks for (`RULES` in `backend/ci_changes.py`; first match wins). The
+rows are what `CI_SCOPE: diff` runs. Under `full`, a path whose row names any job
+runs all three:
 
 | Paths | Jobs |
 | --- | --- |
@@ -516,8 +518,7 @@ What a path asks for (`RULES` in `backend/ci_changes.py`; first match wins):
 | `*.md` (but the deployment-gate README and `docs/schema.md`), `docs/`, `.agents/`, `LICENSE`, `.claude/`, `.gitignore` | none |
 
 A skipped job reports as skipped, which a required check accepts as passing, so a
-docs-only PR is mergeable with no suite run. Its cost is the one billed minute of
-**Changes**. A path filter on the workflow would
+docs-only PR is mergeable with no suite run. A path filter on the workflow would
 leave the required checks pending forever instead; that is why the classifier is a
 job. If **Changes** fails, it is red and every other job runs anyway.
 
@@ -551,12 +552,11 @@ job of a warm run.
 `workflow_dispatch`. Running `release-candidate.yml` or `release-promote.yml`
 writes to a registry and needs the owner's word, every time.
 
-**The switch at the first alpha.** A public repository's standard runners are free,
-so the reason to narrow goes away. When the repository goes public, change
-`CI_SCOPE: diff` to `CI_SCOPE: full` at the top of `ci.yml`, in its own PR. Then any
-change that runs one job runs all three, and a docs-only change still runs none.
-Nothing else changes, and the job names (the required checks) stay the same. Edit
-this section's tables in the same PR.
+**The switch.** `CI_SCOPE` at the top of `ci.yml` is `full` since the repository went
+public on 2026-12-07: a public repository's standard runners are free, so the reason
+to narrow went away. `CI_SCOPE: diff` runs only the jobs the changed paths ask for,
+and is what the repository ran while it was private. Changing it changes no job name
+(the required checks). Edit this section's tables in the same PR.
 
 ---
 
