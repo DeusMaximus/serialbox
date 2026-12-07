@@ -35,7 +35,7 @@ a large jump either way is worth a look.
 | Frontend build | `npm run build` | `tsc -b` then Vite; also the compile-time check on every static `t("…")` key. |
 | Frontend lint | `npm run lint` | oxlint, then `scripts/check-palette.mjs`: colours come from the tokens in `src/index.css`, never a stock Tailwind palette utility. |
 | E2E (~25) | `npm run test:e2e` | Playwright; reuses an API on `DEV_API_PORT` (8000) and Vite on `DEV_WEB_PORT` (5173), else starts both. The `setup` project claims an **unclaimed** instance through `recovery reset-password --login-name … --reference-currency …` (`E2E_LOGIN_NAME`, `E2E_PASSWORD`, `E2E_REFERENCE_CURRENCY`, default `AUD`; see `e2e/api.ts`) and only signs into a claimed one. `e2e/setup.spec.ts` drives the setup form with every row of the sign-in name and password fixtures, the currency field in three browser locales, and every row of the currency fixture through the text field a browser with no currency list shows; the page is told the instance is unclaimed and its setup request is answered in the page, so it never claims. `e2e/first-claim.spec.ts` (#90) is the one real claim through the form, in a project of its own with no dependency either way: it drops and creates `<the suite's database>_first_claim`, migrates it, starts its own API and Vite on ports the system hands out, reads the setup token from that API's output by its line's shape, claims, checks the stored reference currency in that database, and drops it. It needs a Postgres user that may create databases (the dev `db` container's and CI's are). `npx playwright install chromium` once. |
-| Mutation harness | `uv run python mutation_test.py` | 1064 cases: the CI classifier's 73 (#5; `-k ci-`, about 12 minutes), the sign-in name rule's 6 (#10; `-k login-`), the password and token-name rules' 12 (#21; `-k pw-`, `-k tokname-`), the MCP grant tenant's 7 (#8; `-k grant-`, about 3 minutes), the revisions' 365 (#4, #38 for revision 002's, #41 for its four stops and #58 for revision 003's two checks and its one stop, `-k db-stop`; `-k db-`, about an hour), the refusal-redaction policy's and its route walk's 19 (#9, #35; `-k redact-`), the refusal provenance and output contract's 24 (#34; `-k prov34-`) and its declared bounds, kept records, walk and transport shapes' 19 (#64; `-k prov64-`), what the server declared before its first request, 31 (#67; `-k decl67-`) and the transport's framings' 12 (#68; `-k prov68-`), the request method a kept record names, 10 (#65; `-k method65-`), what the process's other loggers keep and the token expiry's bound, 22 (#69; `-k log69-`), what the process writes outside the logging module, 20 (#79; `-k log79-`), what a kept exception holds of a group and a chain, 10 (#83, #88; `-k log83-`), the guards that end a cycle of exceptions, 3 (#87; `-k log87-`), what `uvicorn.error` keeps of a record made from an exception's text, a lifespan's failure among them, 19 (#98; `-k life98-`), what an import inside `app.main` that fails keeps, 4 (#84; `-k log84-`), the refused token's description 7 (#32; `-k token-refused`), the templates' settings and the stored currency no revision writes, 17 (#19, re-anchored and extended by #58; `-k env19-`, `-k env58-`), the reference currency a first claim chooses, 28 (#58, re-anchored by #70; `-k cur58-`), the membership a first claim creates and its audit row, 13 (#70; `-k mem70-`), the templates' warnings' 12 (#57; `-k env57-`) and the sign-in settings' 8 (#60; `-k env60-`), the schema document's comparisons' 37 (#20; `-k 20-`) and the harness's own verdict's 29 (#78, #106; `-k mut78-`) and its limit's 17 (#87, #93; `-k mut87-`), the address the setup token's log line names, 14 (#75; `-k url75-`), which setup its banner says the token is for, 6 (#103; `-k bind103-`), what a startup refusal points at and that it quotes nothing, 48 (#61; `-k file61-`), how the web image's startup script judges and refuses a `TRUSTED_PROXIES` entry, 41 (#111; `-k proxy111-`), what `recovery reset-password` refuses and that its refusals quote nothing typed, 12 (#102; `-k reset102-`), and what a change of issuer or of sign-in mode ends, 38 (#101, four removed by #125; `-k bind101-`), with the templates' sentences on what it leaves at the provider and on the issuer's spelling, 6 (`-k env101-`), and how a host setting is judged whole by the API and the web image's startup script, and that its refusals quote nothing, 56 (#110; `-k host110-`), and how `recovery reset-password --password-stdin` frames the line it reads, 10 (#120; `-k stdin120-`, about 20 minutes), and the three answers the start's sweep reads a row as, by one clock, 9 (#125; `-k sweep125-`); see "Mutation testing". |
+| Mutation harness | `uv run python mutation_test.py` | 1069 cases: the CI classifier's 73 (#5; `-k ci-`, about 12 minutes), the sign-in name rule's 6 (#10; `-k login-`), the password and token-name rules' 12 (#21; `-k pw-`, `-k tokname-`), the MCP grant tenant's 7 (#8; `-k grant-`, about 3 minutes), the revisions' 365 (#4, #38 for revision 002's, #41 for its four stops and #58 for revision 003's two checks and its one stop, `-k db-stop`; `-k db-`, about an hour), the refusal-redaction policy's and its route walk's 19 (#9, #35; `-k redact-`), the refusal provenance and output contract's 24 (#34; `-k prov34-`) and its declared bounds, kept records, walk and transport shapes' 19 (#64; `-k prov64-`), what the server declared before its first request, 31 (#67; `-k decl67-`) and the transport's framings' 12 (#68; `-k prov68-`), the request method a kept record names, 10 (#65; `-k method65-`), what the process's other loggers keep and the token expiry's bound, 22 (#69; `-k log69-`), what the process writes outside the logging module, 20 (#79; `-k log79-`), what a kept exception holds of a group and a chain, 10 (#83, #88; `-k log83-`), the guards that end a cycle of exceptions, 3 (#87; `-k log87-`), what `uvicorn.error` keeps of a record made from an exception's text, a lifespan's failure among them, 19 (#98; `-k life98-`), what an import inside `app.main` that fails keeps, 4 (#84; `-k log84-`), the refused token's description 7 (#32; `-k token-refused`), the templates' settings and the stored currency no revision writes, 17 (#19, re-anchored and extended by #58; `-k env19-`, `-k env58-`), the reference currency a first claim chooses, 28 (#58, re-anchored by #70; `-k cur58-`), the membership a first claim creates and its audit row, 13 (#70; `-k mem70-`), the templates' warnings' 12 (#57; `-k env57-`) and the sign-in settings' 8 (#60; `-k env60-`), the schema document's comparisons' 37 (#20; `-k 20-`) and the harness's own verdict's 29 (#78, #106; `-k mut78-`) and its limit's 17 (#87, #93; `-k mut87-`), the address the setup token's log line names, 14 (#75; `-k url75-`), which setup its banner says the token is for, 6 (#103; `-k bind103-`), what a startup refusal points at and that it quotes nothing, 48 (#61; `-k file61-`), how the web image's startup script judges and refuses a `TRUSTED_PROXIES` entry, 41 (#111; `-k proxy111-`), what `recovery reset-password` refuses and that its refusals quote nothing typed, 12 (#102; `-k reset102-`), and what a change of issuer or of sign-in mode ends, 38 (#101, four removed by #125; `-k bind101-`), with the templates' sentences on what it leaves at the provider and on the issuer's spelling, 6 (`-k env101-`), and how a host setting is judged whole by the API and the web image's startup script, and that its refusals quote nothing, 56 (#110; `-k host110-`), and how `recovery reset-password --password-stdin` frames the line it reads, 10 (#120; `-k stdin120-`, about 20 minutes), and the three answers the start's sweep reads a row as, by one clock, 9 (#125; `-k sweep125-`), and that `recovery reset-password` reads a `--login-name` typed otherwise in its stored form wherever it uses it, 5 (#118; `-k canon118-`); see "Mutation testing". |
 
 **One pytest session per database.** Two runs against one database interfere: the
 conftest truncates between tests and migrates at session start, and the failure mode
@@ -510,18 +510,20 @@ Two rules hold from the first case:
   instead, so the required name sits on a job without a matrix. That job is skipped,
   under its own name, exactly when the legs are.
 
-**What runs on which event.** The repository is private, so its Actions minutes come
-out of the plan's allowance. Until it is public, a change runs only the jobs it
-touches:
+**What runs on which event.** The repository is public, so its standard runners are
+not metered. A change that runs one job runs all three, and a docs-only change runs
+none:
 
 | Event | Diff classified | Jobs that run |
 | --- | --- | --- |
-| Pull request push | the PR's merge commit against its first parent (the base branch's tip) | the jobs the changed paths ask for |
-| Push to `main` (a squash merge, a hand-off) | `before`..`after`, the whole push | the jobs the changed paths ask for, so a docs-only hand-off runs none |
+| Pull request push | the PR's merge commit against its first parent (the base branch's tip) | all three if any changed path asks for a job, else none |
+| Push to `main` (a squash merge, a hand-off) | `before`..`after`, the whole push | all three if any changed path asks for a job, so a docs-only hand-off runs none |
 | `workflow_dispatch` (Actions → CI → Run workflow, or `gh workflow run ci.yml --ref <branch>`) | none | all three, on that branch's head |
 | `release-candidate.yml` calling CI (the release gate) | none | all three, Integration on amd64 **and arm64** |
 
-What a path asks for (`RULES` in `backend/ci_changes.py`; first match wins):
+What a path asks for (`RULES` in `backend/ci_changes.py`; first match wins). The
+rows are what `CI_SCOPE: diff` runs. Under `full`, a path whose row names any job
+runs all three:
 
 | Paths | Jobs |
 | --- | --- |
@@ -537,8 +539,7 @@ What a path asks for (`RULES` in `backend/ci_changes.py`; first match wins):
 | `*.md` (but the deployment-gate README and `docs/schema.md`), `docs/`, `.agents/`, `LICENSE`, `.claude/`, `.gitignore` | none |
 
 A skipped job reports as skipped, which a required check accepts as passing, so a
-docs-only PR is mergeable with no suite run. Its cost is the one billed minute of
-**Changes**. A path filter on the workflow would
+docs-only PR is mergeable with no suite run. A path filter on the workflow would
 leave the required checks pending forever instead; that is why the classifier is a
 job. If **Changes** fails, it is red and every other job runs anyway.
 
@@ -572,12 +573,11 @@ job of a warm run.
 `workflow_dispatch`. Running `release-candidate.yml` or `release-promote.yml`
 writes to a registry and needs the owner's word, every time.
 
-**The switch at the first alpha.** A public repository's standard runners are free,
-so the reason to narrow goes away. When the repository goes public, change
-`CI_SCOPE: diff` to `CI_SCOPE: full` at the top of `ci.yml`, in its own PR. Then any
-change that runs one job runs all three, and a docs-only change still runs none.
-Nothing else changes, and the job names (the required checks) stay the same. Edit
-this section's tables in the same PR.
+**The switch.** `CI_SCOPE` at the top of `ci.yml` is `full` since the repository went
+public on 2026-12-07: a public repository's standard runners are free, so the reason
+to narrow went away. `CI_SCOPE: diff` runs only the jobs the changed paths ask for,
+and is what the repository ran while it was private. Changing it changes no job name
+(the required checks). Edit this section's tables in the same PR.
 
 ---
 

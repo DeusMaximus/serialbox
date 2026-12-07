@@ -6631,6 +6631,89 @@ CASES += [
     ),
 ]
 
+# --- #118: `recovery reset-password --login-name` reads the name in its stored form
+# wherever it uses it: in the helper that gives, keeps or refuses the name, in the lookup
+# that finds the principal signing in with it, and in a claim. Held by the rows of
+# tests/test_sign_in_changes.py that type the name otherwise. A row typing it in capitals
+# is not named where the mutant would store it: the database's lowercase check refuses
+# that write before the test's assertions run, so the rows named type it between spaces.
+_K118 = "sign_in_changes and stored_form"
+_T118 = _SIC + "test_reset_password_reads_a_name_typed_otherwise_in_its_stored_form"
+_GIVEN118 = (
+    "    name = tenancy.canonical_login_name(login_name)\n"
+    "    if principal.login_name is not None:\n"
+)
+
+
+def _given118(form: str) -> str:
+    return _GIVEN118.replace("tenancy.canonical_login_name(login_name)", form)
+
+
+CASES += [
+    # The issue's mutant: the helper compares, checks and stores the name as typed.
+    (
+        "canon118-given-name-as-typed",
+        _AUTH58,
+        _GIVEN118,
+        _given118("login_name"),
+        _K118,
+        (
+            _T118 + "[asyncio-own-name-and-principal-whitespace-local]",
+            _T118 + "[asyncio-new-name-whitespace-local]",
+            _T118 + "[asyncio-new-name-whitespace-oidc]",
+            _T118 + "[asyncio-held-name-whitespace-local]",
+        ),
+    ),
+    # Half the stored form: the surrounding whitespace removed, or the case folded.
+    (
+        "canon118-given-name-only-stripped",
+        _AUTH58,
+        _GIVEN118,
+        _given118("login_name.strip()"),
+        _K118,
+        (
+            _T118 + "[asyncio-own-name-and-principal-capitals-local]",
+            _T118 + "[asyncio-own-name-and-principal-kelvin-local]",
+        ),
+    ),
+    (
+        "canon118-given-name-only-lowered",
+        _AUTH58,
+        _GIVEN118,
+        _given118("login_name.lower()"),
+        _K118,
+        (
+            _T118 + "[asyncio-own-name-and-principal-whitespace-local]",
+            _T118 + "[asyncio-new-name-whitespace-local]",
+        ),
+    ),
+    # `--login-name` alone looks the principal up by the name as typed, finds none, and
+    # refuses as if nobody signed in with it.
+    (
+        "canon118-lookup-as-typed",
+        _AUTH58,
+        "            session, tenancy.canonical_login_name(login_name)\n        )\n",
+        "            session, login_name\n        )\n",
+        _K118,
+        (
+            _T118 + "[asyncio-own-name-whitespace-local]",
+            _T118 + "[asyncio-own-name-kelvin-local]",
+        ),
+    ),
+    # A claim names its first administrator as typed.
+    (
+        "canon118-claim-as-typed",
+        _AUTH58,
+        "        name = tenancy.canonical_login_name(login_name)\n        currency = ",
+        "        name = login_name\n        currency = ",
+        _K118,
+        (
+            _T118 + "[asyncio-first-claim-whitespace-local]",
+            _T118 + "[asyncio-first-claim-whitespace-oidc]",
+        ),
+    ),
+]
+
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.
 TEST_FILES = ["tests"]

@@ -27,11 +27,11 @@ concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# THE SWITCH for when the repository goes public (.agents/testing-and-review.md → CI):
-# "diff" runs only the jobs a change touches; "full" runs all three for any change
-# that runs one. A docs-only change runs no suite either way.
+# THE SWITCH (.agents/testing-and-review.md → CI): "full" runs all three jobs for any
+# change that runs one; "diff" runs only the jobs a change touches. The repository is
+# public, so it is "full". A docs-only change runs no suite either way.
 env:
-  CI_SCOPE: diff
+  CI_SCOPE: full
 
 jobs:
   # Classifies the change (backend/ci_changes.py). The jobs it skips report as
