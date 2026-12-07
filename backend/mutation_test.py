@@ -5736,10 +5736,10 @@ CASES += [
 # transaction. Held by tests/test_sign_in_changes.py: each answer merged back into another
 # (gone read as unreadable, per collection and in the helper; unreadable read as gone; a
 # record read as unreadable, and as gone; an expired row read as live), and the read
-# judged by the process's clock. A mapping gone read as unreadable has no case: deleting a
-# row that is gone deletes nothing, and a mapping is never counted. An expired row read as
-# live stands for #101's four cases that listed one: the read, not the listing, now says
-# which rows are live.
+# judged by the process's clock. A mapping gone read as unreadable is seen only for an
+# expired mapping, which is still stored (briefed round 1): one already culled is absent,
+# and deleting it again deletes nothing. An expired row read as live stands for #101's four
+# cases that listed one: the read, not the listing, now says which rows are live.
 _T125_GONE = _SIC + "test_a_row_gone_between_the_listing_and_the_read_is_not_one_it_cannot_read"
 _T125_CLOCK = _SIC + "test_the_process_clock_never_decides_which_rows_are_live"
 _T125_EXPIRED = _SIC + "test_an_expired_row_is_gone_at_a_start_that_changes_the_binding"
@@ -5770,6 +5770,14 @@ CASES += [
         "",
         "gone_between and codes and culled",
         (_T125_GONE + "[asyncio-mcp-authorization-codes-is_culled]",),
+    ),
+    (
+        "sweep125-gone-mapping-ended-as-unreadable",
+        _OIDC,
+        "        jti_keys = [jti for jti in jti_keys if jti in mappings_read.live]\n",
+        "",
+        "expired_row_is_gone",
+        (_T125_EXPIRED,),
     ),
     (
         "sweep125-gone-read-as-live",
