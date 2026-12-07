@@ -12,8 +12,10 @@ Coverage, failures and claims stay with the physical item they concern. One serv
 layer serves the web UI, a REST API and an MCP server. Postgres stores the data, and
 the whole thing ships as Docker images run with Compose. MIT licensed.
 
-**Nothing is built yet.** Milestone M0 creates the codebase; until it lands, this
-file states the rules the code will be held to from its first line.
+**The foundation is built and the inventory is not.** Milestone M0 created the
+codebase: sign-in, tokens, the MCP endpoint, settings, every table in `docs/schema.md`,
+the packaged stack and CI. No domain feature exists until M1. The repository is public
+and has no release: the first alpha comes with M1.
 
 ## The brief and what binds
 
@@ -440,7 +442,7 @@ mechanism.
     deployment's own domain. (brief → *Architecture carried over*, *Ways of working*;
     *Open decisions*, Name and licence.)
     *Prevents:* a person's or a deployment's own domain, or a home-network detail, in
-    a history that becomes public at the first alpha.
+    a history that is public.
 
 ## Fixing a defect: sweep the class first
 
@@ -653,6 +655,7 @@ AGENTS.md              # this file; CLAUDE.md is a symlink to it
 HANDOFF.md             # session hand-off log: the five newest entries only
 PROVENANCE.md          # where each copied area came from; how to read `upstream #N`
 LICENSE                # MIT
+README.md              # what Serialbox is and where it is up to, for a visitor
 docker-compose.yml     # the pull-only stack: web (nginx) + api + migrate + db; only web
                        #   is published, on WEB_BIND:WEB_PORT
 docker-compose.build.yml  # explicit source build; CI and review use it
@@ -723,9 +726,9 @@ docs/design.md         # the UI direction: principles, visual language, shell, s
 
 ## Git conventions
 
-- **The repository is private now and becomes public at the first alpha.** Making it
-  public publishes the whole history, so it's treated as public from the first
-  commit. No person's name, real domain outside rule 23's allowances, home-network
+- **The repository is public** (from 2026-12-07, before the first alpha). Every file,
+  commit, issue, PR and comment is published the moment it is pushed or posted, and
+  can't be taken back. No person's name, real domain outside rule 23's allowances, home-network
   detail, purchase record, or local path containing a username, in any file, commit,
   issue, PR or comment. Examples use placeholders (rule 23).
 - **Feature work goes on a branch, then a PR,** never straight to `main`.

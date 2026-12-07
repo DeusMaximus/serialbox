@@ -972,6 +972,97 @@ async def test_the_command_quotes_nothing_typed_into_a_flag():
     assert await _what_recovery_writes() == before
 
 
+# --- reset-password and a name typed otherwise than it is stored (#118) ----------------
+
+#: The names this block's principals sign in with. Each holds a `k`, which the Kelvin
+#: sign (U+212A) lower-cases to: a character the stored form folds.
+KEEPER, KESTREL, LOCKSMITH = "keeper", "kestrel", "locksmith"
+
+#: How the operator types a name: its stored form changed one way each.
+TYPINGS = {
+    "capitals": str.upper,
+    "whitespace": lambda name: f"  {name}\t",
+    "kelvin": lambda name: name.replace("k", "K"),
+}
+
+#: (the instance before the command, `--principal` given, the name `--login-name` types
+#: otherwise, what the command does): a name is the one the principal it acts on ends
+#: with, beside the password; a sentence is the refusal. The first administrator is bound
+#: at the provider, signing in as KEEPER ("named") or with no sign-in name ("nameless"),
+#: and a user signs in as LOCKSMITH, the name another principal holds. "unclaimed" has
+#: no principal, and the command claims it.
+STORED_FORM_ROWS = {
+    "own-name": ("named", False, KEEPER, KEEPER),
+    "own-name-and-principal": ("named", True, KEEPER, KEEPER),
+    "new-name": ("nameless", True, KESTREL, KESTREL),
+    "held-name": ("nameless", True, LOCKSMITH, LOGIN_NAME_HELD),
+    "first-claim": ("unclaimed", False, KEEPER, KEEPER),
+}
+
+
+@pytest.mark.parametrize("mode", ["local", "oidc"])
+@pytest.mark.parametrize("typing", list(TYPINGS))
+@pytest.mark.parametrize("row", list(STORED_FORM_ROWS))
+async def test_reset_password_reads_a_name_typed_otherwise_in_its_stored_form(row, typing, mode):
+    """`reset-password --login-name` typed in capitals, between spaces and a tab, or
+    with a character the stored form folds: the command, as the operator runs it, reads
+    the name in its stored form wherever it uses it. It finds the principal that signs
+    in with it, keeps a principal's own name, gives a new one stored as it is stored,
+    claims an instance under it, and refuses a name another principal holds in the
+    server's sentence, writing nothing. Then started in local mode the password signs
+    in with the stored name, or is refused; in oidc mode the password route does not
+    exist and the provider still signs the administrator in (#118)."""
+    state, principal, name, expected = STORED_FORM_ROWS[row]
+    typed = TYPINGS[typing](name)
+    assert typed != name and typed.strip().lower() == name
+    fake = _provider()
+    argv = ["reset-password", "--login-name", typed, "--password-stdin"]
+    if state == "unclaimed":
+        argv += ["--reference-currency", "AUD"]
+    else:
+        first_id, _ = await claim_principal(
+            login_name=KEEPER if state == "named" else None, oidc=(fake.issuer, OWNER_SUB)
+        )
+        await claim_principal(login_name=LOCKSMITH, role=Role.USER)
+        if principal:
+            argv += ["--principal", str(first_id)]
+    before = await _what_recovery_writes()
+    code, out, err = await asyncio.to_thread(_command, argv)
+    if expected == LOGIN_NAME_HELD:
+        assert (code, out, err) == (1, "", LOGIN_NAME_HELD + "\n")
+        assert await _what_recovery_writes() == before
+    else:
+        assert (code, out, err) == (0, RESET_DONE.format(revoked=0), "")
+        async with get_sessionmaker()() as session:
+            (acted_on,) = await tenancy.administrators(session)
+            credential = (
+                await session.execute(
+                    select(Credential).where(Credential.principal_id == acted_on.id)
+                )
+            ).scalar_one()
+        assert acted_on.login_name == expected
+        assert credentials.verify_password(credential.secret_hash, PASSWORD)
+        after = await _what_recovery_writes()
+        names = sorted(login_name for _, login_name, _ in after["principals"])
+        assert names == ([expected] if state == "unclaimed" else sorted([expected, LOCKSMITH]))
+        if state != "unclaimed":
+            assert acted_on.id == first_id
+            assert [c for c in after["credentials"] if c[0] != str(first_id)] == before[
+                "credentials"
+            ]
+    if mode == "local":
+        async with _local_start() as (_, client):
+            assert await _password_sign_in(client, name) == (
+                403 if expected == LOGIN_NAME_HELD else 200
+            )
+    else:
+        async with _oidc_start(fake) as (live, client):
+            assert await _password_sign_in(client, name) == 404
+            if state != "unclaimed":
+                error, signed_in = await _provider_sign_in(fake, live)
+                assert error is None and signed_in
+
+
 async def test_a_start_in_local_mode_unlinks_every_mcp_client_for_good(
     claimed_through_the_provider,
 ):
