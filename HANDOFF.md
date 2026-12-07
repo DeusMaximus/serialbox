@@ -42,6 +42,33 @@ Template:
 
 ---
 
+## 2026-12-07 — Claude Code (Opus 5.5, worker, lane 1) — #120: a piped password loses exactly one line ending, LF or CRLF
+- **Done:**
+  - PR #135 (closes #120) is at `54aff30`: two commits on `1261706`.
+  - **Merged:** `91b867d`, on the owner's word, at `54aff30`. The Codex connector's opening pass covered that commit and found nothing; it was not asked again. Greptile posted nothing. No briefed round was owed. The orchestrator re-ran the negative control in a worktree of `main`: 14 red / 18 green, the CRLF row red on the sign-in (`403` for `200`). No follow-up issue was proposed or filed.
+  - `backend/app/auth/recovery.py`: `_password_from_line` removes exactly one CRLF or LF from stdin's first line and nothing else. A line still ending in a carriage return is refused with `STDIN_PASSWORD_ENDS_IN_CR` before any database access. The module's usage text and the flag's `--help` describe the framing.
+  - `backend/tests/test_recovery_stdin.py`: 32 tests (16 rows × claimed/unclaimed), run as a real process. Each checks the exit status, the exact output, a sign-in, the stored hash against its near misses, and that a refusal writes nothing.
+  - `backend/mutation_test.py`: 10 `stdin120-*` cases, 10/10 RED, each named row red alone in both states. The harness has 1042 cases.
+  - `.agents/testing-and-review.md`: the count row and the `stdin120-*` history paragraph.
+- **Decisions:** seven Deliberate calls in the PR body, waiting on the owner's approval at merge:
+  1. The framing is the command's concern, not the service's.
+  2. The refusal writes no security event, since none is declared.
+  3. A lone `\r` gets the carriage-return sentence, not the too-short one.
+  4. A carriage return inside the password is kept.
+  5. On POSIX, stdin's text mode translates no line ending (checked directly).
+  6. The tests are in a new file, to stay clear of #125.
+  7. The in-process `_command` helpers are unchanged.
+- **State:**
+  - Full suite at `54aff30`: 4565 passed, 1 xfailed. Ruff and the ingress check are clean. No migration.
+  - Negative control on `main` at `1261706`: 14 red / 18 green. The control worktree is removed.
+  - CI at `54aff30`: all 5 checks passed.
+  - Codex connector: no findings at `54aff30`, not asked again. Greptile has posted nothing.
+  - Lane database `serialbox_test_120` is left for the orchestrator to drop.
+- **Waiting on the owner:** the merge of PR #135, and approval of its seven Deliberate calls.
+- **Next:**
+  - #125 (lane 2) adds `stdin120`'s neighbours in `backend/mutation_test.py` and the count row in `.agents/testing-and-review.md`. Whichever PR merges second takes `main` in with a merge commit and keeps both blocks.
+  - #118, #119, #121 and #126 share `recovery.py`: one at a time, after this one.
+
 ## 2026-12-06 — Claude Code (Fable 5.2, orchestrator) — #102, #106, #111, #101 and #110 merged; #115 to #132 filed; every lane free
 - **Done:**
   - Merged on the owner's word, each after a briefed GO at its merged head: #106 (`f3b2912`), #102 (PR #116, `69c0d53`), #111 (PR #113, `8d9385b`), #101 (PR #122, `1c07bc9`) and #110 (PR #123, `ff44a86`). Each lane's entry is below or in `.agents/handoff/2026-12.md`.
@@ -172,39 +199,3 @@ Template:
     - #111 left `serialbox_add_name` and that echo alone. Follow this PR's pattern there: judge by the API's grammar first, refuse by position, and quote nothing.
   - **Proposal (not filed):** `app/ingress.py` splits `TRUSTED_PROXIES` with `split_csv`. It should use `trusted_proxy_entries`, so the API's ingress reads the list exactly as `Settings` and the script judge it. For every accepted value the two give the same list today (round 1 checked this), so this is consistency, not a live defect.
 - **Merged:** PR #113 as `8d9385b` on 2026-12-05, at head `684d821`, on the owner's word, with Deliberate calls 1–4 and the rule 20 paragraph approved. The round-2 GO was at `f219dcd`; the orchestrator checked that `684d821` adds only the merge of `main` and comment changes in `app/config.py` and the script. Lane 1's worktree, branch and `serialbox_test_111` removed. In flight when this was committed: #110 (lane 1, `N=110`) and #101 (lane 2, `N=101`), no PR from either; each owes a briefed round. Open without a readiness comment: #115, #117, #118, #119, #120, #121.
-
-## 2026-12-05 — Claude Code (Opus 5.5, worker, lane 2) — #102: reset-password refuses a principal with no sign-in name
-- **Done:**
-  - PR #116 at `83113b2`, closing #102. The code is at `743f02c`; `83113b2` adds only the testing doc's counts row and history paragraph. Merged by the owner as `69c0d53`.
-  - `recovery_reset_password` refuses a principal with no sign-in name unless `--login-name` gives it one beside `--principal`. The refusal comes after the write gate and before any write.
-  - `_name_for_its_password` gives the name. It refuses a name another principal holds (`LOGIN_NAME_HELD`, the server's sentence, not the unique key's error) and a name that differs from the principal's own (`LOGIN_NAME_DIFFERS`).
-  - `recovery_principal`'s two refusals, and `rebind-oidc`'s unknown-id refusal, quote nothing typed (rule 20). `--principal`'s argparse type is `_principal_id`, a fixed sentence.
-  - Tests in `tests/test_sign_in_changes.py`:
-    - the headline refusal: 4 rows, no flag or `--principal` alone × local/oidc;
-    - the both-flags success, by mode;
-    - a 29-row literal matrix;
-    - an unknown id, for reset and rebind;
-    - a CLI echo test.
-  - Against `067cad9`: 18 red, 31 green, each red for its intended reason.
-  - 12 `reset102-` mutation cases, all RED on their one named test. The harness has 887 cases. The older `-k recovery` cases: 10 of 10 RED.
-  - Reviews:
-    - The Codex connector found nothing at `83113b2`. That was its one pass; there was no fix commit.
-    - Greptile posted nothing.
-    - The briefed round (GPT-6.1 Sol) gave **GO** at `83113b2`, with one P3 and three pre-existing notes. The author's reply is on the PR thread.
-- **Decisions (Deliberate calls in PR #116; the reviewer overruled none, and the owner merged):**
-  - A `--login-name` that differs from the principal's own is refused, not ignored.
-  - `rebind-oidc`'s unknown-id sentence was changed in this PR.
-  - argparse's `--principal` refusal is replaced.
-  - `--login-name` alone on a name a user holds acts on that user, as before.
-- **State:**
-  - Backend: 4166 passed, 1 xfailed at `743f02c`; CI green at `83113b2`; ruff clean. No migration, no frontend change.
-  - The packaged-stack leg (`docker compose exec api python -m app.auth.recovery …` and the provider network) is run by nobody: the tests drive the command in-process.
-  - Lane 2's worktree and `serialbox_test_102` are left for the orchestrator to remove.
-- **Waiting on the owner:** nothing from #102.
-- **Next:**
-  - #118 (P3, filed on the owner's word): pin `_name_for_its_password`'s canonicalisation. A mutant `name = login_name` survives the matrix (49 passed), because the matrix's names are already canonical. Add non-canonical variants (case, surrounding whitespace, a held name in another spelling) and a mutation case at the helper.
-  - #119: argparse still echoes what was typed: `--older-than-days`, `--password-stdin=<value>`, unknown options, extra positionals, an unknown subcommand.
-  - #120: a CRLF line on `--password-stdin` keeps its carriage return.
-  - #121: `rebind-oidc` on a non-administrator; a rebind leaving two administrators unbound; a principal with no membership. None is reachable in M0.
-  - #101 follows #102. It should decide whether a reset ends MCP grants: today the reset ends only that principal's browser sessions.
-- **Merged:** `69c0d53` on 2026-12-05, at the owner's word, with the briefed round's GO at `83113b2`. #118, #119, #120 and #121 filed. Lane 2's worktree, branch and `serialbox_test_102` removed. #111 (PR #113) has a round-2 GO at `f219dcd` and is taking `main` in; #110 follows it, and #101 is free to start.
