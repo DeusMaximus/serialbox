@@ -373,11 +373,6 @@ async def _sql(statement: str, **params) -> None:
         await session.commit()
 
 
-#: An `auth.mcp_grant_revoked` row for a grant record this instance could not read: it
-#: names no client, and its row no tenant (#122 round 1).
-UNREAD_GRANT_ENDED = (audit.MCP_GRANT_REVOKED, "startup", "ended_by=binding_changed")
-
-
 def _grant_ended(client_id: str, target: str = "startup") -> tuple:
     return (
         audit.MCP_GRANT_REVOKED,
@@ -471,8 +466,9 @@ async def test_what_a_new_issuer_cannot_read_under_a_new_key_never_comes_back(
     """Issuer A under signing key K1, then B under K2, then A and K1 again (#122 round
     1): the old grant's record, its mappings and a code nobody exchanged are another
     key's at B's start, and unreadable, so their binding cannot be told. They are ended
-    there all the same, the grant's row naming no client and no tenant, since nothing
-    about it can be read. Back at A with K1, the old access token, the old refresh token
+    there all the same, the grant's row naming the client and the tenant its row stores
+    beside the record (#124; on `main` it named neither). Back at A with K1, the old
+    access token, the old refresh token
     (the provider would honour it, and sends no id_token) and the old code are all
     refused, and the provider is asked nothing."""
     old, _, _, linked = claimed_through_the_provider
@@ -502,7 +498,7 @@ async def test_what_a_new_issuer_cannot_read_under_a_new_key_never_comes_back(
     in_flight = int(pending is not None)
     assert await _events_since(seen) == sorted(
         [
-            UNREAD_GRANT_ENDED,
+            _grant_ended(linked["client_id"]),
             (audit.SESSIONS_REVOKED, "startup", "count=1"),
             _binding_changed("oidc", sessions=1, grants=1, codes=in_flight, transactions=in_flight),
         ]
@@ -512,7 +508,9 @@ async def test_what_a_new_issuer_cannot_read_under_a_new_key_never_comes_back(
         for row in await _events()
         if row.id not in {e.id for e in seen} and row.event_type == audit.MCP_GRANT_REVOKED
     ]
-    assert grant_row.tenant_id is None
+    async with get_sessionmaker()() as session:
+        caller = await tenancy.caller_for(session, (await _administrator()).id)
+    assert grant_row.tenant_id == caller.tenant_id
 
 
 async def test_a_code_alone_of_the_old_issuer_takes_the_consent_transactions_with_it(
@@ -1089,10 +1087,10 @@ async def test_a_start_in_local_mode_unlinks_every_mcp_client_for_good(
     # (upstream #191), then the binding's; each transaction's rows sorted (`_events_since`).
     [mode, revoked, changed, (kind, target, detail)] = await _events_since(seen)
     assert (revoked[0], mode[0]) == (audit.SESSIONS_REVOKED, audit.AUTH_MODE_CHANGED)
-    # The grant's own row, read or not: whether the record could be read for its client
-    # and tenant depends on the signing key a switch to local mode left in place.
-    assert (kind, target) == (audit.MCP_GRANT_REVOKED, "startup")
-    assert detail.endswith("ended_by=binding_changed"), detail
+    # The grant's own row, read or not: whether the record could be read depends on the
+    # signing key a switch to local mode left in place, and its row names its client
+    # either way (#124).
+    assert (kind, target, detail) == _grant_ended(linked["client_id"])
     assert changed == _binding_changed("local", grants=1, codes=1, transactions=1)
     assert fake.revoked == [] and "POST /revoke" not in fake.calls
     async with _oidc_start(fake) as (live, client):

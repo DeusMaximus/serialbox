@@ -719,13 +719,13 @@ expired, and the choice of record is the `audit_log` row the claim writes.
 
 #### `mcp_oauth_state`
 
-*Instance-scoped.* The MCP OAuth proxy's key-value store: registered clients, consent transactions, authorisation codes, upstream tokens, the issued-token mapping and refresh-token metadata, one `collection` each. Every `value` is encrypted by the application before it reaches the row. The shape and the index name are the storage library's own DDL, owned by the migration so that the library's `CREATE TABLE IF NOT EXISTS` is a no-op. As built by the starter template.
+*Instance-scoped.* The MCP OAuth proxy's key-value store: registered clients, consent transactions, authorisation codes, upstream tokens, the issued-token mapping and refresh-token metadata, one `collection` each. Every `value` is encrypted by the application before it reaches the row, with one addition in the clear: a grant's row keeps, beside its encrypted record, the tenant the grant was issued in and its client's fingerprint, so that a purge that cannot open the record still records its ending against that tenant (#124). Neither is a credential, and both go with the row. The shape and the index name are the storage library's own DDL, owned by the migration so that the library's `CREATE TABLE IF NOT EXISTS` is a no-op. As built by the starter template.
 
 | Column | Type | Null | Meaning, and what a null means |
 | --- | --- | --- | --- |
 | `collection` | text | no | Which of the proxy's collections the row belongs to. |
 | `key` | text | no | The key within the collection. |
-| `value` | jsonb | no | The encrypted entry. A grant's entry names the principal it was issued to. |
+| `value` | jsonb | no | The encrypted entry. A grant's entry names the principal it was issued to, and its row adds, in the clear, the grant's tenant and client fingerprint (#124). |
 | `ttl` | double precision | yes | The library's time-to-live. Null: none. |
 | `created_at` | timestamptz | yes | The library's own column, nullable as the library declares it. |
 | `expires_at` | timestamptz | yes | Null: does not expire. |

@@ -1043,8 +1043,9 @@ async def test_a_transaction_started_before_a_restart_completes_after_it():
 
 async def test_every_stored_value_is_encrypted_and_holds_no_token_in_clear():
     """upstream §5.6 credential leakage: the state table never holds an upstream token
-    in clear — every row is the Fernet envelope, and neither the provider's
-    tokens nor the issued ones appear anywhere in it."""
+    in clear — every row is the Fernet envelope, a grant's with its attribution beside
+    it (#124), and neither the provider's tokens nor the issued ones appear anywhere in
+    it."""
     fake = FakeIdp()
     await _bind_administrator()
     async with oauth_app(fake) as (_, client):
@@ -1058,8 +1059,12 @@ async def test_every_stored_value_is_encrypted_and_holds_no_token_in_clear():
         "mcp-refresh-tokens",
     }
     dump = json.dumps([value for _, value in rows])
-    for _, value in rows:
-        assert set(value) == {"__encrypted_data__", "__encryption_version__"}, value.keys()
+    for collection, value in rows:
+        envelope = {"__encrypted_data__", "__encryption_version__"}
+        if collection == "mcp-upstream-tokens":
+            # The grant's tenant and its client's fingerprint (#124).
+            envelope.add("serialbox_attribution")
+        assert set(value) == envelope, value.keys()
     for secret in (
         fake.next_token["access_token"],
         fake.next_token["refresh_token"],
@@ -2784,11 +2789,12 @@ async def test_the_recovery_command_purges_the_grants_unread_without_a_signing_k
     """The command as the operator runs it, on the process settings — local
     mode here, so no signing key (the null of the value axis): the rows are
     purged unread, no record is decrypted, no provider is asked, the audit row
-    per grant names no client, and the output counts what happened."""
+    per grant names the client and the tenant its row stores beside the record
+    (#124), and the output counts what happened."""
     fake = FakeIdp()
     await _bind_administrator()
     async with oauth_app(fake) as (_, client):
-        await link(client, fake)
+        linked = await link(client, fake)
     assert "mcp-upstream-tokens" in {c for c, _ in await _state_rows()}
     assert await asyncio.to_thread(recovery.main, ["rebind-oidc"]) == 0
     assert {c for c, _ in await _state_rows()} == {"mcp-oauth-proxy-clients"}
@@ -2798,11 +2804,14 @@ async def test_the_recovery_command_purges_the_grants_unread_without_a_signing_k
     ) in capsys.readouterr().out
     assert fake.revoked == [] and "POST /revoke" not in fake.calls
     (row,) = await _events(audit.MCP_GRANT_REVOKED)
-    assert (row.detail, row.principal_kind, row.client_address) == (
-        "ended_by=rebind",
+    (issued,) = await _events(audit.MCP_GRANT_ISSUED)
+    assert (row.detail, row.tenant_id, row.principal_kind, row.client_address) == (
+        f"client={_audit_reference(linked['client_id'])} ended_by=rebind",
+        issued.tenant_id,
         "internal",
         "host",
     )
+    assert row.tenant_id is not None
     (run,) = await _events(audit.RECOVERY_RUN)
     assert run.detail == "sessions_revoked=0 grants_purged=1 codes_purged=0"
 

@@ -407,14 +407,18 @@ CASES += [
         _GRANT_TENANCY,
         _EVERY_ENDING,
     ),
-    # …and the host-side rebind purge.
+    # …and the host-side rebind purge. Since #124 a grant's row stores its tenant beside
+    # the record, and names the same one, so only a row that stores none (a grant from
+    # before #124) shows the record's own tenant missing.
     (
         "grant-purge-no-tenant",
         _OIDC,
         "tenant_id = _grant_tenant(record)",
         "tenant_id = None",
         _GRANT_TENANCY,
-        _EVERY_ENDING,
+        (
+            f"{_GRANT_TESTS}test_a_grant_from_before_124_is_attributed_from_its_record_when_it_is_read",
+        ),
     ),
     # Where the record's tenant comes from: the issuing principal at issuance…
     (
@@ -5743,9 +5747,9 @@ CASES += [
     (
         "bind101-sweep-unread-grant-row-gone",
         _OIDC,
-        '        record = records.get(grant_id)\n        detail = f"ended_by={ended_by}"\n',
+        "        record = records.get(grant_id)\n        stored = attributions.get(grant_id)\n",
         "        record = records.get(grant_id)\n        if record is None:\n            continue\n"
-        '        detail = f"ended_by={ended_by}"\n',
+        "        stored = attributions.get(grant_id)\n",
         "never_comes_back and refresh",
         (_T101_REKEYED + "[asyncio-refresh]",),
     ),
@@ -6065,6 +6069,126 @@ CASES += [
         '        {"collection": collection, "digests": _digests(keys), "clock": _now()},\n',
         "process_clock and new",
         (_T125_CLOCK + "[asyncio-new]",),
+    ),
+]
+
+# --- #124: a grant's row keeps its attribution beside its encrypted record, the tenant it
+# was issued in and its client's fingerprint, so a purge that cannot open the record (the
+# rebind under another key, a start in local mode with no key, a start under another key)
+# still records its ending against them; a grant with none ends with `tenant=unknown`.
+# Held by tests/test_mcp_oauth_tenancy.py. The write (dropped; the raw client id written
+# in its place), the read (dropped; each of its shape checks loosened), the fixed word
+# (dropped; the tenant guessed from the other grant), and the removal. The attribution is
+# part of its grant's row, so it cannot outlive the row: each removal case keeps a grant's
+# row past the ending or the expiry that should take it (the rebind's and a local start's
+# delete, a start's selective delete, a client's revocation, the cull), and the test sees
+# the attribution left in the clear before it sees the record.
+_STATE124 = ROOT / "app/auth/mcp_oauth_state.py"
+_T124 = "tests/test_mcp_oauth_tenancy.py::"
+_T124_UNREAD = _T124 + "test_a_purge_that_cannot_read_a_grant_attributes_its_ending_from_its_row"
+_T124_NONE = _T124 + "test_a_grant_with_no_attribution_is_ended_with_no_tenant_and_says_so"
+_T124_EXPIRED = _T124 + "test_an_expired_grant_takes_its_attribution_with_it"
+_T124_CLEAR = _T124 + "test_nothing_a_grant_stores_in_the_clear_is_a_credential"
+CASES += [
+    (
+        "attr124-write-none",
+        _STATE124,
+        "                envelope[ATTRIBUTION_KEY] = attribution.stored()\n",
+        "                pass\n",
+        "purge_that_cannot_read",
+        (_T124_UNREAD,),
+    ),
+    (
+        "attr124-write-raw-client-id",
+        _STATE124,
+        'external_reference(str(record.get("client_id") or ""))',
+        'str(record.get("client_id") or "")',
+        "nothing_a_grant_stores",
+        (_T124_CLEAR,),
+    ),
+    (
+        "attr124-read-none",
+        _OIDC,
+        "    attributions = await _attributions(session, grant_ids)\n",
+        "    attributions = {}\n",
+        "purge_that_cannot_read",
+        (_T124_UNREAD,),
+    ),
+    (
+        "attr124-read-any-client-text",
+        _STATE124,
+        "    if not isinstance(client, str) or not _CLIENT_REFERENCE.fullmatch(client):\n",
+        "    if not isinstance(client, str):\n",
+        "no_attribution and raw_client_id",
+        (_T124_NONE,),
+    ),
+    (
+        "attr124-read-any-tenant-spelling",
+        _STATE124,
+        '    if tenant_id is None or stored["tenant_id"] != str(tenant_id):\n',
+        "    if tenant_id is None:\n",
+        "no_attribution and spelled_otherwise",
+        (_T124_NONE,),
+    ),
+    (
+        "attr124-read-another-field",
+        _STATE124,
+        '    if not isinstance(stored, dict) or set(stored) != {"tenant_id", "client"}:\n',
+        '    if not isinstance(stored, dict) or not {"tenant_id", "client"} <= set(stored):\n',
+        "no_attribution and another_field",
+        (_T124_NONE,),
+    ),
+    (
+        "attr124-unknown-unsaid",
+        _OIDC,
+        '            detail = f"{UNATTRIBUTED} {detail}"\n',
+        "            pass\n",
+        "no_attribution and none",
+        (_T124_NONE,),
+    ),
+    (
+        "attr124-unknown-guessed",
+        _OIDC,
+        "        if tenant_id is None and stored is not None:\n"
+        "            tenant_id = stored.tenant_id\n",
+        "        if tenant_id is None:\n"
+        "            tenant_id = (stored or next(iter(attributions.values()))).tenant_id\n",
+        "no_attribution and none",
+        (_T124_NONE,),
+    ),
+    (
+        "attr124-removal-purge-keeps-grants",
+        _OIDC,
+        'f"DELETE FROM {MCP_OAUTH_STATE_TABLE} WHERE collection IN :collections"',
+        'f"DELETE FROM {MCP_OAUTH_STATE_TABLE} WHERE collection IN :collections "'
+        "\"AND collection <> 'mcp-upstream-tokens'\"",
+        "purge_that_cannot_read and rebind",
+        (_T124_UNREAD,),
+    ),
+    (
+        "attr124-removal-start-keeps-grants",
+        _OIDC,
+        "        await _delete_rows(session, GRANT_COLLECTION, ended_grants)\n",
+        "",
+        "purge_that_cannot_read and start_under",
+        (_T124_UNREAD,),
+    ),
+    (
+        "attr124-removal-revocation-keeps-the-row",
+        _MCP_OAUTH,
+        "        return await self._inner.delete(key=key, collection=collection)\n",
+        "        return True\n",
+        "every_grant_ending and revoke_access_token",
+        _EVERY_ENDING,
+    ),
+    (
+        "attr124-removal-cull-keeps-grants",
+        _STATE124,
+        '"WHERE expires_at IS NOT NULL AND expires_at < now()"',
+        '"WHERE expires_at IS NOT NULL AND expires_at < now() "\n'
+        "                \"AND collection <> 'mcp-upstream-tokens'\"",
+        "expired_grant_takes",
+        (_T124_EXPIRED,),
     ),
 ]
 

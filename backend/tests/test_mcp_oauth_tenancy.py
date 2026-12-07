@@ -13,6 +13,12 @@ still names the tenant. And the tenant id is never in an issued token: a
 proxy-issued JWT is signed, not encrypted, and its payload is the client's to
 read (rule 15: nothing in the UI, API or MCP exposes the tenant key).
 
+A purge that cannot read a grant's record (the rebind under another signing key, a
+start in local mode with no key, a start in OIDC mode under another key) attributes its
+ending from what the grant's row stores beside the record: its tenant and its client's
+fingerprint, in the clear, written with the record and gone with it (#124). A grant
+whose row stores none is ended with no tenant and says so, and nothing guesses one.
+
 Two principals in two tenants throughout, so a tenant that came from the wrong
 place — the default tenant, the other grant's, a lookup — shows.
 """
@@ -24,8 +30,13 @@ import secrets
 import uuid
 
 import pytest
-from sqlalchemy import delete
+from sqlalchemy import delete, text
 
+from app.auth.mcp_oauth_state import (
+    GRANT_COLLECTION,
+    MCP_OAUTH_STATE_TABLE,
+    state_value_opener,
+)
 from app.config import Settings
 from app.db import get_sessionmaker
 from app.main import create_app
@@ -33,7 +44,15 @@ from app.models import Membership, PrincipalRecord, Role, Tenant
 from app.services import audit, tenancy
 from app.services import oidc as oidc_module
 from tests.conftest import give_reference_currency, second_tenant
-from tests.oidc_fake import ISSUER, OWNER_SUB, SIGNING_KEY_HEX, FakeIdp, oidc_settings
+from tests.oidc_fake import (
+    CLIENT_SECRET,
+    ISSUER,
+    OTHER_SIGNING_KEY_HEX,
+    OWNER_SUB,
+    SIGNING_KEY_HEX,
+    FakeIdp,
+    oidc_settings,
+)
 from tests.test_mcp_oauth import (
     _audit_reference,
     _bind_administrator,
@@ -45,6 +64,7 @@ from tests.test_mcp_oauth import (
     link,
     oauth_app,
     refresh,
+    register,
     revoke,
 )
 
@@ -206,6 +226,8 @@ async def test_every_grant_ending_records_the_principal_and_tenant_it_was_issued
             assert grants[sub]["status"] == 200, grants[sub]["body"]
             if renewed_first:
                 await _renew(client, fake, grants[sub], sub, expires_in=lifetime)
+        # The control for what follows: each grant's row holds its attribution (#124).
+        assert await _attributions_in_the_clear() == _attributed(grants, principals)
         if ending == "rebind_purge":
             owner_principal = principals[OWNER_SUB][0]
             async with get_sessionmaker()() as session:
@@ -218,6 +240,8 @@ async def test_every_grant_ending_records_the_principal_and_tenant_it_was_issued
                 await _end(client, fake, ending, grants[sub], other)
     if ending in UNDER_ANOTHER_BINDING:
         await _end_under_another_binding(ending, grants, monkeypatch)
+    # The attribution went with its grant, whichever path ended it (#124).
+    await _nothing_of_the_tenants_in_the_clear(principals)
     assert "mcp-upstream-tokens" not in {c for c, _ in await _state_rows()}
     rows = await _events(audit.MCP_GRANT_REVOKED)
     assert len(rows) == 2
@@ -316,7 +340,12 @@ async def test_no_issued_token_carries_a_tenant_id():
             issued.append((sub, grant["body"]))
             await _renew(client, fake, grant, sub, expires_in=300)
             issued.append((sub, grant["body"]))
-        stored = json.dumps(await _state_rows())
+        stored = json.dumps(
+            [
+                {k: v for k, v in value.items() if k != ATTRIBUTION_KEY or c != GRANT_COLLECTION}
+                for c, value in await _state_rows()
+            ]
+        )
     tenant_spellings = {
         spelling
         for _, tenant_id in principals.values()
@@ -330,5 +359,374 @@ async def test_no_issued_token_carries_a_tenant_id():
             assert not [s for s in tenant_spellings if s in dumped], (sub, half, payload)
             assert not [k for k in _keys(payload) if "tenant" in k.lower()], (sub, half)
     assert len(issued) == 4
-    # Where the tenant does travel — the grant record — it is encrypted too.
+    # Where the tenant does travel — the grant record — it is encrypted too, and in the
+    # clear only as its row's attribution, beside the record (#124).
     assert not [s for s in tenant_spellings if s in stored]
+
+
+# --- a grant's attribution, beside its record (#124) ---------------------------------------
+
+#: The purges that end every grant at once, each run where every grant record is
+#: unreadable to it — a literal, never read from the code under test: `recovery
+#: rebind-oidc` under another signing key, a start in local mode with no signing key, and
+#: a start in OIDC mode, at the same issuer, under another signing key.
+UNREAD_PURGES = [
+    "rebind_under_another_key",
+    "start_in_local_mode_without_a_key",
+    "start_under_another_key",
+]
+#: What each purge's `auth.mcp_grant_revoked` row says it was: (target, ended_by).
+PURGED_AS = {
+    "rebind_under_another_key": ("recovery rebind-oidc", "rebind"),
+    "start_in_local_mode_without_a_key": ("startup", "binding_changed"),
+    "start_under_another_key": ("startup", "binding_changed"),
+}
+#: Where the stored value keeps the encrypted record: the one key a reader of the clear
+#: leaves out. The library's spelling, written here rather than imported from it.
+ENCRYPTED = "__encrypted_data__"
+#: Where a grant's stored value keeps its attribution beside the record, written here
+#: rather than imported, so that the tests import on a tree that has none.
+ATTRIBUTION_KEY = "serialbox_attribution"
+
+
+async def _clear_values() -> list[tuple[str, str, dict]]:
+    """Every row of the state table as (collection, key, what its value holds in the
+    clear): the stored value without the encrypted record."""
+    async with get_sessionmaker()() as session:
+        rows = await session.execute(
+            text(f"SELECT collection, key, value FROM {MCP_OAUTH_STATE_TABLE}")
+        )
+        return [
+            (collection, key, {name: v for name, v in value.items() if name != ENCRYPTED})
+            for collection, key, value in rows
+        ]
+
+
+def _attributed(
+    grants: dict[str, dict], principals: dict[str, tuple[uuid.UUID, uuid.UUID]]
+) -> set[tuple[str, str, str]]:
+    """The attributions the grants' rows should hold: (collection, tenant, client)."""
+    return {
+        (GRANT_COLLECTION, str(principals[sub][1]), _audit_reference(grant["client_id"]))
+        for sub, grant in grants.items()
+    }
+
+
+async def _attributions_in_the_clear() -> set[tuple[str, str, str]]:
+    """Every attribution the table holds in the clear, as (collection, tenant, client)."""
+    found = set()
+    for collection, _, value in await _clear_values():
+        if ATTRIBUTION_KEY in value:
+            attribution = value[ATTRIBUTION_KEY]
+            assert set(attribution) == {"tenant_id", "client"}, attribution
+            found.add((collection, attribution["tenant_id"], attribution["client"]))
+    return found
+
+
+async def _nothing_of_the_tenants_in_the_clear(
+    principals: dict[str, tuple[uuid.UUID, uuid.UUID]],
+) -> None:
+    """What an ended or expired grant leaves: no row of any collection holds an
+    attribution, or either tenant's id in any spelling, in the clear."""
+    dumped = json.dumps(await _clear_values())
+    assert ATTRIBUTION_KEY not in dumped
+    for _, tenant_id in principals.values():
+        for spelling in (str(tenant_id), tenant_id.hex, str(tenant_id).upper()):
+            assert spelling not in dumped, spelling
+
+
+async def _link_both(
+    principals: dict[str, tuple[uuid.UUID, uuid.UUID]], *, renewed_first: bool = False
+) -> dict[str, dict]:
+    """One grant for each tenant's administrator, under the usual signing key, and,
+    `renewed_first`, each rewritten once by a refresh."""
+    fake = FakeIdp()
+    grants: dict[str, dict] = {}
+    async with oauth_app(fake) as (_, client):
+        for sub in principals:
+            grants[sub] = await link(client, fake, sub=sub)
+            assert grants[sub]["status"] == 200, grants[sub]["body"]
+            if renewed_first:
+                await _renew(client, fake, grants[sub], sub, expires_in=300)
+    assert await _attributions_in_the_clear() == _attributed(grants, principals)
+    return grants
+
+
+async def _records_unreadable_to(purge: str) -> None:
+    """The control: the purge cannot read any grant record. In local mode with no key it
+    opens nothing; under another key, each record opens under the key that wrote it and
+    not under the purge's."""
+    if purge == "start_in_local_mode_without_a_key":
+        return
+    written = state_value_opener(oidc_settings())
+    purging = state_value_opener(oidc_settings(mcp_oauth_signing_key=OTHER_SIGNING_KEY_HEX))
+    async with get_sessionmaker()() as session:
+        stored = (
+            await session.execute(
+                text(f"SELECT value::text FROM {MCP_OAUTH_STATE_TABLE} WHERE collection = :c"),
+                {"c": GRANT_COLLECTION},
+            )
+        ).scalars()
+        stored = list(stored)
+    assert len(stored) == 2
+    assert all(written(value) is not None and purging(value) is None for value in stored)
+
+
+async def _purge_unread(purge: str, principals: dict[str, tuple[uuid.UUID, uuid.UUID]]) -> None:
+    """Run `purge` where it cannot read the grant records."""
+    if purge == "rebind_under_another_key":
+        async with get_sessionmaker()() as session:
+            outcome = await oidc_module.recovery_rebind_oidc(
+                session,
+                settings=oidc_settings(mcp_oauth_signing_key=OTHER_SIGNING_KEY_HEX),
+                principal_id=principals[OWNER_SUB][0],
+            )
+        # Nothing was read, so there is nothing to ask the provider to revoke.
+        assert (outcome.grants_purged, outcome.upstream) == (2, [])
+    elif purge == "start_in_local_mode_without_a_key":
+        live = create_app(Settings(auth_mode="local", mcp_oauth_signing_key=""), authorization=True)
+        async with live.router.lifespan_context(live):
+            pass
+    else:
+        async with oauth_app(FakeIdp(), mcp_oauth_signing_key=OTHER_SIGNING_KEY_HEX):
+            pass
+
+
+async def _endings() -> list[tuple[str, uuid.UUID | None, str | None, str | None, object]]:
+    """Every `auth.mcp_grant_revoked` row: (detail, tenant, target, principal kind,
+    principal), sorted by detail."""
+    rows = await _events(audit.MCP_GRANT_REVOKED)
+    return sorted(
+        (row.detail, row.tenant_id, row.target, row.principal_kind, row.principal_id)
+        for row in rows
+    )
+
+
+@pytest.mark.parametrize("renewed_first", [False, True], ids=["as_issued", "after_a_refresh"])
+@pytest.mark.parametrize("purge", UNREAD_PURGES)
+async def test_a_purge_that_cannot_read_a_grant_attributes_its_ending_from_its_row(
+    purge, renewed_first
+):
+    """Two tenants, one grant each, and a purge that can read neither record (#124): each
+    `auth.mcp_grant_revoked` row names its own grant's tenant and client, read from what
+    the grant's row stores beside the record, and the attribution goes with the grant.
+    On `main` both rows had no tenant and no client. `after_a_refresh` is the row
+    rewritten by a refresh, which writes the attribution again."""
+    principals = await _two_tenants()
+    grants = await _link_both(principals, renewed_first=renewed_first)
+    await _records_unreadable_to(purge)
+    await _purge_unread(purge, principals)
+    await _nothing_of_the_tenants_in_the_clear(principals)
+    assert GRANT_COLLECTION not in {c for c, _ in await _state_rows()}
+    target, ended_by = PURGED_AS[purge]
+    assert await _endings() == sorted(
+        (
+            f"client={_audit_reference(grants[sub]['client_id'])} ended_by={ended_by}",
+            tenant_id,
+            target,
+            "internal",
+            None,
+        )
+        for sub, (_, tenant_id) in principals.items()
+    )
+
+
+#: What a grant's row can hold beside its record that is no attribution to believe — a
+#: literal: nothing, as a grant issued before #124 holds, and four shapes no writer makes,
+#: each from the attribution written (`{"tenant_id": …, "client": …}`) and the grant's
+#: client id. Each is the second tenant's grant's, so the default tenant is the wrong
+#: answer.
+NOT_BELIEVED = {
+    "none": None,
+    "the_raw_client_id": lambda written, client_id: {**written, "client": client_id},
+    "a_tenant_spelled_otherwise": lambda written, _: {
+        **written,
+        "tenant_id": uuid.UUID(written["tenant_id"]).hex,
+    },
+    "another_field": lambda written, _: {**written, "subject": SECOND_SUB},
+    "not_an_object": lambda written, _: written["tenant_id"],
+}
+
+
+async def _store_beside_the_second_grant(principals, grants, stored: str) -> None:
+    """Replace what the second tenant's grant's row holds beside its record by
+    `NOT_BELIEVED[stored]`: remove it, or write it in another shape."""
+    tenant_id = str(principals[SECOND_SUB][1])
+    where = "WHERE collection = :collection AND value -> :attribution ->> 'tenant_id' = :tenant"
+    params = {"collection": GRANT_COLLECTION, "attribution": ATTRIBUTION_KEY, "tenant": tenant_id}
+    async with get_sessionmaker()() as session:
+        if stored == "none":
+            statement = f"UPDATE {MCP_OAUTH_STATE_TABLE} SET value = value - :attribution {where}"
+        else:
+            written = {
+                "tenant_id": tenant_id,
+                "client": _audit_reference(grants[SECOND_SUB]["client_id"]),
+            }
+            params["stored"] = json.dumps(
+                NOT_BELIEVED[stored](written, grants[SECOND_SUB]["client_id"])
+            )
+            statement = (
+                f"UPDATE {MCP_OAUTH_STATE_TABLE} SET value = jsonb_set(value, "
+                f"ARRAY[CAST(:attribution AS text)], CAST(:stored AS jsonb)) {where}"
+            )
+        changed = await session.execute(text(statement), params)
+        assert changed.rowcount == 1
+        await session.commit()
+
+
+@pytest.mark.parametrize("stored", list(NOT_BELIEVED))
+@pytest.mark.parametrize("purge", UNREAD_PURGES)
+async def test_a_grant_with_no_attribution_is_ended_with_no_tenant_and_says_so(purge, stored):
+    """A grant whose row stores no attribution beside its record, as one issued before
+    #124 does, or one of a shape no writer makes, is ended by a purge that cannot read the
+    record all the same, and its row names no tenant and no client: its detail says the
+    tenant is unknown, in a fixed word, and nothing guesses one, the default tenant
+    included. The other tenant's grant is attributed as ever. On `main` the row said
+    nothing of its tenant: no tenant read as none (rule 6)."""
+    principals = await _two_tenants()
+    grants = await _link_both(principals)
+    await _store_beside_the_second_grant(principals, grants, stored)
+    await _records_unreadable_to(purge)
+    await _purge_unread(purge, principals)
+    await _nothing_of_the_tenants_in_the_clear(principals)
+    assert GRANT_COLLECTION not in {c for c, _ in await _state_rows()}
+    target, ended_by = PURGED_AS[purge]
+    owner_tenant = principals[OWNER_SUB][1]
+    assert await _endings() == sorted(
+        [
+            (
+                f"client={_audit_reference(grants[OWNER_SUB]['client_id'])} ended_by={ended_by}",
+                owner_tenant,
+                target,
+                "internal",
+                None,
+            ),
+            (f"tenant=unknown ended_by={ended_by}", None, target, "internal", None),
+        ]
+    )
+
+
+async def test_an_expired_grant_takes_its_attribution_with_it():
+    """The attribution is part of its grant's row, so it expires with the grant (#124):
+    once the rows are past their expiry, the proxy's cull, which a registration runs,
+    removes both, and nothing of either tenant is left in the clear. Until the cull the
+    expired rows still hold it, which no purge ends or audits (#125), so the cull is
+    what removed it."""
+    principals = await _two_tenants()
+    grants = await _link_both(principals)
+    async with get_sessionmaker()() as session:
+        await session.execute(
+            text(
+                f"UPDATE {MCP_OAUTH_STATE_TABLE} SET expires_at = now() - interval '1 minute' "
+                "WHERE collection = :collection"
+            ),
+            {"collection": GRANT_COLLECTION},
+        )
+        await session.commit()
+    assert await _attributions_in_the_clear() == _attributed(grants, principals)
+    async with oauth_app(FakeIdp()) as (_, client):
+        for grant in grants.values():
+            assert (await initialize(client, grant["body"]["access_token"])).status_code == 401
+        assert (await register(client)).status_code == 201
+    await _nothing_of_the_tenants_in_the_clear(principals)
+    assert GRANT_COLLECTION not in {c for c, _ in await _state_rows()}
+    assert await _events(audit.MCP_GRANT_REVOKED) == []
+
+
+async def test_nothing_a_grant_stores_in_the_clear_is_a_credential():
+    """What the state table holds in the clear, read from the rows themselves (#124):
+    every value is the encrypted record and its version, and a grant's row adds its
+    attribution, the tenant the grant was issued in and its client's fingerprint, and
+    nothing else. None of it is a token the provider or the proxy issued, an id_token, a
+    subject, an authorization code or verifier, a client id as the client sent it, or the
+    proxy's client secret — after a link and after a refresh, for both tenants."""
+    fake = FakeIdp()
+    principals = await _two_tenants()
+    grants: dict[str, dict] = {}
+    credentials = [CLIENT_SECRET, *principals]
+    async with oauth_app(fake) as (_, client):
+        for sub in principals:
+            grant = grants[sub] = await link(client, fake, sub=sub)
+            assert grant["status"] == 200, grant["body"]
+            issued = [grant["body"]["access_token"], grant["body"]["refresh_token"]]
+            credentials += [*issued, grant["client_id"], grant["code"], grant["verifier"]]
+            credentials += [fake.next_token[k] for k in ("access_token", "refresh_token")]
+            credentials.append(fake.next_token["id_token"])
+            await _renew(client, fake, grant, sub, expires_in=300)
+            credentials += [grant["body"]["access_token"], grant["body"]["refresh_token"]]
+            credentials += [fake.next_refresh[k] for k in ("access_token", "refresh_token")]
+            credentials.append(fake.next_refresh["id_token"])
+    clear = await _clear_values()
+    assert {collection for collection, _, _ in clear} >= {GRANT_COLLECTION}
+    for collection, _, value in clear:
+        expected = {"__encryption_version__"}
+        if collection == GRANT_COLLECTION:
+            expected.add(ATTRIBUTION_KEY)
+        assert set(value) == expected, (collection, value)
+    assert await _attributions_in_the_clear() == _attributed(grants, principals)
+    dumped = json.dumps([value for _, _, value in clear])
+    assert not [c for c in credentials if c in dumped]
+
+
+#: The purges that end every grant at once and can read every grant record — a literal:
+#: the rebind and a start in local mode under the signing key that wrote them, and a
+#: start at another issuer.
+READ_PURGES = ["rebind_purge", "start_in_local_mode", "start_at_another_issuer"]
+
+
+@pytest.mark.parametrize("purge", READ_PURGES)
+async def test_a_grant_from_before_124_is_attributed_from_its_record_when_it_is_read(
+    purge, monkeypatch
+):
+    """A grant whose row stores no attribution beside its record, as one issued before
+    #124, and whose record the purge can read: its ending names the tenant and client its
+    record holds, as it did before #124, and not `tenant=unknown`. Only such a row shows
+    the record's own tenant: wherever an attribution is stored it names the same one."""
+    monkeypatch.setattr(oidc_module, "get_settings", oidc_settings, raising=False)
+    principals = await _two_tenants()
+    grants = await _link_both(principals)
+    for sub in principals:
+        await _strip_attribution(principals[sub][1])
+    assert await _attributions_in_the_clear() == set()
+    if purge == "rebind_purge":
+        async with get_sessionmaker()() as session:
+            outcome = await oidc_module.recovery_rebind_oidc(
+                session, principal_id=principals[OWNER_SUB][0]
+            )
+        assert outcome.grants_purged == 2
+    else:
+        await _end_under_another_binding(purge, grants, monkeypatch)
+    assert GRANT_COLLECTION not in {c for c, _ in await _state_rows()}
+    target, ended_by = (
+        ("recovery rebind-oidc", "rebind")
+        if purge == "rebind_purge"
+        else ("startup", "binding_changed")
+    )
+    assert await _endings() == sorted(
+        (
+            f"client={_audit_reference(grants[sub]['client_id'])} ended_by={ended_by}",
+            tenant_id,
+            target,
+            "internal",
+            None,
+        )
+        for sub, (_, tenant_id) in principals.items()
+    )
+
+
+async def _strip_attribution(tenant_id: uuid.UUID) -> None:
+    """Remove what the grant issued in `tenant_id` stores beside its record."""
+    async with get_sessionmaker()() as session:
+        changed = await session.execute(
+            text(
+                f"UPDATE {MCP_OAUTH_STATE_TABLE} SET value = value - :attribution "
+                "WHERE collection = :collection AND value -> :attribution ->> 'tenant_id' = :tenant"
+            ),
+            {
+                "collection": GRANT_COLLECTION,
+                "attribution": ATTRIBUTION_KEY,
+                "tenant": str(tenant_id),
+            },
+        )
+        assert changed.rowcount == 1
+        await session.commit()

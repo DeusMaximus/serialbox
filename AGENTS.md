@@ -233,7 +233,11 @@ mechanism.
     proxy's state store (client registrations, consent transactions, authorization
     codes, token mappings: registration is anonymous by protocol, so a row per
     registration would let anyone fill the table; the grants issued and ended are
-    audited), and the `last_used_at` touches on sessions and tokens. Also declared
+    audited, each ending in the tenant the grant was issued in, which its row keeps
+    beside the encrypted record with its client's fingerprint, so that a purge that
+    cannot open the record still attributes it, and an ending nothing attributes, a
+    grant's from before #124, says `tenant=unknown`), and the `last_used_at` touches
+    on sessions and tokens. Also declared
     (#2, and #3 for the two rows revision 001 adds): the schema's own seed rows — the
     default tenant, the instance-settings singleton, the default tenant's settings row
     and its Devices section, which a migration inserts. No principal writes them, they

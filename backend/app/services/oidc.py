@@ -78,6 +78,7 @@ from app import error_codes
 from app.auth import credentials
 from app.auth.budget import FailureBudgets
 from app.auth.mcp_oauth_state import (
+    ATTRIBUTION_KEY,
     CODE_COLLECTION,
     ENDED_BY_BINDING_CHANGE,
     ENDED_BY_REBIND,
@@ -86,8 +87,10 @@ from app.auth.mcp_oauth_state import (
     GRANT_LOCK_NAMESPACE,
     JTI_COLLECTION,
     TRANSACTION_COLLECTION,
+    GrantAttribution,
     lock_key,
     state_value_opener,
+    stored_attribution,
 )
 from app.auth.principal import anonymous, internal
 from app.auth.setup_token import SetupCase, SetupToken
@@ -117,6 +120,11 @@ CLOCK_LEEWAY = 60
 #: The signature algorithms accepted on an id_token — asymmetric only, so the
 #: client secret can never sign one.
 ID_TOKEN_ALGORITHMS = ("RS256", "ES256", "PS256")
+#: What an `auth.mcp_grant_revoked` row's detail says when a purge ends a grant whose
+#: tenant nothing it can read names (#124): the record unread and no attribution stored
+#: beside it, which only a grant issued before #124 lacks. The row's tenant is then
+#: null, which here means unknown and not none (rule 6), and nothing guesses one.
+UNATTRIBUTED = "tenant=unknown"
 
 _DISCOVERY = "/.well-known/openid-configuration"
 _PROVIDER_UNAVAILABLE = (
@@ -1146,8 +1154,11 @@ async def _purge_mcp_grants(
     left (the rotated refresh token, not the one the provider just retired) and
     nothing writes it back afterwards; then the records read for what the
     provider can be asked to revoke; then the delete, and one
-    `auth.mcp_grant_revoked` row per grant, in the tenant its record names (#8;
-    none when the record went unread), on `target` and naming `ended_by`. An
+    `auth.mcp_grant_revoked` row per grant, in the tenant its record names (#8),
+    or, for a record that went unread, the one its row stores beside it with its
+    client's fingerprint (`_attributions`, #124), on `target` and naming `ended_by`;
+    a grant with neither, issued before #124, names no tenant and says so
+    (`UNATTRIBUTED`). An
     authorization code issued and not yet
     exchanged is read the same way — it already carries the provider's
     token response, the credential a grant would hold five minutes later — for
@@ -1167,8 +1178,9 @@ async def _purge_mcp_grants(
     every grant record, mapping and code this instance cannot read. An unreadable
     row is another signing key's, and its binding cannot be told; kept, it would
     come back to life with that key, at that key's issuer (#122 round 1). It is
-    ended as a grant or a code like any other, and a grant's row names no tenant and
-    no client, as the rebind's does for a record it cannot read. Every row is
+    ended as a grant or a code like any other, and a grant's row names the tenant and
+    client its row stores beside the record, as the rebind's does for a record it
+    cannot read (#124). Every row is
     listed, and each is read in the caller's transaction, live by one clock, the
     database's `now()` there (`_read`, #125). So the read that decides a deletion has
     three answers: a record read, kept or ended by the binding it names; a live row
@@ -1203,6 +1215,11 @@ async def _purge_mcp_grants(
     codes_read = await _read(session, CODE_COLLECTION, code_keys, open_value)
     mappings_read = await _read(session, JTI_COLLECTION, jti_keys, open_value)
     records, pending, mappings = grants_read.records, codes_read.records, mappings_read.records
+    # Who each ending is recorded against (#124): the record's own tenant and client when
+    # it was read, else what the row stores of them beside it, which needs no key, read
+    # here, before anything is deleted. A grant with neither names no tenant, and says so,
+    # and nothing guesses one.
+    attributions = await _attributions(session, grant_ids)
     if keep_issuer is None:
         ended_grants, ended_codes = grant_ids, code_keys
         await session.execute(
@@ -1240,15 +1257,24 @@ async def _purge_mcp_grants(
     upstream: list[PurgedGrant] = []
     for grant_id in ended_grants:
         record = records.get(grant_id)
-        detail = f"ended_by={ended_by}"
-        tenant_id = None
+        stored = attributions.get(grant_id)
+        client, tenant_id = None, None
         if record is not None:
             client_id = str(record.get("client_id") or "")
-            detail = f"client={audit.external_reference(client_id)} {detail}"
+            client = audit.external_reference(client_id)
             tenant_id = _grant_tenant(record)
             token, hint = _upstream_credential(record)
             if token is not None:
                 upstream.append(PurgedGrant(client_id=client_id, token=token, token_type_hint=hint))
+        elif stored is not None:
+            client = stored.client
+        if tenant_id is None and stored is not None:
+            tenant_id = stored.tenant_id
+        detail = f"ended_by={ended_by}"
+        if tenant_id is None:
+            detail = f"{UNATTRIBUTED} {detail}"
+        if client is not None:
+            detail = f"client={client} {detail}"
         await audit.record_event(
             session,
             audit.MCP_GRANT_REVOKED,
@@ -1268,6 +1294,36 @@ async def _purge_mcp_grants(
             client_id = str(record.get("client_id") or "")
             upstream.append(PurgedGrant(client_id=client_id, token=token, token_type_hint=hint))
     return _Purged(grants=len(ended_grants), codes=len(ended_codes), upstream=upstream)
+
+
+async def _attributions(session: AsyncSession, keys: list[str]) -> dict[str, GrantAttribution]:
+    """What each grant row under `keys` stores of its attribution beside its record
+    (`ATTRIBUTION_KEY`, #124), read in the caller's transaction without opening the
+    record, so whatever signing key wrote it, or with none. Every row the purge ends is
+    read, live or expired: the rebind and a start in local mode end an expired row too,
+    and its ending is attributed like any other. A row that stores none (a grant issued
+    before #124), or whose attribution is not of the shape written, is absent here. A
+    key is matched by its digest, never bound itself (T10)."""
+    if not keys:
+        return {}
+    rows = await session.execute(
+        text(
+            f"SELECT key, (value -> :attribution)::text FROM {MCP_OAUTH_STATE_TABLE} "
+            "WHERE collection = :collection "
+            "AND encode(sha256(convert_to(key, 'UTF8')), 'hex') IN :digests"
+        ).bindparams(bindparam("digests", expanding=True)),
+        {
+            "attribution": ATTRIBUTION_KEY,
+            "collection": GRANT_COLLECTION,
+            "digests": _digests(keys),
+        },
+    )
+    found: dict[str, GrantAttribution] = {}
+    for key, stored in rows:
+        attribution = stored_attribution(json.loads(stored)) if stored is not None else None
+        if attribution is not None:
+            found[key] = attribution
+    return found
 
 
 async def _keys(session: AsyncSession, collection: str) -> list[str]:

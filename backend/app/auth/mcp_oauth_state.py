@@ -15,8 +15,11 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-from collections.abc import Callable
-from typing import TYPE_CHECKING
+import re
+import uuid
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, SupportsFloat
 
 import asyncpg
 from cryptography.fernet import Fernet
@@ -28,6 +31,7 @@ from sqlalchemy.engine import make_url
 
 from app.config import Settings
 from app.models import MCP_OAUTH_STATE_TABLE
+from app.services.audit import external_reference
 from app.services.text import is_storable_text
 
 if TYPE_CHECKING:
@@ -186,13 +190,127 @@ def asyncpg_dsn(database_url: str) -> str:
     return url.render_as_string(hide_password=False)
 
 
+# --- a grant's attribution (#124) ---------------------------------------------------------
+
+#: The key, beside the encrypted envelope in a grant record's stored value, of what the
+#: grant's ending is audited with: the tenant it was issued in and its client's
+#: fingerprint, the two things an `auth.mcp_grant_revoked` row shows of it. Kept outside
+#: the envelope so that a purge reads them whatever signing key the instance has, or
+#: none (#124): local mode needs no key, and a record another key wrote cannot be
+#: opened. It is part of the grant's own row, so it is written by the statement that
+#: writes the record (at issuance, and again at every refresh), deleted by the one that
+#: deletes it, and expires with it.
+ATTRIBUTION_KEY = "serialbox_attribution"
+#: The shape `audit.external_reference` gives a client id: the only client text an
+#: attribution holds, and the only one a purge believes of what it reads.
+_CLIENT_REFERENCE = re.compile(r"sha256:[0-9a-f]{64}")
+
+
+@dataclass(frozen=True)
+class GrantAttribution:
+    """Who a grant's ending is recorded against: the tenant the grant was issued in, and
+    its client's fingerprint (`audit.external_reference`), never the client id itself.
+    Neither is a credential: the row it is stored in already shows both."""
+
+    tenant_id: uuid.UUID
+    client: str
+
+    def stored(self) -> dict[str, str]:
+        return {"tenant_id": str(self.tenant_id), "client": self.client}
+
+
+def _tenant(value: object) -> uuid.UUID | None:
+    """A tenant id as a record or an attribution holds it, or None for anything else."""
+    if isinstance(value, uuid.UUID):
+        return value
+    if not isinstance(value, str):
+        return None
+    try:
+        return uuid.UUID(value)
+    except ValueError:
+        return None
+
+
+def grant_attribution(record: Mapping[str, Any]) -> GrantAttribution | None:
+    """A grant record's attribution, as written: the tenant it names and its client id's
+    fingerprint. None for a record that names no tenant, which has nothing to attribute
+    its ending to."""
+    tenant_id = _tenant(record.get("tenant_id"))
+    if tenant_id is None:
+        return None
+    return GrantAttribution(tenant_id, external_reference(str(record.get("client_id") or "")))
+
+
+def stored_attribution(stored: object) -> GrantAttribution | None:
+    """The attribution a grant row stores beside its record (`ATTRIBUTION_KEY`), read
+    without opening the record. None for a row that stores none, which a grant issued
+    before #124 does not, or one whose shape is not the one written: a tenant id that is
+    a canonical UUID and a client fingerprint, and nothing else. What is believed of it
+    is text the server made, so a purge never writes into the security-event log what the
+    row did not get from the server (rule 20)."""
+    if not isinstance(stored, dict) or set(stored) != {"tenant_id", "client"}:
+        return None
+    tenant_id, client = _tenant(stored["tenant_id"]), stored["client"]
+    if tenant_id is None or stored["tenant_id"] != str(tenant_id):
+        return None
+    if not isinstance(client, str) or not _CLIENT_REFERENCE.fullmatch(client):
+        return None
+    return GrantAttribution(tenant_id, client)
+
+
+class AttributingEncryptionWrapper(FernetEncryptionWrapper):
+    """The store's encrypting wrapper, which also writes a grant record's attribution
+    beside its envelope (#124). Every value is encrypted as the library encrypts it; a
+    value of the grant collection gets `ATTRIBUTION_KEY` too, made from the record being
+    written, so whichever writer puts a grant record (the record gate, or a path of the
+    SDK's this module has not enumerated) writes its attribution in the same statement.
+    The envelope's own two keys are all the library reads back: a read ignores the
+    attribution."""
+
+    def _envelope(self, value: Mapping[str, Any], collection: str | None) -> dict[str, Any]:
+        envelope = self._encrypt_value(dict(value))
+        if collection == GRANT_COLLECTION:
+            attribution = grant_attribution(value)
+            if attribution is not None:
+                envelope[ATTRIBUTION_KEY] = attribution.stored()
+        return envelope
+
+    async def put(
+        self,
+        key: str,
+        value: Mapping[str, Any],
+        *,
+        collection: str | None = None,
+        ttl: SupportsFloat | None = None,
+    ) -> None:
+        return await self.key_value.put(
+            key=key, value=self._envelope(value, collection), collection=collection, ttl=ttl
+        )
+
+    async def put_many(
+        self,
+        keys: Sequence[str],
+        values: Sequence[Mapping[str, Any]],
+        *,
+        collection: str | None = None,
+        ttl: SupportsFloat | None = None,
+    ) -> None:
+        return await self.key_value.put_many(
+            keys=keys,
+            values=[self._envelope(value, collection) for value in values],
+            collection=collection,
+            ttl=ttl,
+        )
+
+
 def build_state_store(settings: Settings) -> tuple[OAuthStateStore, FernetEncryptionWrapper]:
     """The store and its encrypting wrapper for `settings`: the proxy's, and the
-    rebind's when it reads the grant records it is about to purge."""
+    rebind's when it reads the grant records it is about to purge. The wrapper writes
+    a grant record's attribution beside it (`AttributingEncryptionWrapper`, #124)."""
     store = OAuthStateStore(
         url=asyncpg_dsn(settings.database_url), table_name=MCP_OAUTH_STATE_TABLE
     )
-    wrapped = FernetEncryptionWrapper(
+    wrapped = AttributingEncryptionWrapper(
         key_value=store,
         fernet=Fernet(storage_key(settings.mcp_oauth_signing_key_bytes)),
         raise_on_decryption_error=False,
