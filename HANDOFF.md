@@ -42,6 +42,34 @@ Template:
 
 ---
 
+## 2026-12-07 — Claude Code (Opus 5.5, worker, lane 2) — #125: a row gone between the sweep's listing and its read is not one it cannot read
+- **Done:**
+  - PR #136 (closes #125), head `a60cf93`. Briefed GO at `feadfa8` (round 1) and at `a60cf93` (round 2), both from Codex GPT-6.1 Sol, with no P1–P3 findings.
+  - **Merged:** `ff1320b`, on the owner's word, at `a60cf93`. #125 closed. The Codex connector's opening pass found nothing at `feadfa8` and was not asked again. Neither round raised a P3, so no follow-up issue was filed. The orchestrator redid the merge of `main` mechanically (one conflicted document, no other difference from `9709516`) and ran `sweep125-gone-mapping-ended-as-unreadable` at `a60cf93` (RED).
+  - `oidc._read` reads the listed rows in the sweep's own transaction, live by the database's `now()`, and answers readable, live-but-unreadable, or gone (expired or deleted). `_purge_mcp_grants` drops gone rows before deciding in OIDC mode, so they are not ended, counted or audited and trigger no consent purge.
+  - `_keys` lists every row; only the read decides liveness.
+  - `mcp_oauth_state.state_value_opener` opens a stored value with the store's own Fernet wrapper.
+  - Tests in `tests/test_sign_in_changes.py` (new block before #103's): 10 cases.
+  - Harness: 9 `sweep125-*` cases added; 4 `bind101-sweep-expired-*`/`liveness-never-asked` removed; `bind101-sweep-mappings-not-listed` re-anchored. 1047 cases.
+  - Round 1's three record corrections are answered at `a60cf93`:
+    - `9709516` merges `main` at `0fe3823` (#120). Only the testing doc conflicted.
+    - `a60cf93` adds the mapping-filter case.
+    - Reply: https://github.com/DeusMaximus/serialbox/pull/136#issuecomment-7471595652, edited after round 2 for the conflict count.
+  - Round 2's two editorial notes are answered in prose, with no push: https://github.com/DeusMaximus/serialbox/pull/136#issuecomment-7472463549. The PR body carries call 3's clock qualification throughout and records both rounds.
+- **Decisions:**
+  - The six Deliberate calls; neither round overruled any.
+  - Call 3 is qualified: under a fast process clock, the rebind and local start now keep attribution, and the rebind revokes upstream. No test pins this.
+  - Call 4 is corrected: an expired mapping is still stored, so its filter is observable.
+- **State:**
+  - Suite at `a60cf93`: 4575 passed, 1 xfailed, by me and by CI. Ruff is clean; anchors pass.
+  - `sweep125` 9/9 RED (round 2 also replayed it and `stdin120` 10/10). `bind101`, `grant-`, `env101` and `env60` were RED at `feadfa8`.
+  - CI at `a60cf93`: all 5 checks passed. Codex connector: no findings at `feadfa8`, not asked again. Greptile has posted nothing.
+  - Lane database `serialbox_test_125` left for the orchestrator to drop.
+- **Waiting on the owner:** the merge, at `a60cf93`.
+- **Next:**
+  - #124 edits `_purge_mcp_grants` and waits for this PR. Its unread-grant rows now come only from live rows the sweep cannot open, never from gone ones.
+  - Possible follow-up, not filed: a test pinning the rebind's upstream revocation under a fast process clock (call 3).
+
 ## 2026-12-07 — Claude Code (Opus 5.5, worker, lane 1) — #120: a piped password loses exactly one line ending, LF or CRLF
 - **Done:**
   - PR #135 (closes #120) is at `54aff30`: two commits on `1261706`.
@@ -154,48 +182,3 @@ Template:
 - **Round 2 (after this entry was written):** GO at `81dfc50` with one new P3, a row that expires between the sweep's listing and its read is purged as unreadable. Filed as #125. Round 1's P3 is filed as #124.
 - **Waiting on the owner:** the remedy for #124 (attribution kept outside the encrypted record, or an exception declared in rule 17), and whether `reset-password` ends a principal's MCP grants (#126). Both carry `owner`.
 - **Next:** #124, #125 and #126 are filed and unstarted. Out of scope and untouched: #117 to #121. The remote branch `101-binding-change-ends-credentials` still exists on `origin`.
-
-## 2026-12-05 — Claude Code (Opus 5.5, worker, lane 1) — #111: nginx's startup script judges each TRUSTED_PROXIES entry as the API does
-- **Done:**
-  - PR #113, closing #111. Merged by the owner as `8d9385b` at head `684d821`.
-  - The script (`frontend/nginx/15-serialbox-server-names.envsh`):
-    - Checks each `TRUSTED_PROXIES` entry against one grammar in POSIX `sh` before rendering it. The grammar is an IPv4 or IPv6 address, then optionally `/` and a decimal prefix in its family's range.
-    - Refuses by position only, in the API's sentence: `TRUSTED_PROXIES entry N is not an IP address or a CIDR range`.
-    - Has no stand-in word for an absent prefix (the round-1 `/none` P1).
-  - `Settings._validate_trusted_proxies` holds the same grammar. `trusted_proxy_entries` in `app/config.py` trims ASCII's six whitespace bytes and skips empty entries without counting them.
-  - Rule 20 has a paragraph on the startup script, and `.env.example` says a CIDR range takes a prefix length.
-  - Tests in `tests/test_ingress.py`:
-    - one 60-row corpus with literal verdicts, run through the whole script and through `Settings`;
-    - the position-only refusal;
-    - a refused entry never rendered, read in an `EXIT` trap because `dash` and busybox `ash` end the shell on the refusal;
-    - a seeded 3,000-entry agreement test that calls `serialbox_is_trusted_proxy` directly.
-  - `test_settings_errors.py` rows.
-  - 41 `proxy111-*` mutation cases; two `file61` cases re-anchored. The harness has 928 cases.
-  - Reviews:
-    - Codex connector: one P1 (`/none`) at `43ba17c`, fixed at `25fb01b`. Its re-review was at `f5374bb`.
-    - Briefed round 1 at `f5374bb` was **NO-GO**. Its P2 was IPv4-mapped hops, declined and filed as #117. Its P3 was the negative-control claim: 57 behavioural reds plus 1 red for a function `main` lacks. Six corrections followed: two comments at `f219dcd`, the rest in the PR body.
-    - Briefed round 2 at `f219dcd` was **GO**, with two P3 wording follow-ups. The zone comments were fixed at `684d821`, in `config.py` and in the script. The T2 input wording was fixed in the body: three non-empty entries and an empty field.
-  - Greptile posted nothing.
-- **Decisions** (the owner approved Deliberate calls 1–4 and the rule 20 paragraph at merge):
-  - `TRUSTED_PROXIES` now refuses, on both sides:
-    - a netmask or host mask after the slash;
-    - a zone, whatever the interface;
-    - a leading-zero prefix (`/08`, which both parsers read);
-    - `255.255.255.255` in its dotted spelling (the hex `::ffff:ffff:ffff` is accepted);
-    - whitespace other than ASCII's six.
-  - An existing `.env` holding a netmask, host mask or link-local zone now stops `api` and `web` at start, naming the entry by position.
-- **State:**
-  - At `684d821`: backend suite 4239 passed, 1 xfailed; mutation `proxy111-` 41 RED and `reset102-` 12 RED; ruff and `render_ingress.py --check` clean. CI was green at `f219dcd`.
-  - T2 ran at `a9a9afd` (189 `ok`) and in the reviewer's run at `f5374bb` (186 `ok`), 0 failing in both. `ingress_matrix.py` reads no `TRUSTED_PROXIES`; the cause of the difference is unconfirmed.
-  - No packaged stack or lane images are left. The orchestrator removes the worktree, the branch and `serialbox_test_111`.
-- **Waiting on the owner:** what an IPv4-mapped address means for trust (#117).
-- **Next:**
-  - **#117:**
-    - nginx tests a mapped hop such as `::ffff:192.0.2.1` against IPv4 networks. `app/ingress.py`'s chain walk keeps it as IPv6. The same configuration therefore resolves different clients: four reproduced rows, among them `192.0.2.0/24` and `::/0`.
-    - This was on `main` before #111. It needs a decision on mapped peers and mapped networks, held through nginx and `IngressPolicy`.
-  - **#110, `server_name`:**
-    - The script's `serialbox: server_name …` line prints host entries whole, so `ALLOWED_HOSTS=pw-secret@app.example` and `WEB_BIND=pw-secret@x` land in `docker compose logs web`.
-    - `ALLOWED_HOSTS=app.example;pw` reaches the `server_name` directive with its `;`.
-    - #111 left `serialbox_add_name` and that echo alone. Follow this PR's pattern there: judge by the API's grammar first, refuse by position, and quote nothing.
-  - **Proposal (not filed):** `app/ingress.py` splits `TRUSTED_PROXIES` with `split_csv`. It should use `trusted_proxy_entries`, so the API's ingress reads the list exactly as `Settings` and the script judge it. For every accepted value the two give the same list today (round 1 checked this), so this is consistency, not a live defect.
-- **Merged:** PR #113 as `8d9385b` on 2026-12-05, at head `684d821`, on the owner's word, with Deliberate calls 1–4 and the rule 20 paragraph approved. The round-2 GO was at `f219dcd`; the orchestrator checked that `684d821` adds only the merge of `main` and comment changes in `app/config.py` and the script. Lane 1's worktree, branch and `serialbox_test_111` removed. In flight when this was committed: #110 (lane 1, `N=110`) and #101 (lane 2, `N=101`), no PR from either; each owes a briefed round. Open without a readiness comment: #115, #117, #118, #119, #120, #121.
