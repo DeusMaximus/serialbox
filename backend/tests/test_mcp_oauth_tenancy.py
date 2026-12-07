@@ -666,3 +666,67 @@ async def test_nothing_a_grant_stores_in_the_clear_is_a_credential():
     assert await _attributions_in_the_clear() == _attributed(grants, principals)
     dumped = json.dumps([value for _, _, value in clear])
     assert not [c for c in credentials if c in dumped]
+
+
+#: The purges that end every grant at once and can read every grant record — a literal:
+#: the rebind and a start in local mode under the signing key that wrote them, and a
+#: start at another issuer.
+READ_PURGES = ["rebind_purge", "start_in_local_mode", "start_at_another_issuer"]
+
+
+@pytest.mark.parametrize("purge", READ_PURGES)
+async def test_a_grant_from_before_124_is_attributed_from_its_record_when_it_is_read(
+    purge, monkeypatch
+):
+    """A grant whose row stores no attribution beside its record, as one issued before
+    #124, and whose record the purge can read: its ending names the tenant and client its
+    record holds, as it did before #124, and not `tenant=unknown`. Only such a row shows
+    the record's own tenant: wherever an attribution is stored it names the same one."""
+    monkeypatch.setattr(oidc_module, "get_settings", oidc_settings, raising=False)
+    principals = await _two_tenants()
+    grants = await _link_both(principals)
+    for sub in principals:
+        await _strip_attribution(principals[sub][1])
+    assert await _attributions_in_the_clear() == set()
+    if purge == "rebind_purge":
+        async with get_sessionmaker()() as session:
+            outcome = await oidc_module.recovery_rebind_oidc(
+                session, principal_id=principals[OWNER_SUB][0]
+            )
+        assert outcome.grants_purged == 2
+    else:
+        await _end_under_another_binding(purge, grants, monkeypatch)
+    assert GRANT_COLLECTION not in {c for c, _ in await _state_rows()}
+    target, ended_by = (
+        ("recovery rebind-oidc", "rebind")
+        if purge == "rebind_purge"
+        else ("startup", "binding_changed")
+    )
+    assert await _endings() == sorted(
+        (
+            f"client={_audit_reference(grants[sub]['client_id'])} ended_by={ended_by}",
+            tenant_id,
+            target,
+            "internal",
+            None,
+        )
+        for sub, (_, tenant_id) in principals.items()
+    )
+
+
+async def _strip_attribution(tenant_id: uuid.UUID) -> None:
+    """Remove what the grant issued in `tenant_id` stores beside its record."""
+    async with get_sessionmaker()() as session:
+        changed = await session.execute(
+            text(
+                f"UPDATE {MCP_OAUTH_STATE_TABLE} SET value = value - :attribution "
+                "WHERE collection = :collection AND value -> :attribution ->> 'tenant_id' = :tenant"
+            ),
+            {
+                "collection": GRANT_COLLECTION,
+                "attribution": ATTRIBUTION_KEY,
+                "tenant": str(tenant_id),
+            },
+        )
+        assert changed.rowcount == 1
+        await session.commit()

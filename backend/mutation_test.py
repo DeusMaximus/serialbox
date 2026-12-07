@@ -407,14 +407,18 @@ CASES += [
         _GRANT_TENANCY,
         _EVERY_ENDING,
     ),
-    # …and the host-side rebind purge.
+    # …and the host-side rebind purge. Since #124 a grant's row stores its tenant beside
+    # the record, and names the same one, so only a row that stores none (a grant from
+    # before #124) shows the record's own tenant missing.
     (
         "grant-purge-no-tenant",
         _OIDC,
         "tenant_id = _grant_tenant(record)",
         "tenant_id = None",
         _GRANT_TENANCY,
-        _EVERY_ENDING,
+        (
+            f"{_GRANT_TESTS}test_a_grant_from_before_124_is_attributed_from_its_record_when_it_is_read",
+        ),
     ),
     # Where the record's tenant comes from: the issuing principal at issuance…
     (
