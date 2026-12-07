@@ -35,7 +35,7 @@ import importlib
 import inspect
 import pkgutil
 from pathlib import Path
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
 from typing import Annotated, Any, Literal
 
 import pytest
@@ -454,26 +454,65 @@ def _bound_in(function: ast.AST) -> set[str]:
     return names
 
 
-def unheld_build_calls(source: str, namespace: dict[str, Any], held: set[int]) -> list[str]:
-    """Every place `source` uses `_build` other than to call it with a model the server
-    holds (`held`, by identity): a first argument that is not a module-level name, or
-    one a function around the call binds again, or one that names any other object; and
-    `_build` itself taken as a value."""
+def _resolved(node: ast.expr, namespace: dict[str, Any]) -> Any:
+    """The object a name or a dotted attribute names in `namespace`, read without calling
+    anything but `getattr`; None when it names nothing there."""
+    if isinstance(node, ast.Name):
+        return namespace.get(node.id)
+    if isinstance(node, ast.Attribute):
+        base = _resolved(node.value, namespace)
+        return None if base is None else getattr(base, node.attr, None)
+    return None
+
+
+def _build_aliases(tree: ast.AST) -> set[str]:
+    """Every name an import in `tree` binds to `_build`, at any depth:
+    `from app.mcp import _build as build` binds `build`."""
+    return {
+        alias.asname or alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+        if alias.name == "_build"
+    }
+
+
+def _is_build(node: ast.AST, namespace: dict[str, Any], aliases: set[str], target: Any) -> bool:
+    """Whether `node` reaches `_build`: by its own name or a name an import binds to it,
+    by a name or a dotted attribute that names the function object (`server._build`
+    after `import app.mcp as server`), or by any attribute spelled `_build`."""
+    if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+        return (
+            node.id == "_build"
+            or node.id in aliases
+            or (target is not None and _resolved(node, namespace) is target)
+        )
+    if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load):
+        return node.attr == "_build" or (
+            target is not None and _resolved(node, namespace) is target
+        )
+    return False
+
+
+def unheld_build_calls(
+    source: str, namespace: dict[str, Any], held: set[int], target: Any = _build
+) -> list[str]:
+    """Every place `source` reaches `_build` (`target`: by its name, an import's alias,
+    or a module's attribute) other than to call it with a model the server holds
+    (`held`, by identity): a first argument that is not a module-level name, or one a
+    function around the call binds again, or one that names any other object; and
+    `_build` itself taken as a value. A reach through `getattr` with a computed name or
+    through `eval` is not seen: `_build`'s identity check refuses what it is handed."""
     tree = ast.parse(source)
     parents: dict[ast.AST, ast.AST] = {}
     for parent in ast.walk(tree):
         for child in ast.iter_child_nodes(parent):
             parents[child] = parent
-    called = {
-        id(node.func)
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-    }
+    aliases = _build_aliases(tree)
+    called = {id(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
     found: list[str] = []
     for node in ast.walk(tree):
-        if not (isinstance(node, ast.Name) and node.id == "_build"):
-            continue
-        if not isinstance(node.ctx, ast.Load):
+        if not _is_build(node, namespace, aliases, target):
             continue
         if id(node) not in called:
             found.append(f"line {node.lineno}: _build taken as a value")
@@ -589,6 +628,39 @@ UNHELD = [
         "Module = _schema_for('x')\n\nasync def tool():\n    return _build(Module, None)\n",
         id="a module-level class the server never declared",
     ),
+    pytest.param(
+        "from app.mcp import _build as build\n\n"
+        "async def tool(allowed):\n    return build(_schema_for(allowed), None)\n",
+        id="_build imported under another name",
+    ),
+    pytest.param(
+        "import app.mcp as server\n\n"
+        "async def tool(allowed):\n    return server._build(_schema_for(allowed), None)\n",
+        id="_build called as a module's attribute",
+    ),
+    pytest.param(
+        "async def tool(allowed):\n"
+        "    from app.mcp import _build as build\n"
+        "    return build(_schema_for(allowed), None)\n",
+        id="_build imported under another name in the body",
+    ),
+    pytest.param(
+        "async def tool(allowed):\n"
+        "    import app.mcp as server\n"
+        "    return server._build(_schema_for(allowed), None)\n",
+        id="_build called as the attribute of a module imported in the body",
+    ),
+    pytest.param(
+        "import app.mcp\n\n"
+        "async def tool(allowed):\n    return app.mcp._build(_schema_for(allowed), None)\n",
+        id="_build called through the package path",
+    ),
+    pytest.param(
+        "import app.mcp as server\n\n"
+        "Module = _schema_for('x')\n\n"
+        "async def tool():\n    return server._build(Module, None)\n",
+        id="an undeclared module-level class through a module's attribute",
+    ),
 ]
 
 
@@ -605,6 +677,44 @@ def test_the_call_site_check_passes_a_declared_model():
     source = _PRELUDE + (
         "async def tool(name):\n    return _build(TokenCreate, 'data', name=name, scopes=[])\n"
     )
+    namespace: dict[str, Any] = {}
+    exec(compile(source, "<probe>", "exec"), namespace)  # noqa: S102
+    assert unheld_build_calls(source, namespace, _held()) == []
+
+
+@pytest.mark.parametrize("spelled", ["builder", "helpers.make"])
+def test_the_call_site_check_reaches_build_re_exported_under_another_name(spelled):
+    """A name or a module attribute that another module bound to `_build` (a re-export
+    the source being read never spells) is the function object in the module's namespace,
+    and the check finds it there."""
+    source = f"async def tool(allowed):\n    return {spelled}(_schema_for(allowed), None)\n"
+    namespace: dict[str, Any] = {}
+    exec(compile(_PRELUDE, "<probe>", "exec"), namespace)  # noqa: S102
+    namespace["builder"] = _build
+    namespace["helpers"] = SimpleNamespace(make=_build)
+    assert unheld_build_calls(source, namespace, _held()) != []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(
+            "from app.mcp import _build as build\n\n"
+            "async def tool(name):\n    return build(TokenCreate, 'data', name=name, scopes=[])\n",
+            id="imported under another name",
+        ),
+        pytest.param(
+            "import app.mcp as server\n\n"
+            "async def tool(name):\n"
+            "    return server._build(TokenCreate, 'data', name=name, scopes=[])\n",
+            id="a module's attribute",
+        ),
+    ],
+)
+def test_the_call_site_check_passes_a_declared_model_however_build_is_reached(body):
+    """The wider reach's positive control: an alias or a module's attribute handed a model
+    the server holds is not flagged."""
+    source = _PRELUDE + body
     namespace: dict[str, Any] = {}
     exec(compile(source, "<probe>", "exec"), namespace)  # noqa: S102
     assert unheld_build_calls(source, namespace, _held()) == []

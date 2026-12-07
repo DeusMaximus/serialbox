@@ -2537,6 +2537,12 @@ _T_FIXED_ONCE = (f"{_DECL}test_the_snapshot_is_read_only_and_fixed_once",)
 _T_REGISTERED_VALUE = (f"{_DECL}test_a_registered_rule_shows_only_the_value_it_registered",)
 _T_DECLARED_BOUND = (f"{_DECL}test_build_still_names_a_declared_model_s_bound",)
 _T_CHECK_REACH = (f"{_DECL}test_the_call_site_check_reaches_each_way_to_hand_build_another_class",)
+_T_CHECK_RE_EXPORT = (
+    f"{_DECL}test_the_call_site_check_reaches_build_re_exported_under_another_name",
+)
+_T_CHECK_PASSES_REACHED = (
+    f"{_DECL}test_the_call_site_check_passes_a_declared_model_however_build_is_reached",
+)
 CASES += [
     # A parameter no declaration states is shown again, whatever it holds: the trust the
     # backstop used to give a parameter it could not find in the request.
@@ -2808,6 +2814,58 @@ CASES += [
         "            if namespace.get(first.id) is None:\n",
         "call_site_check_reaches and module",
         _T_CHECK_REACH,
+    ),
+    # ...misses `_build` imported under another name inside a body (#67's review, round 1:
+    # the check matched only the spelling `_build`).
+    (
+        "decl67-check-import-alias",
+        _DECLARED_TESTS,
+        "            or node.id in aliases\n",
+        "",
+        "call_site_check_reaches and imported",
+        _T_CHECK_REACH,
+    ),
+    # ...misses a name another module bound to `_build`, read from the namespace.
+    (
+        "decl67-check-name-resolved",
+        _DECLARED_TESTS,
+        "            or (target is not None and _resolved(node, namespace) is target)\n",
+        "",
+        "re_exported",
+        _T_CHECK_RE_EXPORT,
+    ),
+    # ...misses `_build` as the attribute of a module it cannot resolve.
+    (
+        "decl67-check-attribute-name",
+        _DECLARED_TESTS,
+        '        return node.attr == "_build" or (\n',
+        "        return False or (\n",
+        "call_site_check_reaches and attribute",
+        _T_CHECK_REACH,
+    ),
+    # ...misses an attribute that names `_build` under another name.
+    (
+        "decl67-check-attribute-resolved",
+        _DECLARED_TESTS,
+        '        return node.attr == "_build" or (\n'
+        "            target is not None and _resolved(node, namespace) is target\n"
+        "        )\n",
+        '        return node.attr == "_build"\n',
+        "re_exported",
+        _T_CHECK_RE_EXPORT,
+    ),
+    # ...reads a call through an attribute as `_build` taken as a value.
+    (
+        "decl67-check-called-attribute",
+        _DECLARED_TESTS,
+        "    called = {id(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}\n",
+        "    called = {\n"
+        "        id(node.func)\n"
+        "        for node in ast.walk(tree)\n"
+        "        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)\n"
+        "    }\n",
+        "passes_a_declared_model_however",
+        _T_CHECK_PASSES_REACHED,
     ),
 ]
 
