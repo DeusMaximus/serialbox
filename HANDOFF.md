@@ -42,12 +42,13 @@ Template:
 
 ---
 
-## 2026-12-07 — Claude Code (Fable 5.2, orchestrator) — the repository is public; #118, #67 and #124 merged; #142 and #143 filed; every lane free
+## 2026-12-07 — Claude Code (Fable 5.2, orchestrator) — the repository is public; #118, #67 and #124 merged; #142 to #146 filed; every lane free
 - **Done:**
   - **The repository is public** since 2026-12-07, on the owner's word. PR #140 (`f51f332`) carried the docs: the brief's Name and licence row (an amendment within revision 12), `AGENTS.md`'s opening, rule 23 and Git conventions, and a new `README.md`. PR #141 (`d207beb`) set `CI_SCOPE: full`: a change that runs one job runs all three, and a docs-only change runs none.
   - **`main` has a ruleset** (id 28914228): the checks `Changes`, `Backend`, `Frontend` and `Integration` are required, with no review and no up-to-date requirement; deletion and force-pushes are blocked. The repository admin role can bypass it, which is what lets a hand-off commit push straight to `main`. A merge never uses the bypass (`--admin`).
   - **Merged, each on the owner's word:** #118 (PR #138, `f6055cb`), #67 (PR #137, `72ee9e8`), #124 (PR #139, `8b5702b`). Their entries are below or archived.
   - **Filed** from #139's briefed round, both `bug` and `briefed-review`: #142 (a stored attribution that cannot be parsed stops every purge) and #143 (an altered attribution is believed; carries rule 17's "from before #124" wording fix).
+  - **Filed** on the owner's word, from the workers' proposals: #144 (a tool registered later under a declared tool's name is rendered with the earlier tool's constants; `bug`, `briefed-review`), #145 (the static `_build` call-site check's four blind forms; `enhancement`), #146 (the rebind and a local-mode start record an already-expired or vanished grant as revoked; `bug`, `briefed-review`; follows #33's answer on expiry). The fourth proposal was already #33's scope, so it is a comment there saying what #124 changed and what it left.
 - **Decisions:**
   - Going public before the first alpha is recorded in the brief as an amendment, not a new revision, as #40 and #86 were.
   - #137 merged one merge of `main` past its round-2 GO, on the orchestrator's replay of that merge and no third round. #139's round 1 was cut off by the reviewer's safety filter on GPT-6.1 Sol and rerun whole on the fallback (GPT-6 Sol with Daybreak Blue) on the owner's word; the cut-off draft was kept as evidence only.
@@ -57,10 +58,9 @@ Template:
   - A worker on the second host cannot message the orchestrator's thread (the two environments are not linked). The PR watch is what wakes the orchestrator for a lane there. That host still has #118's worktree, which holds nothing GitHub lacks.
   - Greptile's free tier is out of quota for the month: a PR with no Greptile comment is expected.
 - **Waiting on the owner:**
-  - Whether to file four proposed issues. From #67's worker: a tool registered later under a declared tool's name gets the earlier tool's values; the static `_build` call-site check misses `getattr`, `eval`, computed imports and in-function re-exports. From #124's worker: the rebind and a local-mode start record already-expired or since-deleted grants as revoked (near #33); #33's schema wording and the recovery command's count of `tenant=unknown` rows.
   - The M0 milestone's description still says CI is sized for a private repository.
   - Which issue starts next.
-- **Next:** the ready list. Recovery, one at a time (they share `backend/app/auth/recovery.py`): #119, #121, #126. Settings, one at a time (they share `backend/app/config.py`): #127 to #132. Ingress, not together: #133, #117 (which also shares the startup script with #127 and #131). #142 and #143 share `oidc._attributions`, so one at a time. #115 (the harness) and #134 (the packaged stack, main machine only) stand alone.
+- **Next:** the ready list. Recovery, one at a time (they share `backend/app/auth/recovery.py`): #119, #121, #126. Settings, one at a time (they share `backend/app/config.py`): #127 to #132. Ingress, not together: #133, #117 (which also shares the startup script with #127 and #131). #142, #143 and #146 share `_purge_mcp_grants`, so one at a time, and #146 waits on #33's answer. #144 and #145 (the declaration snapshot) are not ready-triaged yet. #115 (the harness) and #134 (the packaged stack, main machine only) stand alone.
 
 ## 2026-12-07 — Claude Code (Opus 5.5, worker, lane 2) — #124: a purged grant's ending names its tenant and client even when its record is unread
 - **Done:**
@@ -73,7 +73,7 @@ Template:
   - CI passed at `605849b`. The reviewer's suite there: 4,677 passed, 1 xfailed. Harness: 12 `attr124-*` cases, 1081 in all.
   - Codex connector: no findings at `6030359`. Greptile posted nothing.
   - Lane databases dropped; worktree and branch removed.
-- **Waiting on the owner:** whether to file the worker's two earlier proposals (in the entry above).
+- **Waiting on the owner:** nothing. The worker's two earlier proposals are #146 and a comment on #33.
 - **Next:** #142, then #143, which decides between binding the attribution to its grant and narrowing what rule 17 claims for it.
 
 ## 2026-12-07 — Claude Code (Opus 5.5, worker, lane 1) — #67: a refusal trusts only what the server declared before its first request
@@ -91,9 +91,9 @@ Template:
 - **State:**
   - CI passed at `49e1d11`. Local suite there: 4651 passed, 1 xfailed.
   - Lane databases dropped; worktree and branch removed.
-- **Waiting on the owner:** whether to file the two proposed issues below.
+- **Waiting on the owner:** nothing. The two proposals below are filed as #144 and #145.
 - **Next:**
-  - Proposed, not filed: (1) a tool registered later under an already-declared tool's name has its refusals rendered with the earlier tool's values (the server's own, but the wrong tool's); (2) the static `_build` check misses `getattr` (any name), `eval`/`exec`, `importlib` by a computed name, and a re-export imported inside a function; a lint rule banning those forms in `app/` would close it.
+  - Filed since as #144 and #145: (1) a tool registered later under an already-declared tool's name has its refusals rendered with the earlier tool's values (the server's own, but the wrong tool's); (2) the static `_build` check misses `getattr` (any name), `eval`/`exec`, `importlib` by a computed name, and a re-export imported inside a function; a lint rule banning those forms in `app/` would close it.
   - M1's writers (the importer, changeset preview and confirm) declare what they register before `create_app` freezes the snapshot, or their bounds are withheld.
 
 ## 2026-12-07 — Claude Code (Opus 5.5, worker, lane 1, second host) — #118: reset-password reads a --login-name typed otherwise in its stored form
