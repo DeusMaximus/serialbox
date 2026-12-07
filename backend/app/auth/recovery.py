@@ -27,6 +27,11 @@ in the default tenant, with the reference currency whoever runs it chose (#58).
 Both are required then, and `--reference-currency` is refused on a claimed
 instance: a claim chooses the currency once, and this command never changes it.
 
+`--password-stdin` takes the first line of standard input and ignores what follows. The
+password is that line with its one line ending, LF or CRLF, removed: leading, interior
+and trailing spaces and tabs are part of it, and a line that still ends in a carriage
+return is refused, nothing written (#120). A file saved on Windows works as it is.
+
 Every command prints what it did and appends an audit event, except
 `list-principals`, which only reads.
 `rebind-oidc` (upstream #191) clears one principal's `(issuer, subject)`, revokes its
@@ -98,9 +103,36 @@ async def _prune_audit(older_than_days: int) -> int:
         return await audit_service.prune_events(session, before=before)
 
 
+#: `--password-stdin`'s refusal of a line that still ends in a carriage return once its
+#: one line ending is removed (#120). The server's sentence: it quotes nothing read.
+STDIN_PASSWORD_ENDS_IN_CR = (
+    "the password read from standard input still ends in a carriage return once its "
+    "line ending is removed, which a typed password never does; pipe it as one line "
+    "ending in a single LF or CRLF"
+)
+
+
+def _password_from_line(line: str) -> str:
+    """The password a line from standard input carries (#120): the line with exactly one
+    line ending removed, CRLF or LF, and nothing else. Leading, interior and trailing
+    spaces and tabs are part of the password. A carriage return left at its end is a
+    framing accident (a CRLF after a stray CR, an old Mac line ending), never something
+    typed, so the line is refused before anything is read from or written to the
+    database. An empty line, or nothing before end of file, is an empty password, which
+    the service refuses as too short."""
+    if line.endswith("\r\n"):
+        line = line[:-2]
+    elif line.endswith("\n"):
+        line = line[:-1]
+    if line.endswith("\r"):
+        raise SystemExit(STDIN_PASSWORD_ENDS_IN_CR)
+    return line
+
+
 def _read_password(from_stdin: bool) -> str:
     if from_stdin:
-        return sys.stdin.readline().rstrip("\n")
+        # The first line only: what follows it is not the password and is never used.
+        return _password_from_line(sys.stdin.readline())
     first = getpass.getpass("New password: ")
     second = getpass.getpass("Confirm password: ")
     if first != second:
@@ -169,7 +201,8 @@ def main(argv: list[str] | None = None) -> int:
     reset.add_argument(
         "--password-stdin",
         action="store_true",
-        help="read the new password from stdin instead of prompting",
+        help="read the new password from the first line of stdin, its one LF or CRLF "
+        "removed, instead of prompting",
     )
     sub.add_parser(
         "revoke-sessions", help="revoke every browser session without changing any password"

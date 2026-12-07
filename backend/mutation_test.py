@@ -6284,6 +6284,125 @@ CASES += [
     ),
 ]
 
+# --- #120: `recovery reset-password --password-stdin` takes the first line of standard
+# input with exactly one line ending, CRLF or LF, removed, and refuses one that still ends
+# in a carriage return. Held by tests/test_recovery_stdin.py, through a real process, in
+# both states (a claimed instance and an unclaimed one the command claims): each branch of
+# the framing gone or widened, whitespace stripped, the refusal quoting what was read, and
+# the lines after the first read into the password.
+_RECOVERY120 = ROOT / "app/auth/recovery.py"
+_K120 = "recovery_stdin"
+_T120 = (
+    "tests/test_recovery_stdin.py::"
+    "test_a_piped_password_is_its_first_line_with_one_line_ending_removed"
+)
+
+
+def _rows120(row: str) -> tuple[str, str]:
+    """A row of #120's matrix in both states: each owes the case a kill (#106)."""
+    return (f"{_T120}[asyncio-{row}-claimed]", f"{_T120}[asyncio-{row}-unclaimed]")
+
+
+_ENDINGS120 = (
+    '    if line.endswith("\\r\\n"):\n'
+    "        line = line[:-2]\n"
+    '    elif line.endswith("\\n"):\n'
+    "        line = line[:-1]\n"
+)
+_CR_CHECK120 = '    if line.endswith("\\r"):\n        raise SystemExit(STDIN_PASSWORD_ENDS_IN_CR)\n'
+CASES += [
+    # --- the line ending removed
+    # CRLF is not a line ending: the issue's row is refused instead of signing in.
+    (
+        "stdin120-crlf-not-removed",
+        _RECOVERY120,
+        _ENDINGS120,
+        '    if line.endswith("\\n"):\n        line = line[:-1]\n',
+        _K120,
+        _rows120("crlf"),
+    ),
+    (
+        "stdin120-lf-not-removed",
+        _RECOVERY120,
+        '    elif line.endswith("\\n"):\n        line = line[:-1]\n',
+        "",
+        _K120,
+        _rows120("lf"),
+    ),
+    # Every trailing CR and LF removed, as `rstrip` does: `\r\r\n` sets a password.
+    (
+        "stdin120-every-line-ending-removed",
+        _RECOVERY120,
+        _ENDINGS120,
+        '    line = line.rstrip("\\r\\n")\n',
+        _K120,
+        _rows120("cr-crlf"),
+    ),
+    # --- a carriage return left at the end
+    # `main`'s behaviour: the carriage return is stored in the password.
+    (
+        "stdin120-cr-check-gone",
+        _RECOVERY120,
+        _CR_CHECK120,
+        "",
+        _K120,
+        _rows120("cr-crlf"),
+    ),
+    # The check judges the line before its ending is removed, so it never sees the CR.
+    (
+        "stdin120-cr-checked-before-the-ending",
+        _RECOVERY120,
+        _ENDINGS120 + _CR_CHECK120,
+        _CR_CHECK120 + _ENDINGS120,
+        _K120,
+        _rows120("cr-crlf"),
+    ),
+    # A carriage return anywhere refused: one inside the password is part of it.
+    (
+        "stdin120-any-cr-refused",
+        _RECOVERY120,
+        '    if line.endswith("\\r"):\n',
+        '    if "\\r" in line:\n',
+        _K120,
+        _rows120("interior-cr"),
+    ),
+    # The refusal quotes the line it read (rule 20).
+    (
+        "stdin120-refusal-quotes-the-line",
+        _RECOVERY120,
+        "        raise SystemExit(STDIN_PASSWORD_ENDS_IN_CR)\n",
+        '        raise SystemExit(f"{STDIN_PASSWORD_ENDS_IN_CR}: {line!r}")\n',
+        _K120,
+        _rows120("cr-crlf"),
+    ),
+    # --- nothing else removed
+    (
+        "stdin120-leading-whitespace-stripped",
+        _RECOVERY120,
+        "    return line\n",
+        "    return line.lstrip()\n",
+        _K120,
+        _rows120("whitespace-lf"),
+    ),
+    (
+        "stdin120-trailing-whitespace-stripped",
+        _RECOVERY120,
+        "    return line\n",
+        "    return line.rstrip()\n",
+        _K120,
+        _rows120("whitespace-lf"),
+    ),
+    # --- the first line only
+    (
+        "stdin120-every-line-read",
+        _RECOVERY120,
+        "        return _password_from_line(sys.stdin.readline())\n",
+        "        return _password_from_line(sys.stdin.read())\n",
+        _K120,
+        _rows120("second-line"),
+    ),
+]
+
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.
 TEST_FILES = ["tests"]
