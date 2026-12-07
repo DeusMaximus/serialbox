@@ -42,11 +42,14 @@ import json
 import sys
 import uuid
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qsl, urlsplit
 
 import httpx
 import pytest
 from httpx import ASGITransport, AsyncClient
+from key_value.aio._utils import managed_entry as kv_managed_entry
+from key_value.aio._utils import time_to_live as kv_time_to_live
 from sqlalchemy import select
 from sqlalchemy import text as sa_text
 
@@ -54,6 +57,7 @@ from app import error_codes
 from app.auth import credentials, recovery
 from app.auth.mcp_oauth_state import (
     CODE_COLLECTION,
+    GRANT_COLLECTION,
     GRANT_COLLECTIONS,
     JTI_COLLECTION,
     MCP_OAUTH_STATE_TABLE,
@@ -1185,6 +1189,191 @@ async def test_the_sweep_takes_the_write_gate_before_it_reads(claimed_through_th
     # The grant's record still names the old issuer: that is the grant's own binding.
     assert (swept.sessions_revoked, swept.grants_purged) == (0, 1)
     assert linked["status"] == 200
+
+
+# --- the read a deletion is decided from (#125) ------------------------------------------
+
+
+async def _one_key(collection: str) -> str:
+    """The key of `collection`'s one row."""
+    [key] = [key for name, key in await _state_keys() if name == collection]
+    return key
+
+
+async def _the_row_named(collection: str, linked: dict, pending: dict) -> str:
+    """The row of `collection` a case acts on: the one grant record, the mapping of the
+    linked client's access token, or the code nobody exchanged."""
+    if collection == JTI_COLLECTION:
+        return _jti(linked["body"]["access_token"])
+    if collection == CODE_COLLECTION:
+        return pending["code"]
+    return await _one_key(collection)
+
+
+def _hold_after_the_listing(monkeypatch, collection: str, key: str, between: str) -> list[bool]:
+    """The start's sweep held after it lists `collection`, before it reads anything of
+    it, while `key`'s row expires or is culled; then let go. A row that `expires` has its
+    expiry moved to one microsecond past the instant the sweep's transaction lists by
+    (the database's `now()` in that transaction), so that it was live when listed and is
+    past its expiry, by the database's clock and the process's, before the read. A row
+    that `is_culled` is deleted, as the proxy's cull deletes a row once its own later
+    clock is past the expiry. Returns whether each listing of `collection` named the
+    row, which the test asserts: a row never listed proves nothing."""
+    listings: list[bool] = []
+    listed_by = oidc._keys
+
+    # `**listing`: `main`'s listing took `live`, which this branch's does not (#125).
+    async def held(session, listed: str, **listing) -> list[str]:
+        keys = await listed_by(session, listed, **listing)
+        if listed != collection:
+            return keys
+        listings.append(key in keys)
+        where = "WHERE collection = :collection AND key = :key"
+        if between == "expires":
+            at = (await session.execute(sa_text("SELECT now()"))).scalar_one()
+            expiry = at + timedelta(microseconds=1)
+            await _sql(
+                f"UPDATE {MCP_OAUTH_STATE_TABLE} SET expires_at = :expiry {where}",
+                expiry=expiry,
+                collection=collection,
+                key=key,
+            )
+            async with get_sessionmaker()() as other:
+                passed = await other.execute(
+                    sa_text("SELECT clock_timestamp() > :expiry"), {"expiry": expiry}
+                )
+                assert passed.scalar_one() and datetime.now(UTC) > expiry
+        else:
+            await _sql(
+                f"DELETE FROM {MCP_OAUTH_STATE_TABLE} {where}", collection=collection, key=key
+            )
+        return keys
+
+    monkeypatch.setattr(oidc, "_keys", held)
+    return listings
+
+
+@pytest.mark.parametrize("between", ["expires", "is_culled"])
+@pytest.mark.parametrize("collection", [GRANT_COLLECTION, JTI_COLLECTION, CODE_COLLECTION])
+async def test_a_row_gone_between_the_listing_and_the_read_is_not_one_it_cannot_read(
+    claimed_through_the_provider, monkeypatch, collection, between
+):
+    """One issuer and one signing key throughout, with a grant, its mappings, a code
+    nobody exchanged and an unrelated consent transaction in flight. A grant record,
+    mapping or code that the start's sweep lists live and that expires, or is culled,
+    before the sweep reads it is not a row this instance cannot read (#125): nothing is
+    ended, counted or audited, no `auth.binding_changed` row is written, and the consent
+    transaction survives. A row that expired is left to the cull. On `main` the store
+    read it as absent, by the process's clock, so the start ended it as unreadable and,
+    for a grant or a code, wrote the binding change and purged the transaction."""
+    fake, _, _, linked = claimed_through_the_provider
+    async with _oidc_start(fake) as (_, client):
+        pending, txn_id = await _pending_code_and_transaction(client, fake)
+    key = await _the_row_named(collection, linked, pending)
+    seen, writes, rows = await _events(), await _what_recovery_writes(), await _state_keys()
+    assert {(collection, key), (TRANSACTION_COLLECTION, txn_id)} <= rows
+    listings = _hold_after_the_listing(monkeypatch, collection, key, between)
+    async with _oidc_start(fake):
+        pass
+    monkeypatch.undo()
+    assert listings == [True]
+    assert await _events_since(seen) == []
+    left = rows if between == "expires" else rows - {(collection, key)}
+    assert await _state_keys() == left
+    assert await _what_recovery_writes() == writes
+
+
+@pytest.mark.parametrize("change", ["signing_key", "issuer"])
+async def test_an_expired_row_is_gone_at_a_start_that_changes_the_binding(
+    claimed_through_the_provider, change
+):
+    """An expired grant record, mapping and code are gone, not unreadable and not
+    another issuer's, at a start under another signing key or at another issuer (#125):
+    none is ended, counted or audited, and the cull is left to remove them. Under
+    another key the start writes nothing, and the consent transaction in flight
+    survives. At another issuer the browser session is still signed out, and the
+    transactions go with it, as at any start that ends something; the binding change's
+    row counts no grant and no code. Only a live row is the read's to answer for: an
+    expired row read as live would be ended as one this instance cannot read, or as
+    the old issuer's."""
+    fake, _, _, _ = claimed_through_the_provider
+    async with _oidc_start(fake) as (_, client):
+        _, txn_id = await _pending_code_and_transaction(client, fake)
+    await _sql(
+        f"UPDATE {MCP_OAUTH_STATE_TABLE} SET expires_at = now() - interval '1 minute' "
+        "WHERE collection IN (:grants, :jtis, :codes)",
+        grants=GRANT_COLLECTION,
+        jtis=JTI_COLLECTION,
+        codes=CODE_COLLECTION,
+    )
+    seen, writes, rows = await _events(), await _what_recovery_writes(), await _state_keys()
+    assert ENDED <= {collection for collection, _ in rows}
+    if change == "signing_key":
+        async with _oidc_start(fake, mcp_oauth_signing_key=OTHER_SIGNING_KEY_HEX):
+            pass
+        assert await _events_since(seen) == []
+        assert (await _what_recovery_writes(), await _state_keys()) == (writes, rows)
+        return
+    async with _oidc_start(_provider(ISSUER_B)):
+        pass
+    assert await _events_since(seen) == sorted(
+        [
+            (audit.SESSIONS_REVOKED, "startup", "count=1"),
+            _binding_changed("oidc", sessions=1, transactions=1),
+        ]
+    )
+    assert await _state_keys() == rows - {(TRANSACTION_COLLECTION, txn_id)}
+
+
+@pytest.mark.parametrize("issuer", ["unchanged", "new"])
+async def test_the_process_clock_never_decides_which_rows_are_live(
+    claimed_through_the_provider, monkeypatch, issuer
+):
+    """With the process's clock two hours ahead of the database's, and a grant record,
+    its mappings and a code one hour from their expiry by the database's, one clock
+    decides what is live, the database's, in the sweep's own transaction (#125). At the
+    same issuer with the same signing key the start ends nothing and writes nothing. On
+    `main` the store read each row against the process's clock, as absent, and the start
+    ended the grant and the code as unreadable. At a new issuer the rows are live, read,
+    and ended by the issuer they name: the grant's row names its client, and the code
+    and the consent transaction go with it. A sweep that read them by the process's
+    clock would take them for gone and keep them."""
+    fake, _, _, linked = claimed_through_the_provider
+    async with _oidc_start(fake) as (_, client):
+        await _pending_code_and_transaction(client, fake)
+    await _sql(
+        f"UPDATE {MCP_OAUTH_STATE_TABLE} SET expires_at = now() + interval '1 hour' "
+        "WHERE collection IN (:grants, :jtis, :codes)",
+        grants=GRANT_COLLECTION,
+        jtis=JTI_COLLECTION,
+        codes=CODE_COLLECTION,
+    )
+    seen, before = await _events(), (await _what_recovery_writes(), await _state_keys())
+    assert {GRANT_COLLECTION, JTI_COLLECTION, CODE_COLLECTION} <= {c for c, _ in before[1]}
+
+    def ahead() -> datetime:
+        return datetime.now(UTC) + timedelta(hours=2)
+
+    # Every process clock the sweep, the store or its entries could ask.
+    monkeypatch.setattr(kv_time_to_live, "now", ahead)
+    monkeypatch.setattr(kv_managed_entry, "now", ahead)
+    monkeypatch.setattr(oidc, "_now", ahead)
+    async with _oidc_start(fake if issuer == "unchanged" else _provider(ISSUER_B)):
+        pass
+    monkeypatch.undo()
+    if issuer == "unchanged":
+        assert await _events_since(seen) == []
+        assert (await _what_recovery_writes(), await _state_keys()) == before
+        return
+    assert await _events_since(seen) == sorted(
+        [
+            _grant_ended(linked["client_id"]),
+            (audit.SESSIONS_REVOKED, "startup", "count=1"),
+            _binding_changed("oidc", sessions=1, grants=1, codes=1, transactions=1),
+        ]
+    )
+    left = await _state_keys()
+    assert not (ENDED | {TRANSACTION_COLLECTION}) & {collection for collection, _ in left}
 
 
 # --- the banner says which setup the token is for (#103) ---------------------------------
