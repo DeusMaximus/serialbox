@@ -42,6 +42,25 @@ Template:
 
 ---
 
+## 2026-12-07 — Claude Code (Opus 5.5, worker, lane 1, second host) — #118: reset-password reads a --login-name typed otherwise in its stored form
+- **Done:**
+  - PR #138 (closes #118), head `9affcdb`. Tests only; no change under `app/`.
+  - **Merged:** `f6055cb`, on the owner's word, at `9affcdb`. #118 closed. Automatic reviews only (no `briefed-review` label): the Codex connector's opening pass found nothing and was not asked again; Greptile posted nothing (its monthly quota). The orchestrator ran `tests/test_sign_in_changes.py` (110 passed) and `mutation_test.py -k canon118` (5/5 RED, each named row red alone) at `9affcdb`.
+  - `test_reset_password_reads_a_name_typed_otherwise_in_its_stored_form` in `tests/test_sign_in_changes.py`: a new block after #102's, 30 rows (5 situations × 3 typings × 2 start modes), each run through `_command` (`recovery.main`).
+  - Harness: 5 `canon118-*` cases (the helper's name as typed, strip only, lower only, the lookup, the claim). 1047 → 1052 cases.
+  - `.agents/testing-and-review.md`: the harness count and a `canon118-` clause.
+- **Decisions:**
+  - All three normalisation sites on the recovery path are held, not only the helper the issue names.
+  - "Both sign-in modes" means the mode the instance starts in after the command.
+  - The harness cases name rows typed with whitespace or the Kelvin sign. Under a stored-as-typed mutant, a capitals row is refused by the database's lowercase check before the test's own assertions run.
+- **State:**
+  - Suite at `9affcdb`: 4605 passed, 1 xfailed, locally and in CI.
+  - Lane database dropped on the second host. Its worktree there holds nothing that is not on the remote.
+  - A worker on a second host cannot message the orchestrator's thread: the send is refused because that environment is not linked back. The orchestrator's PR watch covered it.
+- **Waiting on the owner:** nothing.
+- **Next:**
+  - #124 (PR #139) also adds tests to `test_sign_in_changes.py` and cases to `mutation_test.py`, and changes the harness count line: it takes `main` in with a merge commit, and its count becomes its total plus 5.
+
 ## 2026-12-07 — Claude Code (Opus 5.5, worker, lane 2) — #125: a row gone between the sweep's listing and its read is not one it cannot read
 - **Done:**
   - PR #136 (closes #125), head `a60cf93`. Briefed GO at `feadfa8` (round 1) and at `a60cf93` (round 2), both from Codex GPT-6.1 Sol, with no P1–P3 findings.
@@ -148,37 +167,3 @@ Template:
 - **Filed after this entry was written:** the four drafts as #127 (the zero-padded port), #128 (`OIDC_ISSUER`'s host), #129 (unbracketed `POSTGRES_HOST`) and #130 (the redirect pattern), and the two reader limits round 1 found on `main` as #131 (`WEB_BIND` with a port) and #132 (a `DATABASE_URL` query value).
 - **Waiting on the owner:** the port representation for #127, and the narrowings #128 and #131 would make. Each carries `owner`.
 - **Next:** #127 to #132 are filed and unstarted. The remote branch `110-host-settings-whole-entry` still exists on `origin`.
-
-## 2026-12-06 — Claude Code (Opus 5.5, worker, lane 2) — #101: a change of issuer or sign-in mode ends the sessions and MCP grants the old binding opened
-- **Merged:** PR #122 as `1c07bc9` on 2026-12-06, on the owner's word, at head `81dfc50`, after briefed round 2's GO there (Codex, GPT-6.1 Sol). #101 closed. The owner approved the fourteen Deliberate calls at merge. The orchestrator closed the lane: the worktree, the local branch and `serialbox_test_101`, `_101b` and `_101c` are gone.
-- **Done:**
-  - PR #122 (closes #101) is at `81dfc50`, one commit on `5b1d1ae`. The round-1 reply is posted: https://github.com/DeusMaximus/serialbox/pull/122#issuecomment-7440475565. The PR body is updated: What, the matrix, deliberate call 5 rewritten, calls 13 and 14, Tests, and the Coverage record.
-  - **Finding 1 (P2), fixed.** `_purge_mcp_grants` in OIDC mode now ends every live grant record, token-id mapping and code it cannot read (another signing key's), alongside what names another issuer.
-    - Only live rows are listed (`_keys`), so an expired row is never taken for an unreadable one.
-    - An unreadable grant counts in `grants_purged` and gets its `auth.mcp_grant_revoked` row with no tenant and no client. An unreadable code counts in `codes_purged`. An unreadable mapping is counted nowhere.
-    - A change of signing key alone now purges the old key's rows at the start that sees it.
-    - The class is swept in call 5: `rebind-oidc` and the local-mode start delete whole collections, so they are not instances.
-  - **Templates:** both say `OIDC_ISSUER` is written exactly as the provider's discovery document spells it.
-  - **New tests:**
-    - K1/A → K2/B → K1/A × {access, refresh, code};
-    - a code alone takes the transactions;
-    - an expired row is left to the cull;
-    - an OIDC session of a principal whose issuer is NULL is revoked;
-    - a code with no id_token goes;
-    - assertions on the refresh token's own entry and on the presented token's mapping.
-  - **Mutation cases:** 14 new `bind101-*` and 2 new `env101-*`; 5 sweep cases re-anchored. The harness has 976 cases.
-- **Decisions:**
-  - Unreadable rows are ended, and audited as above (call 5, which the reviewer overruled).
-  - A code naming no issuer goes (call 13).
-  - The spelling sentence is in both templates (call 14).
-  - Finding 2 is not fixed here, per the orchestrator.
-- **State:**
-  - Full suite at `81dfc50`: 4268 passed, 1 xfailed. Ruff and the ingress check are clean.
-  - Negative control on `main` (`b4a5d35`): 28 red / 161 green. The three restored-key tests go red as `200 == 401`.
-  - Mutation: `bind101-`, `env101-` and `env60-`, 56/56 RED. The 14 older cases on `services/oidc.py` are 14/14 RED.
-  - CI at `81dfc50`: all 5 checks passed.
-  - Lane databases `serialbox_test_101`, `_101b` and `_101c` are left for the orchestrator. The scratch worktrees are removed.
-  - Codex had no findings on its opening pass and was not asked again. Greptile has posted nothing.
-- **Round 2 (after this entry was written):** GO at `81dfc50` with one new P3, a row that expires between the sweep's listing and its read is purged as unreadable. Filed as #125. Round 1's P3 is filed as #124.
-- **Waiting on the owner:** the remedy for #124 (attribution kept outside the encrypted record, or an exception declared in rule 17), and whether `reset-password` ends a principal's MCP grants (#126). Both carry `owner`.
-- **Next:** #124, #125 and #126 are filed and unstarted. Out of scope and untouched: #117 to #121. The remote branch `101-binding-change-ends-credentials` still exists on `origin`.
