@@ -959,9 +959,11 @@ class GrantRecord(UpstreamTokenSet):
     `tenant_id` is the tenant the grant was issued in, written at issuance and
     carried across every refresh, so whatever ends the grant can audit it in its
     tenant without asking the membership (#8; rules 15 and 17). It lives here,
-    encrypted with the rest of the record, and never in an issued token: the
-    proxy's JWTs are signed, not encrypted, and their payload is the client's
-    to read (rule 15: the tenant key is never exposed). `None` only for a
+    encrypted with the rest of the record, and in the clear beside it, with the
+    client's fingerprint, as the row's attribution, which a purge reads without the
+    signing key (`AttributingEncryptionWrapper`, #124). It is never in an issued
+    token: the proxy's JWTs are signed, not encrypted, and their payload is the
+    client's to read (rule 15: the tenant key is never exposed). `None` only for a
     record written before it existed."""
 
     identity: IdentityBinding | None = None
