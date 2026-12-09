@@ -42,6 +42,35 @@ Template:
 
 ---
 
+## 2026-12-09 — Claude (Opus 5.5), lane 2 worker — #127 a port is at most five digits as written
+- **Merged:** PR #155 at `f25ddad` (a merge of `main` at `246cfd0` into `6bb8925`, which the orchestrator replayed: it differs from a mechanical merge only in `backend/mutation_test.py` and the counts row), squashed to `b3c5995` on the owner's word on 2026-12-10. #127 is closed. The owner approved the stricter-policy list, the rule 22 sentence as written and `WEB_PORT`'s inclusion. Filed on the owner's word: #163 (an IPv6 origin never matches), #164 (FastMCP's guard keeps a terminal dot), #165 (a host spelled as no browser sends it), #166 (a padded redirect port never matches the normalised callback), all M0, and a comment on #132 for `DATABASE_URL`'s query and the `PG*` environment ports.
+- **Done:**
+  - PR #155 (closes #127), head `6bb8925` at review; `main` at `dca528a` merged in as `ec98ecc`.
+  - `hostnames.is_port` bounds the raw text at five digits before `int()`, and the web image's `serialbox_is_port` does the same.
+  - Every setting that holds a port now judges it, on the text its own reader converts: ALLOWED_HOSTS, WEB_BIND, PUBLIC_BASE_URL, ALLOWED_ORIGINS, OIDC_ISSUER, the redirect patterns' literal port, DATABASE_URL's authority port, POSTGRES_PORT and WEB_PORT.
+  - New rule 22 sentence in `AGENTS.md`.
+  - 19 `port127-` mutation cases; 10 cases re-anchored, 2 retired, 3 re-pointed. The harness holds 1194 cases after both of this wave's merges.
+  - Codex connector: no findings at `3425d9d`. Briefed round 1: GO at `6bb8925` with two P3s, answered without a push.
+- **Decisions:**
+  - WEB_PORT is included in the bound although the readiness list omits it.
+  - The whole `is_port` predicate applies to OIDC_ISSUER, POSTGRES_PORT, DATABASE_URL and the redirect literal. Round 1 corrected the rationale: this is a stricter policy that refuses some spellings that worked before (`+5432`, `54_32`, a spaced port, non-ASCII digits, and a database port of 0). The PR body lists them under Deliberate calls.
+  - The origin tests leave IPv6 and terminal-dot hosts out of the whole-decision comparison, because of two existing defects (#163, #164).
+- **State:** CI green at `f25ddad`; suite there 5334 passed, 1 xfailed. Lane database, images and containers removed; worktree and branch removed by the orchestrator. No migration.
+- **Waiting on the owner:** nothing.
+- **Next:** rule 22's sentence holds for authority ports and the web image's script, not for the paths in #132's comment, until #132 lands. #163 to #166 and the other settings issues share `backend/app/config.py`.
+
+## 2026-12-09 — Claude Code (Opus 5.5, worker, lane 1) — #121: recovery refuses a principal it would leave unable to sign in
+- **Merged:** PR #156 at `7c8a5fb`, squashed to `246cfd0` on the owner's word on 2026-12-10. #121 is closed. The owner approved call 1 (the other-administrator check counts every tenant). Filed on the owner's word: #159 (the refusal snapshot's missing tables and columns; M0), #160 (a rebind that acts on nobody still ends every session and grant; M0), #161 (a misleading "already claimed"; M1) and #162 (two administrators left unbound in OIDC mode can't be bound; M1).
+- **Done:**
+  - PR #156 (closes #121), head `7c8a5fb` (merges `main` at `dca528a` into `f8b09cb`). `app/services/auth.py`: `recovery_principal` refuses a named principal with no membership (`NO_MEMBERSHIP`, via `_with_a_membership`). `app/services/oidc.py`: `recovery_rebind_oidc` refuses a target that is not an administrator (`NOT_AN_ADMINISTRATOR`) and, in OIDC mode, any target while another administrator in any tenant has no binding (`ANOTHER_ADMINISTRATOR_UNBOUND`); both under the write gate, before any write. `app/auth/recovery.py`: a success's message names the next step for the mode (`RESET_NEXT`, `REBIND_NEXT`).
+  - Tests in `tests/test_sign_in_changes.py`, 92 new: 38 refusal rows (both modes, two tenants, a snapshot of their own), the 48-cell sweep that does what each success message says, the claim's every-tenant count, the counts-only-other-administrators test, the default target that is a user, and a write-gate ordering test.
+  - 23 `way121-` cases, all RED at both heads. `.agents/testing-and-review.md`: counts row and case list.
+  - Briefed round 1 (Codex, GPT-6.1 Sol) at `7c8a5fb`: GO, one P3. Answered on the PR (no push). The P3 was reproduced at `7c8a5fb` (38 passed under the mutant). The PR body was corrected where it said the refusal tests show nothing is written, and its Coverage record gained round 1 and the known limit that the success report assumes the command and the API share `AUTH_MODE`.
+- **Decisions:** seven deliberate calls in the PR body. The ones a reviewer is likeliest to test: the other-administrator check counts every tenant, because the claim does; it holds in OIDC mode only, as settled; a success's message depends on the mode; `reset-password` on a user still succeeds.
+- **State:** CI green at `f8b09cb` and `7c8a5fb`. Local suite at `7c8a5fb`: 5147 passed, 1 xfailed; ruff clean. Negative control on `main`: 79 red / 13 green among the new tests, the file's 193 others green. The Codex connector's opening pass at `f8b09cb` had no findings; Greptile none (quota). Lane 1 database dropped. No migration. Worktree and branch removed by the orchestrator.
+- **Waiting on the owner:** nothing.
+- **Next:** #153, #158, #126 and #159 share `tests/test_sign_in_changes.py`.
+
 ## 2026-12-09 — Claude Code (Opus 5.5, worker, lane 1, the second host) — #144: a tool is held by the function it was made from; round 1 GO
 - **Merged:** PR #152 at `7ff01b2`, squashed to `ca86232` on the owner's word. #144 is closed. Filed on the owner's word: #157 (a same-task test that `_CALLED` is cleared, and a `decl144-` case for the reset mutant; M1) and #158 (#119's argparse-template test fails on an older 3.12 patch release; M0).
 - **Done:**
@@ -96,26 +125,3 @@ Template:
   - Readiness comments, to be drafted and agreed before they can start: #144, #149, #150. #133's body already has its Depends on, Scope and Acceptance. #142 and #143 were listed as ready on 2026-12-07 on their bodies' Expected, Tests and Scope sections; they have no Depends on or Acceptance line, so give each the lines it lacks before it starts.
   - A milestone for #11.
 - **Next:** M0 first. Recovery, one at a time (they share `backend/app/auth/recovery.py`): #119, #121. Settings, one at a time (they share `backend/app/config.py`): #127 to #132; #127 and #131 also edit the startup script and `tests/test_ingress.py`. Ingress, one at a time, and not beside #127 or #131: #133, #150. #142 and #143 share `_purge_mcp_grants`, so one at a time. #149 touches `app/main.py`, `app/log_hygiene.py` and `app/config.py`, so not beside a settings issue. #144 stands apart from all of these.
-
-## 2026-12-09 — Claude Code (Opus 5.5, worker, lane 2) — #115: a named test the case's `-k` does not select reads ERROR, not BLIND
-- **Done:**
-  - PR #147 (closes #115). `backend/mutation_test.py`: the run of each adds `EVERY_OPTIONS` (`-rfsxXp --no-fold-skipped`), so its summary lists every test it ran. `ran_tests()` reads that into `Outcome.ran`. `_each_verdict()` takes `expr` and reads ERROR, naming only the unselected entries, before BLIND. `collected_keywords()` and `selection_problems()` judge every case's `-k` with pytest's own matcher over one collection of `tests/`.
-  - **Merged:** `a66ff04` on 2026-12-09, on the owner's word, at `80c8181`. The Codex connector's two passes were clean, at `5431e12` and at `324ba50`. `80c8181` merged `main` at `f971be1` (#117): the orchestrator replayed the merge and found it differs only in the resolved counts row. The orchestrator also re-measured the negative control, two simulated pytest renames (both fail the suite), and `mut78-each-unnamed-rerun` (GREEN at `5431e12`, RED at `324ba50`). No follow-up filed. Lane 2's worktree and branch are removed.
-  - Tests: two new tests in `tests/test_mutation_anchors.py` (the check over `CASES`, and its probe control). Three new tests in `tests/test_mutation_verdict.py`. The probe gains `test_skips`, `test_xfails` and `test_xpasses`. `test_a_run_of_each_whose_summary_names_no_test_is_an_error` now also checks its sentence.
-  - 19 new `mut78-` cases (`mut78-` 48; 1126 in all with #117's 26), all RED. The 46 older `mut78-`/`mut87-` cases were re-run: RED after `324ba50`. `.agents/testing-and-review.md`: the paragraph on named tests and the counts row are updated.
-- **Decisions:** the suite's check uses pytest's private `KeywordMatcher` and `Expression` (pinned 9.1.1), in a collection subprocess. It covers `AnyOf` entries, and reports a named parametrization that does not exist. All seven calls are in the PR body.
-- **State:** at `80c8181` the backend suite gave 4966 passed, 1 xfailed; `-k mut78-` 48/48 RED; `selection_problems` reports nothing for the `map117-` cases. Lane databases dropped. No migration.
-- **Waiting on the owner:** nothing.
-- **Next:** a named test skipped at collection would read as unselected (explicitly untested; no case names one, and the owner left it unfiled).
-
-## 2026-12-09 — Claude Code (Opus 5.5, worker, lane 1) — #117: nginx and the API resolve an IPv4-mapped hop to the same client
-- **Done:**
-  - PR #148 (closes #117), head `4dcb06d`. `app/ingress.py`: `tested_address` reads an IPv4-mapped peer or hop as its IPv4 address (trust test and `is_internal_peer`); `spell_address` ports nginx's `ngx_inet6_ntop`, so the client the API reports (a hop, the raw peer, the bundled header) is nginx's text character for character. `app/config.py` and the web image's startup script refuse an IPv6 `TRUSTED_PROXIES` network inside `::ffff:0:0/96`, in one sentence of their own, by position.
-  - **Merged:** `f971be1` on 2026-12-09, on the owner's word, at `4dcb06d`, with the sentences added to rules 20 and 22 and Deliberate call 1 approved. The Codex connector's opening pass was clean at that head. Briefed round 1 (GPT-6.1 Sol) was GO at that head with two P3s it found on `main` too, filed as #149 (the API's own start hides a startup refusal's sentence) and #150 (a dotted `255.255.255.255` hop is a client to the API and unreadable to nginx), both M0, `bug`, `briefed-review`. The orchestrator re-measured four chains through nginx against the API (alike at the head, different on `main`), the refusal at start in the web image, and a mutant of its own on the hop test. Lane 1's worktree, branch, `serialbox_test_117` and the two `serialbox-web-117` images are removed.
-  - nginx measured first in the built web image (`main` and fix); the tests' expected clients are those literals, and the records are in the PR body. The script agrees with the API on 4,500 generated entries under busybox ash and dash.
-  - Harness: 26 `map117-*` cases, all RED (1081 → 1107). `AGENTS.md` rules 20 and 22 gain one sentence each; both `.env` templates describe the mapped case.
-- **Decisions:** eight Deliberate calls in the PR body. Every IPv6 address the API reports is in nginx's spelling (it differs from Python's only inside `::/96`); the raw peer is spelled too; the mapped refusal comes after the grammar check; "inside" means a subnet (`::/0` and `/95` are accepted and trust native IPv6 only); the raw-peer rows expect nginx's chain-of-two client because the image listens on IPv4 alone; `is_internal_peer`'s reading is explicit and tested with the interpreter's own reading put back.
-- **State:** CI passed at `4dcb06d`; the local suite there gave 4958 passed and 1 xfailed. Negative control on `main`: 238 red / 877 green; 28 of the reds stop at the test helper's check that `Settings` refuses the network, before the client assertion (the reviewer's replay without that check shows the old walk fails on them too).
-- **Waiting on the owner:** nothing.
-- **Next:** #127 and #131 edit the startup script and `tests/test_ingress.py`. #133 should keep `tested_address` and `spell_address` as the one place the API compares a request's address with a network and spells it. #150 edits `app/ingress.py` too, so it shares a wave with none of #127, #131 and #133.
-
