@@ -53,6 +53,14 @@ _HOST_ENTRY_ALPHABET = re.compile(r"[A-Za-z0-9._*:\[\]-]+")
 #: in its text form, measured without the terminal dot and with a leading `*.`.
 MAX_LABEL = 63
 MAX_NAME = 253
+#: A port's length as written, leading zeros counted (#127): `:00080` is the most a port
+#: takes. Stripping the zeros first let `:` and 5,000 zeros and `80` be port 80 here and
+#: in the web image's startup script, while every reader that converts a URL's port with
+#: `int()` (`urlsplit(...).port`, the Origin guard's `normalize_origin`, FastMCP's) cannot
+#: read it past Python's digit limit: one setting meant two things.
+MAX_PORT_DIGITS = 5
+#: The rule a port breaks, as every refusal of one states it.
+PORT_RULE = "number from 1 to 65535 in at most five digits"
 
 
 def normalize_host(host: str) -> str:
@@ -102,13 +110,14 @@ def is_unspecified_host(host: str) -> bool:
         return False
 
 
-def _is_port(text: str) -> bool:
-    """A port as a host entry spells one: decimal digits, any leading zeros, valued 1 to
-    65535. The digits are counted before `int()` reads them, so no length reaches it."""
-    if not re.fullmatch(r"[0-9]+", text):
+def is_port(text: str) -> bool:
+    """A port as a setting spells one: one to five ASCII decimal digits as written,
+    leading zeros counted, valued 1 to 65535 (#127). Every setting that holds a port is
+    judged by this, so every reader that converts one can read it. The length is
+    measured before `int()` reads the digits, so no length reaches it."""
+    if not re.fullmatch(r"[0-9]+", text) or len(text) > MAX_PORT_DIGITS:
         return False
-    digits = text.lstrip("0")
-    return 0 < len(digits) <= 5 and int(digits) <= 65535
+    return 0 < int(text) <= 65535
 
 
 def _ipv6(text: str) -> IPv6Address | None:
@@ -132,15 +141,15 @@ def validate_host_pattern(
     (the setting, and in a list the entry's position) and never the entry (#61).
 
     The entry is judged whole before it is reduced (#110): a host and an optional
-    `:port` of digits valued 1 to 65535, in ASCII, and nothing else. The host is an
-    IPv4 address, an IPv6 address (bracketed when it carries a port, and always
-    `in_url`, where a URL's authority holds one only in brackets), or a DNS name of
-    labels of at most 63 characters and at most 253 in all; with `allow_wildcard`,
+    `:port` of at most five digits valued 1 to 65535 (#127), in ASCII, and nothing else.
+    The host is an IPv4 address, an IPv6 address (bracketed when it carries a port, and
+    always `in_url`, where a URL's authority holds one only in brackets), or a DNS name
+    of labels of at most 63 characters and at most 253 in all; with `allow_wildcard`,
     also the one wildcard form `*.domain`. Brackets hold an IPv6 address and nothing
     else. Refused besides: an address that names nothing (`0.0.0.0`, `::`), a bare or
     port-qualified `*`, `**`, `[*]`, a wildcard anywhere but the leading label, a
-    leading dot, empty labels — anything whose normalised form would admit more than
-    the operator wrote, or something other than what was written."""
+    leading dot, empty labels — anything whose normalised form would admit more than the
+    operator wrote, or something other than what was written."""
     if not _HOST_ENTRY_ALPHABET.fullmatch(entry):
         raise ValueError(
             f"{where} holds a character no host does: a host is a name or an IP address "
@@ -176,8 +185,8 @@ def validate_host_pattern(
         # One terminal dot is the DNS root and names the same host; two is not a name.
         normalized = host.lower().removesuffix(".")
         address = _ipv4(normalized)
-    if port is not None and not _is_port(port):
-        raise ValueError(f"{where} has a port that is not a number from 1 to 65535")
+    if port is not None and not is_port(port):
+        raise ValueError(f"{where} has a port that is not a {PORT_RULE}")
     if address is not None:
         if address.is_unspecified:
             raise ValueError(f"{where} is an unspecified address, not a name")

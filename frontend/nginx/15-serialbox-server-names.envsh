@@ -123,15 +123,18 @@ serialbox_is_ipv6() {
 serialbox_space=$(printf ' \t\n\r\v\f.')
 serialbox_space="${serialbox_space%.}"
 
-# A port as a host entry spells one: decimal digits, any leading zeros, valued 1 to
-# 65535 (backend/app/hostnames.py, _is_port). The zeros come off first, so `test`
+# A port as a host entry spells one: one to five decimal digits as written, leading
+# zeros counted, valued 1 to 65535 (backend/app/hostnames.py, is_port; #127). The
+# length is measured before the zeros come off, so `:` and 5,000 zeros and `80` is no
+# port here, as it is none to the API, whose URL readers cannot convert it; and `test`
 # never reads more than five digits.
 serialbox_is_port() {
     case "$1" in
         ""|*[!0123456789]*) return 1 ;;
     esac
+    [ "${#1}" -le 5 ] || return 1
     serialbox_digits="${1#"${1%%[!0]*}"}"
-    [ -n "$serialbox_digits" ] && [ "${#serialbox_digits}" -le 5 ] && [ "$serialbox_digits" -le 65535 ]
+    [ -n "$serialbox_digits" ] && [ "$serialbox_digits" -le 65535 ]
 }
 
 # A DNS name, lowercased, its terminal dot gone: at most 253 characters, `*.` counted,

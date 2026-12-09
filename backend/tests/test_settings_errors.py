@@ -151,6 +151,10 @@ STARTUP_REFUSALS = {
     "postgres-host-brackets": {"POSTGRES_HOST": "[999]"},
     "redirect-uris-credentials": {"MCP_OAUTH_ALLOWED_REDIRECT_URIS": "https://u:pw@h.example/cb"},
     "database-url-driver": {"DATABASE_URL": "placeholder://u:pw@db/x"},
+    # #127: a port is at most five digits as written, in every setting that holds one.
+    "postgres-port": {"POSTGRES_PORT": "000080"},
+    "redirect-uris-port": {"MCP_OAUTH_ALLOWED_REDIRECT_URIS": "http://localhost:000080/cb"},
+    "database-url-port": {"DATABASE_URL": "postgresql+asyncpg://u:pw@db:000080/x"},
 }
 
 #: A file named in prose: the whole path token around a configuration file's suffix,
@@ -306,6 +310,9 @@ CREDENTIALS = [
     ("web-bind-wildcard", {"WEB_BIND": f"*.{WORD}.home.arpa"}),
     ("allowed-origins-colons", {"ALLOWED_ORIGINS": f"https://{WORD}:1:2"}),
     ("public-base-url-port-zero", {"PUBLIC_BASE_URL": f"https://{WORD}.example:0"}),
+    # #127: PUBLIC_BASE_URL's own port check speaks before the grammar's now, so the
+    # grammar's port refusal is reached through a URL by ALLOWED_ORIGINS.
+    ("allowed-origins-port-zero", {"ALLOWED_ORIGINS": f"https://{WORD}.example:0"}),
     ("postgres-host-brackets", {"POSTGRES_HOST": f"[{WORD}]"}),
     (
         "redirect-uris-credentials",
@@ -427,7 +434,17 @@ BOUNDARY = [
         {"WEB_PORT": "0" * 4301 + "80"},
         "WEB_PORT is a port number from 1 to 65535",
     ),
-    ("postgres-port-4301-digits", {"POSTGRES_PORT": "9" * 4301}, "exceeded maximum size"),
+    # POSTGRES_PORT's own rule since #127, where pydantic's conversion spoke before.
+    (
+        "postgres-port-4301-digits",
+        {"POSTGRES_PORT": "9" * 4301},
+        "POSTGRES_PORT is a port number from 1 to 65535",
+    ),
+    (
+        "postgres-port-zeros",
+        {"POSTGRES_PORT": "0" * 4301 + "80"},
+        "POSTGRES_PORT is a port number from 1 to 65535",
+    ),
     ("audit-retention-4301-digits", {"AUDIT_RETENTION_DAYS": "9" * 4301}, "exceeded maximum size"),
 ]
 
@@ -436,13 +453,15 @@ BOUNDARY = [
 def test_a_number_past_the_parser_limit_is_refused_by_the_rule(monkeypatch, label, overrides, rule):
     text = str(_refused(monkeypatch, overrides))
     assert rule in text
-    for said in ("digits", "4300", "4301", "4303", "9" * 8):
+    for said in _PARSER_WORDS + ("4303",):
         assert said not in text
 
 
 #: Every row that reaches a refusal of ours, as a value error.
 VALUE_ERRORS = list(STARTUP_REFUSALS.items()) + [
-    (label, overrides) for label, overrides, rule in BOUNDARY if "WEB_PORT" in overrides
+    (label, overrides)
+    for label, overrides, rule in BOUNDARY
+    if "WEB_PORT" in overrides or "POSTGRES_PORT" in overrides
 ]
 
 
@@ -622,7 +641,17 @@ PROCESSES = {
     "api": [sys.executable, "-c", "import app.main"],
 }
 _KEY_STRETCHES = (KEY, KEY[:8], KEY[-8:])
-_PARSER_WORDS = ("digits", "4300", "4301", "9" * 8)
+#: `int()`'s own words past its limit ("Exceeds the limit (4300 digits) for integer string
+#: conversion: value has 4301 digits; use sys.set_int_max_str_digits() …"), and its counts.
+#: Not "digits" alone: a port's rule says "five digits" (#127).
+_PARSER_WORDS = (
+    "Exceeds the limit",
+    "digits)",
+    "max_str_digits",
+    "4300",
+    "4301",
+    "9" * 8,
+)
 #: (label, settings, what the operator must read, what must be nowhere in the output).
 WHOLE_PROCESS = [
     (label, dict(MISPLACED)[label], named, _KEY_STRETCHES)
@@ -633,6 +662,9 @@ WHOLE_PROCESS = [
         ("public-base-url-encoded-at", "PUBLIC_BASE_URL"),
         ("oidc-issuer-bracketed-key", "OIDC_ISSUER"),
         ("database-url-port-key", "DATABASE_URL"),
+        # #127: a port `make_url` cannot read is refused by the port rule too; this one
+        # only `make_url` refuses, so it is the row that shows the engine never sees it.
+        ("database-url-unreadable-key", "DATABASE_URL"),
         ("database-url-driver-key", "DATABASE_URL names a driver this image does not ship"),
         (
             "database-url-driver-key-dialect",
@@ -684,7 +716,6 @@ TRANSLATIONS = [
     ("trusted-proxies", Settings._validate_trusted_proxies, f"127.0.0.1,{KEY}"),
     ("database-url", Settings._validate_database_url, f"postgresql+asyncpg://u:pw@db:{KEY}/x"),
     ("postgres-host-brackets", config._database_host, f"[{KEY}]"),
-    ("web-port", Settings._validate_web_port, "9" * 4301),
 ]
 
 
@@ -880,3 +911,232 @@ def test_database_url_accepts_the_shipped_driver(monkeypatch):
     for key, kept in {**SECRETS, "DATABASE_URL": value}.items():
         monkeypatch.setenv(key, kept)
     assert Settings(_env_file=None).database_url == value
+
+
+# --- #127: a port is at most five digits as written, in every setting that holds one --
+#
+# The host grammar stripped a port's leading zeros before it counted its digits, so `:`,
+# 5,000 zeros and `80` was port 80 to it and to the web image's startup script, while
+# every reader that converts a URL's port with `int()` could not read it at all. Each
+# setting that holds a port now takes one spelling: one to five digits as written,
+# leading zeros counted, valued 1 to 65535 (`hostnames.is_port`).
+
+#: (setting, the value with `{port}` where the port goes, the refusal's opening words).
+#: A list setting has an accepted entry first, so its refusal must name entry 2.
+PORT_SETTINGS = [
+    (
+        "ALLOWED_HOSTS",
+        "a.home.arpa,x.home.arpa:{port}",
+        "ALLOWED_HOSTS entry 2 has a port that is not a number from 1 to 65535 in at most "
+        "five digits",
+    ),
+    (
+        "ALLOWED_HOSTS",
+        "a.home.arpa,[fd00::10]:{port}",
+        "ALLOWED_HOSTS entry 2 has a port that is not a number from 1 to 65535 in at most "
+        "five digits",
+    ),
+    (
+        "WEB_BIND",
+        "x.home.arpa:{port}",
+        "WEB_BIND has a port that is not a number from 1 to 65535 in at most five digits",
+    ),
+    ("PUBLIC_BASE_URL", "https://x.home.arpa:{port}", "PUBLIC_BASE_URL has an invalid port"),
+    ("PUBLIC_BASE_URL", "http://[fd00::10]:{port}", "PUBLIC_BASE_URL has an invalid port"),
+    (
+        "ALLOWED_ORIGINS",
+        "https://a.home.arpa,https://x.home.arpa:{port}",
+        "ALLOWED_ORIGINS entry 2's host has a port that is not a number from 1 to 65535 in "
+        "at most five digits",
+    ),
+    ("OIDC_ISSUER", "https://id.example.com:{port}", "OIDC_ISSUER has an invalid port"),
+    ("OIDC_ISSUER", "https://[fd00::10]:{port}/realm", "OIDC_ISSUER has an invalid port"),
+    (
+        "MCP_OAUTH_ALLOWED_REDIRECT_URIS",
+        "https://a.example/cb,https://h.example:{port}/cb",
+        "MCP_OAUTH_ALLOWED_REDIRECT_URIS entry 2 has a port that is not * or a number from 1 "
+        "to 65535 in at most five digits",
+    ),
+    (
+        "MCP_OAUTH_ALLOWED_REDIRECT_URIS",
+        "https://a.example/cb,http://[::1]:{port}/cb",
+        "MCP_OAUTH_ALLOWED_REDIRECT_URIS entry 2 has a port that is not * or a number from 1 "
+        "to 65535 in at most five digits",
+    ),
+    (
+        "POSTGRES_PORT",
+        "{port}",
+        "POSTGRES_PORT is a port number from 1 to 65535 in at most five digits",
+    ),
+    (
+        "DATABASE_URL",
+        "postgresql+asyncpg://u:pw@db:{port}/x",
+        "DATABASE_URL has a port that is not a number from 1 to 65535 in at most five digits",
+    ),
+    (
+        "DATABASE_URL",
+        "postgresql+asyncpg://u:pw@[fd00::10]:{port}/x",
+        "DATABASE_URL has a port that is not a number from 1 to 65535 in at most five digits",
+    ),
+    ("WEB_PORT", "{port}", "WEB_PORT is a port number from 1 to 65535 in at most five digits"),
+]
+_PORT_IDS = [f"{row[0].lower()}-{'v6' if '[' in row[1] else 'name'}" for row in PORT_SETTINGS]
+#: Five digits as written, and the number each means.
+FIVE_DIGITS = {"00080": 80, "65535": 65535, "00001": 1}
+#: Six and seven, and the issue's padding: no reader takes them as a port.
+PAST_FIVE = {
+    "000080": "000080",
+    "065535": "065535",
+    "0065535": "0065535",
+    "padded-80": "0" * 5000 + "80",
+}
+
+
+def _port_read(setting: str, settings: Settings, value: str) -> int | None:
+    """The port each setting's readers read, from what `Settings` kept: a URL's by
+    `.port` (the Origin guard's normaliser, the issuer's fetch, the callback built from
+    PUBLIC_BASE_URL), a database URL's by SQLAlchemy's parser, a host entry's by the
+    grammar's own reduction, a number as itself."""
+    from urllib.parse import urlsplit
+
+    from sqlalchemy.engine import make_url
+
+    if setting in ("WEB_PORT", "POSTGRES_PORT"):
+        return getattr(settings, setting.lower())
+    if setting == "DATABASE_URL":
+        return make_url(settings.database_url).port
+    entry = getattr(settings, setting.lower()).split(",")[-1]
+    if setting in ("ALLOWED_HOSTS", "WEB_BIND"):
+        return urlsplit(f"//{entry}").port
+    return urlsplit(entry).port
+
+
+def _kept(monkeypatch, overrides: dict[str, str]) -> Settings:
+    for key, value in {**SECRETS, **overrides}.items():
+        monkeypatch.setenv(key, value)
+    return Settings(_env_file=None)
+
+
+@pytest.mark.parametrize("port", list(FIVE_DIGITS))
+@pytest.mark.parametrize(("setting", "value", "rule"), PORT_SETTINGS, ids=_PORT_IDS)
+def test_a_port_of_five_digits_is_accepted_and_read_alike(monkeypatch, setting, value, rule, port):
+    configured = value.format(port=port)
+    settings = _kept(monkeypatch, {setting: configured})
+    assert _port_read(setting, settings, configured) == FIVE_DIGITS[port]
+
+
+@pytest.mark.parametrize("port", list(PAST_FIVE))
+@pytest.mark.parametrize(("setting", "value", "rule"), PORT_SETTINGS, ids=_PORT_IDS)
+def test_a_port_past_five_digits_is_refused_by_the_port_rule(
+    monkeypatch, setting, value, rule, port
+):
+    refused = _refused(monkeypatch, {setting: value.format(port=PAST_FIVE[port])})
+    (error,) = refused.errors(include_input=False)
+    assert error["loc"] == (setting.lower(),) and error["type"] == "value_error"
+    if (setting, port) == ("DATABASE_URL", "padded-80"):
+        # SQLAlchemy's own parser cannot convert it, and speaks first (#61's translation).
+        rule = "DATABASE_URL is not a URL SQLAlchemy can read"
+    assert error["msg"].startswith(f"Value error, {rule}")
+    text = FOOTER.sub("", str(refused))
+    for said in ("000080", "065535", "0" * 8, "digits)", "4300", "4302"):
+        assert said not in text
+
+
+#: A redirect pattern's port that FastMCP's matcher compares as text: `*` matches any,
+#: and an absent or empty one is the scheme's default. Kept as written.
+@pytest.mark.parametrize(
+    "value",
+    ["http://localhost:*/cb", "http://[::1]:*/cb", "http://localhost:/cb", "https://h.example/cb"],
+    ids=["any", "v6-any", "empty", "none"],
+)
+def test_a_redirect_pattern_port_that_is_any_or_none_is_kept(monkeypatch, value):
+    settings = _kept(monkeypatch, {"MCP_OAUTH_ALLOWED_REDIRECT_URIS": value})
+    assert settings.mcp_oauth_allowed_redirect_uri_patterns == [value]
+
+
+#: A literal port FastMCP compares as text matches only a redirect URI spelled the same,
+#: and a client's registered URI is normalised by pydantic: one that is no port number
+#: matches nothing, so it is refused like any other port that is not one.
+@pytest.mark.parametrize("port", ["8*", "http", "0", "65536", "+80"])
+def test_a_redirect_pattern_port_that_is_no_number_is_refused(monkeypatch, port):
+    value = f"https://a.example/cb,http://localhost:{port}/cb"
+    (error,) = _refused(monkeypatch, {"MCP_OAUTH_ALLOWED_REDIRECT_URIS": value}).errors(
+        include_input=False
+    )
+    assert error["msg"].startswith(
+        "Value error, MCP_OAUTH_ALLOWED_REDIRECT_URIS entry 2 has a port that is not *"
+    )
+
+
+#: Values SQLAlchemy's `int()` read as a port and no other setting spells as one.
+@pytest.mark.parametrize("port", ["0", "65536", "+5432", "54_32", "٥٤٣٢"])
+def test_a_database_url_port_int_reads_but_no_setting_spells_is_refused(monkeypatch, port):
+    from sqlalchemy.engine import make_url
+
+    value = f"postgresql+asyncpg://u:pw@db:{port}/x"
+    assert make_url(value).port is not None  # SQLAlchemy reads it
+    (error,) = _refused(monkeypatch, {"DATABASE_URL": value}).errors(include_input=False)
+    assert error["msg"] == (
+        "Value error, DATABASE_URL has a port that is not a number from 1 to 65535 in at "
+        "most five digits"
+    )
+
+
+#: (a URL, the port text the reader converts). Each helper spells out a reader's own
+#: parse, so each is held to that reader over the shapes that parse distinguishes.
+URL_PORTS = [
+    ("https://h.example", ""),
+    ("https://h.example:", ""),
+    ("https://h.example:00080", "00080"),
+    ("https://u:p@h.example:8443/x", "8443"),
+    ("https://u:p:q@h.example:8443", "8443"),
+    ("https://[fd00::10]:8080/realm", "8080"),
+    ("https://[fd00::10]", ""),
+    ("https://h.example:1:2", "1:2"),
+]
+
+
+@pytest.mark.parametrize(("url", "port"), URL_PORTS)
+def test_the_url_port_is_the_text_urlsplit_converts(url, port):
+    from urllib.parse import urlsplit
+
+    parsed = urlsplit(url)
+    assert config._url_port(parsed) == port
+    assert (parsed._hostinfo[1] or "") == port  # the parser's own reading
+
+
+@pytest.mark.parametrize(
+    ("url", "port"),
+    [
+        ("postgresql+asyncpg://u:pw@db:5432/x", "5432"),
+        ("postgresql+asyncpg://u:pw@db/x", None),
+        ("postgresql+asyncpg://u:p:w@[fd00::10]:00080/x?ssl=require", "00080"),
+        ("postgresql+asyncpg://db:6543", "6543"),
+        ("postgresql+asyncpg://u@db:6543?x=1:2", "6543"),
+    ],
+)
+def test_the_database_url_port_is_the_text_sqlalchemy_converts(url, port):
+    from sqlalchemy.engine import make_url
+
+    assert config._DATABASE_URL_PORT.match(url)["port"] == port
+    assert make_url(url).port == (int(port) if port else None)
+
+
+@pytest.mark.parametrize(
+    "netloc",
+    [
+        "localhost",
+        "localhost:*",
+        "localhost:",
+        "h.example:8443",
+        "a:b:80",
+        "[::1]:*",
+        "[::1]",
+        "[::1",
+        "u:p@h.example:00080",
+    ],
+)
+def test_the_redirect_pattern_port_is_the_text_fastmcp_compares(netloc):
+    from fastmcp.server.auth.redirect_validation import _parse_host_port
+
+    assert config._redirect_pattern_port(netloc) == _parse_host_port(netloc)[1]
