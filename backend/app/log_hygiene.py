@@ -112,10 +112,12 @@ def _tool_name(value: Any) -> Any:
 
 def _findings(value: Any) -> Any:
     """Validation findings as `app.refusals` renders them, each location spelled with
-    the names the declared tools recognise (rule 20: a kept record never holds a key in
-    the caller's spelling). The record is written without the call it refused, so a
-    finding keeps only the parameters the declared tools' arguments state, from the
-    snapshot the server fixed before its first request (`app.mcp.declarations`).
+    the names the called tool's inputs recognise (rule 20: a kept record never holds a
+    key in the caller's spelling). A finding keeps only the parameters the called tool's
+    arguments state, from the snapshot the server fixed before its first request, and
+    only when the snapshot holds that very tool (`app.mcp.declared_tool_parameters`;
+    #144): for a tool it does not hold, one registered later under a declared tool's name
+    included, every parameter is withheld and every name in a location is the marker.
     Anything else, a string included, is withheld."""
     if isinstance(value, ValidationError):
         value = value.errors(include_url=False)
