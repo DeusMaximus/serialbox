@@ -453,6 +453,11 @@ def test_a_run_of_each_whose_summary_names_no_test_is_an_error(tmp_path):
     killed = Outcome(1, "1 failed in 0.10s", B, False, (B,))
     verdict = mutation_test.judge(case, fake(PASS, killed, Outcome(1, "3 failed in 0.10s", None)))
     assert verdict.name == "ERROR", verdict.report
+    # A harness fault, said as one: the summary listed no test, so nothing can be said
+    # of what the `-k` selected (#115).
+    assert lines(verdict)[-1] == (
+        "-> the tests it names, run alone: exit 1: 3 failed in 0.10s (first FAILED: None)"
+    )
 
 
 def test_a_rerun_stopped_by_a_test_it_does_not_name_is_an_error(tmp_path):
