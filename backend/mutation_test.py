@@ -7425,6 +7425,214 @@ CASES += [
     ),
 ]
 
+
+# --- #119: the recovery command's parser, and each of its commands', refuses in the
+# server's sentences and quotes nothing typed. Held by the rows of
+# tests/test_sign_in_changes.py that run the command as a real process (each of the five
+# shapes #119 names on every command it occurs on, written out to the byte), and by the
+# test that hands the parser's `error` every refusal argparse can build with a
+# placeholder in it: argparse's own `error` back, each shape's sentence quoting what was
+# typed or read as another's, each `type=` conversion's own refusal reached, the
+# fallbacks quoting, abbreviations back on, and the commands' parsers left as argparse's.
+_RECOVERY119 = ROOT / "app/auth/recovery.py"
+_T119 = _SIC + "test_the_parser_refuses_in_the_servers_sentences"
+_W119 = _SIC + "test_the_parser_writes_nothing_of_any_message_argparse_hands_it"
+
+
+def _rows119(*rows: str) -> tuple[str, ...]:
+    """Rows of #119's matrix: each owes the case a kill (#106)."""
+    return tuple(f"{_T119}[{row}]" for row in rows)
+
+
+_LOOKS119 = '            looks_like_option = any(e.startswith("-") and e != "--" for e in extras)\n'
+CASES += [
+    # argparse's own `error`: what it was handed is written as it was built.
+    (
+        "parse119-error-restored",
+        _RECOVERY119,
+        "    def error(self, message: str):\n"
+        "        self.print_usage(sys.stderr)\n"
+        '        self.exit(2, f"{self.prog}: error: {self._sentence(message)}\\n")\n\n',
+        "",
+        "sign_in_changes and parser and (unknown-command or flag-value or writes_nothing)",
+        (*_rows119("unknown-command", "reset-password-flag-value"), _W119),
+    ),
+    # The commands' parsers are argparse's own: each refusal they make is argparse's.
+    (
+        "parse119-commands-plain-argparse",
+        _RECOVERY119,
+        '    sub = parser.add_subparsers(dest="command", required=True)\n',
+        "    sub = parser.add_subparsers(\n"
+        '        dest="command", required=True, parser_class=argparse.ArgumentParser\n'
+        "    )\n",
+        "sign_in_changes and parser and value",
+        _rows119("reset-password-flag-value", "rebind-oidc-help-value"),
+    ),
+    # --- the five shapes
+    # An unknown command: argparse's sentence, which quotes it.
+    (
+        "parse119-unknown-command-quoted",
+        _RECOVERY119,
+        "                return UNKNOWN_COMMAND\n",
+        "                return message\n",
+        "sign_in_changes and parser and unknown-command",
+        _rows119("unknown-command", "unknown-command-before-a-command"),
+    ),
+    # An unknown option read as an extra argument.
+    (
+        "parse119-unknown-option-read-as-extra",
+        _RECOVERY119,
+        _LOOKS119,
+        "            looks_like_option = False\n",
+        "sign_in_changes and parser and unknown-option",
+        _rows119(
+            "top-unknown-option",
+            "list-principals-unknown-option",
+            "reset-password-unknown-option-value",
+        ),
+    ),
+    # An extra argument read as an unknown option.
+    (
+        "parse119-extra-read-as-option",
+        _RECOVERY119,
+        _LOOKS119,
+        "            looks_like_option = True\n",
+        "sign_in_changes and parser and extra",
+        _rows119("list-principals-extra-argument", "rebind-oidc-extra-after-dashes"),
+    ),
+    # `--` read as an option, so what follows it is an unknown option too.
+    (
+        "parse119-dashes-read-as-option",
+        _RECOVERY119,
+        _LOOKS119,
+        '            looks_like_option = any(e.startswith("-") for e in extras)\n',
+        "sign_in_changes and parser and extra-after-dashes",
+        _rows119("reset-password-extra-after-dashes", "prune-audit-extra-after-dashes"),
+    ),
+    # argparse's own `parse_args`: what it could not place, joined into its refusal.
+    (
+        "parse119-argparse-parse-args",
+        _RECOVERY119,
+        "    def parse_args(self, args=None, namespace=None):\n",
+        "    def _parse_args_unused(self, args=None, namespace=None):\n",
+        "sign_in_changes and parser and (unknown-option or extra-argument)",
+        _rows119("top-unknown-option", "revoke-sessions-extra-argument"),
+    ),
+    # A value on a flag that takes none: argparse's sentence, which quotes the value.
+    (
+        "parse119-explicit-value-quoted",
+        _RECOVERY119,
+        "                said = TAKES_NO_VALUE\n",
+        "                said = rest\n",
+        "sign_in_changes and parser and value",
+        _rows119("reset-password-flag-value", "top-help-value", "prune-audit-help-dash-value"),
+    ),
+    # A value `--older-than-days` cannot read: `int`'s refusal, which argparse quotes.
+    (
+        "parse119-days-type-int",
+        _RECOVERY119,
+        "        type=_days,\n",
+        "        type=int,\n",
+        "sign_in_changes and parser and days",
+        _rows119("prune-audit-days-not-a-number", "prune-audit-days-joined"),
+    ),
+    # --- the conversions
+    (
+        "parse119-days-sentence-quoted",
+        _RECOVERY119,
+        "        raise argparse.ArgumentTypeError(NOT_DAYS) from None\n",
+        '        raise argparse.ArgumentTypeError(f"{NOT_DAYS}: {raw!r}") from None\n',
+        "sign_in_changes and parser and days",
+        _rows119("prune-audit-days-not-a-number", "prune-audit-days-past-int-digits"),
+    ),
+    # `main`'s floor gone: the command prunes everything up to now.
+    (
+        "parse119-days-floor-gone",
+        _RECOVERY119,
+        "    if days < 1:\n        raise argparse.ArgumentTypeError(DAYS_OUT_OF_RANGE)\n",
+        "",
+        "sign_in_changes and parser and days",
+        _rows119("prune-audit-days-zero", "prune-audit-days-negative"),
+    ),
+    # Past what the clock can count back: `timedelta`'s refusal, which quotes the number.
+    (
+        "parse119-days-calendar-gone",
+        _RECOVERY119,
+        "    try:\n"
+        "        datetime.now(UTC) - timedelta(days=days)\n"
+        "    except OverflowError:\n"
+        "        raise argparse.ArgumentTypeError(DAYS_OUT_OF_RANGE) from None\n",
+        "",
+        "sign_in_changes and parser and days",
+        _rows119("prune-audit-days-past-the-calendar", "prune-audit-days-past-timedelta"),
+    ),
+    # A conversion's own sentence not read as one.
+    (
+        "parse119-type-refusal-unread",
+        _RECOVERY119,
+        "                said = _TYPE_REFUSALS[rest]\n",
+        "                said = NOT_A_VALUE\n",
+        "sign_in_changes and parser and (days or principal)",
+        _rows119("prune-audit-days-not-a-number", "reset-password-principal-not-an-id"),
+    ),
+    # --- the parser's own sentences and its fallbacks
+    (
+        "parse119-own-refusal-unread",
+        _RECOVERY119,
+        "        if message in _OWN_REFUSALS:\n            return _OWN_REFUSALS[message]\n",
+        "",
+        "sign_in_changes and parser and (unknown-option or extra-argument)",
+        _rows119("top-unknown-option", "list-principals-extra-argument"),
+    ),
+    (
+        "parse119-no-command-as-argparse",
+        _RECOVERY119,
+        "            return NO_COMMAND\n",
+        "            return message\n",
+        "sign_in_changes and parser and (no-command or unknown-option-alone)",
+        _rows119("no-command", "top-unknown-option-alone"),
+    ),
+    # An argument named otherwise than argparse names it, so its refusals go unread.
+    (
+        "parse119-name-not-declared",
+        _RECOVERY119,
+        '            "/".join(action.option_strings) if action.option_strings else action.dest\n',
+        "            action.option_strings[-1] if action.option_strings else action.dest\n",
+        "sign_in_changes and parser and help",
+        _rows119("top-help-value", "revoke-sessions-help-dash-value"),
+    ),
+    # A refusal no row reaches written as argparse built it.
+    (
+        "parse119-value-fallback-quoted",
+        _RECOVERY119,
+        "                said = NOT_A_VALUE\n",
+        "                said = rest\n",
+        "sign_in_changes and writes_nothing",
+        (_W119,),
+    ),
+    (
+        "parse119-unreadable-quoted",
+        _RECOVERY119,
+        "        return UNREADABLE\n",
+        "        return message\n",
+        "sign_in_changes and writes_nothing",
+        (_W119,),
+    ),
+    # Abbreviations back on: a prefix of an option is guessed at.
+    (
+        "parse119-abbreviations-on",
+        _RECOVERY119,
+        '        kwargs["allow_abbrev"] = False\n',
+        "",
+        "sign_in_changes and parser and abbreviated",
+        _rows119(
+            "prune-audit-days-abbreviated",
+            "reset-password-flag-abbreviated",
+            "list-principals-help-abbreviated",
+        ),
+    ),
+]
+
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.
 TEST_FILES = ["tests"]

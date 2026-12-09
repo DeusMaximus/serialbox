@@ -32,6 +32,10 @@ password is that line with its one line ending, LF or CRLF, removed: leading, in
 and trailing spaces and tabs are part of it, and a line that still ends in a carriage
 return is refused, nothing written (#120). A file saved on Windows works as it is.
 
+A command line the parser refuses is refused with the refusing parser's usage line, one
+of the server's sentences and exit status 2. Nothing typed is quoted: text cannot tell a
+password pasted into the wrong place from a typo (#119).
+
 Every command prints what it did and appends an audit event, except
 `list-principals`, which only reads.
 `rebind-oidc` (upstream #191) clears one principal's `(issuer, subject)`, revokes its
@@ -153,6 +157,89 @@ def _with_its_flag(refusal: InvalidInputError) -> str:
     return f"{refusal} Pass it with {flag}." if flag else str(refusal)
 
 
+#: What the command's parser says when it refuses a command line (#119). argparse's own
+#: refusals quote what was typed: an unknown command, an unknown option, an extra
+#: argument, a value given to a flag that takes none, a value its type could not read.
+#: Text cannot tell a password pasted into the wrong place from a typo, so each refusal
+#: is one of these sentences, which name at most an option or a command by the name the
+#: parser declared for it, and never hold anything typed (rule 20).
+NO_COMMAND = "name a command (the usage line lists them)"
+UNKNOWN_COMMAND = "that is not one of this program's commands (the usage line lists them)"
+UNKNOWN_OPTION = "an option this command does not have was given (--help lists its options)"
+EXTRA_ARGUMENT = "an argument this command does not take was given (--help lists what it takes)"
+NEEDS_A_VALUE = "expected one argument"
+TAKES_NO_VALUE = "takes no value"
+NOT_A_PRINCIPAL_ID = "not a principal id (`list-principals` shows them)"
+NOT_DAYS = "not a whole number of days"
+DAYS_OUT_OF_RANGE = "must be at least 1, and no more days than the calendar goes back"
+NOT_A_VALUE = "not a value this option takes (--help describes it)"
+UNREADABLE = "the command line could not be read (--help describes it)"
+
+#: What a `type=` conversion may refuse with: its own sentence, never the conversion's.
+_TYPE_REFUSALS = {s: s for s in (NOT_A_PRINCIPAL_ID, NOT_DAYS, DAYS_OUT_OF_RANGE)}
+#: Sentences this module hands `error` itself.
+_OWN_REFUSALS = {s: s for s in (UNKNOWN_OPTION, EXTRA_ARGUMENT)}
+
+
+class _Parser(argparse.ArgumentParser):
+    """The command's parser, and every command's (`add_subparsers` makes them of the
+    parser's own class): its refusals are the server's sentences (#119).
+
+    argparse hands `error` a message it built with what was typed in it. `error` never
+    writes that message: it reads which refusal it is from argparse's fixed text before
+    the first place anything typed can stand, and writes the usage line and one of the
+    sentences above, with the option it concerns named as the parser declared it. A
+    message it does not recognise is `UNREADABLE`. Abbreviated options are off, so a
+    prefix of an option is refused, never guessed at."""
+
+    def __init__(self, *args, **kwargs):
+        kwargs["allow_abbrev"] = False
+        super().__init__(*args, **kwargs)
+
+    def parse_args(self, args=None, namespace=None):
+        # argparse joins what it could not place into its refusal; the parser only says
+        # whether any of it reads as an option.
+        parsed, extras = self.parse_known_args(args, namespace)
+        if extras:
+            looks_like_option = any(e.startswith("-") and e != "--" for e in extras)
+            self.error(UNKNOWN_OPTION if looks_like_option else EXTRA_ARGUMENT)
+        return parsed
+
+    def error(self, message: str):
+        self.print_usage(sys.stderr)
+        self.exit(2, f"{self.prog}: error: {self._sentence(message)}\n")
+
+    def _declared_names(self) -> list[str]:
+        """How argparse names each argument this parser declares (`-h/--help`, the
+        command's `command`, `--principal`)."""
+        return [
+            "/".join(action.option_strings) if action.option_strings else action.dest
+            for action in self._actions
+        ]
+
+    def _sentence(self, message: str) -> str:
+        if message in _OWN_REFUSALS:
+            return _OWN_REFUSALS[message]
+        if message == "the following arguments are required: command":
+            return NO_COMMAND
+        for name in self._declared_names():
+            if not message.startswith(f"argument {name}: "):
+                continue
+            rest = message[len(f"argument {name}: ") :]
+            if rest.startswith("invalid choice: "):
+                return UNKNOWN_COMMAND
+            if rest in _TYPE_REFUSALS:
+                said = _TYPE_REFUSALS[rest]
+            elif rest == "expected one argument":
+                said = NEEDS_A_VALUE
+            elif rest.startswith("ignored explicit argument "):
+                said = TAKES_NO_VALUE
+            else:
+                said = NOT_A_VALUE
+            return f"argument {name}: {said}"
+        return UNREADABLE
+
+
 def _principal_id(raw: str) -> uuid.UUID:
     """`--principal`'s value as an id. argparse's own refusal of a type quotes the
     value it could not read; this one is the server's sentence and quotes nothing
@@ -160,9 +247,24 @@ def _principal_id(raw: str) -> uuid.UUID:
     try:
         return uuid.UUID(raw)
     except ValueError:
-        raise argparse.ArgumentTypeError(
-            "not a principal id (`list-principals` shows them)"
-        ) from None
+        raise argparse.ArgumentTypeError(NOT_A_PRINCIPAL_ID) from None
+
+
+def _days(raw: str) -> int:
+    """`--older-than-days`'s value: a whole number of days, at least 1, that the clock
+    can count back from now. `int`'s refusal quotes the text, and `timedelta`'s the
+    number, so both are the server's sentences here (#119)."""
+    try:
+        days = int(raw)
+    except ValueError:
+        raise argparse.ArgumentTypeError(NOT_DAYS) from None
+    if days < 1:
+        raise argparse.ArgumentTypeError(DAYS_OUT_OF_RANGE)
+    try:
+        datetime.now(UTC) - timedelta(days=days)
+    except OverflowError:
+        raise argparse.ArgumentTypeError(DAYS_OUT_OF_RANGE) from None
+    return days
 
 
 def _principal_argument(parser: argparse.ArgumentParser) -> None:
@@ -174,8 +276,9 @@ def _principal_argument(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
+def build_parser() -> _Parser:
+    """The command's parser, its five commands' parsers inside it."""
+    parser = _Parser(
         prog="python -m app.auth.recovery",
         description="Host-side recovery for a locked-out administrator (never an HTTP endpoint).",
     )
@@ -210,7 +313,7 @@ def main(argv: list[str] | None = None) -> int:
     prune = sub.add_parser("prune-audit", help="delete old audit events and record the prune")
     prune.add_argument(
         "--older-than-days",
-        type=int,
+        type=_days,
         default=180,
         help="delete events older than this many days (default: 180)",
     )
@@ -220,8 +323,11 @@ def main(argv: list[str] | None = None) -> int:
         "next start prints a setup token and the next provider login binds",
     )
     _principal_argument(rebind)
+    return parser
 
-    args = parser.parse_args(argv)
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
 
     if args.command == "list-principals":
         rows = asyncio.run(_list_principals())
@@ -267,8 +373,6 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
-    if args.older_than_days < 1:
-        parser.error("--older-than-days must be at least 1")
     deleted = asyncio.run(_prune_audit(args.older_than_days))
     print(f"Deleted {deleted} audit event(s) older than {args.older_than_days} days.")
     return 0

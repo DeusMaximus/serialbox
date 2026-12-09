@@ -1,0 +1,20 @@
+usage: python -m app.auth.recovery [-h]
+                                   {list-principals,reset-password,revoke-sessions,prune-audit,rebind-oidc}
+                                   ...
+
+Host-side recovery for a locked-out administrator (never an HTTP endpoint).
+
+positional arguments:
+  {list-principals,reset-password,revoke-sessions,prune-audit,rebind-oidc}
+    list-principals     list every principal, its sign-in name and role
+    reset-password      set a principal's password and revoke its sessions;
+                        claims an unclaimed instance
+    revoke-sessions     revoke every browser session without changing any
+                        password
+    prune-audit         delete old audit events and record the prune
+    rebind-oidc         OIDC mode: clear a principal's bound identity and
+                        revoke its sessions; the next start prints a setup
+                        token and the next provider login binds
+
+options:
+  -h, --help            show this help message and exit

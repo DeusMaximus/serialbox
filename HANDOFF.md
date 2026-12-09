@@ -42,6 +42,17 @@ Template:
 
 ---
 
+## 2026-12-09 — Claude Code (Opus 5.5, worker, lane 1) — #119: the recovery command's parser refuses in the server's sentences
+- **Done:**
+  - PR #151 (closes #119), head `5a1ac55`. `backend/app/auth/recovery.py`: `_Parser`, one `argparse.ArgumentParser` subclass for the command and its five commands (`add_subparsers` makes them of the parser's class). Its `error` never writes argparse's message: it reads which refusal it is from argparse's fixed text and writes the refusing parser's usage line and a server sentence, naming an argument only as declared. Its `parse_args` chooses between the unknown-option and extra-argument sentences. `allow_abbrev=False` everywhere. `--older-than-days` now uses `_days` (not a whole number; below 1; past what `timedelta` and the calendar can count back). `main` builds through `build_parser()`.
+  - **Merged:** `386d3dc` on 2026-12-09, on the owner's word, at `5a1ac55`, with rule 20's new paragraph. The Codex connector's opening pass was clean at that head. Briefed round 1 (GPT-6.1 Sol) was GO at that head with one P3 and one correction to the coverage record's prose, both answered on the PR with no push. The P3 is filed as #153 (nothing holds what an accepted `--older-than-days` value becomes) and the worker's proposal as #154 (`AUDIT_RETENTION_DAYS` has no upper bound), both M0. The orchestrator ran the command with a placeholder in twelve refused positions at the head (none quoted) and three on `main` (all quoted). Lane 1's worktree and branch are removed.
+  - Tests in `tests/test_sign_in_changes.py` beside `test_the_command_quotes_nothing_typed_into_a_flag`: 75 real-process rows, 6 `--help` rows against `tests/fixtures/recovery_help/*.txt` (`main`'s output at 80 columns), a literal table of all 38 argparse message templates checked against argparse's source, and every refusal template handed to `error` on all six parsers.
+  - 19 `parse119-` cases (1145 in all), all RED; `reset102-principal-flag-quoted` still RED. `AGENTS.md` rule 20: a paragraph on the recovery command's parser. `.agents/testing-and-review.md`: counts row and case list.
+- **Decisions:** the bound on `--older-than-days` (`main` crashed with a traceback quoting the number above 999,999,999); "unknown option" and "extra argument" keep the top-level parser's usage line as on `main`. All seven calls are in the PR body, and the round overruled none.
+- **State:** backend suite at `5a1ac55` 5049 passed, 1 xfailed (the worker's, CI's and the reviewer's runs agree); ruff clean. Negative control on `main`: 66 red / 17 green, of which 65 reds are behavioural and one is a missing symbol. Lane databases dropped. No migration.
+- **Waiting on the owner:** nothing.
+- **Next:** #121 is the next recovery issue. #153 shares `tests/test_sign_in_changes.py` with #121 and #126. #154 is a settings issue (`backend/app/config.py`), so it runs beside none of #127 to #132 and #149.
+
 ## 2026-12-09 — Claude Code (Fable 5.2, orchestrator) — #117 and #115 merged; #149 and #150 filed; every open issue but #11 has a milestone; every lane free
 - **Done:**
   - **Merged, each on the owner's word:** #117 (PR #148, `f971be1`) and #115 (PR #147, `a66ff04`). Their entries are below.
@@ -105,17 +116,3 @@ Template:
   - The M0 milestone's description still says CI is sized for a private repository.
   - Which issue starts next.
 - **Next:** the ready list. Recovery, one at a time (they share `backend/app/auth/recovery.py`): #119, #121, #126. Settings, one at a time (they share `backend/app/config.py`): #127 to #132. Ingress, not together: #133, #117 (which also shares the startup script with #127 and #131). #142, #143 and #146 share `_purge_mcp_grants`, so one at a time, and #146 waits on #33's answer. #144 and #145 (the declaration snapshot) are not ready-triaged yet. #115 (the harness) and #134 (the packaged stack, main machine only) stand alone.
-
-## 2026-12-07 — Claude Code (Opus 5.5, worker, lane 2) — #124: a purged grant's ending names its tenant and client even when its record is unread
-- **Done:**
-  - PR #139 (closes #124), head `605849b`. Briefed GO there from Codex (GPT-6 Sol), with two P3s, both reproduced by the worker and accepted as follow-ups with no code change.
-  - **Merged:** `8b5702b`, on the owner's word, at `605849b`. #124 closed. The merge includes rule 17's sentence on the attribution and one line of `docs/schema.md` → `mcp_oauth_state`. The two P3s are filed as #142 and #143.
-  - `backend/app/auth/mcp_oauth_state.py`: each grant row carries a clear `serialbox_attribution` (tenant id, client fingerprint) beside its encrypted record, written at issuance and on every refresh and removed with the row. `backend/app/services/oidc.py`: a purge that cannot read a record takes the ending's tenant and client from it, and a grant with none ends as `tenant=unknown`.
-  - The PR body's record was corrected after the round: the negative control is 50 red / 258 green with its breakdown; Deliberate call 3 holds only for intact rows from the current process; call 5 establishes shape, not provenance.
-- **Decisions:** the attribution lives in the grant's own row, so issuance, refresh, deletion and expiry move it with the record. Only the grant collection carries one. A readable record wins over its attribution, field by field. All nine calls are in the PR body.
-- **State:**
-  - CI passed at `605849b`. The reviewer's suite there: 4,677 passed, 1 xfailed. Harness: 12 `attr124-*` cases, 1081 in all.
-  - Codex connector: no findings at `6030359`. Greptile posted nothing.
-  - Lane databases dropped; worktree and branch removed.
-- **Waiting on the owner:** nothing. The worker's two earlier proposals are #146 and a comment on #33.
-- **Next:** #142, then #143, which decides between binding the attribution to its grant and narrowing what rule 17 claims for it.

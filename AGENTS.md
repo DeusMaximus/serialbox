@@ -366,6 +366,15 @@ mechanism.
     but a driver's own message can still quote a value it could not encode: one reason an
     exception keeps no message.
 
+    **The recovery command's parser** (`app/auth/recovery.py`, #119) refuses a command
+    line in the server's sentences, which name a command or an option only as the parser
+    declared it. The command's parser and each of its commands' are one subclass of
+    argparse's, whose `error` never writes the message argparse built from what was
+    typed; each `type=` conversion refuses in a sentence of its own, and abbreviated
+    options are off. It is the one argparse entry point an image ships and a document
+    tells an operator to run: the others in `backend/` run from a checkout, for CI, the
+    release gate or a developer.
+
     **What the api process writes outside the logging module** is held the same way
     (#79, `app/log_hygiene.py`). It is installed with the record factory, by `app.main`
     alone and before it imports anything else (#84), so the `migrate` service and the
