@@ -23,6 +23,12 @@ What each test drives, and the axes it varies:
 - **After startup:** a tool or a route registered later, a model rebuilt later and a
   core schema changed later add nothing; the snapshot is read-only, and freezing it
   again changes nothing.
+- **A tool held by identity (#144):** a tool registered later under a declared tool's
+  name, with a different bound, shows neither tool's bound, in the response and in the
+  record kept beside it; a tool registered later under a new name keeps nothing another
+  declared tool states; a call that names a version is held by nothing. The control is
+  the declared tool's own refusal, in memory and over HTTP in two apps built in one
+  process, with the tool registered again from the same function between them.
 - **Registered values:** a rule shows a parameter only when it is the value the rule
   registered, and then the registered constant.
 
@@ -54,12 +60,16 @@ from app.mcp import _build, mcp
 from app.schemas.auth import TokenCreate
 from app.schemas.base import RequestModel
 from tests.declared import declare_at_startup, declare_routes
+from tests.test_auth_tokens import _enforced_mcp
+from tests.test_refusal_provenance import _bearer, _messages, _session
 from tests.test_refusal_redaction import SECRET, _every_log_line
 
 #: The sentence `_build` answers a class it does not hold with (#67).
 UNDECLARED_MODEL = "This tool built a request the server does not declare"
 #: What a withheld literal's sentence reads.
 WITHHELD_LITERAL = "Input should be …"
+#: What a kept record spells a name it does not recognise with.
+UNRECOGNISED_KEY = "<unrecognised key>"
 #: The tool argument that names the transform a probe applies.
 TRANSFORMS = {
     "same": lambda value: value,
@@ -372,7 +382,7 @@ def _server_constants() -> dict[tuple[str, str], Any]:
     snapshot = server.declarations()
     parts = [
         *(stated for _route, stated in routes.values()),
-        *snapshot.tools.values(),
+        *(getattr(held, "stated", held) for held in snapshot.tools.values()),
         *(stated for _model, stated in snapshot.models.values()),
         ENVELOPE_STATED,
     ]
@@ -871,6 +881,7 @@ def test_the_snapshot_is_read_only_and_fixed_once(monkeypatch):
     routes = getattr(main.app.state, main.ROUTE_DECLARATIONS_ATTR)
     for mapping in (
         snapshot.tools,
+        *(getattr(held, "stated", held) for held in snapshot.tools.values()),
         snapshot.models,
         routes,
         refusals.RULES,
@@ -878,6 +889,194 @@ def test_the_snapshot_is_read_only_and_fixed_once(monkeypatch):
     ):
         with pytest.raises(TypeError):
             mapping[0] = None  # type: ignore[index]
+
+
+# --- a tool held by identity (#144) -----------------------------------------------------
+
+#: The name the declared probe and the tool that replaces it are both registered under.
+HELD = "_held_probe"
+
+
+async def _held_probe(
+    label: Annotated[str, Field(max_length=37)],
+    note: Annotated[str, Field(max_length=41)] = "",
+) -> dict:
+    return {}
+
+
+async def _replacing_probe(label: Annotated[str, Field(max_length=41)]) -> dict:
+    """Registered later under `HELD`: its `label` is bounded at 41, which the declared
+    probe states too, for `note`. A refusal of it that shows 41 shows another tool's
+    constant."""
+    return {}
+
+
+async def _late_coincident(label: Annotated[str, Field(max_length=41)]) -> dict:
+    """Registered later under a name of its own, with the bound the declared probe states
+    for `note`."""
+    return {}
+
+
+def _register(fn, **options) -> None:
+    """`fn` registered under `HELD` in place of whatever is there, as a factory that
+    builds its components anew would register it."""
+    mcp.local_provider.remove_tool(HELD)
+    mcp.tool(fn, name=HELD, **options)
+
+
+@pytest.fixture
+def held_tool(monkeypatch):
+    """`_held_probe` under `HELD`, declared at startup. That the snapshot holds it is the
+    control's to show (`test_the_declared_tool_s_own_refusal_still_shows_its_bound`): an
+    assertion here would turn a mutant's failure into a setup error."""
+    monkeypatch.setitem(MCP_TOOL_SCOPES, HELD, Scope.READ)
+    mcp.tool(_held_probe, name=HELD)
+    declare_at_startup(monkeypatch)
+    yield HELD
+    mcp.local_provider.remove_tool(HELD)
+
+
+def _refused_record(tool: str, loc: str, bound: str) -> str:
+    """The record FastMCP keeps beside a refused `label`, as the hygiene leaves it."""
+    ctx = "" if bound == "…" else f", 'ctx': {{'max_length': {bound}}}"
+    return (
+        f"Invalid arguments for tool '{tool}': [{{'type': 'string_too_long', 'loc': ({loc},), "
+        f"'msg': 'String should have at most {bound} characters'{ctx}}}]"
+    )
+
+
+async def _call_in_memory(tool: str, arguments: dict, **options) -> tuple[str, list[str]]:
+    """The refusal the caller reads and the records kept beside it."""
+    with _every_log_line() as lines:
+        async with Client(mcp) as client:
+            with pytest.raises(ToolError) as caught:
+                await client.call_tool(tool, arguments, **options)
+    return str(caught.value), _kept(lines, tool)
+
+
+async def test_a_tool_registered_later_under_a_declared_tool_s_name_shows_neither_bound(
+    held_tool,
+):
+    """The issue's case: the snapshot holds `_held_probe` under the name, and a tool made
+    from another function is registered there after startup. Its refusal is rendered
+    against nothing: not its own bound (41), which it never declared before the first
+    request, though the declared probe states the same constant for another argument, and
+    not the declared probe's (37). Its argument's name, as in a kept record, is the
+    caller's spelling until the tool is held."""
+    _register(_replacing_probe)
+    refusal, records = await _call_in_memory(held_tool, {"label": "x" * 42})
+    assert refusal == "invalid label: String should have at most … characters"
+    assert records == [_refused_record(held_tool, f"'{UNRECOGNISED_KEY}'", "…")]
+    for bound in ("37", "41"):
+        assert bound not in refusal
+        assert bound not in records[0]
+
+
+async def test_the_declared_tool_s_own_refusal_still_shows_its_bound(held_tool):
+    """The control: the tool the snapshot holds shows its own constant, in its refusal and
+    in the record kept beside it, and spells its argument with its own name."""
+    refusal, records = await _call_in_memory(held_tool, {"label": "x" * 38})
+    assert refusal == "invalid label: String should have at most 37 characters"
+    assert records == [_refused_record(held_tool, "'label'", "37")]
+
+
+async def test_a_record_kept_outside_a_dispatched_call_trusts_nothing(held_tool):
+    """FastMCP writes the record inside the call, where the argument middleware has said
+    which tool runs. A call that skips the middleware leaves nothing said, and the record
+    then keeps no parameter and no name, the held tool's included."""
+    with _every_log_line() as lines:
+        with pytest.raises(Exception) as caught:
+            await mcp.call_tool(held_tool, {"label": "x" * 38}, run_middleware=False)
+    assert type(caught.value).__name__ == "ValidationError"
+    assert _kept(lines, held_tool) == [_refused_record(held_tool, f"'{UNRECOGNISED_KEY}'", "…")]
+
+
+async def test_a_tool_registered_later_under_a_new_name_keeps_no_other_tool_s_constant(
+    monkeypatch, held_tool
+):
+    """The sibling of the issue's case, in the record kept beside the refusal: a tool the
+    snapshot does not hold, under a name of its own, whose bound a declared tool states
+    for its own argument. Its refusal already withheld it; the kept record now does too,
+    since it is rendered against the tool the call runs and no longer against every
+    declared tool at once."""
+    name = _late_coincident.__name__
+    monkeypatch.setitem(MCP_TOOL_SCOPES, name, Scope.READ)
+    mcp.tool(_late_coincident)
+    try:
+        refusal, records = await _call_in_memory(name, {"label": "x" * 42})
+    finally:
+        mcp.local_provider.remove_tool(name)
+    assert refusal == "invalid label: String should have at most … characters"
+    assert records == [_refused_record(name, f"'{UNRECOGNISED_KEY}'", "…")]
+
+
+async def test_a_call_that_names_a_version_is_held_by_nothing(monkeypatch):
+    """The snapshot holds one tool per name and no version. Two versions under one name:
+    it holds the later registered (2, `_held_probe`). A call that names version 1 runs
+    `_replacing_probe`, and resolving the name without the version would find version 2,
+    the held one, and show the declared probe's 41 for the replacement's refusal. So a
+    call that names any version shows nothing, version 2 included; the control names
+    none."""
+    import app.mcp as server
+
+    monkeypatch.setitem(MCP_TOOL_SCOPES, HELD, Scope.READ)
+    mcp.tool(_replacing_probe, name=HELD, version="1")
+    mcp.tool(_held_probe, name=HELD, version="2")
+    try:
+        declare_at_startup(monkeypatch)
+        if hasattr(server.declarations(), "tool"):
+            assert server.declarations().tools[HELD].fn is _held_probe
+        one, one_records = await _call_in_memory(HELD, {"label": "x" * 42}, version="1")
+        two, two_records = await _call_in_memory(HELD, {"label": "x" * 38}, version="2")
+        unnamed, unnamed_records = await _call_in_memory(HELD, {"label": "x" * 38})
+    finally:
+        mcp.local_provider.remove_tool(HELD, version="1")
+        mcp.local_provider.remove_tool(HELD, version="2")
+    withheld = "invalid label: String should have at most … characters"
+    assert (one, two) == (withheld, withheld)
+    assert one_records == two_records == [_refused_record(HELD, f"'{UNRECOGNISED_KEY}'", "…")]
+    assert unnamed == "invalid label: String should have at most 37 characters"
+    assert unnamed_records == [_refused_record(HELD, "'label'", "37")]
+
+
+async def _call_over_http(tool: str, arguments: dict) -> str:
+    """A tool call through a new app's MCP endpoint (`create_app`), with a bearer: the
+    text of the error result it answers."""
+    bearer = await _bearer()
+    async with _enforced_mcp() as client:
+        common = await _session(client, bearer)
+        call = {
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": {"name": tool, "arguments": arguments},
+        }
+        resp = await client.post("/mcp/", json=call, headers=common)
+    [message] = _messages(resp)
+    assert message["result"]["isError"] is True, message
+    [content] = message["result"]["content"]
+    return content["text"]
+
+
+async def test_two_apps_built_in_one_process_hold_the_same_tool(anon_client, held_tool):
+    """The control in a first app and in a second app built in the same process, with the
+    tool registered again from the same function between them, as a factory that makes
+    new components would: the same function is the same tool, so each app's refusal shows
+    the declared constant, and the record kept beside it too. In the second app, a tool
+    made from another function under the name still shows nothing."""
+    shown, kept = [], []
+    for _app in range(2):
+        with _every_log_line() as lines:
+            shown.append(await _call_over_http(held_tool, {"label": "x" * 38}))
+        kept += _kept(lines, held_tool)
+        _register(_held_probe)
+    assert shown == ["invalid label: String should have at most 37 characters"] * 2
+    assert kept == [_refused_record(held_tool, "'label'", "37")] * 2
+    _register(_replacing_probe)
+    with _every_log_line() as lines:
+        replaced = await _call_over_http(held_tool, {"label": "x" * 42})
+    assert replaced == "invalid label: String should have at most … characters"
+    assert _kept(lines, held_tool) == [_refused_record(held_tool, f"'{UNRECOGNISED_KEY}'", "…")]
 
 
 # --- registered values ------------------------------------------------------------------

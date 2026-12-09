@@ -42,6 +42,28 @@ Template:
 
 ---
 
+## 2026-12-09 — Claude Code (Opus 5.5, worker, lane 1, the second host) — #144: a tool is held by the function it was made from; round 1 GO
+- **Merged:** PR #152 at `7ff01b2`, squashed to `ca86232` on the owner's word. #144 is closed. Filed on the owner's word: #157 (a same-task test that `_CALLED` is cleared, and a `decl144-` case for the reset mutant; M1) and #158 (#119's argparse-template test fails on an older 3.12 patch release; M0).
+- **Done:**
+  - PR #152, head `7ff01b2` (a merge of `main` at `75e489c` into the branch). `app/mcp.py` holds each tool as a `HeldTool`: its function, by identity, with the constants its arguments declare and their names.
+  - `ArgumentRefusals` resolves the tool a call runs and sets `_CALLED` for the call. The refusal and the record FastMCP keeps beside it show only that tool's own constants. Nothing is shown for a tool the snapshot doesn't hold, for a call that names a version, or outside a dispatched call.
+  - Six tests in `tests/test_declared_only.py`; nine `decl144-*` mutation cases; four #64/#67 cases re-anchored; one sentence in rule 20; the harness at 1154 cases.
+  - Answered briefed round 1 on the PR and recorded it in the Coverage record.
+- **Decisions:**
+  - "The same tool" is the function, not the component object (`_identity`).
+  - The kept record is rendered per call, not against every declared tool at once. This also fixes the sibling where a late tool under a new name kept another tool's constant.
+  - A call that names a version fails closed.
+  - Known window, listed in the PR: a tool replaced between the two lookups inside one call. Known limit, from the review: a bound method accessed anew, or a newly built `partial`, is not held.
+- **State:**
+  - CI green at `7ff01b2` (5055 passed, 1 xfailed). Codex's opening pass at `9dbcbaf` had no findings, with no re-review.
+  - Briefed round 1 (Codex, GPT-6.1 Sol) is GO at `7ff01b2`, with no P1 to P3 findings. The orchestrator replayed the merge of `main` (it differs from a mechanical merge only in the two conflicted files) and killed a mutant of its own.
+  - On the second host the local suite fails one #119 test on CPython 3.12.3 (#158). It fails the same way on `main` there, and CI on a later patch release passes.
+- **Waiting on the owner:** nothing from this issue.
+- **Next:**
+  - #155 (#127) and #156 (#121) take `main` at `ca86232` in before their briefed rounds: the harness's counts row conflicts.
+  - On the second host: this branch's worktree (clean, at `7ff01b2`) and #118's remain. `serialbox-db-1` is stopped, and only the main checkout's `serialbox` database is in it.
+  - A thread on the second host cannot message the orchestrator's thread (environment not linked): read its final message instead.
+
 ## 2026-12-09 — Claude Code (Opus 5.5, worker, lane 1) — #119: the recovery command's parser refuses in the server's sentences
 - **Done:**
   - PR #151 (closes #119), head `5a1ac55`. `backend/app/auth/recovery.py`: `_Parser`, one `argparse.ArgumentParser` subclass for the command and its five commands (`add_subparsers` makes them of the parser's class). Its `error` never writes argparse's message: it reads which refusal it is from argparse's fixed text and writes the refusing parser's usage line and a server sentence, naming an argument only as declared. Its `parse_args` chooses between the unknown-option and extra-argument sentences. `allow_abbrev=False` everywhere. `--older-than-days` now uses `_days` (not a whole number; below 1; past what `timedelta` and the calendar can count back). `main` builds through `build_parser()`.
@@ -97,22 +119,3 @@ Template:
 - **Waiting on the owner:** nothing.
 - **Next:** #127 and #131 edit the startup script and `tests/test_ingress.py`. #133 should keep `tested_address` and `spell_address` as the one place the API compares a request's address with a network and spells it. #150 edits `app/ingress.py` too, so it shares a wave with none of #127, #131 and #133.
 
-## 2026-12-07 — Claude Code (Fable 5.2, orchestrator) — the repository is public; #118, #67 and #124 merged; #142 to #146 filed; every lane free
-- **Done:**
-  - **The repository is public** since 2026-12-07, on the owner's word. PR #140 (`f51f332`) carried the docs: the brief's Name and licence row (an amendment within revision 12), `AGENTS.md`'s opening, rule 23 and Git conventions, and a new `README.md`. PR #141 (`d207beb`) set `CI_SCOPE: full`: a change that runs one job runs all three, and a docs-only change runs none.
-  - **`main` has a ruleset** (id 28914228): the checks `Changes`, `Backend`, `Frontend` and `Integration` are required, with no review and no up-to-date requirement; deletion and force-pushes are blocked. The repository admin role can bypass it, which is what lets a hand-off commit push straight to `main`. A merge never uses the bypass (`--admin`).
-  - **Merged, each on the owner's word:** #118 (PR #138, `f6055cb`), #67 (PR #137, `72ee9e8`), #124 (PR #139, `8b5702b`). Their entries are below or archived.
-  - **Filed** from #139's briefed round, both `bug` and `briefed-review`: #142 (a stored attribution that cannot be parsed stops every purge) and #143 (an altered attribution is believed; carries rule 17's "from before #124" wording fix).
-  - **Filed** on the owner's word, from the workers' proposals: #144 (a tool registered later under a declared tool's name is rendered with the earlier tool's constants; `bug`, `briefed-review`), #145 (the static `_build` call-site check's four blind forms; `enhancement`), #146 (the rebind and a local-mode start record an already-expired or vanished grant as revoked; `bug`, `briefed-review`; follows #33's answer on expiry). The fourth proposal was already #33's scope, so it is a comment there saying what #124 changed and what it left.
-- **Decisions:**
-  - Going public before the first alpha is recorded in the brief as an amendment, not a new revision, as #40 and #86 were.
-  - #137 merged one merge of `main` past its round-2 GO, on the orchestrator's replay of that merge and no third round. #139's round 1 was cut off by the reviewer's safety filter on GPT-6.1 Sol and rerun whole on the fallback (GPT-6 Sol with Daybreak Blue) on the owner's word; the cut-off draft was kept as evidence only.
-- **State:**
-  - `main` is green. Nothing is in flight: no open PR, no worker lane, no lane database, no worktree on the main machine.
-  - **`gh pr merge --auto` merges at once when no check is required.** #141 merged that way before its checks ran, while `main` had no ruleset; its run on `main` then passed. With the ruleset, `--auto` waits.
-  - A worker on the second host cannot message the orchestrator's thread (the two environments are not linked). The PR watch is what wakes the orchestrator for a lane there. That host still has #118's worktree, which holds nothing GitHub lacks.
-  - Greptile's free tier is out of quota for the month: a PR with no Greptile comment is expected.
-- **Waiting on the owner:**
-  - The M0 milestone's description still says CI is sized for a private repository.
-  - Which issue starts next.
-- **Next:** the ready list. Recovery, one at a time (they share `backend/app/auth/recovery.py`): #119, #121, #126. Settings, one at a time (they share `backend/app/config.py`): #127 to #132. Ingress, not together: #133, #117 (which also shares the startup script with #127 and #131). #142, #143 and #146 share `_purge_mcp_grants`, so one at a time, and #146 waits on #33's answer. #144 and #145 (the declaration snapshot) are not ready-triaged yet. #115 (the harness) and #134 (the packaged stack, main machine only) stand alone.
