@@ -406,9 +406,10 @@ mechanism.
     writes a kept record too: what it writes is `docker compose logs web`. It refuses a
     `TRUSTED_PROXIES` entry in the API's sentence, by its position, and judges each
     entry by the API's grammar before it renders it, so nginx, which quotes a value it
-    cannot read as an address, never parses one the API would refuse (#111). It judges
-    each host entry (`PUBLIC_BASE_URL`'s authority, `WEB_BIND`, `ALLOWED_HOSTS`) whole by
-    the API's host grammar too, and renders no `server_name` for one the API refuses and
+    cannot read as an address, never parses one the API would refuse (#111). An IPv6
+    network inside IPv4-mapped space is refused by both in a sentence of its own
+    (#117). It judges each host entry (`PUBLIC_BASE_URL`'s authority, `WEB_BIND`,
+    `ALLOWED_HOSTS`) whole by the API's host grammar too, and renders no `server_name` for one the API refuses and
     writes nothing of it: the API's refusal, by position, is the one the operator reads.
     A coordinated start runs no `web` without a healthy `api`; a `web` started alone, or
     left running while `api` is recreated, still renders nothing of the entry (#110).
@@ -433,7 +434,9 @@ mechanism.
     Access can sit in front as an outer gate, never as the sign-in. The instance's
     own names and origin come from configuration, never from `Host`, `Origin` or
     `X-Forwarded-*`. A forwarded client address is believed only from a configured
-    trusted proxy. (brief → *Homelab integrations*.)
+    trusted proxy. The API and nginx read one chain alike: an IPv4-mapped peer or hop
+    is tested as its IPv4 address, against the IPv4 networks alone, and the client is
+    spelled as nginx spells it (#117). (brief → *Homelab integrations*.)
     *Prevents:* anything that can reach the container logging in by setting a
     header.
 23. **Placeholder domains only**, in code, docs, tests, fixtures, commits, issues

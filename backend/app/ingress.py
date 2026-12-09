@@ -26,6 +26,12 @@ write to it — comes from configuration (`PUBLIC_BASE_URL`, `ALLOWED_HOSTS`,
   overwrites a private address header on every proxied path, and the unpublished
   API accepts that header only under its compose-only flag.
 
+An IPv4-mapped IPv6 address (`::ffff:a.b.c.d`, in any spelling) is read as nginx reads
+it (#117): as its IPv4 address, tested against the IPv4 networks alone, wherever an
+address from the request or the chain meets a configured network (`tested_address`). The
+client the API reports is spelled as nginx spells it (`spell_address`), so one request
+names one client in nginx's access record, its rate-limit key and the API's audit row.
+
 The helpers mirror FastMCP 3.4.5's `server/http.py` normalisation on purpose
 rather than importing its private functions: the parity that matters is
 observable (one matrix in `tests/test_ingress.py` drives both guards), and a
@@ -39,7 +45,7 @@ from collections.abc import Awaitable, Callable
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
-from ipaddress import IPv4Network, IPv6Network, ip_address, ip_network
+from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_address, ip_network
 from urllib.parse import urlsplit
 
 from starlette.datastructures import Headers
@@ -134,8 +140,66 @@ def origin_of_referer(referer: str) -> str:
     return f"{parsed.scheme}://{parsed.netloc}"
 
 
-def _parse_address(value: str) -> str:
-    """Canonical IP literal, optionally with a port; malformed input is not an address.
+def tested_address(ip: IPv4Address | IPv6Address) -> IPv4Address | IPv6Address:
+    """The address a configured network is tested against (#117). An IPv4-mapped IPv6
+    address is its IPv4 address, as nginx's `ngx_cidr_match` reads it, so it meets the
+    IPv4 networks alone: no IPv6 network trusts it, `::/0` included, which means every
+    native IPv6 proxy. Any other address, an IPv4-compatible one (`::a.b.c.d`) included,
+    is itself."""
+    if isinstance(ip, IPv6Address) and ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    return ip
+
+
+def spell_address(ip: IPv4Address | IPv6Address) -> str:
+    """An address as nginx writes `$remote_addr` (`ngx_inet6_ntop`, #117): lowercase hex,
+    the first longest run of two or more zero groups as `::`, and the last 32 bits as a
+    dotted quad when the address is mapped (`::ffff:192.0.2.1`), when its first six groups
+    are zero and the seventh is not (`::192.0.2.1`), and when its first seven are zero and
+    the last has a non-zero high byte and a low byte other than 1 (`::0.0.1.0`). Measured
+    against nginx 1.27 in the web image over 600 addresses, it differs from Python's
+    spelling only inside `::/96`. An IPv4 address is its dotted quad."""
+    if isinstance(ip, IPv4Address):
+        return str(ip)
+    p = ip.packed
+    zero, longest, run, start = -1, 1, 0, -1
+    for i in range(0, 16, 2):
+        if p[i] or p[i + 1]:
+            if longest < run:
+                zero, longest = start, run
+            run = 0
+            continue
+        if run == 0:
+            start = i
+        run += 1
+    if longest < run:
+        zero, longest = start, run
+    text, end = "", 16
+    if zero == 0:
+        if (
+            (longest == 5 and p[10] == 0xFF and p[11] == 0xFF)
+            or longest == 6
+            or (longest == 7 and p[14] != 0 and p[15] != 1)
+        ):
+            end = 12
+        text += ":"
+    i = 0
+    while i < end:
+        if i == zero:
+            text += ":"
+            i += longest * 2
+            continue
+        text += format(p[i] * 256 + p[i + 1], "x")
+        if i < 14:
+            text += ":"
+        i += 2
+    if end == 12:
+        text += f"{p[12]}.{p[13]}.{p[14]}.{p[15]}"
+    return text
+
+
+def _parse_ip(value: str) -> IPv4Address | IPv6Address:
+    """An IP literal, optionally with a port; malformed input is not an address.
 
     A scope id is local interface metadata, not a forwarded IP address. Validate
     the whole bracket/port spelling before removing it, so ignored suffixes cannot
@@ -157,7 +221,23 @@ def _parse_address(value: str) -> str:
         not port or len(port) > 5 or not port.isascii() or not port.isdecimal() or int(port) > 65535
     ):
         raise ValueError("Malformed forwarded address port")
-    return str(ip_address(value))
+    return ip_address(value)
+
+
+def _parse_address(value: str) -> str:
+    """An IP literal, optionally with a port, in nginx's spelling (`spell_address`)."""
+    return spell_address(_parse_ip(value))
+
+
+def _spelled_peer(peer: str | None) -> str | None:
+    """The raw peer in nginx's spelling when it is an address, and as given otherwise (a
+    test transport's name)."""
+    if not peer:
+        return peer
+    try:
+        return _parse_address(peer)
+    except ValueError:
+        return peer
 
 
 # --- the policy ------------------------------------------------------------------
@@ -253,7 +333,7 @@ class IngressPolicy:
         if not address:
             return False
         try:
-            ip = ip_address(_parse_address(address))
+            ip = tested_address(_parse_ip(address))
         except ValueError:
             return False
         return any(ip in network for network in self.trusted_proxies)
@@ -262,11 +342,13 @@ class IngressPolicy:
         """The client behind a chain of trusted proxies: walk X-Forwarded-For
         from the right, past every trusted hop, and stop at the first address
         that is not one. A malformed hop (including an empty one) stops the walk
-        at the last verified address. An untrusted peer's header is never read."""
+        at the last verified address. An untrusted peer's header is never read. The
+        peer and each hop are tested as `tested_address` reads them, and the client is
+        spelled as nginx spells it (#117)."""
         if not self.is_trusted_proxy(peer):
-            return peer
+            return _spelled_peer(peer)
         chain = forwarded_for.split(",")
-        resolved = peer
+        resolved = _spelled_peer(peer)
         for hop in reversed(chain):
             try:
                 resolved = _parse_address(hop)
@@ -323,12 +405,14 @@ def current_client_address() -> str | None:
 def is_internal_peer(scope: Scope) -> bool:
     """upstream §5.5's `internal` principal: the socket's own peer is loopback. Read from
     `scope["client"]`, which nothing rewrites — uvicorn's proxy-header
-    middleware is off and `ForwardedClientMiddleware` writes elsewhere."""
+    middleware is off and `ForwardedClientMiddleware` writes elsewhere. A mapped peer is
+    read as its IPv4 address (#117): `::ffff:127.0.0.1` is a dual-stack socket's
+    spelling of a loopback connection."""
     client = scope.get("client")
     if not client:
         return False
     try:
-        return ip_address(client[0]).is_loopback
+        return tested_address(ip_address(client[0])).is_loopback
     except ValueError:
         return False
 

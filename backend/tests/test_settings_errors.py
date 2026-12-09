@@ -136,6 +136,9 @@ STARTUP_REFUSALS = {
     "trusted-proxies": {"TRUSTED_PROXIES": "proxy"},
     "trusted-proxies-broadcast": {"TRUSTED_PROXIES": "255.255.255.255/32"},
     "trusted-proxies-not-an-address": {"TRUSTED_PROXIES": "10.0.0.256"},
+    # #117: an IPv6 network inside IPv4-mapped space trusts no proxy. One entry, so the
+    # check below sees the refused entry itself if the refusal quotes it.
+    "trusted-proxies-mapped": {"TRUSTED_PROXIES": "::ffff:192.0.2.0/120"},
     "oidc-missing": {"AUTH_MODE": "oidc"},
     "oidc-plain-http": {**OIDC, "PUBLIC_BASE_URL": "http://nas.home.arpa:8080"},
     # #110: the host grammar judges an entry whole before it reduces it.
@@ -569,6 +572,11 @@ def test_a_startup_refusal_quotes_nothing_of_the_value(monkeypatch, label):
     ("setting", "value", "named"),
     [
         ("TRUSTED_PROXIES", "127.0.0.1,proxy", "TRUSTED_PROXIES entry 2 is not an IP address"),
+        (
+            "TRUSTED_PROXIES",
+            "127.0.0.1,::ffff:c000:201",
+            "TRUSTED_PROXIES entry 2 is an IPv4-mapped IPv6 network",
+        ),
         ("ALLOWED_HOSTS", "app.example,*", "ALLOWED_HOSTS entry 2 is not a host name"),
         ("ALLOWED_ORIGINS", "https://a.example,app.example", "ALLOWED_ORIGINS entry 2 is not"),
         (
@@ -582,7 +590,14 @@ def test_a_startup_refusal_quotes_nothing_of_the_value(monkeypatch, label):
             "MCP_OAUTH_ALLOWED_REDIRECT_URIS entry 2 is not",
         ),
     ],
-    ids=["trusted-proxies", "allowed-hosts", "allowed-origins", "origin-host", "redirect-uris"],
+    ids=[
+        "trusted-proxies",
+        "trusted-proxies-mapped",
+        "allowed-hosts",
+        "allowed-origins",
+        "origin-host",
+        "redirect-uris",
+    ],
 )
 def test_a_list_setting_names_the_entry_by_its_position(monkeypatch, setting, value, named):
     """With the value withheld, the operator still learns which entry to fix."""

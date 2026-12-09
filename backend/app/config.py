@@ -1,6 +1,6 @@
 import re
 from functools import lru_cache
-from ipaddress import IPv6Address, ip_network
+from ipaddress import IPv6Address, IPv6Network, ip_network
 from pathlib import Path
 from urllib.parse import SplitResult, urlsplit
 
@@ -62,6 +62,18 @@ _TRUSTED_PROXY_SHAPE = re.compile(r"[0-9A-Fa-f.:]+(?:/(?:0|[1-9][0-9]*))?")
 #: parser returns it for a failure, so with a prefix nginx reads it as a host name, and
 #: no proxy sends from it. A hex spelling (`::ffff:ffff:ffff`) is read by both.
 _LIMITED_BROADCAST = "255.255.255.255"
+
+#: IPv4-mapped IPv6 space (#117). nginx and the API read a mapped address
+#: (`::ffff:a.b.c.d`, in any spelling) as its IPv4 address and test it against the IPv4
+#: networks alone, so an IPv6 network inside this space would trust no proxy at all: the
+#: operator meant the IPv4 network. Such an entry is refused at start, by `Settings` and
+#: by the web image's startup script, in one sentence. A wider IPv6 network that holds
+#: this space (`::/0`) is accepted, and trusts only native IPv6 proxies.
+IPV4_MAPPED_SPACE = IPv6Network("::ffff:0:0/96")
+_MAPPED_REFUSAL = (
+    "TRUSTED_PROXIES entry {n} is an IPv4-mapped IPv6 network, which trusts no proxy: "
+    "write the IPv4 network it maps"
+)
 
 
 def trusted_proxy_entries(value: str) -> list[str]:
@@ -511,9 +523,11 @@ class Settings(BaseSettings):
             if entry.partition("/")[0].endswith(_LIMITED_BROADCAST):
                 raise ValueError(refusal)
             try:
-                ip_network(entry, strict=False)
+                network = ip_network(entry, strict=False)
             except ValueError:
                 raise ValueError(refusal) from None
+            if network.version == 6 and network.subnet_of(IPV4_MAPPED_SPACE):
+                raise ValueError(_MAPPED_REFUSAL.format(n=n))
         return value
 
     @model_validator(mode="after")
