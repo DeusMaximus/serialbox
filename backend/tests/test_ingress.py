@@ -37,7 +37,8 @@ import os
 import random
 import subprocess
 from contextlib import asynccontextmanager
-from ipaddress import ip_network
+from dataclasses import replace
+from ipaddress import IPv6Address, ip_network
 from pathlib import Path
 
 import pytest
@@ -789,6 +790,12 @@ async def test_a_trusted_proxy_cannot_forge_the_loopback_peer_for_readyz():
         (("127.0.0.1", 1), True),
         (("::1", 1), True),
         (("127.0.0.2", 1), True),
+        # #117: a dual-stack socket's spelling of a loopback connection is loopback, and
+        # neither another mapped address nor an IPv4-compatible one is.
+        (("::ffff:127.0.0.1", 1), True),
+        (("::ffff:7f00:2", 1), True),
+        (("::ffff:10.0.0.5", 1), False),
+        (("::127.0.0.1", 1), False),
         (("10.0.0.5", 1), False),
         (("198.51.100.7", 1), False),
         (None, False),
@@ -797,6 +804,17 @@ async def test_a_trusted_proxy_cannot_forge_the_loopback_peer_for_readyz():
 )
 def test_is_internal_peer(client, expected):
     assert is_internal_peer({"type": "http", "client": client}) is expected
+
+
+@pytest.mark.parametrize("peer", ["::ffff:127.0.0.1", "::ffff:7f00:2", "::FFFF:127.1.2.3"])
+def test_a_mapped_loopback_peer_is_internal_whatever_the_interpreter_reads(monkeypatch, peer):
+    """#117: the mapped peer is read as its IPv4 address by the API itself, not by the
+    interpreter. The suite's 3.12 says `IPv6Address("::ffff:127.0.0.1").is_loopback` is
+    True; an older patch release read the address as IPv6 and said False. The property
+    is put back to that reading here, and the API's answer does not move."""
+    monkeypatch.setattr(IPv6Address, "is_loopback", property(lambda self: int(self) == 1))
+    assert is_internal_peer({"type": "http", "client": (peer, 1)}) is True
+    assert is_internal_peer({"type": "http", "client": ("::ffff:10.0.0.5", 1)}) is False
 
 
 # --- no request-derived redirects ------------------------------------------------
@@ -1356,7 +1374,8 @@ TRUSTED_PROXY_JUDGEMENTS = [
     ("octet-256", "10.0.0.256", 1),
     ("two-gaps", "fd00::1::2", 1),
     ("nine-groups", "1:2:3:4:5:6:7:8:9", 1),
-    ("v4-tail", "::ffff:192.0.2.1", None),
+    # An IPv4-compatible address: a mapped one is refused in a sentence of its own (#117).
+    ("v4-tail", "::192.0.2.1", None),
     ("v4-tail-with-prefix", "64:ff9b::192.0.2.1/96", None),
     ("v4-tail-six-groups", "1:2:3:4:5:6:192.0.2.1", None),
     ("v4-tail-seven-groups", "1:2:3:4:5:6:7:192.0.2.1", 1),
@@ -1554,6 +1573,357 @@ def test_the_script_and_the_api_agree_on_generated_entries():
         entry
         for entry, said in zip(entries, script, strict=True)
         if (said == "yes") != _the_api_accepts(entry)
+    ]
+    assert disagreements == []
+
+
+# --- #117: a mapped hop resolves to the client nginx resolves it to -------------------
+
+#: The client nginx 1.27 reports, measured in the built web image at `b0738da`: the
+#: image's own entrypoint and template, `TRUSTED_PROXIES` set to `127.0.0.1` and the row's
+#: network, a request from 127.0.0.1 inside the container carrying the chain, and the
+#: access record's `$remote_addr`. Literals, never either side's answer. The commands and
+#: the records are in the PR body. (id, the network beside loopback, the hop, nginx's
+#: client.)
+CLIENT = "198.51.100.8"
+MAPPED_HOP = "::ffff:192.0.2.1"
+NGINX_CLIENTS = [
+    # The issue's four rows, where `main` and nginx disagreed.
+    ("ipv4-network", "192.0.2.0/24", MAPPED_HOP, "198.51.100.8"),
+    ("mapped-network", "::ffff:192.0.2.0/120", MAPPED_HOP, "::ffff:192.0.2.1"),
+    ("ipv4-everything", "0.0.0.0/0", MAPPED_HOP, "198.51.100.8"),
+    ("ipv6-everything", "::/0", MAPPED_HOP, "::ffff:192.0.2.1"),
+    # The controls, where they agreed: an IPv4-compatible address is not read as IPv4
+    # (under an IPv4 network, and under its own IPv6 network), a native IPv6 prefix, and
+    # host bits below a prefix.
+    ("compatible-under-ipv4", "192.0.2.0/24", "::192.0.2.1", "::192.0.2.1"),
+    ("compatible-under-ipv6", "::192.0.2.0/120", "::192.0.2.1", "198.51.100.8"),
+    ("native-ipv6-prefix", "2001:db8::/32", "2001:db8::1", "198.51.100.8"),
+    ("host-bits-below-a-prefix", "192.0.2.1/24", "192.0.2.77", "198.51.100.8"),
+    # `::/0` still trusts every native IPv6 proxy.
+    ("native-ipv6-under-everything", "::/0", "2001:db8::1", "198.51.100.8"),
+]
+#: The rows whose network `Settings` refuses (#117): the policy is built with it directly,
+#: as `main` accepted it, to show what it would have trusted.
+REFUSED_NETWORKS = {"::ffff:192.0.2.0/120"}
+
+
+def _policy_beside_loopback(network: str) -> IngressPolicy:
+    """The policy for `127.0.0.1,<network>`: from `Settings` where it accepts the value,
+    and with the networks put in directly where it refuses one."""
+    value = f"127.0.0.1,{network}"
+    if network not in REFUSED_NETWORKS:
+        return IngressPolicy.from_settings(make_settings(trusted_proxies=value))
+    with pytest.raises(ValidationError):
+        make_settings(trusted_proxies=value)
+    base = IngressPolicy.from_settings(make_settings())
+    return replace(
+        base, trusted_proxies=(ip_network("127.0.0.1"), ip_network(network, strict=False))
+    )
+
+
+#: Each place a hop can stand: the raw peer itself, and a hop in a chain of two and of
+#: three from a trusted loopback peer. nginx in the image listens on IPv4 alone, so its
+#: raw peer is never mapped; the raw peer's expected client is the chain of two's, which
+#: hands nginx the same address one hop later. (id, peer, X-Forwarded-For.)
+POSITIONS = [
+    ("raw-peer", "{hop}", CLIENT),
+    ("chain-of-two", "127.0.0.1", f"{CLIENT}, {{hop}}"),
+    ("chain-of-three", "127.0.0.1", f"{CLIENT}, {{hop}}, 127.0.0.1"),
+]
+
+
+@pytest.mark.parametrize(
+    ("network", "hop", "expected"),
+    [row[1:] for row in NGINX_CLIENTS],
+    ids=[row[0] for row in NGINX_CLIENTS],
+)
+@pytest.mark.parametrize(
+    ("peer", "forwarded"), [row[1:] for row in POSITIONS], ids=[row[0] for row in POSITIONS]
+)
+def test_a_hop_resolves_to_the_client_nginx_resolves_it_to(peer, forwarded, network, hop, expected):
+    policy = _policy_beside_loopback(network)
+    resolved = policy.resolve_client_address(peer.format(hop=hop), forwarded.format(hop=hop))
+    assert resolved == expected
+
+
+#: The mapped hop in each spelling one address has, measured through nginx: each
+#: resolved, under each of the four networks, as the dotted spelling did.
+MAPPED_SPELLINGS = [
+    ("hex", "::ffff:c000:201"),
+    ("hex-capitals-zeros", "::FFFF:C000:0201"),
+    ("hex-no-gap", "0:0:0:0:0:ffff:c000:201"),
+    ("hex-every-digit", "0000:0000:0000:0000:0000:ffff:c000:0201"),
+    ("hex-gap-after-a-zero", "0::ffff:c000:201"),
+    ("hex-gap-before-a-zero", "::0:ffff:c000:201"),
+    ("dotted-no-gap", "0:0:0:0:0:ffff:192.0.2.1"),
+    ("dotted-capitals", "::FFFF:192.0.2.1"),
+]
+
+
+@pytest.mark.parametrize(
+    "spelling", [row[1] for row in MAPPED_SPELLINGS], ids=[row[0] for row in MAPPED_SPELLINGS]
+)
+@pytest.mark.parametrize(
+    ("network", "expected"),
+    [(row[1], row[3]) for row in NGINX_CLIENTS[:4]],
+    ids=[row[0] for row in NGINX_CLIENTS[:4]],
+)
+@pytest.mark.parametrize(
+    ("peer", "forwarded"), [row[1:] for row in POSITIONS], ids=[row[0] for row in POSITIONS]
+)
+def test_a_mapped_hop_resolves_alike_in_every_spelling(
+    peer, forwarded, network, expected, spelling
+):
+    policy = _policy_beside_loopback(network)
+    resolved = policy.resolve_client_address(
+        peer.format(hop=spelling), forwarded.format(hop=spelling)
+    )
+    assert resolved == expected
+
+
+@pytest.mark.parametrize(
+    ("network", "hop", "expected"),
+    [row[1:] for row in NGINX_CLIENTS],
+    ids=[row[0] for row in NGINX_CLIENTS],
+)
+async def test_the_audit_and_rate_limit_address_is_nginxs_client(network, hop, expected):
+    """What the audit rows and the API's own rate limits read: the address the middleware
+    writes into the request's state."""
+    captured = {}
+
+    async def inner(scope, receive, send):
+        captured["address"] = scope["state"][CLIENT_ADDRESS_KEY]
+
+    async def send(message):
+        pass
+
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/",
+        "client": ("127.0.0.1", 5000),
+        "headers": [(b"x-forwarded-for", f"{CLIENT}, {hop}".encode()), (b"host", b"localhost")],
+    }
+    await ForwardedClientMiddleware(inner, _policy_beside_loopback(network))(scope, None, send)
+    assert captured["address"] == expected
+
+
+#: How nginx 1.27 writes an address it resolved as the client (`$remote_addr`), measured
+#: in the web image from a chain of one untrusted hop, against Python's own spelling where
+#: the two differ (the comment). (the hop as sent, nginx's client.)
+NGINX_SPELLINGS = [
+    ("0000:0000:0000:0000:0000:0000:0000:0000", "::"),
+    ("0000:0000:0000:0000:0000:0000:0000:0001", "::1"),
+    ("0000:0000:0000:0000:0000:0000:0000:8dd4", "::0.0.141.212"),  # ::8dd4
+    ("0000:0000:0000:0000:0000:0000:0000:ffff", "::0.0.255.255"),  # ::ffff
+    ("0000:0000:0000:0000:0000:0000:0002:6c4e", "::0.2.108.78"),  # ::2:6c4e
+    ("0000:0000:0000:0000:0000:0000:00ff:c383", "::0.255.195.131"),  # ::ff:c383
+    ("0000:0000:0000:0000:0000:0000:0201:01e7", "::2.1.1.231"),  # ::201:1e7
+    ("0000:0000:0000:0000:0000:0000:1689:0100", "::22.137.1.0"),  # ::1689:100
+    ("0000:0000:0000:0000:0000:0000:71e1:0001", "::113.225.0.1"),  # ::71e1:1
+    ("0000:0000:0000:0000:0000:0000:7a37:0000", "::122.55.0.0"),  # ::7a37:0
+    ("0000:0000:0000:0000:0000:0000:c000:0001", "::192.0.0.1"),  # ::c000:1
+    ("0000:0000:0000:0000:0000:0000:c79e:0002", "::199.158.0.2"),  # ::c79e:2
+    ("0000:0000:0000:0000:0000:0000:ffff:0000", "::255.255.0.0"),  # ::ffff:0
+    ("0000:0000:0000:0000:0000:0001:ffff:0000", "::1:ffff:0"),
+    ("0000:0000:0000:0000:0000:f775:c000:77fb", "::f775:c000:77fb"),
+    ("0000:0000:0000:0000:0000:ffff:0.0.0.0", "::ffff:0.0.0.0"),
+    ("0000:0000:0000:0000:0000:ffff:0.0.252.127", "::ffff:0.0.252.127"),
+    ("0000:0000:0001:0002:0000:0000:0002:0000", "::1:2:0:0:2:0"),
+    ("0000:8e98:ffff:0000:8ddd:ffff:8000:0201", "0:8e98:ffff:0:8ddd:ffff:8000:201"),
+    ("0001:00ff:0002:95f2:0000:0100:c000:0000", "1:ff:2:95f2:0:100:c000:0"),
+    ("0201:0201:ed21:abc3:c000:0000:0000:0000", "201:201:ed21:abc3:c000::"),
+    ("02e2:0000:c000:8000:83ad:0000:00ff:0000", "2e2:0:c000:8000:83ad:0:ff:0"),
+    ("c000:af6a:0000:0000:0201:ffff:ffff:4f00", "c000:af6a::201:ffff:ffff:4f00"),
+]
+
+
+_SPELLING_IDS = [f"spelling-{n:02d}" for n in range(1, len(NGINX_SPELLINGS) + 1)]
+
+
+@pytest.mark.parametrize(("hop", "expected"), NGINX_SPELLINGS, ids=_SPELLING_IDS)
+def test_the_client_is_spelled_as_nginx_spells_it(hop, expected):
+    policy = IngressPolicy.from_settings(make_settings(trusted_proxies="127.0.0.1"))
+    assert policy.resolve_client_address("127.0.0.1", hop) == expected
+    # The raw peer, in any spelling, is written the same way: untrusted, and trusted with
+    # no hop to read.
+    assert policy.resolve_client_address(hop, "") == expected
+    everything = IngressPolicy.from_settings(make_settings(trusted_proxies="0.0.0.0/0,::/0"))
+    assert everything.resolve_client_address(hop, "") == expected
+
+
+@pytest.mark.parametrize("spelled", [row[1] for row in NGINX_SPELLINGS], ids=_SPELLING_IDS)
+async def test_the_bundled_header_keeps_nginxs_spelling(spelled):
+    """In the bundled stack nginx resolves the chain and hands the API `$remote_addr`:
+    the API's audit address is that text, not a respelling of it."""
+    captured = {}
+
+    async def inner(scope, receive, send):
+        captured["address"] = scope["state"][CLIENT_ADDRESS_KEY]
+
+    async def send(message):
+        pass
+
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/",
+        "client": ("172.20.0.4", 5000),
+        "headers": [(BUNDLED_CLIENT_HEADER.encode(), spelled.encode()), (b"host", b"localhost")],
+    }
+    policy = IngressPolicy.from_settings(make_settings(serialbox_bundled_ingress=True))
+    await ForwardedClientMiddleware(inner, policy)(scope, None, send)
+    assert captured["address"] == spelled
+
+
+#: The API's sentence for a network inside `::ffff:0:0/96`, which the script writes after
+#: `serialbox: `.
+_MAPPED_REFUSAL = (
+    "TRUSTED_PROXIES entry {n} is an IPv4-mapped IPv6 network, which trusts no proxy: "
+    "write the IPv4 network it maps"
+)
+
+
+def _mapped_refusal_line(position: int) -> str:
+    return f"serialbox: {_MAPPED_REFUSAL.format(n=position)}\n"
+
+
+#: One corpus, judged by the script and by `Settings` (#117's acceptance): every network
+#: inside `::ffff:0:0/96`, dotted and hex, at each prefix length from 96 to 128 and with
+#: none, as the second entry; and the networks beside it that are not inside it. (id,
+#: value, the refused entry's position or None.)
+MAPPED_JUDGEMENTS = [
+    *(
+        (f"{form}-{prefix}", f"10.0.0.5,{address}/{prefix}", 2)
+        for prefix in range(96, 129)
+        for form, address in (("dotted", "::ffff:192.0.2.1"), ("hex", "::ffff:c000:201"))
+    ),
+    ("dotted-alone", "::ffff:192.0.2.1", 1),
+    ("hex-alone", "::ffff:c000:201", 1),
+    ("issue-row", "127.0.0.1,::ffff:192.0.2.0/120", 2),
+    ("upper-case", "::FFFF:C000:0201", 1),
+    ("leading-zeros", "0000:0000:0000:0000:0000:ffff:c000:0201/128", 1),
+    ("no-gap", "0:0:0:0:0:ffff:c000:201", 1),
+    ("no-gap-dotted", "0:0:0:0:0:ffff:192.0.2.1/120", 1),
+    ("gap-after-a-zero", "0::ffff:c000:201", 1),
+    ("gap-before-a-zero", "::0:ffff:192.0.2.1", 1),
+    ("gap-after-ffff", "0:0:0:0:0:ffff::/96", 1),
+    ("gap-inside-the-tail", "::ffff:0:0/96", 1),
+    ("the-whole-space", "::ffff:0.0.0.0/96", 1),
+    ("host-bits-below-96", "::ffff:255.255.255.0/96", 1),
+    ("third-entry", "10.0.0.5, 192.0.2.0/24 ,::ffff:10.0.0.1", 3),
+    # Not inside: a prefix wider than the space, a network that holds it, a neighbour.
+    ("prefix-95", "::ffff:192.0.2.1/95", None),
+    ("prefix-0", "::ffff:192.0.2.1/0", None),
+    ("ipv6-everything", "::/0", None),
+    ("compatible", "::192.0.2.1", None),
+    ("compatible-96", "::/96", None),
+    ("group-five-fffe", "::fffe:c000:201", None),
+    ("group-four-not-zero", "0:0:0:0:1:ffff:c000:201", None),
+    ("group-one-not-zero", "1::ffff:c000:201", None),
+    ("ffff-in-group-five-of-eight", "::ffff:0:0:0", None),
+    ("nat64", "64:ff9b::192.0.2.1/96", None),
+    ("ipv4-network", "192.0.2.0/24", None),
+]
+
+
+@pytest.mark.parametrize(
+    ("value", "refused_at"),
+    [row[1:] for row in MAPPED_JUDGEMENTS],
+    ids=[row[0] for row in MAPPED_JUDGEMENTS],
+)
+def test_the_script_and_the_api_refuse_a_mapped_network_alike(value, refused_at):
+    api = _the_apis_refusal(value)
+    env = {
+        "PATH": os.environ["PATH"],
+        "TRUSTED_PROXIES": value,
+        "SERIALBOX_ROUTE_TABLE": os.devnull,
+    }
+    # The directives are read as the shell exits, as for the hex-only key above.
+    command = (
+        """trap 'printf "%s" "$SERIALBOX_TRUSTED_PROXY_DIRECTIVES"' EXIT; """
+        f'. "{SERVER_NAMES_SCRIPT}" >/dev/null'
+    )
+    script = subprocess.run(["sh", "-c", command], env=env, capture_output=True, text=True)
+    entries = [entry.strip() for entry in value.split(",") if entry.strip()]
+    if refused_at is None:
+        assert api is None
+        assert script.returncode == 0, script.stderr
+        assert script.stderr == ""
+        assert script.stdout == "".join(f"set_real_ip_from {e};\n" for e in entries)
+    else:
+        assert api == _MAPPED_REFUSAL.format(n=refused_at)
+        assert script.returncode != 0
+        assert script.stderr == _mapped_refusal_line(refused_at)
+        # The entries before it, and nothing of it or after it.
+        rendered = "".join(f"set_real_ip_from {e};\n" for e in entries[: refused_at - 1])
+        assert script.stdout == rendered
+        for stretch in (entries[refused_at - 1], "ffff", "c000"):
+            assert stretch not in script.stderr
+
+
+def _generated_mapped_entries(count: int, seed: int = 117) -> list[str]:
+    """Entries in and around `::ffff:0:0/96`, in the spellings an address has: each group
+    in its shortest form, with leading zeros or in capitals, the last two groups as a
+    dotted quad, one run of zero groups as `::`, and a prefix near 96 or none."""
+    rng = random.Random(seed)
+    entries = set()
+    while len(entries) < count:
+        groups = [0, 0, 0, 0, 0, 0xFFFF, rng.randrange(65536), rng.randrange(65536)]
+        for _ in range(rng.choice([0, 0, 1])):
+            groups[rng.randrange(6)] = rng.choice([1, 0xFFFE, 0xFFFF, 0, 0x100])
+        spelled = [rng.choice([f"{g:x}", f"{g:04x}", f"{g:X}"]) for g in groups]
+        if rng.random() < 0.4:
+            tail = bytes.fromhex(f"{groups[6]:04x}{groups[7]:04x}")
+            spelled[6:] = [".".join(str(b) for b in tail)]
+        zeros = [i for i, g in enumerate(groups[:6]) if g == 0]
+        if zeros and rng.random() < 0.7:
+            first = rng.choice(zeros)
+            last = first
+            while last + 1 < 6 and groups[last + 1] == 0 and rng.random() < 0.8:
+                last += 1
+            text = ":".join(spelled[:first]) + "::" + ":".join(spelled[last + 1 :])
+        else:
+            text = ":".join(spelled)
+        prefix = rng.choice(["", "/0", "/64", "/94", "/95", "/96", "/97", "/120", "/127", "/128"])
+        entries.add(text + prefix)
+    return sorted(entries)
+
+
+def test_the_script_and_the_api_agree_on_generated_mapped_entries():
+    entries = _generated_mapped_entries(1500)
+    command = (
+        f'. "{SERVER_NAMES_SCRIPT}" >/dev/null; while IFS= read -r entry; do '
+        'if serialbox_is_mapped_network "$entry"; then echo mapped; '
+        'elif serialbox_is_trusted_proxy "$entry"; then echo yes; else echo no; fi; done'
+    )
+    result = subprocess.run(
+        ["sh", "-c", command],
+        input="\n".join(entries) + "\n",
+        env={"PATH": os.environ["PATH"]},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    script = result.stdout.split()
+    assert len(script) == len(entries)
+
+    def api(entry: str) -> str:
+        try:
+            Settings._validate_trusted_proxies(entry)
+        except ValueError as refused:
+            return "mapped" if "IPv4-mapped" in str(refused) else "no"
+        return "yes"
+
+    verdicts = [api(entry) for entry in entries]
+    # Each verdict is well represented, or the comparison says little.
+    for verdict in ("mapped", "yes"):
+        assert verdicts.count(verdict) > 200, verdict
+    disagreements = [
+        (entry, said, verdict)
+        for entry, said, verdict in zip(entries, script, verdicts, strict=True)
+        if said != verdict
     ]
     assert disagreements == []
 
