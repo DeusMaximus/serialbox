@@ -1,0 +1,7 @@
+usage: python -m app.auth.recovery prune-audit [-h]
+                                               [--older-than-days OLDER_THAN_DAYS]
+
+options:
+  -h, --help            show this help message and exit
+  --older-than-days OLDER_THAN_DAYS
+                        delete events older than this many days (default: 180)

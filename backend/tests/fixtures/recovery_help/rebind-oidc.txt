@@ -1,0 +1,6 @@
+usage: python -m app.auth.recovery rebind-oidc [-h] [--principal PRINCIPAL]
+
+options:
+  -h, --help            show this help message and exit
+  --principal PRINCIPAL
+                        the principal's id, from list-principals
