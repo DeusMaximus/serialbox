@@ -130,6 +130,13 @@ def request_models() -> list[type[RequestModel]]:
     return found
 
 
+def _identity(component: Any) -> Any:
+    """What makes a tool the tool it is (#144): the function it was made from, never the
+    component FastMCP wraps it in, which a factory that builds its components anew makes
+    again for the same function."""
+    return getattr(component, "fn", None)
+
+
 @dataclass(frozen=True)
 class HeldTool:
     """A tool as the snapshot holds it (#144): the function it was made from, which is
@@ -178,7 +185,7 @@ class Declarations:
         the snapshot holds there; None for any other object, a tool registered later
         under the same name included (#144)."""
         entry = self.tools.get(name)
-        return entry if entry is not None and getattr(component, "fn", None) is entry.fn else None
+        return entry if entry is not None and _identity(component) is entry.fn else None
 
 
 #: What the server trusts before it has frozen its declarations: nothing.
@@ -202,7 +209,7 @@ def read_declarations(models: Iterable[type] | None = None) -> Declarations:
             adapter = get_cached_typeadapter(without_injected_parameters(component.fn))
             parameters = component.parameters if isinstance(component.parameters, dict) else {}
             tools[component.name] = HeldTool(
-                fn=component.fn,
+                fn=_identity(component),
                 stated=declared(adapter.core_schema),
                 names=frozenset(schema_names(parameters)),
             )

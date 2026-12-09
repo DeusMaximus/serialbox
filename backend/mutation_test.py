@@ -2265,7 +2265,7 @@ CASES += [
     (
         "prov64-mcp-stated",
         ROOT / "app/mcp.py",
-        "            stated = declarations().tools.get(context.message.name, NOTHING)",
+        "            stated = held.stated if held is not None else NOTHING",
         "            stated = NOTHING",
         "tool_argument_s_declared_bound",
         _T_TOOL_BOUND,
@@ -2533,6 +2533,10 @@ CASES += [
 # and names, REST's handler), the cost, and the call-site check's own reach.
 _MCP = ROOT / "app/mcp.py"
 _MAIN = ROOT / "app/main.py"
+#: The kept record's parameters and names: what the tool the call in flight runs states,
+#: when the snapshot holds it (#144).
+_KEPT144 = "    held = _CALLED.get()\n    return held.stated if held is not None else NOTHING\n"
+_NAMES144 = "    held = _CALLED.get()\n    return held.names if held is not None else frozenset()\n"
 _DECLARED_TESTS = ROOT / "tests/test_declared_only.py"
 _DECL = "tests/test_declared_only.py::"
 _DECLARED = "declared_only"
@@ -2701,8 +2705,8 @@ CASES += [
     (
         "decl67-arguments-live",
         _MCP,
-        "            stated = declarations().tools.get(context.message.name, NOTHING)",
-        "            stated = read_declarations().tools.get(context.message.name, NOTHING)",
+        "    return declarations().tool(message.name, await mcp.get_tool(message.name))\n",
+        "    return read_declarations().tool(message.name, await mcp.get_tool(message.name))\n",
         _DECLARED,
         _T_LATE_TOOL,
     ),
@@ -2710,8 +2714,9 @@ CASES += [
     (
         "decl67-kept-live",
         _MCP,
-        "    return declarations().every_tool\n",
-        "    return read_declarations().every_tool\n",
+        _KEPT144,
+        "    every = read_declarations().tools.values()\n"
+        "    return {k: v for h in every for k, v in h.stated.items()}\n",
         _DECLARED,
         _T_LATE_TOOL,
     ),
@@ -2719,8 +2724,8 @@ CASES += [
     (
         "decl67-names-live",
         _MCP,
-        "    return declarations().names\n",
-        "    return read_declarations().names\n",
+        _NAMES144,
+        "    return frozenset().union(*(h.names for h in read_declarations().tools.values()))\n",
         _DECLARED,
         _T_LATE_TOOL,
     ),
@@ -7305,6 +7310,118 @@ CASES += [
             _T118 + "[asyncio-first-claim-whitespace-local]",
             _T118 + "[asyncio-first-claim-whitespace-oidc]",
         ),
+    ),
+]
+
+
+# --- #144: a tool is held by the function it was made from, not only by its name. The
+# argument middleware resolves the tool a call runs, as FastMCP resolves it, and the
+# refusal and the record kept beside it show only what the snapshot holds for that very
+# tool. Held by tests/test_declared_only.py: a tool registered later under a declared
+# tool's name, the declared tool's own refusal in memory and over HTTP in two apps, a tool
+# registered later under a new name, a call that names a version, and a record kept
+# outside a dispatched call.
+_T144_REPLACED = (
+    f"{_DECL}test_a_tool_registered_later_under_a_declared_tool_s_name_shows_neither_bound",
+)
+_T144_CONTROL = (f"{_DECL}test_the_declared_tool_s_own_refusal_still_shows_its_bound",)
+_T144_TWO_APPS = (f"{_DECL}test_two_apps_built_in_one_process_hold_the_same_tool",)
+_T144_NEW_NAME = (
+    f"{_DECL}test_a_tool_registered_later_under_a_new_name_keeps_no_other_tool_s_constant",
+)
+_T144_VERSION = (f"{_DECL}test_a_call_that_names_a_version_is_held_by_nothing",)
+_T144_OUTSIDE = (f"{_DECL}test_a_record_kept_outside_a_dispatched_call_trusts_nothing",)
+_HELD144 = "    return declarations().tool(message.name, await mcp.get_tool(message.name))\n"
+CASES += [
+    # The issue's mutant: the snapshot holds a tool by its name alone, so a tool made from
+    # another function under that name is rendered against the declared one's constants.
+    (
+        "decl144-tool-by-name",
+        _MCP,
+        "        return entry if entry is not None and _identity(component) is entry.fn else None",
+        "        return entry",
+        _DECLARED,
+        (*_T144_REPLACED, *_T144_TWO_APPS),
+    ),
+    # The same tool is the component FastMCP wraps the function in: a tool registered
+    # again from the same function, as a factory that builds its components anew would,
+    # is no longer held.
+    (
+        "decl144-held-by-component",
+        _MCP,
+        '    return getattr(component, "fn", None)\n',
+        "    return component\n",
+        _DECLARED,
+        _T144_TWO_APPS,
+    ),
+    # The lookup falls back to the name when the tool the call runs is not the one held.
+    (
+        "decl144-held-falls-back-to-name",
+        _MCP,
+        _HELD144,
+        "    snapshot = declarations()\n"
+        "    called = await mcp.get_tool(message.name)\n"
+        "    return snapshot.tool(message.name, called) or snapshot.tools.get(message.name)\n",
+        _DECLARED,
+        (*_T144_REPLACED, *_T144_TWO_APPS),
+    ),
+    # The refusal looks the tool up by its name again, as before #144.
+    (
+        "decl144-response-by-name",
+        _MCP,
+        "            stated = held.stated if held is not None else NOTHING",
+        "            entry = declarations().tools.get(context.message.name)\n"
+        "            stated = entry.stated if entry is not None else NOTHING",
+        _DECLARED,
+        _T144_REPLACED,
+    ),
+    # A call that names a version is held by the tool its name resolves to without one.
+    (
+        "decl144-version-held",
+        _MCP,
+        "    if message.meta:\n        return None\n",
+        "",
+        _DECLARED,
+        _T144_VERSION,
+    ),
+    # The call's tool is never said: the kept record trusts nothing, the held tool's
+    # constant included.
+    (
+        "decl144-call-unsaid",
+        _MCP,
+        "        reset = _CALLED.set(held)\n",
+        "        reset = _CALLED.set(None)\n",
+        _DECLARED,
+        (*_T144_CONTROL, *_T144_TWO_APPS),
+    ),
+    # The kept record shows what every declared tool states, as before #144.
+    (
+        "decl144-kept-every-tool",
+        _MCP,
+        _KEPT144,
+        "    return {k: v for h in declarations().tools.values() for k, v in h.stated.items()}\n",
+        _DECLARED,
+        (*_T144_REPLACED, *_T144_NEW_NAME),
+    ),
+    # ...or spells a location with every name they declare.
+    (
+        "decl144-names-every-tool",
+        _MCP,
+        _NAMES144,
+        "    return frozenset().union(*(h.names for h in declarations().tools.values()))\n",
+        _DECLARED,
+        (*_T144_REPLACED, *_T144_NEW_NAME),
+    ),
+    # A record kept outside a dispatched call shows what every declared tool states.
+    (
+        "decl144-kept-outside-a-call",
+        _MCP,
+        "    return held.stated if held is not None else NOTHING\n",
+        "    return held.stated if held is not None else {\n"
+        "        k: v for h in declarations().tools.values() for k, v in h.stated.items()\n"
+        "    }\n",
+        _DECLARED,
+        _T144_OUTSIDE,
     ),
 ]
 

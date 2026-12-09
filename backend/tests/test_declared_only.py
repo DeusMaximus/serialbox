@@ -926,16 +926,12 @@ def _register(fn, **options) -> None:
 
 @pytest.fixture
 def held_tool(monkeypatch):
-    """`_held_probe` under `HELD`, declared at startup."""
-    import app.mcp as server
-
+    """`_held_probe` under `HELD`, declared at startup. That the snapshot holds it is the
+    control's to show (`test_the_declared_tool_s_own_refusal_still_shows_its_bound`): an
+    assertion here would turn a mutant's failure into a setup error."""
     monkeypatch.setitem(MCP_TOOL_SCOPES, HELD, Scope.READ)
     mcp.tool(_held_probe, name=HELD)
     declare_at_startup(monkeypatch)
-    # The fixture's own check: the snapshot holds the probe under its name, so a test
-    # that sees nothing shown is not looking at a probe nobody declared.
-    if hasattr(server.declarations(), "tool"):
-        assert server.declarations().tools[HELD].fn is _held_probe
     yield HELD
     mcp.local_provider.remove_tool(HELD)
 
@@ -982,6 +978,17 @@ async def test_the_declared_tool_s_own_refusal_still_shows_its_bound(held_tool):
     refusal, records = await _call_in_memory(held_tool, {"label": "x" * 38})
     assert refusal == "invalid label: String should have at most 37 characters"
     assert records == [_refused_record(held_tool, "'label'", "37")]
+
+
+async def test_a_record_kept_outside_a_dispatched_call_trusts_nothing(held_tool):
+    """FastMCP writes the record inside the call, where the argument middleware has said
+    which tool runs. A call that skips the middleware leaves nothing said, and the record
+    then keeps no parameter and no name, the held tool's included."""
+    with _every_log_line() as lines:
+        with pytest.raises(Exception) as caught:
+            await mcp.call_tool(held_tool, {"label": "x" * 38}, run_middleware=False)
+    assert type(caught.value).__name__ == "ValidationError"
+    assert _kept(lines, held_tool) == [_refused_record(held_tool, f"'{UNRECOGNISED_KEY}'", "…")]
 
 
 async def test_a_tool_registered_later_under_a_new_name_keeps_no_other_tool_s_constant(
