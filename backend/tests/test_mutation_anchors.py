@@ -14,7 +14,10 @@ pass. The third and fourth do the same for the tests a case names as the ones it
 expects to go red (#78): each must be a test that exists, so a renamed test fails
 the PR that renames it rather than reading ERROR in a later harness run. The last
 does it for a case's limit (#87) and for the `AnyOf` that says one named test going
-red is enough (#106).
+red is enough (#106). The two after them do it for a case's `-k` (#115): it must select
+each test the case names, or a named test never runs under the mutant and passes
+nothing, which a harness run would otherwise read as a test that ran and passed. They
+judge the `-k` as pytest does, over one collection of the suite, so no case's tests run.
 """
 
 from pathlib import Path
@@ -154,3 +157,96 @@ def test_an_any_of_that_is_not_one_is_reported(tmp_path: Path):
     assert [p.split(" — ")[0] for p in problems] == list(bad)
     for problem, (_, why) in zip(problems, bad.values(), strict=True):
         assert why in problem, problem
+
+
+def test_every_case_s_k_selects_each_test_it_names():
+    problems = mutation_test.selection_problems(
+        mutation_test.CASES, mutation_test.collected_keywords()
+    )
+    assert not problems, (
+        "these mutation cases name tests their own -k does not select, so the harness "
+        "would never run them against the mutant; widen the -k or name the tests it "
+        "selects (.agents/testing-and-review.md → Mutation testing):\n" + "\n".join(problems)
+    )
+
+
+KEYWORD_PROBE = """
+import pytest
+
+
+class TestGroup:
+    def test_inner(self): ...
+
+
+@pytest.mark.parametrize("n", [1, 2])
+def test_param(n): ...
+
+
+@pytest.mark.slow_probe
+def test_marked(): ...
+
+
+def test_plain(): ...
+"""
+
+
+def test_a_named_test_the_k_does_not_select_is_reported(tmp_path: Path):
+    # A real collection of a probe, so each name pytest's `-k` matches a test by is the
+    # one it reads: the test's own, its class's, its file's, its directory's, a marker's.
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "test_probe.py").write_text(KEYWORD_PROBE)
+    (tests / "test_more_probe.py").write_text("def test_more(): ...\n")
+    collected = mutation_test.collected_keywords(
+        cwd=tmp_path, options=[f"--rootdir={tmp_path}", "-p", "no:cacheprovider"]
+    )
+    probe, more = "tests/test_probe.py::", "tests/test_more_probe.py"
+    inner, param = f"{probe}TestGroup::test_inner", f"{probe}test_param"
+    marked, plain = f"{probe}test_marked", f"{probe}test_plain"
+    target = tmp_path / "target.txt"
+    # Each `-k` that selects the tests named beside it.
+    good = {
+        "by its own name": ("plain", (plain,)),
+        "without regard to case": ("PLAIN", (plain,)),
+        "by its class": ("TestGroup", (inner,)),
+        "by its file": ("more_probe", (more,)),
+        "by its directory": ("tests and plain", (plain,)),
+        "by its marker": ("slow_probe", (marked,)),
+        "by what it is not": ("not plain", (inner, marked, more)),
+        "a test by one of its parametrizations": ("param and 1", (param,)),
+        "the parametrization named": ("param and 2", (f"{param}[2]",)),
+        "a file by one test in it": ("plain", ("tests/test_probe.py",)),
+        "anything, by a blank -k": ("  ", (plain, more)),
+    }
+    # Each that does not, and the reason it is reported for.
+    bad = {
+        "one of two unselected": (("plain", (plain, inner)), f"-k 'plain' selects none of {inner}"),
+        "a parametrization other than the one selected": (
+            ("param and 1", (f"{param}[2]",)),
+            f"-k 'param and 1' selects none of {param}[2]",
+        ),
+        "a file with no test selected": (("plain", (more,)), f"-k 'plain' selects none of {more}"),
+        "a marker the test lacks": (
+            ("slow_probe", (plain,)),
+            f"-k 'slow_probe' selects none of {plain}",
+        ),
+        "a test nothing collected": (
+            ("plain", (f"{probe}test_absent",)),
+            f"names '{probe}test_absent': no test is collected under it",
+        ),
+        "a parametrization that is not one": (
+            ("param", (f"{param}[3]",)),
+            f"names '{param}[3]': no test is collected under it",
+        ),
+        "not an expression": (
+            ("plain and (", (plain,)),
+            "-k 'plain and (' is not an expression pytest reads",
+        ),
+    }
+    cases = [(label, target, "a", "b", expr, named) for label, (expr, named) in good.items()]
+    cases.append(("naming none", target, "a", "b", "nothing"))
+    cases += [(label, target, "a", "b", *case) for label, (case, _) in bad.items()]
+    problems = mutation_test.selection_problems(cases, collected)
+    assert [p.split(" — ")[0] for p in problems] == list(bad), problems
+    for problem, (_, why) in zip(problems, bad.values(), strict=True):
+        assert problem.endswith(why), problem

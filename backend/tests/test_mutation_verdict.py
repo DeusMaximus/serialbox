@@ -11,7 +11,11 @@ finding decides whether a run fails.
 A case that names several tests owes a kill by each (#106): after any kill, its named
 tests run alone against the mutant without `-x`, and each must have a failure that is
 it or under it. One that has none reads BLIND. A case whose named tests are an
-`AnyOf` owes a kill by one, as a case naming one test does.
+`AnyOf` owes a kill by one, as a case naming one test does. A named entry the run of
+each ran nothing under was never selected by the case's `-k`: it passed nothing, and
+the case reads ERROR, as a case naming one test its `-k` does not select does (#115).
+The run of each lists every outcome in its summary, so a named test that ran and was
+skipped, xfailed or xpassed is told apart from one that never ran, and reads BLIND.
 
 Every run has a limit, and a run that reaches it is stopped whole, its child
 processes with it (#87). A case may set its own limit, and say that it expects its
@@ -32,7 +36,9 @@ red (the target file holds `original` unmutated):
   leaves nothing behind once the run of these tests is itself stopped, and the child
   ends on its own after a minute;
 - `test_leaves`, which passes, and on a mutant holding `leave` first starts a child that
-  outlives it, writing both process ids to `pids` (#93).
+  outlives it, writing both process ids to `pids` (#93);
+- `test_skips`, always skipped, `test_xfails`, always an expected failure, and
+  `test_xpasses`, expected to fail and always passing (#115).
 
 The probe's pytest is the run's own process, so the first id in `pids` is the process
 `run()` starts and waits for. Whatever `pids` names is killed when a probe test ends, so
@@ -109,6 +115,20 @@ def test_leaves():
         return
     LEFT.append(subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"]))
     (TARGET.parent / "pids").write_text(f"{os.getpid()} {LEFT[0].pid}")
+
+
+def test_skips():
+    pytest.skip("the probe's skip")
+
+
+@pytest.mark.xfail(reason="the probe's expected failure")
+def test_xfails():
+    assert False
+
+
+@pytest.mark.xfail(reason="the probe's expected failure, which passes")
+def test_xpasses():
+    pass
 """
 
 A = "tests/test_probe.py::test_a"
@@ -118,6 +138,9 @@ C = "tests/test_probe.py::test_c"
 D = "tests/test_probe.py::test_d"
 HANGS = "tests/test_probe.py::test_hangs"
 LEAVES = "tests/test_probe.py::test_leaves"
+SKIPS = "tests/test_probe.py::test_skips"
+XFAILS = "tests/test_probe.py::test_xfails"
+XPASSES = "tests/test_probe.py::test_xpasses"
 
 #: The limit a probe case sets: far above a probe run that ends, which takes well
 #: under a second, and short enough to wait for.
@@ -250,6 +273,59 @@ def test_a_named_test_blind_to_the_mutant_reads_blind_and_is_named(probe):
     assert probe.runs[-1] == ("probe and not test_a", (B, D))
 
 
+@pytest.mark.parametrize(
+    ("named", "outcome"),
+    [(D, "1 passed"), (SKIPS, "1 skipped"), (XFAILS, "1 xfailed"), (XPASSES, "1 xpassed")],
+    ids=["passed", "skipped", "xfailed", "xpassed"],
+)
+def test_a_named_test_that_ran_and_did_not_fail_reads_blind_whatever_its_outcome(
+    probe, named, outcome
+):
+    # Each ran in the run of each, beside `test_b`'s failure, and none went red: each is
+    # blind to the mutant, not unselected (#115).
+    verdict = probe.judge("named", expr="probe and not test_a", named=(B, named))
+    assert verdict.name == "BLIND", verdict.report
+    assert lines(verdict)[3].startswith(f"-> the tests it names, run alone: 1 failed, {outcome}")
+    assert lines(verdict)[-1] == f"-> these pass against the mutant: {named}"
+
+
+def test_a_named_test_the_k_does_not_select_reads_error_and_is_named(probe):
+    # `test_b` goes red, and is named; `test_d`, named beside it, is one the case's `-k`
+    # leaves out, so the run of each never runs it. It passed nothing (#115).
+    expr = "probe and not test_a and not test_d"
+    verdict = probe.judge("named", expr=expr, named=(B, D))
+    assert verdict.name == "ERROR", verdict.report
+    assert lines(verdict)[1:] == [f"-> -k {expr!r} selects none of the tests it names: {D}"]
+    assert probe.runs[-1] == (expr, (B, D))
+    assert len(probe.runs) == 3
+    # Beside an entry that ran and passed, only the unselected one is named.
+    verdict = probe.judge("named", expr=expr, named=(B, XPASSES, D))
+    assert verdict.name == "ERROR", verdict.report
+    assert lines(verdict)[-1] == f"-> -k {expr!r} selects none of the tests it names: {D}"
+
+
+def test_the_run_of_each_reads_every_test_its_summary_lists_and_none_above_it():
+    lines = [
+        "=== FAILURES ===",
+        "----- Captured stdout call -----",
+        "PASSED tests/decoy.py::test_printed_by_a_test",
+        "=========== short test summary info ===========",
+        "FAILED tests/test_a.py::test_x[a - b] - assert 0",
+        "PASSED tests/test_a.py::test_y",
+        "SKIPPED tests/test_a.py::test_z - the reason",
+        "XFAIL tests/test_a.py::test_w - why",
+        "XPASS tests/test_a.py::test_v",
+        "1 failed, 1 passed, 1 skipped, 1 xfailed, 1 xpassed in 0.10s",
+    ]
+    assert mutation_test.ran_tests(lines) == (
+        "tests/test_a.py::test_x[a - b]",
+        "tests/test_a.py::test_y",
+        "tests/test_a.py::test_z",
+        "tests/test_a.py::test_w",
+        "tests/test_a.py::test_v",
+    )
+
+
 def test_a_case_naming_several_none_of_which_sees_the_mutant_reads_wrong(probe):
     verdict = probe.judge("mutant", named=(B, D))
     assert verdict.name == "WRONG", verdict.report
@@ -377,6 +453,11 @@ def test_a_run_of_each_whose_summary_names_no_test_is_an_error(tmp_path):
     killed = Outcome(1, "1 failed in 0.10s", B, False, (B,))
     verdict = mutation_test.judge(case, fake(PASS, killed, Outcome(1, "3 failed in 0.10s", None)))
     assert verdict.name == "ERROR", verdict.report
+    # A harness fault, said as one: the summary listed no test, so nothing can be said
+    # of what the `-k` selected (#115).
+    assert lines(verdict)[-1] == (
+        "-> the tests it names, run alone: exit 1: 3 failed in 0.10s (first FAILED: None)"
+    )
 
 
 def test_a_rerun_stopped_by_a_test_it_does_not_name_is_an_error(tmp_path):
