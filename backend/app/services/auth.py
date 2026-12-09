@@ -550,6 +550,11 @@ LOGIN_NAME_DIFFERS = (
     "gives, and this command does not rename a principal (`list-principals` shows "
     "its name)"
 )
+NO_MEMBERSHIP = (
+    "this principal holds no membership, so it has no role in any tenant and no "
+    "password would let it sign in; this command never gives it one "
+    "(`list-principals` shows its role as -)"
+)
 
 
 async def recovery_principal(
@@ -558,18 +563,21 @@ async def recovery_principal(
     """The principal a recovery command acts on: the one named by id or by
     sign-in name, or — named by neither — the only administrator there is.
     None on an unclaimed instance. Several administrators and no name is a
-    `RecoveryError`, never a guess: nothing here assumes there is one."""
+    `RecoveryError`, never a guess: nothing here assumes there is one. A principal
+    named that holds no membership is a `RecoveryError` too: no credential lets it
+    sign in, since sign-in reads its role from its membership, and recovery never
+    creates one (#121). The caller holds the write gate."""
     if principal_id is not None:
         row = await session.get(PrincipalRecord, principal_id, with_for_update=True)
         if row is None:
             raise RecoveryError(NO_SUCH_PRINCIPAL)
-        return row
+        return await _with_a_membership(session, row)
     if login_name is not None:
         row = await tenancy.principal_by_login_name(
             session, tenancy.canonical_login_name(login_name)
         )
         if row is not None:
-            return row
+            return await _with_a_membership(session, row)
     admins = await tenancy.administrators(session)
     if not admins:
         return None
@@ -581,6 +589,13 @@ async def recovery_principal(
             "with --login-name or --principal (`list-principals` shows them)"
         )
     return admins[0]
+
+
+async def _with_a_membership(session: AsyncSession, principal: PrincipalRecord) -> PrincipalRecord:
+    """`principal`, or the refusal of one that holds no membership (#121)."""
+    if await tenancy.membership_of(session, principal.id) is None:
+        raise RecoveryError(NO_MEMBERSHIP)
+    return principal
 
 
 async def _name_for_its_password(
@@ -620,7 +635,8 @@ async def recovery_reset_password(
     it `login_name` when one is named and the principal has none (a principal
     first bound in OIDC mode). It never reports success for a principal that a
     password still would not let sign in: a principal with no sign-in name and no
-    `login_name` named is refused, before anything is written (#102). Never an
+    `login_name` named (#102), and one that holds no membership (#121), is refused
+    before anything is written. Never an
     HTTP endpoint. Returns the number of sessions revoked. The audit rows of a
     claim's currency and membership are the host's, with no principal, as one
     operation (rule 17)."""
