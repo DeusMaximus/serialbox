@@ -1334,6 +1334,46 @@ async def test_a_rebind_counts_only_the_other_administrators_left_unbound(monkey
     assert (await _principal_row(subject_id)).oidc_subject is None
 
 
+async def test_a_rebind_takes_the_write_gate_before_it_counts_the_unbound(monkeypatch):
+    """Rule 18: whether another administrator is left unbound is read from several rows,
+    so the rebind takes the write gate before it reads them. Two administrators are
+    bound; a writer holding the gate clears the first's binding, as a rebind of it does.
+    A rebind of the second waits behind it having written nothing, then reads the first
+    unbound and refuses. Read before the gate, it would have seen the first still bound,
+    and the two rebinds together would leave two administrators no claim can tell apart."""
+    fake = _provider()
+    first_id = await _principal(role="administrator", oidc=(fake.issuer, OWNER_SUB))
+    second_id = await _principal(role="administrator", oidc=(fake.issuer, BEFORE_SUB))
+    loop = asyncio.get_running_loop()
+    rebinder_pid: asyncio.Future[int] = loop.create_future()
+
+    async def rebind() -> oidc.RebindOutcome:
+        async with get_sessionmaker()() as session:
+            rebinder_pid.set_result(await _backend_pid(session))
+            return await oidc.recovery_rebind_oidc(
+                session, settings=oidc_settings(issuer=fake.issuer), principal_id=second_id
+            )
+
+    async with session_scope() as holder:
+        await acquire_write_gate(holder)
+        holder_pid = await _backend_pid(holder)
+        row = await holder.get(PrincipalRecord, first_id)
+        row.oidc_issuer = row.oidc_subject = None
+        await holder.flush()
+        task = asyncio.create_task(rebind())
+        await asyncio.wait_for(asyncio.shield(rebinder_pid), timeout=5)
+        for _ in range(400):
+            if task.done() or await _parked_behind(holder_pid, rebinder_pid.result()):
+                break
+            await asyncio.sleep(0.01)
+        assert not task.done(), "the rebind ran while the gate was held"
+        assert await _parked_behind(holder_pid, rebinder_pid.result())
+    with pytest.raises(RecoveryError) as refused:
+        await asyncio.wait_for(task, timeout=10)
+    assert str(refused.value) == ANOTHER_ADMINISTRATOR_UNBOUND
+    assert (await _principal_row(second_id)).oidc_subject == BEFORE_SUB
+
+
 @pytest.mark.parametrize("mode", ["local", "oidc"])
 @pytest.mark.parametrize("named", ["named", "nameless"])
 @pytest.mark.parametrize("bound", ["bound", "unbound"])

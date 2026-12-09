@@ -7727,6 +7727,16 @@ CASES += [
         _K121_OTHERS,
         (_OTHERS121 + "[asyncio-bound]",),
     ),
+    # The rebind reads the other administrators with no write gate held.
+    (
+        "way121-another-read-outside-the-gate",
+        _OIDC58,
+        "    settings = settings if settings is not None else get_settings()\n"
+        "    await acquire_write_gate(session)\n",
+        "    settings = settings if settings is not None else get_settings()\n",
+        "sign_in_changes and takes_the_write_gate_before_it_counts",
+        (_SIC + "test_a_rebind_takes_the_write_gate_before_it_counts_the_unbound",),
+    ),
     (
         "way121-another-grants-purged-before-the-check",
         _OIDC58,
