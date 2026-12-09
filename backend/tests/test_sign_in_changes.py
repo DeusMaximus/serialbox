@@ -33,6 +33,14 @@ two, each combination of the two flags, and the instance in each mode.
 
 And the command's parser (#119): every refusal it makes is the server's sentence and
 quotes nothing typed, through a real process, each byte of what it writes written out.
+
+And what no command reports success for (#121): `reset-password` on a principal with no
+membership, `rebind-oidc` on one that is not an administrator, and, in oidc mode,
+`rebind-oidc` while another administrator in any tenant already holds no binding. Each
+is refused before anything is written, in both modes and two tenants. A sweep runs both
+commands against every state a principal can be in, in both modes, and does what each
+reported success says: the principal signs in in the mode the instance is in, or the
+report names the step that lets it (a switch to local mode, or a claim).
 """
 
 from __future__ import annotations
@@ -80,8 +88,9 @@ from app.auth.setup_token import setup_token_state
 from app.config import Settings
 from app.db import get_sessionmaker, session_scope
 from app.main import create_app
-from app.models import AuditLog, Credential, PrincipalRecord, Role, SecurityEvent
+from app.models import AuditLog, Credential, Membership, PrincipalRecord, Role, SecurityEvent
 from app.models import Session as SessionRow
+from app.models.enums import AuthMode
 from app.services import audit, oidc, tenancy
 from app.services import auth as auth_service
 from app.services.auth import RecoveryError
@@ -980,6 +989,465 @@ async def test_the_command_quotes_nothing_typed_into_a_flag():
     code, out, err = await asyncio.to_thread(_command, [*argv, "--password-stdin"])
     assert (code, out, err) == (1, "", LOGIN_NAME_HELD + "\n")
     assert await _what_recovery_writes() == before
+
+
+# --- no command reports success for a principal that cannot sign in (#121) -----------
+#
+# Recovery restores an administrator's way in. It never creates a membership, changes a
+# role, or acts on a principal it cannot leave able to sign in: `reset-password` refuses
+# a principal with no membership, `rebind-oidc` one that is not an administrator, and in
+# OIDC mode `rebind-oidc` refuses while another administrator already holds no binding.
+# No shipped path builds the first two states in M0, so the fixtures build them: a
+# principal's membership is deleted, or a user is created through the tenancy service.
+# Each refusal runs the command as the operator does, after the instance is claimed
+# through the provider with a browser signed in and an MCP client linked, and asserts
+# that nothing it could write was written.
+
+NO_MEMBERSHIP = (
+    "this principal holds no membership, so it has no role in any tenant and no "
+    "password would let it sign in; this command never gives it one "
+    "(`list-principals` shows its role as -)"
+)
+NOT_AN_ADMINISTRATOR = (
+    "this principal is not an administrator: a binding is made only by a claim, a "
+    "claim binds only an administrator, and this command never gives a principal a "
+    "role (`list-principals` shows each role)"
+)
+ANOTHER_ADMINISTRATOR_UNBOUND = (
+    "another administrator already holds no OIDC binding, and the one setup token "
+    "cannot say which of two it is for: finish that claim first (sign in at the "
+    "provider with the setup token the API prints at its start), then run this again "
+    "(`list-principals` shows which administrators are bound)"
+)
+#: What a reported success tells the operator to do next, by the instance's mode.
+RESET_NEXT = {
+    "local": "Sign in with the new password.",
+    "oidc": (
+        "This instance signs in at the identity provider (AUTH_MODE=oidc), never with a "
+        "password: the password signs in once AUTH_MODE is local."
+    ),
+}
+REBIND_NEXT = {
+    "oidc": (
+        "Restart the API to get a setup token, then sign in at the identity provider with "
+        "it — that identity is bound to the administrator left unbound."
+    ),
+    "local": (
+        "This instance signs in with passwords (AUTH_MODE=local), where no binding is "
+        "used: an administrator with no password gets one from `reset-password "
+        "--principal <id> --login-name <name>`. Once AUTH_MODE is oidc, the API prints a "
+        "setup token at its start; sign in at the identity provider with it, and that "
+        "identity is bound to the administrator left unbound."
+    ),
+}
+REBIND_DONE = (
+    "OIDC binding cleared. {sessions} session(s) revoked. 0 MCP grant(s) and 0 pending "
+    "code(s) purged, 0 revoked at the provider. {next}\n"
+)
+#: The subject each row acts on, and the subjects a provider asserts for it.
+SUBJECT, BEFORE_SUB, AFTER_SUB, OTHER_SUB = "subject", "subject-before", "subject-after", "other"
+
+
+async def _what_any_recovery_writes() -> dict:
+    """What `_what_recovery_writes` holds, and everything else `reset-password` and
+    `rebind-oidc` could write: every principal's issuer beside its subject, every
+    membership, and every row of the MCP OAuth state whole (each grant's record and the
+    attribution beside it, #124)."""
+    async with get_sessionmaker()() as session:
+        principals = await session.execute(
+            select(PrincipalRecord.id, PrincipalRecord.oidc_issuer, PrincipalRecord.oidc_subject)
+        )
+        memberships = await session.execute(
+            select(Membership.principal_id, Membership.tenant_id, Membership.role)
+        )
+        state = await session.execute(
+            sa_text(
+                "SELECT collection, key, value::text, ttl, created_at, expires_at "
+                "FROM mcp_oauth_state"
+            )
+        )
+        return {
+            **await _what_recovery_writes(),
+            "bindings": sorted((str(i), issuer, subject) for i, issuer, subject in principals),
+            "memberships": sorted((str(p), str(t), role) for p, t, role in memberships),
+            "mcp_oauth_state": sorted(tuple(row) for row in state),
+        }
+
+
+def _in_mode(monkeypatch, mode: str, fake: FakeIdp) -> None:
+    """The command run with the instance's settings in `mode`: the API's `AUTH_MODE`,
+    and in oidc mode the provider `fake` stands for."""
+    settings = oidc_settings(issuer=fake.issuer) if mode == "oidc" else Settings(auth_mode="local")
+    monkeypatch.setattr(recovery, "get_settings", lambda: settings)
+
+
+async def _principal(
+    *,
+    role: str,
+    tenant_id=None,
+    login_name: str | None = None,
+    oidc: tuple[str, str] | None = None,
+    mode: str = "local",
+) -> uuid.UUID:
+    """A principal in `tenant_id` (the default when None) with `role` (`administrator`,
+    `user`, or `none`: its membership deleted, as no shipped path leaves one), its
+    password `PASSWORD` when it has a sign-in name, and one live browser session of
+    `mode`."""
+    principal_id, _ = await claim_principal(
+        login_name=login_name,
+        tenant_id=tenant_id,
+        role=Role.USER if role == "user" else Role.ADMINISTRATOR,
+        oidc=oidc,
+    )
+    async with get_sessionmaker()() as session:
+        if login_name is not None:
+            session.add(
+                Credential(
+                    principal_id=principal_id,
+                    secret_hash=credentials.hash_password(PASSWORD),
+                    algorithm=credentials.ALGORITHM,
+                )
+            )
+        if role == "none":
+            await session.execute(
+                sa_text("DELETE FROM membership WHERE principal_id = :id"), {"id": principal_id}
+            )
+        _, row = auth_service.new_session_row(
+            datetime.now(UTC), principal_id=principal_id, auth_mode=AuthMode(mode)
+        )
+        session.add(row)
+        await session.commit()
+    return principal_id
+
+
+async def _principal_row(principal_id) -> PrincipalRecord:
+    async with get_sessionmaker()() as session:
+        return await session.get(PrincipalRecord, principal_id)
+
+
+async def _claim_as(fake: FakeIdp, live, sub: str) -> str | None:
+    """A sign-in at the provider as `sub`, presenting the setup token the start printed:
+    the callback's `auth_error`, None when it signed in."""
+    async with _browser(live) as browser:
+        token = setup_token_state(live).issue()
+        response = await _sign_in(fake, browser, sub=sub, setup_token=token)
+        return _auth_error(response)
+
+
+#: (label, command, subject's role, subject bound, the flags, another administrator left
+#: unbound and in which tenant, the refusal). The subject is named by `--principal`, or
+#: by `--login-name` alone where the flags say so.
+REFUSAL_ROWS = [
+    ("reset-none-principal", "reset-password", "none", False, ("principal",), None, NO_MEMBERSHIP),
+    (
+        "reset-none-principal-own-name",
+        "reset-password",
+        "none",
+        False,
+        ("principal", "own-name"),
+        None,
+        NO_MEMBERSHIP,
+    ),
+    ("reset-none-own-name", "reset-password", "none", True, ("own-name",), None, NO_MEMBERSHIP),
+    (
+        "reset-nameless-none-principal-new-name",
+        "reset-password",
+        "none",
+        True,
+        ("principal", "new-name", "nameless"),
+        None,
+        NO_MEMBERSHIP,
+    ),
+    ("rebind-user-bound", "rebind-oidc", "user", True, ("principal",), None, NOT_AN_ADMINISTRATOR),
+    (
+        "rebind-user-unbound",
+        "rebind-oidc",
+        "user",
+        False,
+        ("principal",),
+        None,
+        NOT_AN_ADMINISTRATOR,
+    ),
+    ("rebind-none-bound", "rebind-oidc", "none", True, ("principal",), None, NOT_AN_ADMINISTRATOR),
+    (
+        "rebind-none-unbound",
+        "rebind-oidc",
+        "none",
+        False,
+        ("principal",),
+        None,
+        NOT_AN_ADMINISTRATOR,
+    ),
+    # In oidc mode, another administrator already waiting to be bound, in the subject's
+    # tenant or the other one: the claim counts every tenant's.
+    (
+        "rebind-another-unbound-same-tenant",
+        "rebind-oidc",
+        "administrator",
+        True,
+        ("principal",),
+        "same",
+        ANOTHER_ADMINISTRATOR_UNBOUND,
+    ),
+    (
+        "rebind-another-unbound-other-tenant",
+        "rebind-oidc",
+        "administrator",
+        True,
+        ("principal",),
+        "other",
+        ANOTHER_ADMINISTRATOR_UNBOUND,
+    ),
+    (
+        "rebind-unbound-another-unbound",
+        "rebind-oidc",
+        "administrator",
+        False,
+        ("principal",),
+        "other",
+        ANOTHER_ADMINISTRATOR_UNBOUND,
+    ),
+]
+
+
+def _refusal_modes(row) -> list[str]:
+    """Every row refuses in both modes but the other administrator's, a claim's refusal,
+    which holds in oidc mode only."""
+    return ["oidc"] if row[-1] == ANOTHER_ADMINISTRATOR_UNBOUND else ["local", "oidc"]
+
+
+@pytest.mark.parametrize("tenant", ["default", "second"])
+@pytest.mark.parametrize(
+    ("label", "command", "role", "bound", "flags", "another", "refusal", "mode"),
+    [
+        pytest.param(*row, mode, id=f"{row[0]}-{mode}")
+        for row in REFUSAL_ROWS
+        for mode in _refusal_modes(row)
+    ],
+)
+async def test_recovery_refuses_a_principal_it_would_leave_unable_to_sign_in(
+    claimed_through_the_provider,
+    monkeypatch,
+    label,
+    command,
+    role,
+    bound,
+    flags,
+    another,
+    refusal,
+    mode,
+    tenant,
+):
+    """Each of the three states, in each mode, with the subject in the default tenant
+    beside the claimed administrator or in a second tenant with an administrator of its
+    own: the command exits non-zero with the server's sentence alone on standard error,
+    quoting nothing typed (rule 20), and the principal, its membership, every session,
+    every MCP grant row (its record and its attribution), every security event and every
+    audit row are as they were. On `main` each reported success. Another tenant's
+    administrator never makes a refusal about this principal's own role or membership
+    go away."""
+    fake, *_ = claimed_through_the_provider
+    second = await second_tenant()
+    await claim_principal(login_name="their-admin", tenant_id=second, oidc=(fake.issuer, "theirs"))
+    tenant_id = second if tenant == "second" else None
+    nameless = "nameless" in flags
+    subject_id = await _principal(
+        role=role,
+        tenant_id=tenant_id,
+        login_name=None if nameless else SUBJECT,
+        oidc=(fake.issuer, BEFORE_SUB) if bound else None,
+        mode=mode,
+    )
+    if another is not None:
+        other_tenant = None if tenant == "second" else second
+        await claim_principal(
+            login_name="waiting", tenant_id=tenant_id if another == "same" else other_tenant
+        )
+    argv = [command]
+    if "principal" in flags:
+        argv += ["--principal", str(subject_id)]
+    if "own-name" in flags:
+        argv += ["--login-name", SUBJECT.upper()]
+    if "new-name" in flags:
+        argv += ["--login-name", NEW]
+    if command == "reset-password":
+        argv.append("--password-stdin")
+    _in_mode(monkeypatch, mode, fake)
+    before = await _what_any_recovery_writes()
+    assert before["mcp_oauth_state"], "a linked MCP client's grant is there to keep"
+    code, out, err = await asyncio.to_thread(_command, argv)
+    assert (code, out, err) == (1, "", refusal + "\n")
+    assert str(subject_id) not in err and PASSWORD not in err and NEW not in err
+    assert await _what_any_recovery_writes() == before
+
+
+async def test_the_claim_after_a_rebind_counts_every_tenants_unbound_administrators():
+    """Why the other administrator is counted in every tenant: the setup token is the
+    instance's, and the claim it carries refuses when more than one administrator, in
+    any tenant, is left unbound (`complete_login`). Two unbound administrators in two
+    tenants, as a rebind on `main` could leave them, and neither can be bound."""
+    fake = _provider()
+    await claim_principal(login_name="first")
+    await claim_principal(login_name="second", tenant_id=await second_tenant())
+    async with _oidc_start(fake) as (live, _):
+        assert _printed_a_setup_token(live)
+        assert await _claim_as(fake, live, AFTER_SUB) == CallbackError.IDENTITY_REFUSED
+    async with get_sessionmaker()() as session:
+        assert len(await oidc.unbound_administrators(session)) == 2
+
+
+@pytest.mark.parametrize("mode", ["local", "oidc"])
+async def test_a_rebind_naming_no_principal_refuses_a_user_holding_the_only_binding(
+    monkeypatch, mode
+):
+    """Named by neither flag, `rebind-oidc` acts on the only principal holding a
+    binding. When that principal is a user, it is refused as `--principal` naming it
+    is, and nothing is written."""
+    fake = _provider()
+    await claim_principal(login_name="admin")
+    await _principal(role="user", login_name="lodger", oidc=(fake.issuer, BEFORE_SUB), mode=mode)
+    _in_mode(monkeypatch, mode, fake)
+    before = await _what_any_recovery_writes()
+    code, out, err = await asyncio.to_thread(_command, ["rebind-oidc"])
+    assert (code, out, err) == (1, "", NOT_AN_ADMINISTRATOR + "\n")
+    assert await _what_any_recovery_writes() == before
+
+
+@pytest.mark.parametrize("subject", ["bound", "unbound"])
+async def test_a_rebind_counts_only_the_other_administrators_left_unbound(monkeypatch, subject):
+    """The other-administrator check counts administrators alone, and the subject is
+    not its own other: an unbound user and a principal with no membership beside it, and
+    a bound administrator in another tenant, refuse nothing in oidc mode, and the claim
+    that follows binds the subject. In local mode an unbound administrator beside it
+    refuses nothing either: no claim follows there."""
+    fake = _provider()
+    await claim_principal(
+        login_name="their-admin", tenant_id=await second_tenant(), oidc=(fake.issuer, OWNER_SUB)
+    )
+    subject_id = await _principal(
+        role="administrator", oidc=(fake.issuer, BEFORE_SUB) if subject == "bound" else None
+    )
+    await _principal(role="user", login_name="lodger")
+    await _principal(role="none", login_name="nobody")
+    _in_mode(monkeypatch, "oidc", fake)
+    code, out, err = await asyncio.to_thread(
+        _command, ["rebind-oidc", "--principal", str(subject_id)]
+    )
+    assert (code, out, err) == (0, REBIND_DONE.format(sessions=1, next=REBIND_NEXT["oidc"]), "")
+    async with _oidc_start(fake) as (live, _):
+        assert _printed_a_setup_token(live)
+        assert await _claim_as(fake, live, AFTER_SUB) is None
+    assert (await _principal_row(subject_id)).oidc_subject == AFTER_SUB
+
+    await claim_principal(login_name="waiting")
+    _in_mode(monkeypatch, "local", fake)
+    code, out, err = await asyncio.to_thread(
+        _command, ["rebind-oidc", "--principal", str(subject_id)]
+    )
+    assert (code, out, err) == (0, REBIND_DONE.format(sessions=1, next=REBIND_NEXT["local"]), "")
+    assert (await _principal_row(subject_id)).oidc_subject is None
+
+
+async def test_a_rebind_takes_the_write_gate_before_it_counts_the_unbound(monkeypatch):
+    """Rule 18: whether another administrator is left unbound is read from several rows,
+    so the rebind takes the write gate before it reads them. Two administrators are
+    bound; a writer holding the gate clears the first's binding, as a rebind of it does.
+    A rebind of the second waits behind it having written nothing, then reads the first
+    unbound and refuses. Read before the gate, it would have seen the first still bound,
+    and the two rebinds together would leave two administrators no claim can tell apart."""
+    fake = _provider()
+    first_id = await _principal(role="administrator", oidc=(fake.issuer, OWNER_SUB))
+    second_id = await _principal(role="administrator", oidc=(fake.issuer, BEFORE_SUB))
+    loop = asyncio.get_running_loop()
+    rebinder_pid: asyncio.Future[int] = loop.create_future()
+
+    async def rebind() -> oidc.RebindOutcome:
+        async with get_sessionmaker()() as session:
+            rebinder_pid.set_result(await _backend_pid(session))
+            return await oidc.recovery_rebind_oidc(
+                session, settings=oidc_settings(issuer=fake.issuer), principal_id=second_id
+            )
+
+    async with session_scope() as holder:
+        await acquire_write_gate(holder)
+        holder_pid = await _backend_pid(holder)
+        row = await holder.get(PrincipalRecord, first_id)
+        row.oidc_issuer = row.oidc_subject = None
+        await holder.flush()
+        task = asyncio.create_task(rebind())
+        await asyncio.wait_for(asyncio.shield(rebinder_pid), timeout=5)
+        for _ in range(400):
+            if task.done() or await _parked_behind(holder_pid, rebinder_pid.result()):
+                break
+            await asyncio.sleep(0.01)
+        assert not task.done(), "the rebind ran while the gate was held"
+        assert await _parked_behind(holder_pid, rebinder_pid.result())
+    with pytest.raises(RecoveryError) as refused:
+        await asyncio.wait_for(task, timeout=10)
+    assert str(refused.value) == ANOTHER_ADMINISTRATOR_UNBOUND
+    assert (await _principal_row(second_id)).oidc_subject == BEFORE_SUB
+
+
+@pytest.mark.parametrize("mode", ["local", "oidc"])
+@pytest.mark.parametrize("named", ["named", "nameless"])
+@pytest.mark.parametrize("bound", ["bound", "unbound"])
+@pytest.mark.parametrize("role", ["administrator", "user", "none"])
+@pytest.mark.parametrize("command", ["reset-password", "rebind-oidc"])
+async def test_every_reported_success_leaves_a_way_in(
+    monkeypatch, command, role, bound, named, mode
+):
+    """The sweep: each command that names a principal, against each state a principal
+    can be in (administrator, user, no membership; bound and unbound; with a sign-in name
+    and a password, and with neither), in each mode, beside an administrator the
+    instance was claimed by. A refusal writes nothing. A success leaves the principal
+    able to sign in in the mode the instance is in, or its report says what does, and
+    the test does what the report says: a password signs in in local mode; a rebind's
+    claim, in oidc mode, binds the subject with the setup token the next start prints.
+    `list-principals`, `revoke-sessions` and `prune-audit` name no principal."""
+    fake = _provider()
+    await claim_principal(login_name=None, oidc=(fake.issuer, OWNER_SUB))
+    subject_id = await _principal(
+        role=role,
+        login_name=SUBJECT if named == "named" else None,
+        oidc=(fake.issuer, BEFORE_SUB) if bound == "bound" else None,
+        mode=mode,
+    )
+    name = SUBJECT if named == "named" else NEW
+    argv = [command, "--principal", str(subject_id)]
+    if command == "reset-password":
+        argv += ["--login-name", name, "--password-stdin"]
+    _in_mode(monkeypatch, mode, fake)
+    before = await _what_any_recovery_writes()
+    code, out, err = await asyncio.to_thread(_command, argv)
+    if role == "none" or (command == "rebind-oidc" and role == "user"):
+        refusal = NO_MEMBERSHIP if command == "reset-password" else NOT_AN_ADMINISTRATOR
+        assert (code, out, err) == (1, "", refusal + "\n")
+        assert await _what_any_recovery_writes() == before
+        return
+    if command == "reset-password":
+        assert (code, out, err) == (
+            0,
+            f"Password reset. 1 session(s) revoked. {RESET_NEXT[mode]}\n",
+            "",
+        )
+        # In oidc mode this start is the switch the report names.
+        async with _local_start() as (_, client):
+            assert await _password_sign_in(client, name) == 200
+        return
+    assert (code, out, err) == (0, REBIND_DONE.format(sessions=1, next=REBIND_NEXT[mode]), "")
+    if mode == "local":
+        if named == "nameless":
+            # The report's way to a password, as it gives it.
+            argv = ["reset-password", "--principal", str(subject_id), "--login-name", NEW]
+            assert (await asyncio.to_thread(_command, [*argv, "--password-stdin"]))[0] == 0
+        async with _local_start() as (_, client):
+            assert await _password_sign_in(client, name) == 200
+    # The claim either report names: in oidc mode now, and in local mode once AUTH_MODE
+    # is oidc.
+    async with _oidc_start(fake) as (live, _):
+        assert _printed_a_setup_token(live)
+        assert await _claim_as(fake, live, AFTER_SUB) is None
+    assert (await _principal_row(subject_id)).oidc_subject == AFTER_SUB
 
 
 # --- the command's parser refuses in the server's sentences (#119) --------------------

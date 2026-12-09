@@ -45,6 +45,15 @@ the commit; the instance then prints a setup token at its next start, and the
 next provider login that presents it is bound to that administrator — the
 operator never types a subject. It is how a lost identity-provider account, or a
 change of provider, is recovered from.
+
+No command reports success for a principal it leaves unable to sign in (#121).
+`reset-password` refuses a principal that holds no membership, and `rebind-oidc` one
+that is not an administrator, since only a claim binds and a claim binds only an
+administrator; in OIDC mode `rebind-oidc` also refuses while another administrator
+already holds no binding, since the one setup token could not say which of the two it
+is for. Each refusal writes nothing. A success says what to do next in the mode the
+instance is in: a password is no way in while it signs in at a provider, and a binding
+cleared in local mode is made again only by a claim once it is in OIDC mode.
 """
 
 from __future__ import annotations
@@ -105,6 +114,32 @@ async def _prune_audit(older_than_days: int) -> int:
     before = datetime.now(UTC) - timedelta(days=older_than_days)
     async with get_sessionmaker()() as session:
         return await audit_service.prune_events(session, before=before)
+
+
+#: What a reported success tells the operator to do next, by the mode the instance is in
+#: (#121): a principal the command acted on signs in in that mode, or the report says what
+#: lets it. A password is no way in while the instance signs in through a provider, and a
+#: binding cleared in local mode is made again only by a claim in OIDC mode.
+RESET_NEXT = {
+    "local": "Sign in with the new password.",
+    "oidc": (
+        "This instance signs in at the identity provider (AUTH_MODE=oidc), never with a "
+        "password: the password signs in once AUTH_MODE is local."
+    ),
+}
+REBIND_NEXT = {
+    "oidc": (
+        "Restart the API to get a setup token, then sign in at the identity provider with "
+        "it — that identity is bound to the administrator left unbound."
+    ),
+    "local": (
+        "This instance signs in with passwords (AUTH_MODE=local), where no binding is "
+        "used: an administrator with no password gets one from `reset-password "
+        "--principal <id> --login-name <name>`. Once AUTH_MODE is oidc, the API prints a "
+        "setup token at its start; sign in at the identity provider with it, and that "
+        "identity is bound to the administrator left unbound."
+    ),
+}
 
 
 #: `--password-stdin`'s refusal of a line that still ends in a carriage return once its
@@ -267,6 +302,12 @@ def _days(raw: str) -> int:
     return days
 
 
+def _mode() -> str:
+    """The sign-in mode the instance is in: the operator's `AUTH_MODE`, which the API
+    reads from the same settings."""
+    return str(get_settings().auth_mode)
+
+
 def _principal_argument(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--principal",
@@ -351,7 +392,7 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit(str(exc)) from exc
         except InvalidInputError as exc:
             raise SystemExit(_with_its_flag(exc)) from exc
-        print(f"Password reset. {revoked} session(s) revoked. Sign in with the new password.")
+        print(f"Password reset. {revoked} session(s) revoked. {RESET_NEXT[_mode()]}")
         return 0
 
     if args.command == "revoke-sessions":
@@ -367,9 +408,7 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"OIDC binding cleared. {outcome.sessions_revoked} session(s) revoked. "
             f"{outcome.grants_purged} MCP grant(s) and {outcome.codes_purged} pending code(s) "
-            f"purged, {revoked_upstream} revoked at the provider. Restart the API to get a "
-            "setup token, then sign in at the identity provider with it — that identity "
-            "is bound to the administrator left unbound."
+            f"purged, {revoked_upstream} revoked at the provider. {REBIND_NEXT[_mode()]}"
         )
         return 0
 

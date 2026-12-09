@@ -918,6 +918,21 @@ class RebindOutcome:
     upstream: list[PurgedGrant] = field(default_factory=list)
 
 
+#: `rebind-oidc`'s refusals (#121), in the server's words (rule 20): each names the
+#: flag and the rule, never the id that was typed.
+NOT_AN_ADMINISTRATOR = (
+    "this principal is not an administrator: a binding is made only by a claim, a "
+    "claim binds only an administrator, and this command never gives a principal a "
+    "role (`list-principals` shows each role)"
+)
+ANOTHER_ADMINISTRATOR_UNBOUND = (
+    "another administrator already holds no OIDC binding, and the one setup token "
+    "cannot say which of two it is for: finish that claim first (sign in at the "
+    "provider with the setup token the API prints at its start), then run this again "
+    "(`list-principals` shows which administrators are bound)"
+)
+
+
 async def recovery_rebind_oidc(
     session: AsyncSession, *, settings: Settings | None = None, principal_id=None
 ) -> RebindOutcome:
@@ -940,7 +955,16 @@ async def recovery_rebind_oidc(
     purpose. So the grant collections go here, in this transaction, under every
     grant's advisory lock; what they held comes back in the outcome for
     `revoke_purged_grants_upstream`, which the recovery command runs after the
-    commit so that no network call happens under the write gate."""
+    commit so that no network call happens under the write gate.
+
+    It never reports success for a principal a claim could not bind (#121), and
+    refuses before anything is written: a principal that is not an administrator,
+    since a claim binds only an administrator; and, in OIDC mode, any principal while
+    another administrator already holds no binding, since the claim that follows
+    could not say which of the two it binds. The administrators counted are every
+    tenant's, as the claim counts them (`complete_login`): the setup token is the
+    instance's. With no principal named and none bound, it acts on nobody, as it
+    always has."""
     settings = settings if settings is not None else get_settings()
     await acquire_write_gate(session)
     if principal_id is not None:
@@ -964,6 +988,13 @@ async def recovery_rebind_oidc(
             )
         target = bound[0] if bound else None
     caller = await tenancy.caller_for(session, target.id) if target is not None else None
+    if target is not None:
+        if caller is None or caller.role != Role.ADMINISTRATOR:
+            raise auth_service.RecoveryError(NOT_AN_ADMINISTRATOR)
+        if settings.auth_mode == AuthMode.OIDC and any(
+            other.id != target.id for other in await unbound_administrators(session)
+        ):
+            raise auth_service.RecoveryError(ANOTHER_ADMINISTRATOR_UNBOUND)
     tenant_id = caller.tenant_id if caller is not None else None
     if target is not None:
         target.oidc_issuer = None
