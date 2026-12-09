@@ -65,6 +65,7 @@ clean, so an interrupted run is obvious in `git status`.
 import argparse
 import contextlib
 import dataclasses
+import json
 import os
 import pathlib
 import re
@@ -73,7 +74,8 @@ import signal
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Iterable, Sequence
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import NamedTuple
 
 ROOT = pathlib.Path(__file__).resolve().parent
@@ -3831,6 +3833,210 @@ CASES += [
     ),
 ]
 
+# --- #115: a named test the case's `-k` does not select. The harness tells it apart from
+# one that ran and passed, from what the run of each lists (held by
+# tests/test_mutation_verdict.py against the probe), and the suite checks every case's
+# `-k` against one collection (held by tests/test_mutation_anchors.py against a probe
+# collection). As above, every anchor spans a line break.
+_UNSELECTED = f"{_VERDICT_TESTS}test_a_named_test_the_k_does_not_select_reads_error_and_is_named"
+_RAN_AS = (
+    f"{_VERDICT_TESTS}test_a_named_test_that_ran_and_did_not_fail_reads_blind_whatever_its_outcome"
+)
+_RAN_AS_ANY = tuple(f"{_RAN_AS}[{row}]" for row in ("passed", "skipped", "xfailed", "xpassed"))
+_UNSELECTED_K = "mutation_verdict and (the_k_does_not_select or ran_and_did_not_fail)"
+_EVERY = (
+    "node id, which pytest otherwise folds into a count by file and line.\n"
+    'EVERY_OPTIONS = ["-rfsxXp", "--no-fold-skipped"]'
+)
+_SELECTION_CHECK = (
+    "tests/test_mutation_anchors.py::test_a_named_test_the_k_does_not_select_is_reported"
+)
+_SELECTION_K = "mutation_anchors and the_k_does_not_select"
+CASES += [
+    # A named entry the run of each never ran read as one that ran and passed: the
+    # BLIND #115 found.
+    (
+        "mut78-unselected-reads-blind",
+        _HARNESS,
+        '    if unselected:\n        return Verdict(\n            "ERROR",',
+        '    if False:\n        return Verdict(\n            "ERROR",',
+        _UNSELECTED_K,
+        (_UNSELECTED,),
+    ),
+    # The ERROR names every entry, not the ones never run.
+    (
+        "mut78-unselected-names-all",
+        _HARNESS,
+        ' selects none of the tests it names:"\n            f" {\', \'.join(unselected)}",',
+        ' selects none of the tests it names:"\n            f" {\', \'.join(expected)}",',
+        _UNSELECTED_K,
+        (_UNSELECTED,),
+    ),
+    # An entry seen as run only through its own node id: a file, or a test named without
+    # its parameters, reads as never run.
+    (
+        "mut78-ran-by-its-own-id-only",
+        _HARNESS,
+        "    unselected = [e for e in expected if not any(is_named(t, (e,)) for t in rerun.ran)]\n"
+        "    if unselected:",
+        "    unselected = [e for e in expected if not any(t == e for t in rerun.ran)]\n"
+        "    if unselected:",
+        "mutation_verdict and seen_through_a_failure_under_it",
+        (
+            f"{_VERDICT_TESTS}"
+            "test_a_named_file_and_a_named_test_are_each_seen_through_a_failure_under_it",
+        ),
+    ),
+    # The run of each lists failures alone, so every named test that ran and did not fail
+    # reads as never run…
+    (
+        "mut78-each-lists-failures-only",
+        _HARNESS,
+        _EVERY,
+        _EVERY.replace('"-rfsxXp"', '"-rf"'),
+        _UNSELECTED_K,
+        _RAN_AS_ANY,
+    ),
+    (
+        "mut78-each-options-unused",
+        _HARNESS,
+        '            [*pytest, *paths, "-k", expr, *options, *(EVERY_OPTIONS if every else ())],\n'
+        "            cwd=cwd,",
+        '            [*pytest, *paths, "-k", expr, *options],\n            cwd=cwd,',
+        _UNSELECTED_K,
+        _RAN_AS_ANY,
+    ),
+    # …or one outcome of the four left out…
+    (
+        "mut78-each-no-passes",
+        _HARNESS,
+        _EVERY,
+        _EVERY.replace('"-rfsxXp"', '"-rfsxX"'),
+        _UNSELECTED_K,
+        (f"{_RAN_AS}[passed]",),
+    ),
+    (
+        "mut78-each-no-skips",
+        _HARNESS,
+        _EVERY,
+        _EVERY.replace('"-rfsxXp"', '"-rfxXp"'),
+        _UNSELECTED_K,
+        (f"{_RAN_AS}[skipped]",),
+    ),
+    (
+        "mut78-each-no-xfails",
+        _HARNESS,
+        _EVERY,
+        _EVERY.replace('"-rfsxXp"', '"-rfsXp"'),
+        _UNSELECTED_K,
+        (f"{_RAN_AS}[xfailed]",),
+    ),
+    (
+        "mut78-each-no-xpasses",
+        _HARNESS,
+        _EVERY,
+        _EVERY.replace('"-rfsxXp"', '"-rfsxp"'),
+        _UNSELECTED_K,
+        (f"{_RAN_AS}[xpassed]",),
+    ),
+    # …or skips folded into a count by file and line, which names no test.
+    (
+        "mut78-each-skips-folded",
+        _HARNESS,
+        _EVERY,
+        _EVERY.replace(', "--no-fold-skipped"', ""),
+        _UNSELECTED_K,
+        (f"{_RAN_AS}[skipped]",),
+    ),
+    # What the run of each lists read as its failures alone, or never kept.
+    (
+        "mut78-ran-words-failed-only",
+        _HARNESS,
+        "        if space and word in RAN_WORDS:\n            ran.append(_node_id(rest))",
+        '        if space and word == "FAILED":\n            ran.append(_node_id(rest))',
+        _UNSELECTED_K,
+        _RAN_AS_ANY,
+    ),
+    (
+        "mut78-ran-not-kept",
+        _HARNESS,
+        "False, failed, ran_tests(lines)\n    )",
+        "False, failed, failed\n    )",
+        _UNSELECTED_K,
+        _RAN_AS_ANY,
+    ),
+    # A line above the summary, a test's own output, read as a test that ran.
+    (
+        "mut78-ran-above-the-summary",
+        _HARNESS,
+        "        if not in_summary:\n"
+        '            in_summary = line.startswith("=") and SHORT_SUMMARY in line\n'
+        "            continue",
+        "        if False:\n            continue",
+        "mutation_verdict and every_test_its_summary_lists",
+        (
+            f"{_VERDICT_TESTS}"
+            "test_the_run_of_each_reads_every_test_its_summary_lists_and_none_above_it",
+        ),
+    ),
+    # The suite's check of each case's `-k`: the `-k` never judged…
+    (
+        "mut78-selection-unjudged",
+        _HARNESS,
+        "            elif not any(selects(names) for names in under):\n",
+        "            elif False:\n",
+        _SELECTION_K,
+        (_SELECTION_CHECK,),
+    ),
+    # …judged by the test's own name alone, not its class's, file's, directory's or
+    # markers'…
+    (
+        "mut78-selection-own-name-only",
+        _HARNESS,
+        "        for item in session.items:\n"
+        "            self.items[item.nodeid] = sorted(KeywordMatcher.from_item(item)._names)",
+        "        for item in session.items:\n            self.items[item.nodeid] = [item.name]",
+        _SELECTION_K,
+        (_SELECTION_CHECK,),
+    ),
+    # …a named entry found only by its own node id…
+    (
+        "mut78-selection-by-own-id",
+        _HARNESS,
+        " if is_named(node, (entry,))]\n            if not under:",
+        " if node == entry]\n            if not under:",
+        _SELECTION_K,
+        (_SELECTION_CHECK,),
+    ),
+    # …an entry nothing collected reported as one the `-k` leaves out…
+    (
+        "mut78-selection-nothing-collected-unread",
+        _HARNESS,
+        "            if not under:\n                problems.append(",
+        "            if False:\n                problems.append(",
+        _SELECTION_K,
+        (_SELECTION_CHECK,),
+    ),
+    # …a blank `-k` read as selecting nothing, as pytest never reads it…
+    (
+        "mut78-selection-blank-unread",
+        _HARNESS,
+        "    if not text:\n        return lambda names: True",
+        "    if False:\n        return lambda names: True",
+        _SELECTION_K,
+        (_SELECTION_CHECK,),
+    ),
+    # …and a `-k` pytest cannot read stopping the check instead of being reported.
+    (
+        "mut78-selection-unreadable-unread",
+        _HARNESS,
+        "            selects = _selects(expr)\n        except SyntaxError:",
+        "            selects = _selects(expr)\n        except ValueError:",
+        _SELECTION_K,
+        (_SELECTION_CHECK,),
+    ),
+]
+
 # --- #87: the guards that end a cycle of exceptions in a kept record, and the harness's
 # limit. Each mutant of a guard never ends, so its case expects a hang, names the row of
 # `tests/test_kept_exceptions.py` that loops, and runs that row alone under a limit a
@@ -6956,6 +7162,109 @@ def _named_test_problem(entry: object, root: pathlib.Path) -> str | None:
     return None
 
 
+#: Collects the tests under the paths it is given, from the working directory, as each of
+#: the harness's runs does, and writes each test's node id with the names pytest's `-k`
+#: matches it by (its own, its parents', its markers' and its extra keywords: what
+#: `KeywordMatcher.from_item` reads) to the JSON file its first argument names (#115).
+_COLLECT_KEYWORDS = """
+import json
+import sys
+
+import pytest
+from _pytest.mark import KeywordMatcher
+
+
+class Keywords:
+    def __init__(self):
+        self.items = {}
+
+    def pytest_collection_finish(self, session):
+        for item in session.items:
+            self.items[item.nodeid] = sorted(KeywordMatcher.from_item(item)._names)
+
+
+keywords = Keywords()
+code = pytest.main(["--collect-only", "-q", *sys.argv[2:]], plugins=[keywords])
+with open(sys.argv[1], "w") as out:
+    json.dump(keywords.items, out)
+sys.exit(code)
+"""
+
+
+def collected_keywords(
+    paths: Sequence[str] = TEST_FILES, *, cwd: pathlib.Path = ROOT, options: Sequence[str] = ()
+) -> dict[str, frozenset[str]]:
+    """Every test pytest collects under `paths`, by node id, with the names its `-k`
+    matches the test by (#115). One collection, in a process of its own, as the
+    harness's runs are: `selection_problems` then judges every case's `-k` against it
+    without a run per case. `cwd` and `options` are for the harness's own tests, which
+    collect a probe."""
+    with tempfile.TemporaryDirectory() as tmp:
+        out = pathlib.Path(tmp) / "keywords.json"
+        proc = subprocess.run(
+            [sys.executable, "-c", _COLLECT_KEYWORDS, str(out), *paths, *options],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"collecting {', '.join(paths)} exited {proc.returncode}:\n{proc.stdout[-4000:]}"
+            )
+        return {node: frozenset(names) for node, names in json.loads(out.read_text()).items()}
+
+
+def _selects(expr: str) -> Callable[[frozenset[str]], bool]:
+    """Whether pytest's `-k expr` selects a test it matches by these names, judged by
+    pytest's own parser and matcher, as its deselection judges it: an expression that is
+    blank once its leading space is gone selects every test (#115)."""
+    from _pytest.mark import KeywordMatcher
+    from _pytest.mark.expression import Expression
+
+    text = expr.lstrip()
+    if not text:
+        return lambda names: True
+    compiled = Expression.compile(text)
+    return lambda names: compiled.evaluate(KeywordMatcher(names))
+
+
+def selection_problems(cases: Iterable[Case], collected: Mapping[str, frozenset[str]]) -> list[str]:
+    """Every test a case names that its own `-k` does not select, over the tests
+    `collected_keywords` read, as `label — -k <expr> selects none of <entry>` (#115). A
+    test named without its parameters is selected when the `-k` selects one of its
+    parametrizations, a named parametrization when it selects that one, and a file when
+    it selects a test in it. A named entry nothing collected is under is reported too.
+
+    Shared with `tests/test_mutation_anchors.py`, which fails the suite on one, so the
+    mistake fails in the PR that makes it rather than in a harness run, where a named
+    test that never runs would otherwise read as one that ran and passed. The harness
+    tells the two apart as well, from the run of each (`_each_verdict`), since this
+    check does not run when a case is driven alone."""
+    by_file: dict[str, list[tuple[str, frozenset[str]]]] = defaultdict(list)
+    for node, names in collected.items():
+        by_file[node.split("::", 1)[0]].append((node, names))
+    problems = []
+    for case in cases:
+        expected = expected_tests(case)
+        if not isinstance(expected, tuple) or not expected:
+            continue
+        label, expr = case[0], case[4]
+        try:
+            selects = _selects(expr)
+        except SyntaxError:  # pytest's own refusal of an expression it cannot read
+            problems.append(f"{label} — -k {expr!r} is not an expression pytest reads")
+            continue
+        for entry in expected:
+            if not isinstance(entry, str):
+                continue
+            under = [n for node, n in by_file[entry.split("::", 1)[0]] if is_named(node, (entry,))]
+            if not under:
+                problems.append(f"{label} — names {entry!r}: no test is collected under it")
+            elif not any(selects(names) for names in under):
+                problems.append(f"{label} — -k {expr!r} selects none of {entry}")
+    return problems
+
+
 def is_named(node_id: str, expected: Sequence[str]) -> bool:
     """Whether `node_id` is one of the named tests, or a test or a parametrization
     under one."""
@@ -6975,6 +7284,15 @@ NO_TESTS_SELECTED = 5
 #: named tests of a case that owes a kill by each run without `-x` (#106).
 PYTEST_OPTIONS = ["-q", "-x", "--no-header", "-rf", "--color=no"]
 
+#: What the run of each adds, after `PYTEST_OPTIONS` (#115): every outcome in the short
+#: summary, by node id (a later `-r` replaces an earlier one), so that the run says which
+#: of the named tests it ran, not only which failed. `--no-fold-skipped` keeps a skip's
+#: node id, which pytest otherwise folds into a count by file and line.
+EVERY_OPTIONS = ["-rfsxXp", "--no-fold-skipped"]
+
+#: The word a line of the short summary starts with, for each outcome of a test that ran.
+RAN_WORDS = ("FAILED", "PASSED", "SKIPPED", "XFAIL", "XPASS", "ERROR")
+
 #: The command each selection runs under, from `ROOT`.
 PYTEST = ["uv", "run", "pytest"]
 
@@ -6993,6 +7311,9 @@ class Outcome(NamedTuple):
     stopped: bool = False
     #: The node id of every test the short summary lists as FAILED, in its order (#106).
     failed: tuple[str, ...] = ()
+    #: The node id of every test the short summary lists with an outcome, in its order:
+    #: in the run of each, every test it ran, which is what its `-k` selected (#115).
+    ran: tuple[str, ...] = ()
 
 
 def failed_node_id(line: str) -> str:
@@ -7003,7 +7324,11 @@ def failed_node_id(line: str) -> str:
     its own (`[203.0.113.8, [2001:db8::9]:4321, …]`). So a node id with parameters
     ends at the first `] - `, or with the line, and one without ends at the first
     ` - `. A parameter id holding `] - ` would be cut short; none does."""
-    rest = line.removeprefix("FAILED ")
+    return _node_id(line.removeprefix("FAILED "))
+
+
+def _node_id(rest: str) -> str:
+    """The node id at the start of what follows a summary line's first word."""
     head, bracket, _ = rest.partition("[")
     if not bracket or " " in head:
         return rest.split(" - ", 1)[0]
@@ -7023,6 +7348,21 @@ def failed_tests(lines: Sequence[str]) -> tuple[str, ...]:
         elif line.startswith("FAILED "):
             failed.append(failed_node_id(line))
     return tuple(failed)
+
+
+def ran_tests(lines: Sequence[str]) -> tuple[str, ...]:
+    """Every node id the short test summary lists with an outcome (`RAN_WORDS`), in its
+    order, read only below its separator, as `failed_tests` reads (#115)."""
+    in_summary = False
+    ran = []
+    for line in lines:
+        if not in_summary:
+            in_summary = line.startswith("=") and SHORT_SUMMARY in line
+            continue
+        word, space, rest = line.partition(" ")
+        if space and word in RAN_WORDS:
+            ran.append(_node_id(rest))
+    return tuple(ran)
 
 
 def first_failed(lines: Sequence[str]) -> str | None:
@@ -7053,7 +7393,7 @@ def run(
     options = [option for option in PYTEST_OPTIONS if not (every and option == "-x")]
     with tempfile.TemporaryFile("w+") as out:
         proc = subprocess.Popen(
-            [*pytest, *paths, "-k", expr, *options],
+            [*pytest, *paths, "-k", expr, *options, *(EVERY_OPTIONS if every else ())],
             cwd=cwd,
             stdout=out,
             stderr=subprocess.DEVNULL,
@@ -7077,8 +7417,9 @@ def run(
         out.seek(0)
         lines = out.read().strip().splitlines()
     failed = failed_tests(lines)
+    summary = lines[-1] if lines else ""
     return Outcome(
-        proc.returncode, lines[-1] if lines else "", failed[0] if failed else None, False, failed
+        proc.returncode, summary, failed[0] if failed else None, False, failed, ran_tests(lines)
     )
 
 
@@ -7220,7 +7561,7 @@ def _verdict(
             f"ERROR {label}\n        -> -k {expr!r} selects none of the tests it names: {named}",
         )
     if each and is_kill(rerun) and rerun.failed:
-        return _each_verdict(label, expected, outcome, rerun)
+        return _each_verdict(label, expr, expected, outcome, rerun)
     if is_kill(rerun) and rerun.first_failed and is_named(rerun.first_failed, expected):
         return Verdict(
             "RED",
@@ -7241,12 +7582,21 @@ def _killed_by(red: str, expected: Sequence[str]) -> str:
 
 
 def _each_verdict(
-    label: str, expected: tuple[str, ...], outcome: Outcome, rerun: Outcome
+    label: str, expr: str, expected: tuple[str, ...], outcome: Outcome, rerun: Outcome
 ) -> Verdict:
     """The verdict of a case that owes a kill by each test it names, from the run of
     those tests alone against its mutant (#106): RED when each named entry has a
     failure that is it or under it, and BLIND, naming the ones that have none,
-    otherwise."""
+    otherwise. A named entry the run ran nothing under was never selected by the case's
+    `-k`, and passed nothing: the case reads ERROR, naming each one, as a case naming
+    one test does when its `-k` selects none (#115)."""
+    unselected = [e for e in expected if not any(is_named(t, (e,)) for t in rerun.ran)]
+    if unselected:
+        return Verdict(
+            "ERROR",
+            f"ERROR {label}\n        -> -k {expr!r} selects none of the tests it names:"
+            f" {', '.join(unselected)}",
+        )
     summary, red = outcome.summary, outcome.first_failed
     blind = [entry for entry in expected if not any(is_named(f, (entry,)) for f in rerun.failed)]
     if blind:
