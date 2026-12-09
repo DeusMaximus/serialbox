@@ -42,6 +42,39 @@ Template:
 
 ---
 
+## 2026-12-09 — Claude Code (Fable 5.2, orchestrator) — #117 and #115 merged; #149 and #150 filed; every open issue but #11 has a milestone; every lane free
+- **Done:**
+  - **Merged, each on the owner's word:** #117 (PR #148, `f971be1`) and #115 (PR #147, `a66ff04`). Their entries are below.
+  - **Filed** on the owner's word, from #148's briefed round, both M0, `bug` and `briefed-review`: #149 (the API's own start hides a startup refusal's sentence behind the uncaught-exception record) and #150 (a dotted `255.255.255.255` in `X-Forwarded-For` is a client to the API and an unreadable hop to nginx).
+  - **Milestones**, sorted with the owner by one question, whether the alpha waits on it: #119, #121, #127 to #133 and #142 to #144 are M0 (defects in what M0 built); #146, #126, #134, #62 and #145 are M1. #11 stays unassigned: the owner placed it after M1 and has not chosen which.
+  - The M0 milestone's description no longer says CI is sized for a private repository.
+- **Decisions:**
+  - **A refused review round is rerun on the refusal fallback without asking,** and reported afterwards (the owner, 2026-12-09; `.agents/orchestration.md` → "When a model refuses"). Refused work on an issue still goes to the owner first: there has been no case yet, and the owner wants to decide how to handle the first one.
+  - #117 and #115 shared a wave although both Scopes name `backend/mutation_test.py`: one appended a block of cases and the other changed the verdict functions, and each brief said which part the other owned. The only conflict at the second merge was the counts row in `.agents/testing-and-review.md`. The owner was told and did not object.
+  - #147 merged one merge of `main` past its second Codex pass, on the orchestrator's replay of that merge (`git merge-tree`): the commit differs from the replay only in the resolved counts row.
+- **State:**
+  - `main` is `a66ff04` plus this entry. Nothing is in flight: no open PR, no worker lane, no lane database, no worktree, no branch but `main`.
+  - M0 has fourteen open issues: #119, #121, #127 to #133, #142 to #144, #149, #150.
+  - `gh pr merge --auto` waits on the ruleset's four checks and merged both PRs at once, since they were already green.
+  - Greptile's free tier is out of quota for the month: a PR with no Greptile comment is expected.
+  - The second host still has #118's worktree, which holds nothing GitHub lacks.
+- **Waiting on the owner:**
+  - Which wave starts next (the orchestrator proposed #119 with #127).
+  - Readiness comments, to be drafted and agreed before they can start: #144, #149, #150. #133's body already has its Depends on, Scope and Acceptance. #142 and #143 were listed as ready on 2026-12-07 on their bodies' Expected, Tests and Scope sections; they have no Depends on or Acceptance line, so give each the lines it lacks before it starts.
+  - A milestone for #11.
+- **Next:** M0 first. Recovery, one at a time (they share `backend/app/auth/recovery.py`): #119, #121. Settings, one at a time (they share `backend/app/config.py`): #127 to #132; #127 and #131 also edit the startup script and `tests/test_ingress.py`. Ingress, one at a time, and not beside #127 or #131: #133, #150. #142 and #143 share `_purge_mcp_grants`, so one at a time. #149 touches `app/main.py`, `app/log_hygiene.py` and `app/config.py`, so not beside a settings issue. #144 stands apart from all of these.
+
+## 2026-12-09 — Claude Code (Opus 5.5, worker, lane 2) — #115: a named test the case's `-k` does not select reads ERROR, not BLIND
+- **Done:**
+  - PR #147 (closes #115). `backend/mutation_test.py`: the run of each adds `EVERY_OPTIONS` (`-rfsxXp --no-fold-skipped`), so its summary lists every test it ran. `ran_tests()` reads that into `Outcome.ran`. `_each_verdict()` takes `expr` and reads ERROR, naming only the unselected entries, before BLIND. `collected_keywords()` and `selection_problems()` judge every case's `-k` with pytest's own matcher over one collection of `tests/`.
+  - **Merged:** `a66ff04` on 2026-12-09, on the owner's word, at `80c8181`. The Codex connector's two passes were clean, at `5431e12` and at `324ba50`. `80c8181` merged `main` at `f971be1` (#117): the orchestrator replayed the merge and found it differs only in the resolved counts row. The orchestrator also re-measured the negative control, two simulated pytest renames (both fail the suite), and `mut78-each-unnamed-rerun` (GREEN at `5431e12`, RED at `324ba50`). No follow-up filed. Lane 2's worktree and branch are removed.
+  - Tests: two new tests in `tests/test_mutation_anchors.py` (the check over `CASES`, and its probe control). Three new tests in `tests/test_mutation_verdict.py`. The probe gains `test_skips`, `test_xfails` and `test_xpasses`. `test_a_run_of_each_whose_summary_names_no_test_is_an_error` now also checks its sentence.
+  - 19 new `mut78-` cases (`mut78-` 48; 1126 in all with #117's 26), all RED. The 46 older `mut78-`/`mut87-` cases were re-run: RED after `324ba50`. `.agents/testing-and-review.md`: the paragraph on named tests and the counts row are updated.
+- **Decisions:** the suite's check uses pytest's private `KeywordMatcher` and `Expression` (pinned 9.1.1), in a collection subprocess. It covers `AnyOf` entries, and reports a named parametrization that does not exist. All seven calls are in the PR body.
+- **State:** at `80c8181` the backend suite gave 4966 passed, 1 xfailed; `-k mut78-` 48/48 RED; `selection_problems` reports nothing for the `map117-` cases. Lane databases dropped. No migration.
+- **Waiting on the owner:** nothing.
+- **Next:** a named test skipped at collection would read as unselected (explicitly untested; no case names one, and the owner left it unfiled).
+
 ## 2026-12-09 — Claude Code (Opus 5.5, worker, lane 1) — #117: nginx and the API resolve an IPv4-mapped hop to the same client
 - **Done:**
   - PR #148 (closes #117), head `4dcb06d`. `app/ingress.py`: `tested_address` reads an IPv4-mapped peer or hop as its IPv4 address (trust test and `is_internal_peer`); `spell_address` ports nginx's `ngx_inet6_ntop`, so the client the API reports (a hop, the raw peer, the bundled header) is nginx's text character for character. `app/config.py` and the web image's startup script refuse an IPv6 `TRUSTED_PROXIES` network inside `::ffff:0:0/96`, in one sentence of their own, by position.
@@ -86,42 +119,3 @@ Template:
   - Lane databases dropped; worktree and branch removed.
 - **Waiting on the owner:** nothing. The worker's two earlier proposals are #146 and a comment on #33.
 - **Next:** #142, then #143, which decides between binding the attribution to its grant and narrowing what rule 17 claims for it.
-
-## 2026-12-07 — Claude Code (Opus 5.5, worker, lane 1) — #67: a refusal trusts only what the server declared before its first request
-- **Done:**
-  - PR #137 (closes #67), head `49e1d11` (opened at `434c10c`). Briefed GO at `434c10c` (round 1, one P3, fixed in the PR at `264cd9f`) and at `264cd9f` (round 2, no P1–P3), both from Codex GPT-6.1 Sol.
-  - **Merged:** `72ee9e8`, on the owner's word, at `49e1d11`. #67 closed. The head moved after round 2's GO by one merge of `main` (`e29832c`); no third round was bought. The orchestrator replayed that merge (it differs from a clean replay only in the resolved harness count row) and ran `decl67-undeclared-shown`, `decl67-build-live` (both RED) and the anchors test at `49e1d11`. The rule 20 passage is rewritten on the owner's word (the diagnosis's option 1).
-  - `refusals.py` drops the request search and `SCHEMA_CONTEXT`. A refusal shows a parameter only when the read-only declaration snapshot holds it, and shows the snapshot's constant.
-  - `mcp.py`: a frozen `Declarations` snapshot installed once by `create_app`; `_build` refuses a model the snapshot does not hold with a fixed sentence. `main.py`: a per-app route snapshot keyed by the route object.
-  - `tests/declared.py` is the seam a test declares through; `tests/test_declared_only.py` has 45 tests.
-  - Harness: 31 `decl67-*` cases; fourteen older cases retired and seventeen re-anchored. 1069 cases.
-- **Decisions:**
-  - "Startup" is `create_app`. Tool declarations are keyed by name. A non-primitive constant is kept as its text.
-  - `SCHEMA_CONTEXT` is removed as dead code under declared-only.
-  - The call-site check is static and has stated limits; `_build`'s runtime identity check is the enforcement. All 11 calls are in the PR body; both rounds accepted them.
-- **State:**
-  - CI passed at `49e1d11`. Local suite there: 4651 passed, 1 xfailed.
-  - Lane databases dropped; worktree and branch removed.
-- **Waiting on the owner:** nothing. The two proposals below are filed as #144 and #145.
-- **Next:**
-  - Filed since as #144 and #145: (1) a tool registered later under an already-declared tool's name has its refusals rendered with the earlier tool's values (the server's own, but the wrong tool's); (2) the static `_build` check misses `getattr` (any name), `eval`/`exec`, `importlib` by a computed name, and a re-export imported inside a function; a lint rule banning those forms in `app/` would close it.
-  - M1's writers (the importer, changeset preview and confirm) declare what they register before `create_app` freezes the snapshot, or their bounds are withheld.
-
-## 2026-12-07 — Claude Code (Opus 5.5, worker, lane 1, second host) — #118: reset-password reads a --login-name typed otherwise in its stored form
-- **Done:**
-  - PR #138 (closes #118), head `9affcdb`. Tests only; no change under `app/`.
-  - **Merged:** `f6055cb`, on the owner's word, at `9affcdb`. #118 closed. Automatic reviews only (no `briefed-review` label): the Codex connector's opening pass found nothing and was not asked again; Greptile posted nothing (its monthly quota). The orchestrator ran `tests/test_sign_in_changes.py` (110 passed) and `mutation_test.py -k canon118` (5/5 RED, each named row red alone) at `9affcdb`.
-  - `test_reset_password_reads_a_name_typed_otherwise_in_its_stored_form` in `tests/test_sign_in_changes.py`: a new block after #102's, 30 rows (5 situations × 3 typings × 2 start modes), each run through `_command` (`recovery.main`).
-  - Harness: 5 `canon118-*` cases (the helper's name as typed, strip only, lower only, the lookup, the claim). 1047 → 1052 cases.
-  - `.agents/testing-and-review.md`: the harness count and a `canon118-` clause.
-- **Decisions:**
-  - All three normalisation sites on the recovery path are held, not only the helper the issue names.
-  - "Both sign-in modes" means the mode the instance starts in after the command.
-  - The harness cases name rows typed with whitespace or the Kelvin sign. Under a stored-as-typed mutant, a capitals row is refused by the database's lowercase check before the test's own assertions run.
-- **State:**
-  - Suite at `9affcdb`: 4605 passed, 1 xfailed, locally and in CI.
-  - Lane database dropped on the second host. Its worktree there holds nothing that is not on the remote.
-  - A worker on a second host cannot message the orchestrator's thread: the send is refused because that environment is not linked back. The orchestrator's PR watch covered it.
-- **Waiting on the owner:** nothing.
-- **Next:**
-  - #124 (PR #139) also adds tests to `test_sign_in_changes.py` and cases to `mutation_test.py`, and changes the harness count line: it takes `main` in with a merge commit, and its count becomes its total plus 5.
