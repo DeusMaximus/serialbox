@@ -5031,10 +5031,13 @@ CASES += [
         '            url = make_url("postgresql+asyncpg://")\n'
         "        except (ArgumentError, ValueError):\n",
         _K61,
+        # #127: a port `make_url` cannot read is refused by the port rule as well, so
+        # the rows that show the engine reading what `make_url` refused are unreadable
+        # for another reason.
         (
-            f"{_FILES61}[database-url]",
-            f"{_PROCESS61}[database-url-port-key-migrate]",
-            f"{_PROCESS61}[database-url-port-key-recovery]",
+            f"{_QUOTES61}[database-url-unreadable-key]",
+            f"{_PROCESS61}[database-url-unreadable-key-migrate]",
+            f"{_PROCESS61}[database-url-unreadable-key-recovery]",
         ),
     ),
     # A password alone: `parsed.username` is "".

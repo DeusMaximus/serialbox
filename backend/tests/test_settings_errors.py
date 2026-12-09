@@ -662,6 +662,9 @@ WHOLE_PROCESS = [
         ("public-base-url-encoded-at", "PUBLIC_BASE_URL"),
         ("oidc-issuer-bracketed-key", "OIDC_ISSUER"),
         ("database-url-port-key", "DATABASE_URL"),
+        # #127: a port `make_url` cannot read is refused by the port rule too; this one
+        # only `make_url` refuses, so it is the row that shows the engine never sees it.
+        ("database-url-unreadable-key", "DATABASE_URL"),
         ("database-url-driver-key", "DATABASE_URL names a driver this image does not ship"),
         (
             "database-url-driver-key-dialect",
