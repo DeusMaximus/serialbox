@@ -310,6 +310,9 @@ CREDENTIALS = [
     ("web-bind-wildcard", {"WEB_BIND": f"*.{WORD}.home.arpa"}),
     ("allowed-origins-colons", {"ALLOWED_ORIGINS": f"https://{WORD}:1:2"}),
     ("public-base-url-port-zero", {"PUBLIC_BASE_URL": f"https://{WORD}.example:0"}),
+    # #127: PUBLIC_BASE_URL's own port check speaks before the grammar's now, so the
+    # grammar's port refusal is reached through a URL by ALLOWED_ORIGINS.
+    ("allowed-origins-port-zero", {"ALLOWED_ORIGINS": f"https://{WORD}.example:0"}),
     ("postgres-host-brackets", {"POSTGRES_HOST": f"[{WORD}]"}),
     (
         "redirect-uris-credentials",

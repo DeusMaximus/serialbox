@@ -7042,7 +7042,7 @@ _ECHO_SITES110 = [
         (
             f"{_NOTHING61}[host-port]",
             f"{_QUOTES61}[allowed-hosts-port]",
-            f"{_QUOTES61}[public-base-url-port-zero]",
+            f"{_QUOTES61}[allowed-origins-port-zero]",
         ),
     ),
     (
@@ -7467,14 +7467,16 @@ CASES += [
             f"{_T61}test_the_redirect_pattern_port_is_the_text_fastmcp_compares",
         ),
     ),
+    # Read without its brackets, `[fd00::10]:000080` has `10]:000080` for a port, refused
+    # either way: the five-digit row is the one the misreading breaks.
     (
         "port127-database-url-brackets-misread",
         _CONFIG61,
         "            (?:\\[[^/\\?]+\\]|[^/:\\?]+)?\n",
         "            (?:[^/:\\?]+)?\n",
-        "port_past_five_digits or the_database_url_port_is_the_text",
+        "five_digits_is_accepted or the_database_url_port_is_the_text",
         (
-            f"{_PAST127}[database_url-v6-000080]",
+            f"{_FIVE127}[database_url-v6-00080]",
             f"{_T61}test_the_database_url_port_is_the_text_sqlalchemy_converts",
         ),
     ),
