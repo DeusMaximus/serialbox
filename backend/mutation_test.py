@@ -2265,7 +2265,7 @@ CASES += [
     (
         "prov64-mcp-stated",
         ROOT / "app/mcp.py",
-        "            stated = declarations().tools.get(context.message.name, NOTHING)",
+        "            stated = held.stated if held is not None else NOTHING",
         "            stated = NOTHING",
         "tool_argument_s_declared_bound",
         _T_TOOL_BOUND,
@@ -2533,6 +2533,10 @@ CASES += [
 # and names, REST's handler), the cost, and the call-site check's own reach.
 _MCP = ROOT / "app/mcp.py"
 _MAIN = ROOT / "app/main.py"
+#: The kept record's parameters and names: what the tool the call in flight runs states,
+#: when the snapshot holds it (#144).
+_KEPT144 = "    held = _CALLED.get()\n    return held.stated if held is not None else NOTHING\n"
+_NAMES144 = "    held = _CALLED.get()\n    return held.names if held is not None else frozenset()\n"
 _DECLARED_TESTS = ROOT / "tests/test_declared_only.py"
 _DECL = "tests/test_declared_only.py::"
 _DECLARED = "declared_only"
@@ -2701,8 +2705,8 @@ CASES += [
     (
         "decl67-arguments-live",
         _MCP,
-        "            stated = declarations().tools.get(context.message.name, NOTHING)",
-        "            stated = read_declarations().tools.get(context.message.name, NOTHING)",
+        "    return declarations().tool(message.name, await mcp.get_tool(message.name))\n",
+        "    return read_declarations().tool(message.name, await mcp.get_tool(message.name))\n",
         _DECLARED,
         _T_LATE_TOOL,
     ),
@@ -2710,8 +2714,9 @@ CASES += [
     (
         "decl67-kept-live",
         _MCP,
-        "    return declarations().every_tool\n",
-        "    return read_declarations().every_tool\n",
+        _KEPT144,
+        "    every = read_declarations().tools.values()\n"
+        "    return {k: v for h in every for k, v in h.stated.items()}\n",
         _DECLARED,
         _T_LATE_TOOL,
     ),
@@ -2719,8 +2724,8 @@ CASES += [
     (
         "decl67-names-live",
         _MCP,
-        "    return declarations().names\n",
-        "    return read_declarations().names\n",
+        _NAMES144,
+        "    return frozenset().union(*(h.names for h in read_declarations().tools.values()))\n",
         _DECLARED,
         _T_LATE_TOOL,
     ),
@@ -7296,6 +7301,326 @@ CASES += [
         (
             _T118 + "[asyncio-first-claim-whitespace-local]",
             _T118 + "[asyncio-first-claim-whitespace-oidc]",
+        ),
+    ),
+]
+
+
+# --- #144: a tool is held by the function it was made from, not only by its name. The
+# argument middleware resolves the tool a call runs, as FastMCP resolves it, and the
+# refusal and the record kept beside it show only what the snapshot holds for that very
+# tool. Held by tests/test_declared_only.py: a tool registered later under a declared
+# tool's name, the declared tool's own refusal in memory and over HTTP in two apps, a tool
+# registered later under a new name, a call that names a version, and a record kept
+# outside a dispatched call.
+_T144_REPLACED = (
+    f"{_DECL}test_a_tool_registered_later_under_a_declared_tool_s_name_shows_neither_bound",
+)
+_T144_CONTROL = (f"{_DECL}test_the_declared_tool_s_own_refusal_still_shows_its_bound",)
+_T144_TWO_APPS = (f"{_DECL}test_two_apps_built_in_one_process_hold_the_same_tool",)
+_T144_NEW_NAME = (
+    f"{_DECL}test_a_tool_registered_later_under_a_new_name_keeps_no_other_tool_s_constant",
+)
+_T144_VERSION = (f"{_DECL}test_a_call_that_names_a_version_is_held_by_nothing",)
+_T144_OUTSIDE = (f"{_DECL}test_a_record_kept_outside_a_dispatched_call_trusts_nothing",)
+_HELD144 = "    return declarations().tool(message.name, await mcp.get_tool(message.name))\n"
+CASES += [
+    # The issue's mutant: the snapshot holds a tool by its name alone, so a tool made from
+    # another function under that name is rendered against the declared one's constants.
+    (
+        "decl144-tool-by-name",
+        _MCP,
+        "        return entry if entry is not None and _identity(component) is entry.fn else None",
+        "        return entry",
+        _DECLARED,
+        (*_T144_REPLACED, *_T144_TWO_APPS),
+    ),
+    # The same tool is the component FastMCP wraps the function in: a tool registered
+    # again from the same function, as a factory that builds its components anew would,
+    # is no longer held.
+    (
+        "decl144-held-by-component",
+        _MCP,
+        '    return getattr(component, "fn", None)\n',
+        "    return component\n",
+        _DECLARED,
+        _T144_TWO_APPS,
+    ),
+    # The lookup falls back to the name when the tool the call runs is not the one held.
+    (
+        "decl144-held-falls-back-to-name",
+        _MCP,
+        _HELD144,
+        "    snapshot = declarations()\n"
+        "    called = await mcp.get_tool(message.name)\n"
+        "    return snapshot.tool(message.name, called) or snapshot.tools.get(message.name)\n",
+        _DECLARED,
+        (*_T144_REPLACED, *_T144_TWO_APPS),
+    ),
+    # The refusal looks the tool up by its name again, as before #144.
+    (
+        "decl144-response-by-name",
+        _MCP,
+        "            stated = held.stated if held is not None else NOTHING",
+        "            entry = declarations().tools.get(context.message.name)\n"
+        "            stated = entry.stated if entry is not None else NOTHING",
+        _DECLARED,
+        _T144_REPLACED,
+    ),
+    # A call that names a version is held by the tool its name resolves to without one.
+    (
+        "decl144-version-held",
+        _MCP,
+        "    if message.meta:\n        return None\n",
+        "",
+        _DECLARED,
+        _T144_VERSION,
+    ),
+    # The call's tool is never said: the kept record trusts nothing, the held tool's
+    # constant included.
+    (
+        "decl144-call-unsaid",
+        _MCP,
+        "        reset = _CALLED.set(held)\n",
+        "        reset = _CALLED.set(None)\n",
+        _DECLARED,
+        (*_T144_CONTROL, *_T144_TWO_APPS),
+    ),
+    # The kept record shows what every declared tool states, as before #144.
+    (
+        "decl144-kept-every-tool",
+        _MCP,
+        _KEPT144,
+        "    return {k: v for h in declarations().tools.values() for k, v in h.stated.items()}\n",
+        _DECLARED,
+        (*_T144_REPLACED, *_T144_NEW_NAME),
+    ),
+    # ...or spells a location with every name they declare.
+    (
+        "decl144-names-every-tool",
+        _MCP,
+        _NAMES144,
+        "    return frozenset().union(*(h.names for h in declarations().tools.values()))\n",
+        _DECLARED,
+        (*_T144_REPLACED, *_T144_NEW_NAME),
+    ),
+    # A record kept outside a dispatched call shows what every declared tool states.
+    (
+        "decl144-kept-outside-a-call",
+        _MCP,
+        "    return held.stated if held is not None else NOTHING\n",
+        "    return held.stated if held is not None else {\n"
+        "        k: v for h in declarations().tools.values() for k, v in h.stated.items()\n"
+        "    }\n",
+        _DECLARED,
+        _T144_OUTSIDE,
+    ),
+]
+
+
+# --- #119: the recovery command's parser, and each of its commands', refuses in the
+# server's sentences and quotes nothing typed. Held by the rows of
+# tests/test_sign_in_changes.py that run the command as a real process (each of the five
+# shapes #119 names on every command it occurs on, written out to the byte), and by the
+# test that hands the parser's `error` every refusal argparse can build with a
+# placeholder in it: argparse's own `error` back, each shape's sentence quoting what was
+# typed or read as another's, each `type=` conversion's own refusal reached, the
+# fallbacks quoting, abbreviations back on, and the commands' parsers left as argparse's.
+_RECOVERY119 = ROOT / "app/auth/recovery.py"
+_T119 = _SIC + "test_the_parser_refuses_in_the_servers_sentences"
+_W119 = _SIC + "test_the_parser_writes_nothing_of_any_message_argparse_hands_it"
+
+
+def _rows119(*rows: str) -> tuple[str, ...]:
+    """Rows of #119's matrix: each owes the case a kill (#106)."""
+    return tuple(f"{_T119}[{row}]" for row in rows)
+
+
+_LOOKS119 = '            looks_like_option = any(e.startswith("-") and e != "--" for e in extras)\n'
+CASES += [
+    # argparse's own `error`: what it was handed is written as it was built.
+    (
+        "parse119-error-restored",
+        _RECOVERY119,
+        "    def error(self, message: str):\n"
+        "        self.print_usage(sys.stderr)\n"
+        '        self.exit(2, f"{self.prog}: error: {self._sentence(message)}\\n")\n\n',
+        "",
+        "sign_in_changes and parser and (unknown-command or flag-value or writes_nothing)",
+        (*_rows119("unknown-command", "reset-password-flag-value"), _W119),
+    ),
+    # The commands' parsers are argparse's own: each refusal they make is argparse's.
+    (
+        "parse119-commands-plain-argparse",
+        _RECOVERY119,
+        '    sub = parser.add_subparsers(dest="command", required=True)\n',
+        "    sub = parser.add_subparsers(\n"
+        '        dest="command", required=True, parser_class=argparse.ArgumentParser\n'
+        "    )\n",
+        "sign_in_changes and parser and value",
+        _rows119("reset-password-flag-value", "rebind-oidc-help-value"),
+    ),
+    # --- the five shapes
+    # An unknown command: argparse's sentence, which quotes it.
+    (
+        "parse119-unknown-command-quoted",
+        _RECOVERY119,
+        "                return UNKNOWN_COMMAND\n",
+        "                return message\n",
+        "sign_in_changes and parser and unknown-command",
+        _rows119("unknown-command", "unknown-command-before-a-command"),
+    ),
+    # An unknown option read as an extra argument.
+    (
+        "parse119-unknown-option-read-as-extra",
+        _RECOVERY119,
+        _LOOKS119,
+        "            looks_like_option = False\n",
+        "sign_in_changes and parser and unknown-option",
+        _rows119(
+            "top-unknown-option",
+            "list-principals-unknown-option",
+            "reset-password-unknown-option-value",
+        ),
+    ),
+    # An extra argument read as an unknown option.
+    (
+        "parse119-extra-read-as-option",
+        _RECOVERY119,
+        _LOOKS119,
+        "            looks_like_option = True\n",
+        "sign_in_changes and parser and extra",
+        _rows119("list-principals-extra-argument", "rebind-oidc-extra-after-dashes"),
+    ),
+    # `--` read as an option, so what follows it is an unknown option too.
+    (
+        "parse119-dashes-read-as-option",
+        _RECOVERY119,
+        _LOOKS119,
+        '            looks_like_option = any(e.startswith("-") for e in extras)\n',
+        "sign_in_changes and parser and extra-after-dashes",
+        _rows119("reset-password-extra-after-dashes", "prune-audit-extra-after-dashes"),
+    ),
+    # argparse's own `parse_args`: what it could not place, joined into its refusal.
+    (
+        "parse119-argparse-parse-args",
+        _RECOVERY119,
+        "    def parse_args(self, args=None, namespace=None):\n",
+        "    def _parse_args_unused(self, args=None, namespace=None):\n",
+        "sign_in_changes and parser and (unknown-option or extra-argument)",
+        _rows119("top-unknown-option", "revoke-sessions-extra-argument"),
+    ),
+    # A value on a flag that takes none: argparse's sentence, which quotes the value.
+    (
+        "parse119-explicit-value-quoted",
+        _RECOVERY119,
+        "                said = TAKES_NO_VALUE\n",
+        "                said = rest\n",
+        "sign_in_changes and parser and value",
+        _rows119("reset-password-flag-value", "top-help-value", "prune-audit-help-dash-value"),
+    ),
+    # A value `--older-than-days` cannot read: `int`'s refusal, which argparse quotes.
+    (
+        "parse119-days-type-int",
+        _RECOVERY119,
+        "        type=_days,\n",
+        "        type=int,\n",
+        "sign_in_changes and parser and days",
+        _rows119("prune-audit-days-not-a-number", "prune-audit-days-joined"),
+    ),
+    # --- the conversions
+    (
+        "parse119-days-sentence-quoted",
+        _RECOVERY119,
+        "        raise argparse.ArgumentTypeError(NOT_DAYS) from None\n",
+        '        raise argparse.ArgumentTypeError(f"{NOT_DAYS}: {raw!r}") from None\n',
+        "sign_in_changes and parser and days",
+        _rows119("prune-audit-days-not-a-number", "prune-audit-days-past-int-digits"),
+    ),
+    # `main`'s floor gone: the command prunes everything up to now.
+    (
+        "parse119-days-floor-gone",
+        _RECOVERY119,
+        "    if days < 1:\n        raise argparse.ArgumentTypeError(DAYS_OUT_OF_RANGE)\n",
+        "",
+        "sign_in_changes and parser and days",
+        _rows119("prune-audit-days-zero", "prune-audit-days-negative"),
+    ),
+    # Past what the clock can count back: `timedelta`'s refusal, which quotes the number.
+    (
+        "parse119-days-calendar-gone",
+        _RECOVERY119,
+        "    try:\n"
+        "        datetime.now(UTC) - timedelta(days=days)\n"
+        "    except OverflowError:\n"
+        "        raise argparse.ArgumentTypeError(DAYS_OUT_OF_RANGE) from None\n",
+        "",
+        "sign_in_changes and parser and days",
+        _rows119("prune-audit-days-past-the-calendar", "prune-audit-days-past-timedelta"),
+    ),
+    # A conversion's own sentence not read as one.
+    (
+        "parse119-type-refusal-unread",
+        _RECOVERY119,
+        "                said = _TYPE_REFUSALS[rest]\n",
+        "                said = NOT_A_VALUE\n",
+        "sign_in_changes and parser and (days or principal)",
+        _rows119("prune-audit-days-not-a-number", "reset-password-principal-not-an-id"),
+    ),
+    # --- the parser's own sentences and its fallbacks
+    (
+        "parse119-own-refusal-unread",
+        _RECOVERY119,
+        "        if message in _OWN_REFUSALS:\n            return _OWN_REFUSALS[message]\n",
+        "",
+        "sign_in_changes and parser and (unknown-option or extra-argument)",
+        _rows119("top-unknown-option", "list-principals-extra-argument"),
+    ),
+    (
+        "parse119-no-command-as-argparse",
+        _RECOVERY119,
+        "            return NO_COMMAND\n",
+        "            return message\n",
+        "sign_in_changes and parser and (no-command or unknown-option-alone)",
+        _rows119("no-command", "top-unknown-option-alone"),
+    ),
+    # An argument named otherwise than argparse names it, so its refusals go unread.
+    (
+        "parse119-name-not-declared",
+        _RECOVERY119,
+        '            "/".join(action.option_strings) if action.option_strings else action.dest\n',
+        "            action.option_strings[-1] if action.option_strings else action.dest\n",
+        "sign_in_changes and parser and help",
+        _rows119("top-help-value", "revoke-sessions-help-dash-value"),
+    ),
+    # A refusal no row reaches written as argparse built it.
+    (
+        "parse119-value-fallback-quoted",
+        _RECOVERY119,
+        "                said = NOT_A_VALUE\n",
+        "                said = rest\n",
+        "sign_in_changes and writes_nothing",
+        (_W119,),
+    ),
+    (
+        "parse119-unreadable-quoted",
+        _RECOVERY119,
+        "        return UNREADABLE\n",
+        "        return message\n",
+        "sign_in_changes and writes_nothing",
+        (_W119,),
+    ),
+    # Abbreviations back on: a prefix of an option is guessed at.
+    (
+        "parse119-abbreviations-on",
+        _RECOVERY119,
+        '        kwargs["allow_abbrev"] = False\n',
+        "",
+        "sign_in_changes and parser and abbreviated",
+        _rows119(
+            "prune-audit-days-abbreviated",
+            "reset-password-flag-abbreviated",
+            "list-principals-help-abbreviated",
         ),
     ),
 ]

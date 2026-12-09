@@ -30,19 +30,29 @@ no sign-in name (#102): it refuses rather than set a password that cannot be sig
 with, unless `--login-name` gives the principal a name beside `--principal`. Its matrix
 drives the principal's name (none, its own, another principal's), one administrator and
 two, each combination of the two flags, and the instance in each mode.
+
+And the command's parser (#119): every refusal it makes is the server's sentence and
+quotes nothing typed, through a real process, each byte of what it writes written out.
 """
 
 from __future__ import annotations
 
+import argparse
+import ast
 import asyncio
 import base64
 import contextlib
+import inspect
 import io
 import json
+import os
+import re
+import subprocess
 import sys
 import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
 import httpx
@@ -970,6 +980,346 @@ async def test_the_command_quotes_nothing_typed_into_a_flag():
     code, out, err = await asyncio.to_thread(_command, [*argv, "--password-stdin"])
     assert (code, out, err) == (1, "", LOGIN_NAME_HELD + "\n")
     assert await _what_recovery_writes() == before
+
+
+# --- the command's parser refuses in the server's sentences (#119) --------------------
+#
+# argparse's own refusals quote what was typed: an unknown command, an unknown option, an
+# extra argument, a value given to a flag that takes none, a value its type could not
+# read. Each row runs the command as the operator does, as a real process, with a
+# placeholder credential typed where a password could be pasted by mistake, and asserts
+# the exit status, that nothing is printed, and every byte written to standard error:
+# the usage line of the parser that refused, unchanged from `main`, and the sentence.
+
+PROG = "python -m app.auth.recovery"
+#: A placeholder credential, typed wherever the operator might paste one by mistake.
+TYPED = "placeholder-secret-typed-here"
+#: The command's five commands, written out.
+COMMANDS = ["list-principals", "reset-password", "revoke-sessions", "prune-audit", "rebind-oidc"]
+#: Each parser's `--help` on `main` at `c8e56ee`, byte for byte, at 80 columns.
+HELP = Path(__file__).parent / "fixtures" / "recovery_help"
+
+#: The parser's sentences, written out: never read from the code under test.
+NO_COMMAND = "name a command (the usage line lists them)"
+UNKNOWN_COMMAND = "that is not one of this program's commands (the usage line lists them)"
+UNKNOWN_OPTION = "an option this command does not have was given (--help lists its options)"
+EXTRA_ARGUMENT = "an argument this command does not take was given (--help lists what it takes)"
+TAKES_NO_VALUE = "argument -h/--help: takes no value"
+NOT_DAYS = "argument --older-than-days: not a whole number of days"
+DAYS_OUT_OF_RANGE = (
+    "argument --older-than-days: must be at least 1, and no more days than the calendar goes back"
+)
+NOT_A_PRINCIPAL_ID = "argument --principal: not a principal id (`list-principals` shows them)"
+
+
+def _expects_a_value(flag: str) -> str:
+    return f"argument {flag}: expected one argument"
+
+
+#: (row, the command line, the parser that refuses it: "" for the command's own, else the
+#: command's, and the sentence). The five shapes #119 names are the unknown command, the
+#: unknown option, the extra argument, the value on a flag that takes none, and the value
+#: a type could not read; each occurs on every command it can.
+PARSER_ROWS: list[tuple[str, list[str], str, str]] = [
+    ("no-command", [], "", NO_COMMAND),
+    ("unknown-command", [TYPED], "", UNKNOWN_COMMAND),
+    ("unknown-command-before-a-command", [TYPED, "list-principals"], "", UNKNOWN_COMMAND),
+    ("top-unknown-option", [f"--{TYPED}", "list-principals"], "", UNKNOWN_OPTION),
+    ("top-unknown-option-alone", [f"--{TYPED}"], "", NO_COMMAND),
+    ("top-help-abbreviated", ["--he", "list-principals"], "", UNKNOWN_OPTION),
+    ("top-help-value", [f"--help={TYPED}"], "", TAKES_NO_VALUE),
+    ("top-help-dash-value", [f"-h={TYPED}"], "", TAKES_NO_VALUE),
+    *[
+        row
+        for command in COMMANDS
+        for row in (
+            (f"{command}-unknown-option", [command, f"--{TYPED}"], "", UNKNOWN_OPTION),
+            (
+                f"{command}-unknown-option-value",
+                [command, f"--{TYPED}={TYPED}"],
+                "",
+                UNKNOWN_OPTION,
+            ),
+            (f"{command}-unknown-short-option", [command, f"-{TYPED}"], "", UNKNOWN_OPTION),
+            (f"{command}-help-abbreviated", [command, "--he"], "", UNKNOWN_OPTION),
+            (f"{command}-extra-argument", [command, TYPED], "", EXTRA_ARGUMENT),
+            (f"{command}-extra-after-dashes", [command, "--", TYPED], "", EXTRA_ARGUMENT),
+            (f"{command}-extra-and-option", [command, TYPED, f"--{TYPED}"], "", UNKNOWN_OPTION),
+            (f"{command}-help-value", [command, f"--help={TYPED}"], command, TAKES_NO_VALUE),
+            (f"{command}-help-dash-value", [command, f"-h={TYPED}"], command, TAKES_NO_VALUE),
+        )
+    ],
+    (
+        "reset-password-flag-value",
+        ["reset-password", f"--password-stdin={TYPED}"],
+        "reset-password",
+        "argument --password-stdin: takes no value",
+    ),
+    (
+        "reset-password-flag-abbreviated",
+        ["reset-password", "--password", TYPED],
+        "",
+        UNKNOWN_OPTION,
+    ),
+    *[
+        row
+        for command in ("reset-password", "rebind-oidc")
+        for row in (
+            (
+                f"{command}-principal-not-an-id",
+                [command, "--principal", TYPED],
+                command,
+                NOT_A_PRINCIPAL_ID,
+            ),
+            (
+                f"{command}-principal-joined",
+                [command, f"--principal={TYPED}"],
+                command,
+                NOT_A_PRINCIPAL_ID,
+            ),
+            (f"{command}-principal-abbreviated", [command, "--princ", TYPED], "", UNKNOWN_OPTION),
+            (
+                f"{command}-principal-missing",
+                [command, "--principal"],
+                command,
+                _expects_a_value("--principal"),
+            ),
+        )
+    ],
+    *[
+        (
+            f"reset-password-{flag[2:]}-missing",
+            ["reset-password", flag],
+            "reset-password",
+            _expects_a_value(flag),
+        )
+        for flag in ("--login-name", "--reference-currency")
+    ],
+    (
+        "reset-password-login-name-option-like",
+        ["reset-password", "--login-name", f"-{TYPED}"],
+        "reset-password",
+        _expects_a_value("--login-name"),
+    ),
+    (
+        "prune-audit-days-not-a-number",
+        ["prune-audit", "--older-than-days", TYPED],
+        "prune-audit",
+        NOT_DAYS,
+    ),
+    (
+        "prune-audit-days-joined",
+        ["prune-audit", f"--older-than-days={TYPED}"],
+        "prune-audit",
+        NOT_DAYS,
+    ),
+    (
+        "prune-audit-days-past-int-digits",
+        ["prune-audit", "--older-than-days", "9" * 5000],
+        "prune-audit",
+        NOT_DAYS,
+    ),
+    (
+        "prune-audit-days-zero",
+        ["prune-audit", "--older-than-days", "0"],
+        "prune-audit",
+        DAYS_OUT_OF_RANGE,
+    ),
+    (
+        "prune-audit-days-negative",
+        ["prune-audit", "--older-than-days", "-1"],
+        "prune-audit",
+        DAYS_OUT_OF_RANGE,
+    ),
+    (
+        "prune-audit-days-past-the-calendar",
+        ["prune-audit", "--older-than-days", "800000"],
+        "prune-audit",
+        DAYS_OUT_OF_RANGE,
+    ),
+    (
+        "prune-audit-days-past-timedelta",
+        ["prune-audit", "--older-than-days", "1500000000"],
+        "prune-audit",
+        DAYS_OUT_OF_RANGE,
+    ),
+    ("prune-audit-days-abbreviated", ["prune-audit", "--older-than", TYPED], "", UNKNOWN_OPTION),
+    (
+        "prune-audit-days-missing",
+        ["prune-audit", "--older-than-days"],
+        "prune-audit",
+        _expects_a_value("--older-than-days"),
+    ),
+]
+
+
+def _process(argv: list[str]) -> tuple[int, str, str]:
+    """`python -m app.auth.recovery <argv>` as its own process, nothing on its standard
+    input, at 80 columns: its exit status, standard output and standard error."""
+    run = subprocess.run(
+        [sys.executable, "-m", "app.auth.recovery", *argv],
+        cwd=Path(__file__).resolve().parents[1],
+        env={**os.environ, "COLUMNS": "80"},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=120,
+    )
+    return run.returncode, run.stdout.decode(), run.stderr.decode()
+
+
+def _help(speaker: str) -> str:
+    return (HELP / f"{speaker or 'top'}.txt").read_text()
+
+
+def _usage(speaker: str) -> str:
+    """A parser's usage line: its `--help` up to the first blank line."""
+    return _help(speaker).split("\n\n", 1)[0] + "\n"
+
+
+@pytest.mark.parametrize(
+    ("argv", "speaker", "said"),
+    [pytest.param(argv, speaker, said, id=row) for row, argv, speaker, said in PARSER_ROWS],
+)
+def test_the_parser_refuses_in_the_servers_sentences(argv, speaker, said):
+    """Each refusal is the refusing parser's usage line, unchanged, and one of the
+    server's sentences, which names an option only as the parser declared it and holds
+    nothing typed; the exit status is argparse's 2 (#119)."""
+    code, out, err = _process(argv)
+    prog = f"{PROG} {speaker}" if speaker else PROG
+    assert (code, out, err) == (2, "", f"{_usage(speaker)}{prog}: error: {said}\n")
+    assert TYPED not in out + err
+
+
+@pytest.mark.parametrize("speaker", ["", *COMMANDS])
+def test_the_parsers_help_and_usage_are_unchanged(speaker):
+    """`--help` of the command and of each of its commands is byte for byte what it was
+    on `main`, so each refusal's usage line is too."""
+    assert _process([speaker, "--help"] if speaker else ["--help"]) == (0, _help(speaker), "")
+
+
+#: Every message argparse (3.12) can build, by its template's first literal, and what
+#: becomes of it here: the rows that drive it, or why this parser never raises it. A
+#: template argparse adds, or one it drops, fails the check below, so a new Python
+#: cannot add a refusal nobody has looked at.
+_NOT_A_REFUSAL = "help text, or the frame every refusal is written in"
+_BUILT = "raised while a parser is built, never by a command line"
+ARGPARSE_TEMPLATES: dict[str, tuple[str, ...] | str] = {
+    "usage: ": _NOT_A_REFUSAL,
+    "%(heading)s:": _NOT_A_REFUSAL,
+    " (default: %(default)s)": _NOT_A_REFUSAL,
+    "options": _NOT_A_REFUSAL,
+    "positional arguments": _NOT_A_REFUSAL,
+    "subcommands": _NOT_A_REFUSAL,
+    "show this help message and exit": _NOT_A_REFUSAL,
+    "show program's version number and exit": _NOT_A_REFUSAL,
+    "%(prog)s: error: %(message)s\n": _NOT_A_REFUSAL,
+    "argument %(argument_name)s: %(message)s": _NOT_A_REFUSAL,
+    ".__call__() not defined": _BUILT,
+    "'required' is an invalid argument for positionals": _BUILT,
+    "cannot have multiple subparser arguments": _BUILT,
+    "cannot merge actions - two groups are named %r": _BUILT,
+    "conflicting option string: %s": _BUILT,
+    "conflicting subparser alias: %s": _BUILT,
+    "conflicting subparser: %s": _BUILT,
+    "dest= is required for options like %r": _BUILT,
+    "invalid conflict_resolution value: %r": _BUILT,
+    "invalid option string %(option)r: ": _BUILT,
+    "mutually exclusive arguments must be optional": _BUILT,
+    "can't open '%(filename)s': %(error)s": "no argument is a FileType",
+    'argument "-" with mode %r': "no argument is a FileType",
+    "%r is not callable": "each type is a function",
+    "ambiguous option: %(option)s could match %(matches)s": (
+        "abbreviations are off, and -h is each parser's only short option"
+    ),
+    "expected %s argument": "every option takes exactly one value or none",
+    "expected at least one argument": "every option takes exactly one value or none",
+    "expected at most one argument": "every option takes exactly one value or none",
+    "not allowed with argument %s": "no mutually exclusive group",
+    "one of the arguments %s is required": "no mutually exclusive group",
+    "unexpected option string: %s": "argparse's own 'shouldn't ever get here'",
+    "unknown parser %(parser_name)r (choices: %(choices)s)": (
+        "the command is checked against the choices first"
+    ),
+    "invalid %(type)s value: %(value)r": "each type refuses in a sentence of its own",
+    "the following arguments are required: %s": ("no-command", "top-unknown-option-alone"),
+    "invalid choice: %(value)r (choose from %(choices)s)": (
+        "unknown-command",
+        "unknown-command-before-a-command",
+    ),
+    "unrecognized arguments: %s": (
+        "top-unknown-option",
+        *(f"{c}-unknown-option" for c in COMMANDS),
+        *(f"{c}-extra-argument" for c in COMMANDS),
+    ),
+    "ignored explicit argument %r": (
+        "top-help-value",
+        "top-help-dash-value",
+        "reset-password-flag-value",
+        *(f"{c}-help-value" for c in COMMANDS),
+    ),
+    "expected one argument": (
+        "reset-password-principal-missing",
+        "reset-password-login-name-missing",
+        "prune-audit-days-missing",
+    ),
+}
+#: How argparse names each argument the command declares, written out.
+DECLARED_NAMES = [
+    "-h/--help",
+    "command",
+    "--login-name",
+    "--reference-currency",
+    "--principal",
+    "--password-stdin",
+    "--older-than-days",
+]
+
+
+def _argparse_templates() -> set[str]:
+    """The first literal of each string argparse passes to `_()` or `ngettext()`."""
+    source = inspect.getsource(argparse)
+    literal = r"""'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*\""""
+    return {
+        ast.literal_eval(found)
+        for found in re.findall(rf"\b(?:_|ngettext)\(\s*({literal})", source)
+    }
+
+
+def test_every_refusal_argparse_can_raise_the_parser_has_looked_at():
+    """The table above holds every message argparse can build, and each refusal is
+    either driven by a row or never raised by this parser, with the reason (#119)."""
+    assert set(ARGPARSE_TEMPLATES) == _argparse_templates()
+    rows = {row for row, *_ in PARSER_ROWS}
+    for template, fate in ARGPARSE_TEMPLATES.items():
+        if isinstance(fate, tuple):
+            assert fate and set(fate) <= rows, template
+
+
+def _filled(template: str) -> str:
+    """A template with the placeholder in every place argparse puts what it was given."""
+    return re.sub(r"%(?:\([a-z_]+\))?[rs]", TYPED, template)
+
+
+def test_the_parser_writes_nothing_of_any_message_argparse_hands_it():
+    """Whatever argparse hands the parser's `error`, any refusal it can build with the
+    placeholder in each of its places, alone or as an argument's under each name the
+    command declares, what the parser writes holds no placeholder and it exits 2: a
+    refusal no row reaches, and one a later argparse adds, falls to a sentence too."""
+    refusals = [
+        _filled(t)
+        for t, fate in ARGPARSE_TEMPLATES.items()
+        if fate is not _NOT_A_REFUSAL and fate is not _BUILT
+    ]
+    assert len(refusals) == 17
+    parser = recovery.build_parser()
+    (commands,) = (a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+    for refusing in (parser, *commands.choices.values()):
+        for message in refusals + [f"argument {n}: {m}" for n in DECLARED_NAMES for m in refusals]:
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), pytest.raises(SystemExit) as stopped:
+                refusing.error(message)
+            assert stopped.value.code == 2
+            assert TYPED not in err.getvalue(), message
 
 
 # --- reset-password and a name typed otherwise than it is stored (#118) ----------------

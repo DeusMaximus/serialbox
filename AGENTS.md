@@ -280,7 +280,11 @@ mechanism.
       tool's arguments, each request model and the JSON-RPC envelope state, copied when
       the app is built into a read-only snapshot that nothing added or changed later
       joins, and each registered rule's own registered values. It is shown as the
-      snapshot's constant, never as the object the error carried. Any other is withheld,
+      snapshot's constant, never as the object the error carried. A tool is held by the
+      function it was made from (#144): a call's refusal, and the record kept beside it,
+      show only what the snapshot holds for the tool the call runs, so a tool registered
+      later under a declared tool's name, and a call that names a version, are trusted
+      for nothing, and no call shows another tool's constant. Any other is withheld,
       in the response and in every kept record alike, and the request is never searched.
       Every validator a request model, a REST parameter or a tool argument runs, at any
       depth, is a registered rule (`VALIDATORS`); a schema or an error context built
@@ -361,6 +365,15 @@ mechanism.
     The engine leaves SQLAlchemy's parameter list out of its errors (`hide_parameters`),
     but a driver's own message can still quote a value it could not encode: one reason an
     exception keeps no message.
+
+    **The recovery command's parser** (`app/auth/recovery.py`, #119) refuses a command
+    line in the server's sentences, which name a command or an option only as the parser
+    declared it. The command's parser and each of its commands' are one subclass of
+    argparse's, whose `error` never writes the message argparse built from what was
+    typed; each `type=` conversion refuses in a sentence of its own, and abbreviated
+    options are off. It is the one argparse entry point an image ships and a document
+    tells an operator to run: the others in `backend/` run from a checkout, for CI, the
+    release gate or a developer.
 
     **What the api process writes outside the logging module** is held the same way
     (#79, `app/log_hygiene.py`). It is installed with the record factory, by `app.main`

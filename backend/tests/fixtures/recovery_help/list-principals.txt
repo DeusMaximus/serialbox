@@ -1,0 +1,4 @@
+usage: python -m app.auth.recovery list-principals [-h]
+
+options:
+  -h, --help  show this help message and exit
