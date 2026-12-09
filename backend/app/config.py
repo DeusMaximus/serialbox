@@ -11,7 +11,9 @@ from sqlalchemy.exc import ArgumentError
 
 from app.hostnames import (
     LOOPBACK_HOSTS,
+    PORT_RULE,
     is_loopback_host,
+    is_port,
     is_unspecified_host,
     normalize_host,
     validate_host_pattern,
@@ -108,8 +110,19 @@ def _origin_authority(value: str) -> str | None:
     return rest.rstrip("/")
 
 
-#: WEB_PORT's one refusal, for every way its value fails (#61).
-_WEB_PORT_RULE = "WEB_PORT is a port number from 1 to 65535"
+#: WEB_PORT's one refusal, for every way its value fails (#61), and POSTGRES_PORT's (#127).
+_WEB_PORT_RULE = f"WEB_PORT is a port {PORT_RULE}"
+_POSTGRES_PORT_RULE = f"POSTGRES_PORT is a port {PORT_RULE}"
+
+
+def _port_number(text: str, rule: str) -> int:
+    """A port setting's number, or a `ValueError` stating `rule` (#127): the setting holds
+    a port as the host grammar spells one (`is_port`), so Compose, which reads the same
+    key, and the API read one number. Checked before `int()` reads the digits, so its own
+    refusal past 4,300 digits, which quotes their count, is never reached."""
+    if not is_port(text):
+        raise ValueError(rule)
+    return int(text)
 
 
 def _url(value: str, where: str) -> SplitResult:
@@ -123,13 +136,54 @@ def _url(value: str, where: str) -> SplitResult:
         raise ValueError(f"{where} is not a URL that can be read") from None
 
 
+def _url_port(parsed: SplitResult) -> str:
+    """A URL's port as written, the text `.port` converts: after the last `@`, after a
+    closing bracket when the authority has an opening one, after the first colon of
+    what is left. Empty when there is none. `urlsplit`'s own reading, spelled out:
+    `.port` gives only the number, and its message quotes a port it cannot read."""
+    _, _, hostinfo = parsed.netloc.rpartition("@")
+    _, bracket, bracketed = hostinfo.partition("[")
+    _, _, port = (bracketed.partition("]")[2] if bracket else hostinfo).partition(":")
+    return port
+
+
 def _port_is_valid(parsed: SplitResult) -> bool:
-    """Whether a URL's port parses: `.port` raises, and its message quotes the port."""
-    try:
-        _ = parsed.port
-    except ValueError:
-        return False
-    return True
+    """Whether a URL's port is absent or a port as every setting spells one (#127): at
+    most five digits as written, valued 1 to 65535, so every reader that calls `.port`
+    on it can read it. `.port` itself is never called: its message quotes the port."""
+    port = _url_port(parsed)
+    return not port or is_port(port)
+
+
+#: SQLAlchemy's own pattern for a URL's authority (`sqlalchemy.engine.url._parse_url`),
+#: as far as the port: the text `make_url` hands to `int()`, which reads a sign, an
+#: underscore, a space and any script's digits, and any count of leading zeros (#127).
+_DATABASE_URL_PORT = re.compile(
+    r"""
+        [\w\+]+://
+        (?:[^:/]*(?::[^@]*)?@)?
+        (?:
+            (?:\[[^/\?]+\]|[^/:\?]+)?
+            (?::(?P<port>[^/\?]*))?
+        )?
+    """,
+    re.X,
+)
+
+
+def _redirect_pattern_port(netloc: str) -> str | None:
+    """A redirect pattern's port as FastMCP's matcher reads it
+    (`fastmcp.server.auth.redirect_validation._parse_host_port`): after the last `@`,
+    after the closing bracket of a bracketed host, else after the last colon. None when
+    there is none. FastMCP compares it as text, `*` alone matching any port."""
+    hostinfo = netloc.split("@")[-1]
+    if hostinfo.startswith("["):
+        end = hostinfo.find("]")
+        if end == -1:
+            return None
+        rest = hostinfo[end + 1 :]
+        return rest[1:] if rest.startswith(":") else None
+    return hostinfo.rsplit(":", 1)[1] if ":" in hostinfo else None
 
 
 def _database_host(value: str) -> str:
@@ -355,16 +409,14 @@ class Settings(BaseSettings):
         text = str(value).strip() if value is not None else ""
         if not text:
             return DEFAULT_WEB_PORT
-        if not re.fullmatch(r"[0-9]+", text):
-            raise ValueError(_WEB_PORT_RULE)
-        try:
-            port = int(text)
-        except ValueError:
-            # Past 4,300 digits `int()` refuses in words of its own, the count included.
-            raise ValueError(_WEB_PORT_RULE) from None
-        if not 1 <= port <= 65535:
-            raise ValueError(_WEB_PORT_RULE)
-        return port
+        return _port_number(text, _WEB_PORT_RULE)
+
+    @field_validator("postgres_port", mode="before")
+    @classmethod
+    def _validate_postgres_port(cls, value: object) -> int:
+        # A port as every other setting spells one (#127): pydantic's own conversion
+        # read any count of leading zeros and any number at all.
+        return _port_number(str(value).strip() if value is not None else "", _POSTGRES_PORT_RULE)
 
     @field_validator("auth_mode")
     @classmethod
@@ -424,6 +476,10 @@ class Settings(BaseSettings):
             # a password in it is a password kept in the open.
             if "@" in parsed.netloc:
                 raise ValueError(f"{where} carries no credentials")
+            # A literal port is a port as every setting spells one (#127); `*` is any.
+            port = _redirect_pattern_port(parsed.netloc)
+            if port and port != "*" and not is_port(port):
+                raise ValueError(f"{where} has a port that is not * or a {PORT_RULE}")
         return value
 
     @property
@@ -504,6 +560,11 @@ class Settings(BaseSettings):
                 f"DATABASE_URL names a driver this image does not ship — "
                 f"{DATABASE_DRIVER}://user:password@host:port/database"
             )
+        # A port as every setting spells one (#127), judged as SQLAlchemy reads it.
+        matched = _DATABASE_URL_PORT.match(value)
+        port = matched["port"] if matched else None
+        if port and not is_port(port):
+            raise ValueError(f"DATABASE_URL has a port that is not a {PORT_RULE}")
         return value
 
     @field_validator("audit_retention_days")

@@ -4691,19 +4691,21 @@ CASES += [
         _URL75,
         (f"{_URL_TESTS}test_a_blank_web_port_is_compose_s_default",),
     ),
+    # #127 moved WEB_PORT's checks into `_port_number` and the predicate every port
+    # setting shares (`hostnames.is_port`): the range is the predicate's, and skipping the
+    # predicate skips the digits and the range alike.
     (
         "url75-port-range-unchecked",
-        _CONFIG,
-        "        if not 1 <= port <= 65535:\n            raise ValueError(_WEB_PORT_RULE)\n",
-        "",
+        ROOT / "app/hostnames.py",
+        "    return 0 < int(text) <= 65535\n",
+        "    return 0 < int(text)\n",
         _URL75,
         (f"{_URL_TESTS}test_a_web_port_that_is_not_a_port_is_refused_naming_it",),
     ),
     (
         "url75-port-digits-unchecked",
         _CONFIG,
-        '        if not re.fullmatch(r"[0-9]+", text):\n'
-        "            raise ValueError(_WEB_PORT_RULE)\n",
+        "    if not is_port(text):\n        raise ValueError(rule)\n",
         "",
         _URL75,
         (f"{_URL_TESTS}test_a_web_port_that_is_not_a_port_is_refused_naming_it",),
@@ -4813,8 +4815,8 @@ _ECHO_SITES61 = [
     (
         "web-port",
         _CONFIG61,
-        "            raise ValueError(_WEB_PORT_RULE)\n        try:",
-        '            raise ValueError(f"{_WEB_PORT_RULE}, not {text}")\n        try:',
+        "        raise ValueError(rule)\n    return int(text)",
+        '        raise ValueError(f"{rule}, not {text}")\n    return int(text)',
         (f"{_NOTHING61}[web-port]", f"{_QUOTES61}[web-port-key]"),
     ),
     (
@@ -5128,22 +5130,9 @@ CASES += [
     ),
     # Round 2 at 7328865: `int()` past its own limit, a file check that read a prefix,
     # and `from None` held where a traceback of the translation would print the native.
-    (
-        "file61-web-port-int-native",
-        _CONFIG61,
-        "        try:\n            port = int(text)\n        except ValueError:\n"
-        "            # Past 4,300 digits `int()` refuses in words of its own, the count included.\n"
-        "            raise ValueError(_WEB_PORT_RULE) from None\n",
-        "        port = int(text)\n",
-        _K61,
-        (
-            f"{_BOUNDARY61}[web-port-4301-digits]",
-            f"{_BOUNDARY61}[web-port-zeros]",
-            f"{_RAISED61}[web-port-digits]",
-            f"{_PROCESS61}[web-port-4301-digits-migrate]",
-            f"{_PROCESS61}[web-port-4301-digits-recovery]",
-        ),
-    ),
+    # `file61-web-port-int-native` was retired by #127: WEB_PORT's length is judged before
+    # `int()` reads the digits, so no translation of its refusal is left to undo, and
+    # `port127-int-before-bound` holds the order instead.
     (
         "file61-a-pointer-past-the-named-file",
         _CONFIG61,
@@ -5171,8 +5160,8 @@ _CHAINED61 = [
     ("postgres-host", '"port is POSTGRES_PORT"\n            ) from None\n'),
     ("trusted-proxies", "raise ValueError(refusal) from None\n"),
     ("database-url", '"driver://user:password@host:port/database"\n            ) from None\n'),
-    ("web-port", "raise ValueError(_WEB_PORT_RULE) from None\n"),
 ]
+# `file61-chained-web-port` was retired by #127 with the translation it held.
 CASES += [
     (
         f"file61-chained-{label}",
@@ -6701,22 +6690,22 @@ _HOST_CASES110 = [
     (
         "api-port-unchecked",
         _HOSTS110,
-        "    if port is not None and not _is_port(port):\n",
+        "    if port is not None and not is_port(port):\n",
         "    if False:\n",
         "hosts-port-word",
     ),
     (
         "api-port-65536",
         _HOSTS110,
-        "int(digits) <= 65535",
-        "int(digits) <= 65536",
+        "int(text) <= 65535",
+        "int(text) <= 65536",
         "hosts-port-65536",
     ),
     (
         "api-port-zero",
         _HOSTS110,
-        '    digits = text.lstrip("0")\n',
-        '    digits = text.lstrip("0") or "0"\n',
+        "return 0 < int(text)",
+        "return 0 <= int(text)",
         "hosts-port-zero",
     ),
     ("api-label-64", _HOSTS110, "MAX_LABEL = 63", "MAX_LABEL = 64", "hosts-label-64"),
@@ -6830,7 +6819,7 @@ _HOST_CASES110 = [
     (
         "script-port-to-test-whole",
         _ENVSH,
-        '[ "${#serialbox_digits}" -le 5 ] && ',
+        '    [ "${#1}" -le 5 ] || return 1\n',
         "",
         "hosts-port-5000-digits",
     ),
@@ -6970,16 +6959,16 @@ CASES += [
     (
         "host110-api-port-digits-unchecked",
         _HOSTS110,
-        '    if not re.fullmatch(r"[0-9]+", text):\n',
-        "    if not text:\n",
+        '    if not re.fullmatch(r"[0-9]+", text) or len(text) > MAX_PORT_DIGITS:\n',
+        "    if not text or len(text) > MAX_PORT_DIGITS:\n",
         _K61,
         (f"{_WHOLE110}[allowed_hosts-port-short-word]",),
     ),
     (
         "host110-api-port-length-unchecked",
         _HOSTS110,
-        "    return 0 < len(digits) <= 5 and int(digits) <= 65535\n",
-        "    return 0 < len(digits) and int(digits) <= 65535\n",
+        " or len(text) > MAX_PORT_DIGITS:\n",
+        ":\n",
         _K61,
         (f"{_WHOLE110}[allowed_hosts-port-digits]",),
     ),
@@ -7048,8 +7037,8 @@ _ECHO_SITES110 = [
     (
         "host-port",
         _HOSTS110,
-        'f"{where} has a port that is not a number from 1 to 65535")',
-        'f"{where} has a port that is not a number from 1 to 65535: {entry}")',
+        'f"{where} has a port that is not a {PORT_RULE}")',
+        'f"{where} has a port that is not a {PORT_RULE}: {entry}")',
         (
             f"{_NOTHING61}[host-port]",
             f"{_QUOTES61}[allowed-hosts-port]",
@@ -7305,6 +7294,206 @@ CASES += [
             _T118 + "[asyncio-first-claim-whitespace-local]",
             _T118 + "[asyncio-first-claim-whitespace-oidc]",
         ),
+    ),
+]
+
+# --- #127: a port is at most five digits as written, to every reader of every setting
+# that holds one. Held by the host corpus in tests/test_ingress.py (the API and the web
+# image's startup script over the same rows, `base-port-padded-80` the issue's first
+# reproduction), by the origin tests beside it (the issue's second, and every accepted
+# origin read alike by both guards' normalisers), and by the rows in
+# tests/test_settings_errors.py that drive each setting at five digits and past them. One
+# mutant for the bound on each side (its value, and measuring it after the zeros come
+# off, which is the defect), for each setting that could skip it, for each reader a
+# helper spells out, and for each new refusal quoting the port. PUBLIC_BASE_URL is judged
+# twice, by `_port_is_valid` and by the grammar; the first speaks, so dropping the second
+# alone is an equivalent mutant for a port, and only the first has a case.
+_ROW127 = "tests/test_ingress.py::test_the_script_and_the_api_judge_every_host_alike"
+_PAST127 = f"{_T61}test_a_port_past_five_digits_is_refused_by_the_port_rule"
+_FIVE127 = f"{_T61}test_a_port_of_five_digits_is_accepted_and_read_alike"
+_K_PAST127 = "port_past_five_digits"
+_STRIP127 = 're.sub(r":0+(?=[0-9])", ":", {})'
+CASES += [
+    # -- the bound, on each side
+    (
+        "port127-api-max-digits",
+        _HOSTS110,
+        "MAX_PORT_DIGITS = 5",
+        "MAX_PORT_DIGITS = 6",
+        _K110,
+        (f"{_ROW127}[hosts-port-000080]",),
+    ),
+    (
+        "port127-api-zeros-stripped-first",
+        _HOSTS110,
+        " or len(text) > MAX_PORT_DIGITS:\n        return False\n"
+        "    return 0 < int(text) <= 65535\n",
+        ":\n        return False\n"
+        '    digits = text.lstrip("0")\n'
+        "    return 0 < len(digits) <= 5 and int(digits) <= 65535\n",
+        _K110,
+        (f"{_ROW127}[hosts-port-padded-80]",),
+    ),
+    (
+        "port127-script-max-digits",
+        _ENVSH,
+        '[ "${#1}" -le 5 ]',
+        '[ "${#1}" -le 6 ]',
+        _K110,
+        (f"{_ROW127}[bind-port-000080]",),
+    ),
+    (
+        "port127-script-zeros-stripped-first",
+        _ENVSH,
+        '    [ "${#1}" -le 5 ] || return 1\n'
+        '    serialbox_digits="${1#"${1%%[!0]*}"}"\n'
+        '    [ -n "$serialbox_digits" ] && [ "$serialbox_digits" -le 65535 ]\n',
+        '    serialbox_digits="${1#"${1%%[!0]*}"}"\n'
+        '    [ -n "$serialbox_digits" ] && [ "${#serialbox_digits}" -le 5 ] && '
+        '[ "$serialbox_digits" -le 65535 ]\n',
+        _K110,
+        (f"{_ROW127}[base-port-padded-80]",),
+    ),
+    # -- each setting that could skip it
+    (
+        "port127-hosts-zeros-stripped",
+        _CONFIG61,
+        'validate_host_pattern(entry, where=f"ALLOWED_HOSTS entry {n}"',
+        "validate_host_pattern(" + _STRIP127.format("entry") + ', where=f"ALLOWED_HOSTS entry {n}"',
+        _K110,
+        (f"{_ROW127}[hosts-port-000080]",),
+    ),
+    (
+        "port127-bind-zeros-stripped",
+        _CONFIG61,
+        'validate_host_pattern(value, where="WEB_BIND"',
+        "validate_host_pattern(" + _STRIP127.format("value") + ', where="WEB_BIND"',
+        _K110,
+        (f"{_ROW127}[bind-port-000080]",),
+    ),
+    (
+        "port127-base-url-port-unchecked",
+        _CONFIG61,
+        "        if not _port_is_valid(parsed):\n"
+        '            raise ValueError("PUBLIC_BASE_URL has an invalid port")\n',
+        "",
+        _K_PAST127,
+        (f"{_PAST127}[public_base_url-name-000080]",),
+    ),
+    (
+        "port127-origins-zeros-stripped",
+        _CONFIG61,
+        '                authority, where=f"{where}\'s host", allow_wildcard=False, in_url=True\n',
+        "                "
+        + _STRIP127.format("authority")
+        + ', where=f"{where}\'s host", allow_wildcard=False, in_url=True\n',
+        "padded_port_in_allowed_origins or generated_origin_that_settings",
+        (
+            "tests/test_ingress.py::test_a_padded_port_in_allowed_origins_is_refused",
+            "tests/test_ingress.py::test_every_generated_origin_that_settings_accepts_is_matched",
+        ),
+    ),
+    (
+        "port127-url-zeros-stripped",
+        _CONFIG61,
+        "    return not port or is_port(port)\n",
+        '    return not port or is_port(port.lstrip("0") or "0")\n',
+        _K_PAST127,
+        (f"{_PAST127}[oidc_issuer-name-000080]",),
+    ),
+    (
+        "port127-redirect-unchecked",
+        _CONFIG61,
+        '            if port and port != "*" and not is_port(port):\n',
+        "            if False:\n",
+        _K_PAST127,
+        (f"{_PAST127}[mcp_oauth_allowed_redirect_uris-name-000080]",),
+    ),
+    (
+        "port127-database-url-unchecked",
+        _CONFIG61,
+        "        if port and not is_port(port):\n",
+        "        if False:\n",
+        _K_PAST127,
+        (f"{_PAST127}[database_url-name-000080]",),
+    ),
+    (
+        "port127-postgres-port-unchecked",
+        _CONFIG61,
+        'return _port_number(str(value).strip() if value is not None else "", _POSTGRES_PORT_RULE)',
+        "return value",
+        _K_PAST127,
+        (f"{_PAST127}[postgres_port-name-000080]",),
+    ),
+    (
+        "port127-web-port-unchecked",
+        _CONFIG61,
+        "        return _port_number(text, _WEB_PORT_RULE)\n",
+        "        return int(text)\n",
+        _K_PAST127,
+        (f"{_PAST127}[web_port-name-000080]",),
+    ),
+    # `int()` reading the digits before the bound is judged: past 4,300 of them it
+    # refuses in its own words, the count included.
+    (
+        "port127-int-before-bound",
+        _CONFIG61,
+        "    if not is_port(text):\n        raise ValueError(rule)\n    return int(text)\n",
+        "    port = int(text)\n    if not is_port(text):\n        raise ValueError(rule)\n"
+        "    return port\n",
+        "parser_limit",
+        (f"{_BOUNDARY61}[web-port-4301-digits]", f"{_BOUNDARY61}[postgres-port-4301-digits]"),
+    ),
+    # -- each reader a helper spells out, read otherwise
+    (
+        "port127-url-port-bracket-ignored",
+        _CONFIG61,
+        '(bracketed.partition("]")[2] if bracket else hostinfo).partition(":")',
+        'hostinfo.partition(":")',
+        "five_digits_is_accepted or the_url_port_is_the_text",
+        (
+            f"{_FIVE127}[oidc_issuer-v6-00080]",
+            f"{_T61}test_the_url_port_is_the_text_urlsplit_converts",
+        ),
+    ),
+    (
+        "port127-redirect-bracket-port-dropped",
+        _CONFIG61,
+        '        return rest[1:] if rest.startswith(":") else None\n',
+        "        return None\n",
+        "port_past_five_digits or the_redirect_pattern_port_is_the_text",
+        (
+            f"{_PAST127}[mcp_oauth_allowed_redirect_uris-v6-000080]",
+            f"{_T61}test_the_redirect_pattern_port_is_the_text_fastmcp_compares",
+        ),
+    ),
+    (
+        "port127-database-url-brackets-misread",
+        _CONFIG61,
+        "            (?:\\[[^/\\?]+\\]|[^/:\\?]+)?\n",
+        "            (?:[^/:\\?]+)?\n",
+        "port_past_five_digits or the_database_url_port_is_the_text",
+        (
+            f"{_PAST127}[database_url-v6-000080]",
+            f"{_T61}test_the_database_url_port_is_the_text_sqlalchemy_converts",
+        ),
+    ),
+    # -- each new refusal quoting the port it refused
+    (
+        "port127-echo-redirect-port",
+        _CONFIG61,
+        'f"{where} has a port that is not * or a {PORT_RULE}")',
+        'f"{where} has a port that is not * or a {PORT_RULE}: {port}")',
+        _K_PAST127,
+        (f"{_PAST127}[mcp_oauth_allowed_redirect_uris-name-000080]",),
+    ),
+    (
+        "port127-echo-database-url-port",
+        _CONFIG61,
+        'f"DATABASE_URL has a port that is not a {PORT_RULE}")',
+        'f"DATABASE_URL has a port that is not a {PORT_RULE}: {port}")',
+        _K_PAST127,
+        (f"{_PAST127}[database_url-name-000080]",),
     ),
 ]
 

@@ -40,6 +40,7 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from ipaddress import IPv6Address, ip_network
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 from fastmcp.server import http as fastmcp_http
@@ -1933,6 +1934,10 @@ def test_the_script_and_the_api_agree_on_generated_mapped_entries():
 #: A credential of the kind a password manager makes, where a host entry's parts go.
 PW = "pw-110a-7c3e-secret"
 LABEL63 = "a" * 63
+#: A port padded past Python's integer digit limit (#127): 5,000 zeros, then `80`. The
+#: grammar once read it as port 80 while every reader that converts a URL's port with
+#: `int()` could not read it at all.
+PADDED_80 = "0" * 5000 + "80"
 #: A name of exactly 253 characters, and one of 254: four labels and three dots.
 NAME253 = ".".join(["b" * 63, "c" * 63, "d" * 63, "e" * 61])
 NAME254 = NAME253 + "f"
@@ -1983,6 +1988,29 @@ HOST_JUDGEMENTS = [
             # A carriage return it keeps, and refused already.
             ("lf-before-port", f"{prefix}x.home.arpa\n:80"),
             ("cr-before-port", f"{prefix}x.home.arpa\r:80"),
+            # #127: a port is at most five digits as written, leading zeros counted.
+            # `base-port-padded-80` is the issue's first reproduction.
+            ("port-000080", f"{prefix}x.home.arpa:000080"),
+            ("port-065535", f"{prefix}x.home.arpa:065535"),
+            ("port-0065535", f"{prefix}x.home.arpa:0065535"),
+            ("port-padded-80", f"{prefix}x.home.arpa:{PADDED_80}"),
+            ("v6-port-000080", f"{prefix}[fd00::10]:000080"),
+            ("v6-port-padded-80", f"{prefix}[fd00::10]:{PADDED_80}"),
+        )
+    ],
+    # Five digits as written are a port, leading zeros and all (#127), in each setting.
+    *[
+        (f"{key}-{shape}", setting, prefix + value, (*before, name))
+        for key, setting, prefix, before in (
+            ("hosts", "ALLOWED_HOSTS", "a.home.arpa,", ("a.home.arpa",)),
+            ("bind", "WEB_BIND", "", ()),
+            ("base", "PUBLIC_BASE_URL", "https://", ()),
+        )
+        for shape, value, name in (
+            ("port-00080", "x.home.arpa:00080", "x.home.arpa"),
+            ("port-65535-five", "x.home.arpa:65535", "x.home.arpa"),
+            ("port-00001", "x.home.arpa:00001", "x.home.arpa"),
+            ("v6-port-00080", "[fd00::10]:00080", "fd00::10"),
         )
     ],
     ("hosts-ipv4-lf-before-port", "ALLOWED_HOSTS", "10.0.0.5\n:80", REFUSED),
@@ -2173,7 +2201,10 @@ def _generated_hosts(count: int, seed: int = 110) -> list[str]:
         text = rng.choice([name, name, v4, v6])()
         if rng.random() < 0.4:
             text += ":" + rng.choice(
-                ["80", "080", "0", "00", "65535", "65536", "99999", "123456", "", "http", "*"]
+                [
+                    *("80", "080", "0", "00", "65535", "65536", "99999", "123456", "", "http"),
+                    *("*", "00080", "000080", "065535", "0065535", "00000", PADDED_80),
+                ]
             )
         for _ in range(rng.choice([0, 0, 0, 1, 2])):
             at = rng.randrange(len(text) + 1)
@@ -2234,6 +2265,156 @@ def test_the_script_and_the_api_agree_on_generated_hosts(wildcard, in_url):
         if ours != theirs:
             disagreements.append((entry, ours, said))
     assert disagreements == []
+
+
+# --- #127: a port is at most five digits as written, to every reader -----------------
+
+#: Hosts a browser spells in an origin as they are written here, lowercased: a name, in
+#: capitals too, a name with its terminal dot (which a browser keeps), an IPv4 address
+#: and an IPv6 address in its shortest form. A browser rewrites other spellings of an
+#: address (`[fd00:0::10]`, `010.0.0.5`), which are not a port's concern.
+ORIGIN_HOSTS = ("alias.example", "Alias.EXAMPLE", "192.0.2.1", "NAS.Home.Arpa.", "[fd00::10]")
+#: The request's own host: none of the origins above, so only the listed origins admit.
+OTHER_HOST = "serialbox.invalid"
+
+
+def _browser_origin(configured: str) -> str:
+    """The `Origin` a browser sends from a page at `configured`, an origin as an operator
+    writes it: the scheme and the host lowercased, the port read as a number, and the
+    scheme's default port left out. Written from the URL standard's serialisation, not
+    from either guard's normaliser."""
+    # Trimmed of the whitespace each setting is trimmed of: an entry of ALLOWED_ORIGINS
+    # of any (`split_csv`), PUBLIC_BASE_URL of ASCII's, refusing the rest.
+    scheme, _, authority = configured.strip().rstrip("/").partition("://")
+    scheme = scheme.lower()
+    if authority.startswith("["):
+        host, _, rest = authority.partition("]")
+        host, port = host + "]", rest.removeprefix(":")
+    else:
+        host, _, port = authority.partition(":")
+    number = int(port.lstrip("0") or "0") if port else None
+    if number == {"http": 80, "https": 443}[scheme]:
+        number = None
+    return f"{scheme}://{host.lower()}" + ("" if number is None else f":{number}")
+
+
+def _origins_accepted(origins: list[str]) -> list[tuple[str, str, IngressPolicy]]:
+    """Each origin `Settings` accepts, and keeps, as PUBLIC_BASE_URL and as an
+    ALLOWED_ORIGINS entry, with the policy built from it: (the setting, the origin, the
+    policy)."""
+    accepted = []
+    for origin in origins:
+        for field in ("public_base_url", "allowed_origins"):
+            try:
+                settings = make_settings(**{field: origin})
+            except ValidationError:
+                continue
+            if getattr(settings, field):
+                accepted.append((field, origin, IngressPolicy.from_settings(settings)))
+    return accepted
+
+
+def _decided_whole(origin: str) -> bool:
+    """Whether the whole decision is compared for `origin`, not only its port: not for
+    an IPv6 host, which both guards' `fnmatchcase` reads as a character class and which
+    so matches no origin at all, nor for a terminal dot, which FastMCP's guard keeps
+    where ours drops it from PUBLIC_BASE_URL's canonical origin. Neither is a port's
+    reading, and each is a defect of its own on `main` (#127's hand-back proposes both)."""
+    host = urlsplit(origin.strip()).hostname or ""
+    return "[" not in origin and not host.endswith(".")
+
+
+def _ports_misread(accepted: list[tuple[str, str, IngressPolicy]]) -> list[tuple[str, str]]:
+    """The accepted origins whose port a guard reads otherwise than the browser's: each
+    guard's normaliser (ours, and FastMCP's in front of `/mcp`) on the configured
+    spelling against the `Origin` a browser sends, and, where `_decided_whole`, whether
+    each guard admits that `Origin` from a request to another host."""
+    misread = []
+    for field, origin, policy in accepted:
+        sent = _browser_origin(origin)
+        if normalize_origin(sent) != normalize_origin(origin):
+            misread.append((field, origin))
+        if fastmcp_http._normalize_origin(sent) != fastmcp_http._normalize_origin(origin):
+            misread.append((f"{field} (FastMCP)", origin))
+        if not _decided_whole(origin):
+            continue
+        if not policy.origin_allowed(sent, "https", OTHER_HOST):
+            misread.append((f"{field} (admitted)", origin))
+        if not fastmcp_http._origin_matches(sent, policy.allowed_origins):
+            misread.append((f"{field} (FastMCP admitted)", origin))
+    return misread
+
+
+def test_a_padded_port_in_allowed_origins_is_refused():
+    """The issue's second reproduction: `Settings` accepted it, and the guard, which
+    could not read the port, kept the pattern's own spelling, which matches no origin a
+    browser sends."""
+    with pytest.raises(ValidationError) as refused:
+        make_settings(allowed_origins=f"https://alias.example:{PADDED_80}")
+    (error,) = refused.value.errors(include_input=False)
+    assert error["loc"] == ("allowed_origins",) and error["type"] == "value_error"
+    assert error["msg"] == (
+        "Value error, ALLOWED_ORIGINS entry 1's host has a port that is not a number "
+        "from 1 to 65535 in at most five digits"
+    )
+
+
+@pytest.mark.parametrize(
+    ("port", "sent"),
+    [
+        ("443", "https://alias.example"),
+        ("00443", "https://alias.example"),
+        ("08443", "https://alias.example:8443"),
+        ("65535", "https://alias.example:65535"),
+        ("00001", "https://alias.example:1"),
+    ],
+)
+def test_an_accepted_origin_port_is_read_as_the_browser_reads_it(port, sent):
+    """Five digits as written, leading zeros and all, mean the number a browser sends."""
+    configured = f"https://alias.example:{port}"
+    assert _browser_origin(configured) == sent
+    assert normalize_origin(configured) == normalize_origin(sent)
+    policy = IngressPolicy.from_settings(make_settings(allowed_origins=configured))
+    assert policy.origin_allowed(sent, "https", OTHER_HOST)
+    assert fastmcp_http._origin_matches(sent, policy.allowed_origins)
+
+
+def test_every_origin_the_shared_corpus_accepts_is_matched():
+    """PUBLIC_BASE_URL's rows of the host corpus, as PUBLIC_BASE_URL and as an
+    ALLOWED_ORIGINS entry: each that `Settings` accepts, both guards admit."""
+    origins = [value for _, setting, value, _ in HOST_JUDGEMENTS if setting == "PUBLIC_BASE_URL"]
+    accepted = _origins_accepted(origins)
+    assert {origin for _, origin, _ in accepted} >= {
+        "https://x.home.arpa:00080",
+        "https://[fd00::10]:00080",
+    }
+    assert sum(_decided_whole(origin) for _, origin, _ in accepted) > 10
+    assert _ports_misread(accepted) == []
+
+
+def _generated_origins(count: int, seed: int = 127) -> list[str]:
+    """Origins over the hosts above, their ports spelled every way: no port, an empty
+    one, a number padded with up to seven zeros or with 5,000, past 65535, and zero."""
+    rng = random.Random(seed)
+    origins = set()
+    while len(origins) < count:
+        scheme = rng.choice(["http", "https", "HTTPS"])
+        host = rng.choice(ORIGIN_HOSTS)
+        number = rng.choice([80, 443, 8080, 1, 65535, 65536, 0, rng.randrange(1, 100000)])
+        zeros = "0" * rng.choice([0, 0, 1, 2, 3, 4, 5, 6, 7, 5000])
+        port = rng.choice(["", f":{zeros}{number}", f":{zeros}{number}", ":"])
+        origins.add(f"{scheme}://{host}{port}{rng.choice(['', '/'])}")
+    return sorted(origins)
+
+
+def test_every_generated_origin_that_settings_accepts_is_matched():
+    origins = _generated_origins(600)
+    accepted = _origins_accepted(origins)
+    refused = len(origins) * 2 - len(accepted)
+    # Both verdicts are well represented, or the comparison says little.
+    assert len(accepted) > 300 and refused > 300
+    assert sum(_decided_whole(origin) for _, origin, _ in accepted) > 150
+    assert _ports_misread(accepted) == []
 
 
 def test_the_refusal_bodies_are_the_error_envelope():
