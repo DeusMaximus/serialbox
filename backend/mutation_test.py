@@ -5323,6 +5323,270 @@ CASES += [
     ),
 ]
 
+# --- #117: nginx and the API read an IPv4-mapped peer or hop alike. Held by the rows in
+# tests/test_ingress.py whose expected clients are nginx's, measured in the built web
+# image: each place the mapped reading is applied (the trust test the peer and every hop
+# go through, and the `internal` peer), each place the client is spelled as nginx spells
+# it (a hop and the bundled header, the untrusted raw peer, the trusted raw peer with no
+# hop to read), and each layer's refusal of a network inside `::ffff:0:0/96`: the API's,
+# and each part of the script's (its place before the grammar's refusal, the grammar
+# first, the prefix, an entry with none, the `::` written out, the zero groups, `ffff`
+# in either case, the sentence's position and words, and nothing rendered after it).
+_INGRESS117 = ROOT / "app/ingress.py"
+_T117 = "tests/test_ingress.py::"
+_RESOLVES117 = _T117 + "test_a_hop_resolves_to_the_client_nginx_resolves_it_to"
+_SPELLINGS117 = _T117 + "test_a_mapped_hop_resolves_alike_in_every_spelling"
+_SPELLED117 = _T117 + "test_the_client_is_spelled_as_nginx_spells_it"
+_BUNDLED117 = _T117 + "test_the_bundled_header_keeps_nginxs_spelling"
+_JUDGED117 = _T117 + "test_the_script_and_the_api_refuse_a_mapped_network_alike"
+_K117_RESOLVE = (
+    "nginx_resolves_it_to or resolves_alike_in_every_spelling or spelled_as_nginx "
+    "or keeps_nginxs_spelling or audit_and_rate_limit_address"
+)
+_K117_JUDGE = "refuse_a_mapped_network_alike or agree_on_generated_mapped"
+_MAPPED_SCRIPT117 = '        if serialbox_is_mapped_network "$entry"; then\n'
+CASES += [
+    # The trust test reads a mapped address as IPv6 again, as `main` did: the issue's rows
+    # disagree with nginx, as a raw peer and as a hop.
+    (
+        "map117-trust-reads-mapped-as-ipv6",
+        _INGRESS117,
+        "            ip = tested_address(_parse_ip(address))\n",
+        "            ip = _parse_ip(address)\n",
+        _K117_RESOLVE,
+        (
+            f"{_RESOLVES117}[raw-peer-ipv4-network]",
+            f"{_RESOLVES117}[chain-of-two-ipv6-everything]",
+            f"{_RESOLVES117}[chain-of-three-ipv4-everything]",
+            f"{_SPELLINGS117}[chain-of-two-ipv4-network-hex-every-digit]",
+        ),
+    ),
+    # The `internal` peer left to the interpreter's reading of a mapped address.
+    (
+        "map117-internal-left-to-the-interpreter",
+        _INGRESS117,
+        "        return tested_address(ip_address(client[0])).is_loopback\n",
+        "        return ip_address(client[0]).is_loopback\n",
+        "mapped_loopback_peer_is_internal",
+        (_T117 + "test_a_mapped_loopback_peer_is_internal_whatever_the_interpreter_reads",),
+    ),
+    # A mapped address read as an IPv4-compatible one too: the controls move.
+    (
+        "map117-compatible-read-as-ipv4",
+        _INGRESS117,
+        "    if isinstance(ip, IPv6Address) and ip.ipv4_mapped is not None:\n"
+        "        return ip.ipv4_mapped\n",
+        "    if isinstance(ip, IPv6Address) and ip.ipv4_mapped is not None:\n"
+        "        return ip.ipv4_mapped\n"
+        "    if isinstance(ip, IPv6Address) and int(ip) >> 32 == 0 and int(ip) > 1:\n"
+        "        return IPv4Address(int(ip))\n",
+        _K117_RESOLVE,
+        (
+            f"{_RESOLVES117}[raw-peer-compatible-under-ipv4]",
+            f"{_RESOLVES117}[chain-of-two-compatible-under-ipv6]",
+        ),
+    ),
+    # A hop, and the bundled header, spelled as Python spells it.
+    (
+        "map117-hop-spelled-by-python",
+        _INGRESS117,
+        "    return spell_address(_parse_ip(value))\n",
+        "    return str(_parse_ip(value))\n",
+        _K117_RESOLVE,
+        (
+            f"{_RESOLVES117}[chain-of-three-compatible-under-ipv4]",
+            f"{_SPELLED117}[spelling-03]",
+            f"{_BUNDLED117}[spelling-08]",
+        ),
+    ),
+    # Each rule of nginx's dotted tail, and its first-longest run of zeros.
+    (
+        "map117-spelling-no-compatible-tail",
+        _INGRESS117,
+        "            or longest == 6\n",
+        "            or False\n",
+        _K117_RESOLVE,
+        (f"{_RESOLVES117}[chain-of-two-compatible-under-ipv4]", f"{_SPELLED117}[spelling-11]"),
+    ),
+    (
+        "map117-spelling-no-short-tail",
+        _INGRESS117,
+        "            or (longest == 7 and p[14] != 0 and p[15] != 1)\n",
+        "            or False\n",
+        _K117_RESOLVE,
+        (f"{_SPELLED117}[spelling-04]", f"{_BUNDLED117}[spelling-03]"),
+    ),
+    (
+        "map117-spelling-no-mapped-tail",
+        _INGRESS117,
+        "            (longest == 5 and p[10] == 0xFF and p[11] == 0xFF)\n",
+        "            False\n",
+        _K117_RESOLVE,
+        (f"{_SPELLED117}[spelling-16]",),
+    ),
+    (
+        "map117-spelling-last-longest-run",
+        _INGRESS117,
+        "            if longest < run:\n                zero, longest = start, run\n"
+        "            run = 0\n",
+        "            if longest <= run:\n                zero, longest = start, run\n"
+        "            run = 0\n",
+        _K117_RESOLVE,
+        (f"{_SPELLED117}[spelling-18]",),
+    ),
+    # The raw peer kept as given: untrusted, and trusted with no hop to read.
+    (
+        "map117-untrusted-peer-as-given",
+        _INGRESS117,
+        "        if not self.is_trusted_proxy(peer):\n            return _spelled_peer(peer)\n",
+        "        if not self.is_trusted_proxy(peer):\n            return peer\n",
+        _K117_RESOLVE,
+        (f"{_SPELLED117}[spelling-03]", f"{_SPELLINGS117}[raw-peer-ipv6-everything-hex]"),
+    ),
+    (
+        "map117-trusted-peer-as-given",
+        _INGRESS117,
+        "        resolved = _spelled_peer(peer)\n",
+        "        resolved = peer\n",
+        _K117_RESOLVE,
+        (f"{_SPELLED117}[spelling-05]",),
+    ),
+    # The API's refusal: gone, or widened to a network that holds mapped space.
+    (
+        "map117-api-accepts-mapped",
+        _CONFIG61,
+        "            if network.version == 6 and network.subnet_of(IPV4_MAPPED_SPACE):\n",
+        "            if False:\n",
+        _K117_JUDGE,
+        (f"{_JUDGED117}[hex-96]", f"{_JUDGED117}[dotted-alone]"),
+    ),
+    (
+        "map117-api-refuses-overlap",
+        _CONFIG61,
+        "            if network.version == 6 and network.subnet_of(IPV4_MAPPED_SPACE):\n",
+        "            if network.version == 6 and network.overlaps(IPV4_MAPPED_SPACE):\n",
+        _K117_JUDGE,
+        (f"{_JUDGED117}[ipv6-everything]", f"{_JUDGED117}[prefix-95]"),
+    ),
+    (
+        "map117-api-refusal-quotes-the-entry",
+        _CONFIG61,
+        "                raise ValueError(_MAPPED_REFUSAL.format(n=n))\n",
+        '                raise ValueError(_MAPPED_REFUSAL.format(n=n) + ": " + entry)\n',
+        _K117_JUDGE + " or quotes_nothing_of_the_value",
+        (
+            f"{_JUDGED117}[hex-96]",
+            "tests/test_settings_errors.py::test_a_startup_refusal_quotes_nothing_of_the_value"
+            "[trusted-proxies-mapped]",
+        ),
+    ),
+    # The script's refusal and each part of its check.
+    (
+        "map117-script-skips-the-check",
+        _ENVSH,
+        _MAPPED_SCRIPT117,
+        "        if false; then\n",
+        _K117_JUDGE,
+        (f"{_JUDGED117}[dotted-128]", f"{_JUDGED117}[issue-row]"),
+    ),
+    (
+        "map117-script-grammar-not-first",
+        _ENVSH,
+        '    serialbox_is_trusted_proxy "$1" || return 1\n    serialbox_mapped_address=',
+        "    serialbox_mapped_address=",
+        _JUDGE111,
+        (f"{_ROW111}[broadcast-v4-tail]",),
+    ),
+    (
+        "map117-script-prefix-95",
+        _ENVSH,
+        '[ "$serialbox_mapped_prefix" -ge 96 ] || return 1',
+        '[ "$serialbox_mapped_prefix" -ge 95 ] || return 1',
+        _K117_JUDGE,
+        (f"{_JUDGED117}[prefix-95]",),
+    ),
+    (
+        "map117-script-prefix-97",
+        _ENVSH,
+        '[ "$serialbox_mapped_prefix" -ge 96 ] || return 1',
+        '[ "$serialbox_mapped_prefix" -ge 97 ] || return 1',
+        _K117_JUDGE,
+        (f"{_JUDGED117}[hex-96]", f"{_JUDGED117}[gap-after-ffff]"),
+    ),
+    (
+        "map117-script-no-prefix-is-zero",
+        _ENVSH,
+        "    serialbox_mapped_prefix=128\n",
+        "    serialbox_mapped_prefix=0\n",
+        _K117_JUDGE,
+        (f"{_JUDGED117}[hex-alone]",),
+    ),
+    (
+        "map117-script-gap-one-short",
+        _ENVSH,
+        "serialbox_mapped_zeros=$((8 - serialbox_groups))",
+        "serialbox_mapped_zeros=$((7 - serialbox_groups))",
+        _K117_JUDGE,
+        (f"{_JUDGED117}[dotted-alone]",),
+    ),
+    (
+        "map117-script-head-dropped",
+        _ENVSH,
+        '                serialbox_append_groups "$serialbox_mapped_head"\n',
+        "",
+        _K117_JUDGE,
+        (f"{_JUDGED117}[gap-after-ffff]",),
+    ),
+    (
+        "map117-script-tail-dropped",
+        _ENVSH,
+        '                serialbox_append_groups "$serialbox_mapped_tail"\n',
+        "",
+        _K117_JUDGE,
+        (f"{_JUDGED117}[gap-before-a-zero]",),
+    ),
+    (
+        "map117-script-zeros-unchecked",
+        _ENVSH,
+        "            *[!0]*) return 1 ;;\n",
+        "            *[!0]*) ;;\n",
+        _K117_JUDGE,
+        (f"{_JUDGED117}[group-one-not-zero]",),
+    ),
+    (
+        "map117-script-ffff-lower-case-only",
+        _ENVSH,
+        "        [Ff][Ff][Ff][Ff]) return 0 ;;\n",
+        "        ffff) return 0 ;;\n",
+        _K117_JUDGE,
+        (f"{_JUDGED117}[upper-case]",),
+    ),
+    (
+        "map117-script-refusal-quotes-the-entry",
+        _ENVSH,
+        'write the IPv4 network it maps" >&2',
+        'write the IPv4 network it maps: $entry" >&2',
+        _K117_JUDGE,
+        (f"{_JUDGED117}[hex-96]",),
+    ),
+    (
+        "map117-script-refusal-without-position",
+        _ENVSH,
+        "TRUSTED_PROXIES entry $serialbox_position is an IPv4-mapped",
+        "TRUSTED_PROXIES entry is an IPv4-mapped",
+        _K117_JUDGE,
+        (f"{_JUDGED117}[third-entry]",),
+    ),
+    (
+        "map117-script-refused-entry-rendered",
+        _ENVSH,
+        'write the IPv4 network it maps" >&2\n            return 1\n',
+        'write the IPv4 network it maps" >&2\n',
+        _K117_JUDGE,
+        (f"{_JUDGED117}[dotted-120]",),
+    ),
+]
+
 # --- #84: the log hygiene goes in before `app.main` imports anything else, held by
 # `tests/test_outside_logging.py`. Each case puts something that can fail in an import
 # ahead of the install.

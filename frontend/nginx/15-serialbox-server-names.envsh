@@ -35,7 +35,11 @@
 # names the entry's position and nothing of the entry, in the API's sentence: the
 # entrypoint's output is `docker compose logs web` (rule 20). A loopback entry
 # additionally trusts this container's default gateway — the address a proxy on
-# the host arrives from (see the comment at the rule).
+# the host arrives from (see the comment at the rule). An entry that is an IPv6
+# network inside IPv4-mapped space (`::ffff:0:0/96`) is refused in the API's own
+# sentence too (#117): nginx reads a mapped address as its IPv4 address and tests
+# it against the IPv4 networks alone, as the API now does, so such an entry would
+# trust no proxy.
 #
 # The entrypoint sources this file, so every name it sets outlives it there: the
 # new ones are prefixed `serialbox_`, and none is the entrypoint's own loop
@@ -324,6 +328,75 @@ serialbox_is_trusted_proxy() {
     fi
 }
 
+# Appends the groups of a colon-separated run ($1) to serialbox_mapped_list, each
+# followed by a colon. An IPv4 group is appended as it is: it only ever ends an
+# address, after the sixth group.
+serialbox_append_groups() {
+    serialbox_mapped_run="$1:"
+    while [ -n "$serialbox_mapped_run" ]; do
+        serialbox_mapped_list="${serialbox_mapped_list}${serialbox_mapped_run%%:*}:"
+        serialbox_mapped_run="${serialbox_mapped_run#*:}"
+    done
+}
+
+# Whether one TRUSTED_PROXIES entry is an IPv6 network inside `::ffff:0:0/96`, as
+# backend/app/config.py has it (IPV4_MAPPED_SPACE; #117): an entry the grammar above
+# accepts, IPv6, its prefix 96 or more (none is 128), and its first six groups five
+# zeros and `ffff`, however the address spells them: hex or with an IPv4 tail, with
+# or without `::`, leading zeros, either case. backend/tests/test_ingress.py holds it
+# equal to the API's check over one corpus and over generated entries.
+serialbox_is_mapped_network() {
+    serialbox_is_trusted_proxy "$1" || return 1
+    serialbox_mapped_address="${1%%/*}"
+    case "$serialbox_mapped_address" in
+        *:*) ;;
+        *) return 1 ;;
+    esac
+    serialbox_mapped_prefix=128
+    case "$1" in
+        */*) serialbox_mapped_prefix="${1#*/}" ;;
+    esac
+    [ "$serialbox_mapped_prefix" -ge 96 ] || return 1
+    # The address's groups in order, `::` written out as the zero groups it stands for.
+    serialbox_mapped_list=""
+    case "$serialbox_mapped_address" in
+        *::*)
+            serialbox_mapped_head="${serialbox_mapped_address%%::*}"
+            serialbox_mapped_tail="${serialbox_mapped_address#*::}"
+            serialbox_groups=0
+            if [ -n "$serialbox_mapped_head" ]; then
+                serialbox_count_groups "$serialbox_mapped_head" 0
+                serialbox_append_groups "$serialbox_mapped_head"
+            fi
+            if [ -n "$serialbox_mapped_tail" ]; then
+                serialbox_count_groups "$serialbox_mapped_tail" 1
+            fi
+            serialbox_mapped_zeros=$((8 - serialbox_groups))
+            while [ "$serialbox_mapped_zeros" -gt 0 ]; do
+                serialbox_mapped_list="${serialbox_mapped_list}0:"
+                serialbox_mapped_zeros=$((serialbox_mapped_zeros - 1))
+            done
+            if [ -n "$serialbox_mapped_tail" ]; then
+                serialbox_append_groups "$serialbox_mapped_tail"
+            fi
+            ;;
+        *) serialbox_append_groups "$serialbox_mapped_address" ;;
+    esac
+    # Five zero groups, then `ffff`.
+    serialbox_mapped_index=1
+    while [ "$serialbox_mapped_index" -le 5 ]; do
+        case "${serialbox_mapped_list%%:*}" in
+            *[!0]*) return 1 ;;
+        esac
+        serialbox_mapped_list="${serialbox_mapped_list#*:}"
+        serialbox_mapped_index=$((serialbox_mapped_index + 1))
+    done
+    case "${serialbox_mapped_list%%:*}" in
+        [Ff][Ff][Ff][Ff]) return 0 ;;
+    esac
+    return 1
+}
+
 SERIALBOX_TRUSTED_PROXY_DIRECTIVES=""
 serialbox_trusts_host=""
 if [ -n "${TRUSTED_PROXIES:-}" ]; then
@@ -338,6 +411,10 @@ if [ -n "${TRUSTED_PROXIES:-}" ]; then
         entry="${entry%"${entry##*[!$serialbox_space]}"}"
         [ -n "$entry" ] || continue
         serialbox_position=$((serialbox_position + 1))
+        if serialbox_is_mapped_network "$entry"; then
+            echo "serialbox: TRUSTED_PROXIES entry $serialbox_position is an IPv4-mapped IPv6 network, which trusts no proxy: write the IPv4 network it maps" >&2
+            return 1
+        fi
         if ! serialbox_is_trusted_proxy "$entry"; then
             echo "serialbox: TRUSTED_PROXIES entry $serialbox_position is not an IP address or a CIDR range" >&2
             return 1
