@@ -10,8 +10,9 @@ Settled decisions), and each one declares its scope in
 
 import logging
 import os
-from collections.abc import AsyncIterator, Iterable, Mapping
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
@@ -27,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import __version__
 from app.db import session_scope
 from app.exceptions import DomainError
-from app.refusals import NOTHING, Declared, declared, schema_names, sentence, union
+from app.refusals import NOTHING, Declared, declared, schema_names, sentence
 from app.schemas.base import RequestModel
 from app.services.meta import instance_meta
 
@@ -53,22 +54,48 @@ class ArgumentRefusals(Middleware):
     arguments before the body runs and answers a failure with pydantic's own text,
     which spells each refused value (`input_value='…'`) at any depth. Outermost, so
     it sees every call's refusal; the log line FastMCP writes beside it is
-    `app.log_hygiene`'s."""
+    `app.log_hygiene`'s.
+
+    The parameters a refusal shows are those the snapshot holds for the tool the call
+    runs, by identity (#144): the tool is resolved before the call, as FastMCP resolves
+    it, and for the length of the call it is what the record kept beside a refusal is
+    rendered against too (`declared_tool_parameters`)."""
 
     async def on_call_tool(
         self,
         context: MiddlewareContext[mt.CallToolRequestParams],
         call_next: CallNext[mt.CallToolRequestParams, object],
     ):
+        held = await _held(context.message)
+        reset = _CALLED.set(held)
         try:
             return await call_next(context)
         except ArgumentsRefused as exc:
             cause = exc.__cause__
             if not isinstance(cause, ValidationError):
                 raise ArgumentsRefused("invalid arguments", log_level=logging.WARNING) from None
-            stated = declarations().tools.get(context.message.name, NOTHING)
+            stated = held.stated if held is not None else NOTHING
             refusal = sentence(cause, stated=stated)
             raise ArgumentsRefused(refusal, log_level=logging.WARNING) from None
+        finally:
+            _CALLED.reset(reset)
+
+
+#: The tool the call in flight runs, as the snapshot holds it, or None when it holds no
+#: such tool (#144). `ArgumentRefusals` sets it around each call; the record FastMCP keeps
+#: beside a refused call is written inside the call, and reads it.
+_CALLED: ContextVar["HeldTool | None"] = ContextVar("serialbox_called_tool", default=None)
+
+
+async def _held(message: mt.CallToolRequestParams) -> "HeldTool | None":
+    """The tool a call runs, when the snapshot holds it by identity (#144): resolved by
+    name as FastMCP resolves a call that names no version, then held only when it is the
+    tool the snapshot took under that name (`Declarations.tool`). None for any other,
+    and for a call that names a version: the snapshot holds one tool per name and no
+    version, so it cannot say which of several the call runs."""
+    if message.meta:
+        return None
+    return declarations().tool(message.name, await mcp.get_tool(message.name))
 
 
 mcp.add_middleware(ArgumentRefusals())
@@ -104,6 +131,26 @@ def request_models() -> list[type[RequestModel]]:
 
 
 @dataclass(frozen=True)
+class HeldTool:
+    """A tool as the snapshot holds it (#144): the function it was made from, which is
+    what makes it this tool, and the constants its arguments state.
+
+    "The same tool" is the function, not the component FastMCP wraps it in: a tool
+    registered again from the same function, as a factory that builds its components
+    anew would, is the same tool, and one made from another function under the same
+    name is not."""
+
+    #: The function the tool was made from, held by identity.
+    fn: Callable[..., Any]
+    #: What its arguments state: the parameters its refusal, and the record kept beside
+    #: it, may show.
+    stated: Declared
+    #: Every name its inputs declare, at any depth: what the record kept beside its
+    #: refusal may spell a finding's location with.
+    names: frozenset[str]
+
+
+@dataclass(frozen=True)
 class Declarations:
     """What the server declared before its first request (rule 20; #67): the only
     source a refusal's parameters, and a kept record's location names, come from.
@@ -113,14 +160,9 @@ class Declarations:
     Each part holds the constants `app.refusals.declared` copied out, never a schema to
     read again."""
 
-    #: What each tool's arguments state, by the tool's name.
-    tools: Mapping[str, Declared]
-    #: What every tool's arguments state together: what a kept record, which never knows
-    #: which call it was written beside, may show.
-    every_tool: Declared
-    #: Every name the tools' inputs declare, at any depth: what a kept record may spell
-    #: a finding's location with.
-    names: frozenset[str]
+    #: Each tool FastMCP held, by its name, with the function it was made from and what
+    #: its arguments state (`HeldTool`).
+    tools: Mapping[str, HeldTool]
     #: Each request model a tool body may build (`_build`), by identity, with what it
     #: states.
     models: Mapping[int, tuple[type, Declared]]
@@ -131,14 +173,16 @@ class Declarations:
         entry = self.models.get(id(schema))
         return entry[1] if entry is not None and entry[0] is schema else None
 
+    def tool(self, name: str, component: Any) -> HeldTool | None:
+        """The tool held under `name`, when `component` is made from the very function
+        the snapshot holds there; None for any other object, a tool registered later
+        under the same name included (#144)."""
+        entry = self.tools.get(name)
+        return entry if entry is not None and getattr(component, "fn", None) is entry.fn else None
+
 
 #: What the server trusts before it has frozen its declarations: nothing.
-NONE_DECLARED = Declarations(
-    tools=MappingProxyType({}),
-    every_tool=NOTHING,
-    names=frozenset(),
-    models=MappingProxyType({}),
-)
+NONE_DECLARED = Declarations(tools=MappingProxyType({}), models=MappingProxyType({}))
 
 _declarations: Declarations = NONE_DECLARED
 
@@ -152,20 +196,19 @@ def read_declarations(models: Iterable[type] | None = None) -> Declarations:
     from fastmcp.tools.function_tool import FunctionTool
     from fastmcp.utilities.types import get_cached_typeadapter
 
-    tools: dict[str, Declared] = {}
-    names: set[str] = set()
+    tools: dict[str, HeldTool] = {}
     for component in mcp.local_provider._components.values():
         if isinstance(component, FunctionTool):
             adapter = get_cached_typeadapter(without_injected_parameters(component.fn))
-            tools[component.name] = declared(adapter.core_schema)
-        parameters = getattr(component, "parameters", None)
-        if isinstance(parameters, dict):
-            names |= schema_names(parameters)
+            parameters = component.parameters if isinstance(component.parameters, dict) else {}
+            tools[component.name] = HeldTool(
+                fn=component.fn,
+                stated=declared(adapter.core_schema),
+                names=frozenset(schema_names(parameters)),
+            )
     chosen = request_models() if models is None else list(models)
     return Declarations(
         tools=MappingProxyType(tools),
-        every_tool=union(*tools.values()),
-        names=frozenset(names),
         models=MappingProxyType(
             {id(model): (model, declared(model.__pydantic_core_schema__)) for model in chosen}
         ),
@@ -188,16 +231,22 @@ def declarations() -> Declarations:
 
 
 def declared_tool_parameters() -> Declared:
-    """What every declared tool's arguments state: the parameters a kept record may
-    show (rule 20; `app.log_hygiene`), from the snapshot."""
-    return declarations().every_tool
+    """What the arguments of the tool the call in flight runs state, when the snapshot
+    holds that tool by identity: the parameters the record kept beside its refusal may
+    show (rule 20; `app.log_hygiene`). Nothing outside a call, and nothing for a tool
+    the snapshot does not hold, one registered later under a declared tool's name
+    included (#144)."""
+    held = _CALLED.get()
+    return held.stated if held is not None else NOTHING
 
 
 def declared_parameter_names() -> frozenset[str]:
-    """Every name the declared tools' inputs recognise, at any depth: what a kept
-    record may spell a finding's location with (rule 20; `app.log_hygiene`), from the
-    snapshot, so a tool registered later adds none."""
-    return declarations().names
+    """Every name the inputs of the tool the call in flight runs recognise, at any
+    depth, when the snapshot holds that tool by identity: what the record kept beside
+    its refusal may spell a finding's location with (rule 20; `app.log_hygiene`). None
+    outside a call, or for a tool the snapshot does not hold (#144)."""
+    held = _CALLED.get()
+    return held.names if held is not None else frozenset()
 
 
 @asynccontextmanager
