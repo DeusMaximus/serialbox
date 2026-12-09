@@ -277,14 +277,16 @@ though it's the owner's own instance: OAuth and token handling, ingress and
 rate-limit tests that send hostile input, and security scans and their follow-ups. A
 worker, a reviewer or you may be refused or cut off partway through.
 
-A refusal goes to the owner first: say what was refused, at which step, and the
-refusal message word for word. On the owner's word the work continues on the refusal
-fallback (Roster), started from T3 Code. The owner can also run it in the Codex app
-with Daybreak Blue enabled.
+A refused review round is rerun on the refusal fallback (Roster) without asking: the
+owner gave that as a standing word on 2026-12-09. Say in your next report what was
+refused, at which step, and the refusal message word for word. Refused *work on an
+issue* still goes to the owner first, with the same three things, and continues on the
+fallback, started from T3 Code, on the owner's word. The owner can also run it in the
+Codex app with Daybreak Blue enabled.
 
 **A refused review round** needs no new file, and it is run again whole, not continued.
 A refused run posts nothing, and a verdict has to come from one run that saw
-everything. On the owner's word, start the round as `.agents/testing-and-review.md` →
+everything. Start the round as `.agents/testing-and-review.md` →
 "Starting a round" says, with the same brief and this target: model `gpt-6-sol`,
 options `reasoningEffort: high` and `cyberAccessProgram: daybreakBlue`. Later rounds
 on the same PR use the same target. The reviewer is still from outside the author's
@@ -348,5 +350,6 @@ Ask before any of these. Everything else in the loop is yours.
   spec records as the owner's, or a settled decision.
 - Writing application code outside an issue's Scope.
 - A review loop, as "Briefed rounds" step 6 describes.
-- A refusal or safety block on legitimate work.
+- A refusal or safety block on legitimate work, except a refused review round, which
+  is rerun on the refusal fallback ("When a model refuses") and reported.
 - Changing a seat in the roster, or the number of lanes.

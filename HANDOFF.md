@@ -42,6 +42,17 @@ Template:
 
 ---
 
+## 2026-12-09 — Claude Code (Opus 5.5, worker, lane 1) — #117: nginx and the API resolve an IPv4-mapped hop to the same client
+- **Done:**
+  - PR #148 (closes #117), head `4dcb06d`. `app/ingress.py`: `tested_address` reads an IPv4-mapped peer or hop as its IPv4 address (trust test and `is_internal_peer`); `spell_address` ports nginx's `ngx_inet6_ntop`, so the client the API reports (a hop, the raw peer, the bundled header) is nginx's text character for character. `app/config.py` and the web image's startup script refuse an IPv6 `TRUSTED_PROXIES` network inside `::ffff:0:0/96`, in one sentence of their own, by position.
+  - **Merged:** `f971be1` on 2026-12-09, on the owner's word, at `4dcb06d`, with the sentences added to rules 20 and 22 and Deliberate call 1 approved. The Codex connector's opening pass was clean at that head. Briefed round 1 (GPT-6.1 Sol) was GO at that head with two P3s it found on `main` too, filed as #149 (the API's own start hides a startup refusal's sentence) and #150 (a dotted `255.255.255.255` hop is a client to the API and unreadable to nginx), both M0, `bug`, `briefed-review`. The orchestrator re-measured four chains through nginx against the API (alike at the head, different on `main`), the refusal at start in the web image, and a mutant of its own on the hop test. Lane 1's worktree, branch, `serialbox_test_117` and the two `serialbox-web-117` images are removed.
+  - nginx measured first in the built web image (`main` and fix); the tests' expected clients are those literals, and the records are in the PR body. The script agrees with the API on 4,500 generated entries under busybox ash and dash.
+  - Harness: 26 `map117-*` cases, all RED (1081 → 1107). `AGENTS.md` rules 20 and 22 gain one sentence each; both `.env` templates describe the mapped case.
+- **Decisions:** eight Deliberate calls in the PR body. Every IPv6 address the API reports is in nginx's spelling (it differs from Python's only inside `::/96`); the raw peer is spelled too; the mapped refusal comes after the grammar check; "inside" means a subnet (`::/0` and `/95` are accepted and trust native IPv6 only); the raw-peer rows expect nginx's chain-of-two client because the image listens on IPv4 alone; `is_internal_peer`'s reading is explicit and tested with the interpreter's own reading put back.
+- **State:** CI passed at `4dcb06d`; the local suite there gave 4958 passed and 1 xfailed. Negative control on `main`: 238 red / 877 green; 28 of the reds stop at the test helper's check that `Settings` refuses the network, before the client assertion (the reviewer's replay without that check shows the old walk fails on them too).
+- **Waiting on the owner:** nothing.
+- **Next:** #127 and #131 edit the startup script and `tests/test_ingress.py`. #133 should keep `tested_address` and `spell_address` as the one place the API compares a request's address with a network and spells it. #150 edits `app/ingress.py` too, so it shares a wave with none of #127, #131 and #133.
+
 ## 2026-12-07 — Claude Code (Fable 5.2, orchestrator) — the repository is public; #118, #67 and #124 merged; #142 to #146 filed; every lane free
 - **Done:**
   - **The repository is public** since 2026-12-07, on the owner's word. PR #140 (`f51f332`) carried the docs: the brief's Name and licence row (an amendment within revision 12), `AGENTS.md`'s opening, rule 23 and Git conventions, and a new `README.md`. PR #141 (`d207beb`) set `CI_SCOPE: full`: a change that runs one job runs all three, and a docs-only change runs none.
@@ -114,32 +125,3 @@ Template:
 - **Waiting on the owner:** nothing.
 - **Next:**
   - #124 (PR #139) also adds tests to `test_sign_in_changes.py` and cases to `mutation_test.py`, and changes the harness count line: it takes `main` in with a merge commit, and its count becomes its total plus 5.
-
-## 2026-12-07 — Claude Code (Opus 5.5, worker, lane 2) — #125: a row gone between the sweep's listing and its read is not one it cannot read
-- **Done:**
-  - PR #136 (closes #125), head `a60cf93`. Briefed GO at `feadfa8` (round 1) and at `a60cf93` (round 2), both from Codex GPT-6.1 Sol, with no P1–P3 findings.
-  - **Merged:** `ff1320b`, on the owner's word, at `a60cf93`. #125 closed. The Codex connector's opening pass found nothing at `feadfa8` and was not asked again. Neither round raised a P3, so no follow-up issue was filed. The orchestrator redid the merge of `main` mechanically (one conflicted document, no other difference from `9709516`) and ran `sweep125-gone-mapping-ended-as-unreadable` at `a60cf93` (RED).
-  - `oidc._read` reads the listed rows in the sweep's own transaction, live by the database's `now()`, and answers readable, live-but-unreadable, or gone (expired or deleted). `_purge_mcp_grants` drops gone rows before deciding in OIDC mode, so they are not ended, counted or audited and trigger no consent purge.
-  - `_keys` lists every row; only the read decides liveness.
-  - `mcp_oauth_state.state_value_opener` opens a stored value with the store's own Fernet wrapper.
-  - Tests in `tests/test_sign_in_changes.py` (new block before #103's): 10 cases.
-  - Harness: 9 `sweep125-*` cases added; 4 `bind101-sweep-expired-*`/`liveness-never-asked` removed; `bind101-sweep-mappings-not-listed` re-anchored. 1047 cases.
-  - Round 1's three record corrections are answered at `a60cf93`:
-    - `9709516` merges `main` at `0fe3823` (#120). Only the testing doc conflicted.
-    - `a60cf93` adds the mapping-filter case.
-    - Reply: https://github.com/DeusMaximus/serialbox/pull/136#issuecomment-7471595652, edited after round 2 for the conflict count.
-  - Round 2's two editorial notes are answered in prose, with no push: https://github.com/DeusMaximus/serialbox/pull/136#issuecomment-7472463549. The PR body carries call 3's clock qualification throughout and records both rounds.
-- **Decisions:**
-  - The six Deliberate calls; neither round overruled any.
-  - Call 3 is qualified: under a fast process clock, the rebind and local start now keep attribution, and the rebind revokes upstream. No test pins this.
-  - Call 4 is corrected: an expired mapping is still stored, so its filter is observable.
-- **State:**
-  - Suite at `a60cf93`: 4575 passed, 1 xfailed, by me and by CI. Ruff is clean; anchors pass.
-  - `sweep125` 9/9 RED (round 2 also replayed it and `stdin120` 10/10). `bind101`, `grant-`, `env101` and `env60` were RED at `feadfa8`.
-  - CI at `a60cf93`: all 5 checks passed. Codex connector: no findings at `feadfa8`, not asked again. Greptile has posted nothing.
-  - Lane database `serialbox_test_125` left for the orchestrator to drop.
-- **Waiting on the owner:** the merge, at `a60cf93`.
-- **Next:**
-  - #124 edits `_purge_mcp_grants` and waits for this PR. Its unread-grant rows now come only from live rows the sweep cannot open, never from gone ones.
-  - Possible follow-up, not filed: a test pinning the rebind's upstream revocation under a fast process clock (call 3).
-
