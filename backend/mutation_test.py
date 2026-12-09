@@ -7633,6 +7633,266 @@ CASES += [
     ),
 ]
 
+# --- #121: no recovery command reports success for a principal it leaves unable to sign
+# in. Held by tests/test_sign_in_changes.py: each refusal gone or let past (a principal
+# with no membership named by id and by name; a user and a principal with no membership
+# rebound; another administrator left unbound, counted in local mode, counting the
+# subject, counting one tenant's or counting users), each check placed after a write it
+# must precede (the password, the sessions, the binding, the MCP grants), each refusal
+# quoting the principal's id, and each report saying the next step of the wrong mode.
+_SIC121 = _SIC + "test_recovery_refuses_a_principal_it_would_leave_unable_to_sign_in"
+_SWEEP121 = _SIC + "test_every_reported_success_leaves_a_way_in"
+_OTHERS121 = _SIC + "test_a_rebind_counts_only_the_other_administrators_left_unbound"
+_K121_RESET = "sign_in_changes and refuses_a_principal and reset"
+_K121_REBIND = "sign_in_changes and refuses_a_principal and rebind"
+_K121_OTHERS = "sign_in_changes and counts_only"
+_K121_SWEEP = "sign_in_changes and every_reported"
+_MEMBERSHIP_CHECK = (
+    "    if await tenancy.membership_of(session, principal.id) is None:\n"
+    "        raise RecoveryError(NO_MEMBERSHIP)\n"
+)
+_ROLE_CHECK = (
+    "        if caller is None or caller.role != Role.ADMINISTRATOR:\n"
+    "            raise auth_service.RecoveryError(NOT_AN_ADMINISTRATOR)\n"
+)
+_OTHERS_COUNTED = (
+    "            other.id != target.id for other in await unbound_administrators(session)\n"
+)
+_PURGED_AND_COMMITTED = (
+    "            await _purge_mcp_grants(\n"
+    "                session, settings, target='recovery rebind-oidc', ended_by=ENDED_BY_REBIND\n"
+    "            )\n"
+    "            await session.commit()\n"
+)
+CASES += [
+    # --- reset-password and a principal with no membership
+    (
+        "way121-membership-check-gone",
+        _AUTH58,
+        _MEMBERSHIP_CHECK,
+        "",
+        _K121_RESET,
+        (_SIC121 + "[asyncio-reset-none-principal-local-default]",),
+    ),
+    (
+        "way121-membership-unread-by-id",
+        _AUTH58,
+        "        return await _with_a_membership(session, row)\n    if login_name is not None:\n",
+        "        return row\n    if login_name is not None:\n",
+        _K121_RESET,
+        (_SIC121 + "[asyncio-reset-none-principal-local-default]",),
+    ),
+    (
+        "way121-membership-unread-by-name",
+        _AUTH58,
+        "            return await _with_a_membership(session, row)\n",
+        "            return row\n",
+        _K121_RESET,
+        (_SIC121 + "[asyncio-reset-none-own-name-local-default]",),
+    ),
+    (
+        "way121-membership-password-written-before-the-check",
+        _AUTH58,
+        _MEMBERSHIP_CHECK,
+        "    if await tenancy.membership_of(session, principal.id) is None:\n"
+        "        await _replace_credential(session, principal, 'placeholder-password-1')\n"
+        "        await session.commit()\n"
+        "        raise RecoveryError(NO_MEMBERSHIP)\n",
+        _K121_RESET,
+        (_SIC121 + "[asyncio-reset-none-principal-local-default]",),
+    ),
+    (
+        "way121-membership-sessions-revoked-before-the-check",
+        _AUTH58,
+        _MEMBERSHIP_CHECK,
+        "    if await tenancy.membership_of(session, principal.id) is None:\n"
+        "        await revoke_all_sessions(\n"
+        "            session, target='recovery reset-password', of_principal=principal.id\n"
+        "        )\n"
+        "        await session.commit()\n"
+        "        raise RecoveryError(NO_MEMBERSHIP)\n",
+        _K121_RESET,
+        (_SIC121 + "[asyncio-reset-none-principal-local-default]",),
+    ),
+    (
+        "way121-no-membership-quoted",
+        _AUTH58,
+        "        raise RecoveryError(NO_MEMBERSHIP)\n",
+        '        raise RecoveryError(f"{NO_MEMBERSHIP}: {principal.id}")\n',
+        _K121_RESET,
+        (_SIC121 + "[asyncio-reset-none-principal-local-default]",),
+    ),
+    # --- rebind-oidc and a principal that is not an administrator
+    (
+        "way121-role-check-gone",
+        _OIDC58,
+        _ROLE_CHECK,
+        "",
+        _K121_REBIND,
+        (_SIC121 + "[asyncio-rebind-user-bound-local-default]",),
+    ),
+    (
+        "way121-role-check-lets-a-user-past",
+        _OIDC58,
+        "        if caller is None or caller.role != Role.ADMINISTRATOR:\n",
+        "        if caller is None:\n",
+        _K121_REBIND,
+        (_SIC121 + "[asyncio-rebind-user-bound-local-default]",),
+    ),
+    (
+        "way121-role-check-lets-no-membership-past",
+        _OIDC58,
+        "        if caller is None or caller.role != Role.ADMINISTRATOR:\n",
+        "        if caller is not None and caller.role != Role.ADMINISTRATOR:\n",
+        _K121_REBIND,
+        (_SIC121 + "[asyncio-rebind-none-bound-local-default]",),
+    ),
+    (
+        "way121-role-binding-cleared-before-the-check",
+        _OIDC58,
+        _ROLE_CHECK,
+        "        if caller is None or caller.role != Role.ADMINISTRATOR:\n"
+        "            target.oidc_issuer = None\n"
+        "            target.oidc_subject = None\n"
+        "            await session.commit()\n"
+        "            raise auth_service.RecoveryError(NOT_AN_ADMINISTRATOR)\n",
+        _K121_REBIND,
+        (_SIC121 + "[asyncio-rebind-user-bound-local-default]",),
+    ),
+    (
+        "way121-role-sessions-revoked-before-the-check",
+        _OIDC58,
+        _ROLE_CHECK,
+        "        if caller is None or caller.role != Role.ADMINISTRATOR:\n"
+        "            await auth_service.revoke_all_sessions(\n"
+        "                session, target='recovery rebind-oidc', of_principal=target.id\n"
+        "            )\n"
+        "            await session.commit()\n"
+        "            raise auth_service.RecoveryError(NOT_AN_ADMINISTRATOR)\n",
+        _K121_REBIND,
+        (_SIC121 + "[asyncio-rebind-user-bound-local-default]",),
+    ),
+    (
+        "way121-role-grants-purged-before-the-check",
+        _OIDC58,
+        _ROLE_CHECK,
+        "        if caller is None or caller.role != Role.ADMINISTRATOR:\n"
+        + _PURGED_AND_COMMITTED
+        + "            raise auth_service.RecoveryError(NOT_AN_ADMINISTRATOR)\n",
+        _K121_REBIND,
+        (_SIC121 + "[asyncio-rebind-user-bound-oidc-default]",),
+    ),
+    (
+        "way121-not-an-administrator-quoted",
+        _OIDC58,
+        "            raise auth_service.RecoveryError(NOT_AN_ADMINISTRATOR)\n",
+        '            raise auth_service.RecoveryError(f"{NOT_AN_ADMINISTRATOR}: {target.id}")\n',
+        _K121_REBIND,
+        (_SIC121 + "[asyncio-rebind-user-bound-local-default]",),
+    ),
+    # --- rebind-oidc while another administrator already holds no binding
+    (
+        "way121-another-check-gone",
+        _OIDC58,
+        "        if settings.auth_mode == AuthMode.OIDC and any(\n"
+        + _OTHERS_COUNTED
+        + "        ):\n"
+        "            raise auth_service.RecoveryError(ANOTHER_ADMINISTRATOR_UNBOUND)\n",
+        "",
+        _K121_REBIND,
+        (_SIC121 + "[asyncio-rebind-another-unbound-same-tenant-oidc-default]",),
+    ),
+    (
+        "way121-another-counted-in-local-mode",
+        _OIDC58,
+        "        if settings.auth_mode == AuthMode.OIDC and any(\n",
+        "        if any(\n",
+        _K121_OTHERS,
+        (_OTHERS121 + "[asyncio-bound]",),
+    ),
+    (
+        "way121-another-counts-the-subject",
+        _OIDC58,
+        _OTHERS_COUNTED,
+        "            True for other in await unbound_administrators(session)\n",
+        _K121_SWEEP,
+        (_SWEEP121 + "[asyncio-rebind-oidc-administrator-unbound-named-oidc]",),
+    ),
+    (
+        "way121-another-counts-one-tenant",
+        _OIDC58,
+        _OTHERS_COUNTED,
+        "            other.id != target.id\n"
+        "            for other in await tenancy.administrators(\n"
+        "                session, tenant_id=caller.tenant_id\n"
+        "            )\n"
+        "            if other.oidc_subject is None\n",
+        _K121_REBIND,
+        (_SIC121 + "[asyncio-rebind-another-unbound-other-tenant-oidc-default]",),
+    ),
+    (
+        "way121-another-counts-users",
+        _OIDC58,
+        _OTHERS_COUNTED,
+        "            other.id != target.id\n"
+        "            for other in (\n"
+        "                await session.execute(\n"
+        "                    select(PrincipalRecord).where(\n"
+        "                        PrincipalRecord.oidc_subject.is_(None)\n"
+        "                    )\n"
+        "                )\n"
+        "            ).scalars()\n",
+        _K121_OTHERS,
+        (_OTHERS121 + "[asyncio-bound]",),
+    ),
+    # The rebind reads the other administrators with no write gate held.
+    (
+        "way121-another-read-outside-the-gate",
+        _OIDC58,
+        "    settings = settings if settings is not None else get_settings()\n"
+        "    await acquire_write_gate(session)\n",
+        "    settings = settings if settings is not None else get_settings()\n",
+        "sign_in_changes and takes_the_write_gate_before_it_counts",
+        (_SIC + "test_a_rebind_takes_the_write_gate_before_it_counts_the_unbound",),
+    ),
+    (
+        "way121-another-grants-purged-before-the-check",
+        _OIDC58,
+        "            raise auth_service.RecoveryError(ANOTHER_ADMINISTRATOR_UNBOUND)\n",
+        _PURGED_AND_COMMITTED
+        + "            raise auth_service.RecoveryError(ANOTHER_ADMINISTRATOR_UNBOUND)\n",
+        _K121_REBIND,
+        (_SIC121 + "[asyncio-rebind-another-unbound-same-tenant-oidc-default]",),
+    ),
+    (
+        "way121-another-quoted",
+        _OIDC58,
+        "            raise auth_service.RecoveryError(ANOTHER_ADMINISTRATOR_UNBOUND)\n",
+        "            raise auth_service.RecoveryError(\n"
+        '                f"{ANOTHER_ADMINISTRATOR_UNBOUND}: {target.id}"\n'
+        "            )\n",
+        _K121_REBIND,
+        (_SIC121 + "[asyncio-rebind-another-unbound-same-tenant-oidc-default]",),
+    ),
+    # --- what a success says to do next
+    (
+        "way121-reset-report-of-local-mode-always",
+        _RECOVERY119,
+        "{RESET_NEXT[_mode()]}",
+        "{RESET_NEXT['local']}",
+        _K121_SWEEP,
+        (_SWEEP121 + "[asyncio-reset-password-administrator-bound-named-oidc]",),
+    ),
+    (
+        "way121-rebind-report-of-oidc-mode-always",
+        _RECOVERY119,
+        "{REBIND_NEXT[_mode()]}",
+        "{REBIND_NEXT['oidc']}",
+        _K121_SWEEP,
+        (_SWEEP121 + "[asyncio-rebind-oidc-administrator-bound-named-local]",),
+    ),
+]
+
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.
 TEST_FILES = ["tests"]
