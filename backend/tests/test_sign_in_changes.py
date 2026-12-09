@@ -795,30 +795,18 @@ def _command(argv: list[str], password: str = PASSWORD) -> tuple[int, str, str]:
 
 
 async def _what_recovery_writes() -> dict:
-    """Everything `reset-password` and `rebind-oidc` write, as it stands: every
-    principal's name and binding, every membership, every password hash, every session
-    and whether it is revoked, every row of the MCP OAuth state (each grant's record and
-    the attribution beside it, #124), and every security event and audit-log row."""
+    """Everything `reset-password` writes, as it stands: every principal's name and
+    binding, every password hash, every session and whether it is revoked, and every
+    security event and audit-log row."""
     async with get_sessionmaker()() as session:
 
         async def rows(model):
             return list((await session.execute(select(model))).scalars())
 
-        state = await session.execute(
-            sa_text(
-                "SELECT collection, key, value::text, ttl, created_at, expires_at "
-                "FROM mcp_oauth_state"
-            )
-        )
         return {
             "principals": sorted(
-                (str(p.id), p.login_name, p.oidc_issuer, p.oidc_subject)
-                for p in await rows(PrincipalRecord)
+                (str(p.id), p.login_name, p.oidc_subject) for p in await rows(PrincipalRecord)
             ),
-            "memberships": sorted(
-                (str(m.principal_id), str(m.tenant_id), m.role) for m in await rows(Membership)
-            ),
-            "mcp_oauth_state": sorted(tuple(row) for row in state),
             "credentials": sorted(
                 (str(c.principal_id), c.secret_hash) for c in await rows(Credential)
             ),
@@ -1060,6 +1048,32 @@ REBIND_DONE = (
 SUBJECT, BEFORE_SUB, AFTER_SUB, OTHER_SUB = "subject", "subject-before", "subject-after", "other"
 
 
+async def _what_any_recovery_writes() -> dict:
+    """What `_what_recovery_writes` holds, and everything else `reset-password` and
+    `rebind-oidc` could write: every principal's issuer beside its subject, every
+    membership, and every row of the MCP OAuth state whole (each grant's record and the
+    attribution beside it, #124)."""
+    async with get_sessionmaker()() as session:
+        principals = await session.execute(
+            select(PrincipalRecord.id, PrincipalRecord.oidc_issuer, PrincipalRecord.oidc_subject)
+        )
+        memberships = await session.execute(
+            select(Membership.principal_id, Membership.tenant_id, Membership.role)
+        )
+        state = await session.execute(
+            sa_text(
+                "SELECT collection, key, value::text, ttl, created_at, expires_at "
+                "FROM mcp_oauth_state"
+            )
+        )
+        return {
+            **await _what_recovery_writes(),
+            "bindings": sorted((str(i), issuer, subject) for i, issuer, subject in principals),
+            "memberships": sorted((str(p), str(t), role) for p, t, role in memberships),
+            "mcp_oauth_state": sorted(tuple(row) for row in state),
+        }
+
+
 def _in_mode(monkeypatch, mode: str, fake: FakeIdp) -> None:
     """The command run with the instance's settings in `mode`: the API's `AUTH_MODE`,
     and in oidc mode the provider `fake` stands for."""
@@ -1259,12 +1273,12 @@ async def test_recovery_refuses_a_principal_it_would_leave_unable_to_sign_in(
     if command == "reset-password":
         argv.append("--password-stdin")
     _in_mode(monkeypatch, mode, fake)
-    before = await _what_recovery_writes()
+    before = await _what_any_recovery_writes()
     assert before["mcp_oauth_state"], "a linked MCP client's grant is there to keep"
     code, out, err = await asyncio.to_thread(_command, argv)
     assert (code, out, err) == (1, "", refusal + "\n")
     assert str(subject_id) not in err and PASSWORD not in err and NEW not in err
-    assert await _what_recovery_writes() == before
+    assert await _what_any_recovery_writes() == before
 
 
 async def test_the_claim_after_a_rebind_counts_every_tenants_unbound_administrators():
@@ -1293,10 +1307,10 @@ async def test_a_rebind_naming_no_principal_refuses_a_user_holding_the_only_bind
     await claim_principal(login_name="admin")
     await _principal(role="user", login_name="lodger", oidc=(fake.issuer, BEFORE_SUB), mode=mode)
     _in_mode(monkeypatch, mode, fake)
-    before = await _what_recovery_writes()
+    before = await _what_any_recovery_writes()
     code, out, err = await asyncio.to_thread(_command, ["rebind-oidc"])
     assert (code, out, err) == (1, "", NOT_AN_ADMINISTRATOR + "\n")
-    assert await _what_recovery_writes() == before
+    assert await _what_any_recovery_writes() == before
 
 
 @pytest.mark.parametrize("subject", ["bound", "unbound"])
@@ -1403,12 +1417,12 @@ async def test_every_reported_success_leaves_a_way_in(
     if command == "reset-password":
         argv += ["--login-name", name, "--password-stdin"]
     _in_mode(monkeypatch, mode, fake)
-    before = await _what_recovery_writes()
+    before = await _what_any_recovery_writes()
     code, out, err = await asyncio.to_thread(_command, argv)
     if role == "none" or (command == "rebind-oidc" and role == "user"):
         refusal = NO_MEMBERSHIP if command == "reset-password" else NOT_AN_ADMINISTRATOR
         assert (code, out, err) == (1, "", refusal + "\n")
-        assert await _what_recovery_writes() == before
+        assert await _what_any_recovery_writes() == before
         return
     if command == "reset-password":
         assert (code, out, err) == (
