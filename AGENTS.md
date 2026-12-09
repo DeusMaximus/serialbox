@@ -280,7 +280,11 @@ mechanism.
       tool's arguments, each request model and the JSON-RPC envelope state, copied when
       the app is built into a read-only snapshot that nothing added or changed later
       joins, and each registered rule's own registered values. It is shown as the
-      snapshot's constant, never as the object the error carried. Any other is withheld,
+      snapshot's constant, never as the object the error carried. A tool is held by the
+      function it was made from (#144): a call's refusal, and the record kept beside it,
+      show only what the snapshot holds for the tool the call runs, so a tool registered
+      later under a declared tool's name, and a call that names a version, are trusted
+      for nothing, and no call shows another tool's constant. Any other is withheld,
       in the response and in every kept record alike, and the request is never searched.
       Every validator a request model, a REST parameter or a tool argument runs, at any
       depth, is a registered rule (`VALIDATORS`); a schema or an error context built
