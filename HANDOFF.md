@@ -42,6 +42,21 @@ Template:
 
 ---
 
+## 2026-12-10 — Claude (Opus 5.5), lane 2 worker — #159 refusal snapshot compares whole rows
+- **Done:**
+  - PR #168 (closes #159), head `e061b54`, one commit on `main` at `276dee9`. Tests only.
+  - **Merged:** `55ce12c` on 2026-12-10, on the owner's word, at `e061b54`. CI green and the Codex connector clean at that head; no briefed round was owed. The orchestrator re-measured the reviewer's mutant at the head: 16 of 38 refusal rows fail. Worktree and branches removed.
+  - `_what_any_recovery_writes` in `backend/tests/test_sign_in_changes.py` compares every row of ten tables whole (`to_jsonb`), listed in `RECOVERY_TABLES`. The shared `_what_recovery_writes` (#102) is unchanged.
+  - `_their_tenant` seeds the second tenant: a settings row and its currency audit row, and an administrator with a password, a session and a token. The refusal test adds a default-tenant user with a password.
+  - The 38 refusal rows assert every table non-empty, and the eight tenant-bearing tables hold rows of both tenants.
+  - The over-claiming docstrings now name what is compared.
+  - 5 `snap159-` mutation cases; the counts row reads 1199.
+  - CI green at `e061b54`. Codex connector: no findings at `e061b54`. Greptile: no comment (quota).
+- **Decisions:** the four deliberate calls listed in PR #168's body (tables no command writes, ten tables only, both tenants asserted, the extra default-tenant user).
+- **State:** suite at `e061b54`: 5334 passed, 1 xfailed. `snap159-` 5/5 RED and `way121-` 23/23 RED, both run locally. Lane database `serialbox_test_159` dropped. No migration.
+- **Waiting on the owner:** nothing.
+- **Next:** #142 (lane 1, PR #167) also appends to `backend/mutation_test.py` and the counts row: it takes `main` in with a merge commit, and the counts should then be 1199 plus #142's cases. #126, #153 and #158 share `test_sign_in_changes.py`: their refusal tests can use `RECOVERY_TABLES` and `_what_any_recovery_writes`.
+
 ## 2026-12-09 — Claude (Opus 5.5), lane 2 worker — #127 a port is at most five digits as written
 - **Merged:** PR #155 at `f25ddad` (a merge of `main` at `246cfd0` into `6bb8925`, which the orchestrator replayed: it differs from a mechanical merge only in `backend/mutation_test.py` and the counts row), squashed to `b3c5995` on the owner's word on 2026-12-10. #127 is closed. The owner approved the stricter-policy list, the rule 22 sentence as written and `WEB_PORT`'s inclusion. Filed on the owner's word: #163 (an IPv6 origin never matches), #164 (FastMCP's guard keeps a terminal dot), #165 (a host spelled as no browser sends it), #166 (a padded redirect port never matches the normalised callback), all M0, and a comment on #132 for `DATABASE_URL`'s query and the `PG*` environment ports.
 - **Done:**
@@ -103,25 +118,3 @@ Template:
 - **State:** backend suite at `5a1ac55` 5049 passed, 1 xfailed (the worker's, CI's and the reviewer's runs agree); ruff clean. Negative control on `main`: 66 red / 17 green, of which 65 reds are behavioural and one is a missing symbol. Lane databases dropped. No migration.
 - **Waiting on the owner:** nothing.
 - **Next:** #121 is the next recovery issue. #153 shares `tests/test_sign_in_changes.py` with #121 and #126. #154 is a settings issue (`backend/app/config.py`), so it runs beside none of #127 to #132 and #149.
-
-## 2026-12-09 — Claude Code (Fable 5.2, orchestrator) — #117 and #115 merged; #149 and #150 filed; every open issue but #11 has a milestone; every lane free
-- **Done:**
-  - **Merged, each on the owner's word:** #117 (PR #148, `f971be1`) and #115 (PR #147, `a66ff04`). Their entries are below.
-  - **Filed** on the owner's word, from #148's briefed round, both M0, `bug` and `briefed-review`: #149 (the API's own start hides a startup refusal's sentence behind the uncaught-exception record) and #150 (a dotted `255.255.255.255` in `X-Forwarded-For` is a client to the API and an unreadable hop to nginx).
-  - **Milestones**, sorted with the owner by one question, whether the alpha waits on it: #119, #121, #127 to #133 and #142 to #144 are M0 (defects in what M0 built); #146, #126, #134, #62 and #145 are M1. #11 stays unassigned: the owner placed it after M1 and has not chosen which.
-  - The M0 milestone's description no longer says CI is sized for a private repository.
-- **Decisions:**
-  - **A refused review round is rerun on the refusal fallback without asking,** and reported afterwards (the owner, 2026-12-09; `.agents/orchestration.md` → "When a model refuses"). Refused work on an issue still goes to the owner first: there has been no case yet, and the owner wants to decide how to handle the first one.
-  - #117 and #115 shared a wave although both Scopes name `backend/mutation_test.py`: one appended a block of cases and the other changed the verdict functions, and each brief said which part the other owned. The only conflict at the second merge was the counts row in `.agents/testing-and-review.md`. The owner was told and did not object.
-  - #147 merged one merge of `main` past its second Codex pass, on the orchestrator's replay of that merge (`git merge-tree`): the commit differs from the replay only in the resolved counts row.
-- **State:**
-  - `main` is `a66ff04` plus this entry. Nothing is in flight: no open PR, no worker lane, no lane database, no worktree, no branch but `main`.
-  - M0 has fourteen open issues: #119, #121, #127 to #133, #142 to #144, #149, #150.
-  - `gh pr merge --auto` waits on the ruleset's four checks and merged both PRs at once, since they were already green.
-  - Greptile's free tier is out of quota for the month: a PR with no Greptile comment is expected.
-  - The second host still has #118's worktree, which holds nothing GitHub lacks.
-- **Waiting on the owner:**
-  - Which wave starts next (the orchestrator proposed #119 with #127).
-  - Readiness comments, to be drafted and agreed before they can start: #144, #149, #150. #133's body already has its Depends on, Scope and Acceptance. #142 and #143 were listed as ready on 2026-12-07 on their bodies' Expected, Tests and Scope sections; they have no Depends on or Acceptance line, so give each the lines it lacks before it starts.
-  - A milestone for #11.
-- **Next:** M0 first. Recovery, one at a time (they share `backend/app/auth/recovery.py`): #119, #121. Settings, one at a time (they share `backend/app/config.py`): #127 to #132; #127 and #131 also edit the startup script and `tests/test_ingress.py`. Ingress, one at a time, and not beside #127 or #131: #133, #150. #142 and #143 share `_purge_mcp_grants`, so one at a time. #149 touches `app/main.py`, `app/log_hygiene.py` and `app/config.py`, so not beside a settings issue. #144 stands apart from all of these.
