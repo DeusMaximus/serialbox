@@ -37,10 +37,11 @@ quotes nothing typed, through a real process, each byte of what it writes writte
 And what no command reports success for (#121): `reset-password` on a principal with no
 membership, `rebind-oidc` on one that is not an administrator, and, in oidc mode,
 `rebind-oidc` while another administrator in any tenant already holds no binding. Each
-is refused before anything is written, in both modes and two tenants. A sweep runs both
-commands against every state a principal can be in, in both modes, and does what each
-reported success says: the principal signs in in the mode the instance is in, or the
-report names the step that lets it (a switch to local mode, or a claim).
+is refused in both modes and two tenants with no row changed, whole, of the ten tables
+in `RECOVERY_TABLES` (#159). A sweep runs both commands against every state a principal
+can be in, in both modes, and does what each reported success says: the principal signs
+in in the mode the instance is in, or the report names the step that lets it (a switch
+to local mode, or a claim).
 """
 
 from __future__ import annotations
@@ -72,7 +73,7 @@ from sqlalchemy import select
 from sqlalchemy import text as sa_text
 
 from app import error_codes
-from app.auth import credentials, recovery
+from app.auth import administrator, credentials, recovery
 from app.auth.mcp_oauth_state import (
     CODE_COLLECTION,
     GRANT_COLLECTION,
@@ -88,15 +89,22 @@ from app.auth.setup_token import setup_token_state
 from app.config import Settings
 from app.db import get_sessionmaker, session_scope
 from app.main import create_app
-from app.models import AuditLog, Credential, Membership, PrincipalRecord, Role, SecurityEvent
+from app.models import (
+    AuditLog,
+    Credential,
+    PrincipalRecord,
+    Role,
+    SecurityEvent,
+    TenantSettings,
+)
 from app.models import Session as SessionRow
 from app.models.enums import AuthMode
-from app.services import audit, oidc, tenancy
+from app.services import audit, audit_log, oidc, tenancy, tenant_settings
 from app.services import auth as auth_service
 from app.services.auth import RecoveryError
 from app.services.oidc import CallbackError
 from app.services.write_gate import acquire_write_gate
-from tests.conftest import claim_principal, second_tenant
+from tests.conftest import claim_principal, mint_bearer, second_tenant
 from tests.oidc_fake import (
     BASE,
     ORIGIN,
@@ -1001,7 +1009,8 @@ async def test_the_command_quotes_nothing_typed_into_a_flag():
 # principal's membership is deleted, or a user is created through the tenancy service.
 # Each refusal runs the command as the operator does, after the instance is claimed
 # through the provider with a browser signed in and an MCP client linked, and asserts
-# that nothing it could write was written.
+# that no row of the ten tables in `RECOVERY_TABLES` changed, in any column: the tables
+# are written out, and no other table is compared (#159).
 
 NO_MEMBERSHIP = (
     "this principal holds no membership, so it has no role in any tenant and no "
@@ -1048,30 +1057,88 @@ REBIND_DONE = (
 SUBJECT, BEFORE_SUB, AFTER_SUB, OTHER_SUB = "subject", "subject-before", "subject-after", "other"
 
 
-async def _what_any_recovery_writes() -> dict:
-    """What `_what_recovery_writes` holds, and everything else `reset-password` and
-    `rebind-oidc` could write: every principal's issuer beside its subject, every
-    membership, and every row of the MCP OAuth state whole (each grant's record and the
-    attribution beside it, #124)."""
+#: The tables a refused recovery command is held to leave as they were (#159), written
+#: out and never read from the code under test: every table `reset-password` and
+#: `rebind-oidc` write on a success (principals, credentials, memberships, sessions, the
+#: MCP OAuth state, security events, and on a claim of an unclaimed instance its tenant's
+#: settings row and audit rows), and the two other ways in, which neither writes
+#: (personal access tokens and OIDC login transactions).
+RECOVERY_TABLES = (
+    "principal",
+    "credential",
+    "membership",
+    "session",
+    "personal_access_token",
+    "mcp_oauth_state",
+    "security_event",
+    "audit_log",
+    "tenant_settings",
+    "oidc_login",
+)
+
+
+async def _what_any_recovery_writes() -> dict[str, list[str]]:
+    """Every row of every table in `RECOVERY_TABLES`, whole: each row as Postgres's
+    `to_jsonb` spells it, every column it has, sorted. A write to any column of any of
+    these tables, in any tenant, changes it. Other tables are not compared. Private to
+    #121's tests: the shared `_what_recovery_writes` (#102) stays as it is."""
     async with get_sessionmaker()() as session:
-        principals = await session.execute(
-            select(PrincipalRecord.id, PrincipalRecord.oidc_issuer, PrincipalRecord.oidc_subject)
-        )
-        memberships = await session.execute(
-            select(Membership.principal_id, Membership.tenant_id, Membership.role)
-        )
-        state = await session.execute(
-            sa_text(
-                "SELECT collection, key, value::text, ttl, created_at, expires_at "
-                "FROM mcp_oauth_state"
-            )
-        )
         return {
-            **await _what_recovery_writes(),
-            "bindings": sorted((str(i), issuer, subject) for i, issuer, subject in principals),
-            "memberships": sorted((str(p), str(t), role) for p, t, role in memberships),
-            "mcp_oauth_state": sorted(tuple(row) for row in state),
+            table: sorted(
+                (await session.execute(sa_text(f"SELECT to_jsonb(t)::text FROM {table} t")))
+                .scalars()
+                .all()
+            )
+            for table in RECOVERY_TABLES
         }
+
+
+def _tenants_holding(snapshot: dict[str, list[str]]) -> dict[str, set]:
+    """The tenants each table's rows belong to: its own tenant key, or the tenant of the
+    principal a row is of, by that principal's membership. `mcp_oauth_state` and
+    `oidc_login` carry neither and are left out."""
+    rows = {table: [json.loads(row) for row in snapshot[table]] for table in snapshot}
+    tenant_of = {row["principal_id"]: row["tenant_id"] for row in rows["membership"]}
+    held = {
+        table: {row["tenant_id"] for row in rows[table]}
+        for table in ("membership", "security_event", "audit_log", "tenant_settings")
+    }
+    held["principal"] = {tenant_of.get(row["id"]) for row in rows["principal"]}
+    for table in ("credential", "session", "personal_access_token"):
+        held[table] = {tenant_of.get(row["principal_id"]) for row in rows[table]}
+    return held
+
+
+async def _their_tenant(fake: FakeIdp) -> tuple[uuid.UUID, uuid.UUID]:
+    """A second tenant with a row of its own in every table `_tenants_holding` reads
+    (#159): its settings row and the audit row of the reference currency its claim
+    chose, written as a claim writes them; its administrator, bound at `fake`, with a
+    password, a browser session and a personal access token, and the security event
+    of the token's minting. The tenant and its administrator."""
+    second = await second_tenant()
+    async with get_sessionmaker()() as session:
+        session.add(TenantSettings(tenant_id=second))
+        await session.flush()
+        chosen = await tenant_settings.choose_reference_currency(
+            session, tenant_id=second, code="AUD"
+        )
+        await audit_log.record(session, audit_log.HOST, chosen)
+        await session.commit()
+    their_admin = await _principal(
+        role="administrator",
+        tenant_id=second,
+        login_name="their-admin",
+        oidc=(fake.issuer, "theirs"),
+    )
+    await mint_bearer(
+        name="theirs", principal=administrator(principal_id=their_admin, tenant_id=second)
+    )
+    return second, their_admin
+
+
+async def _default_tenant_id() -> uuid.UUID:
+    async with get_sessionmaker()() as session:
+        return (await tenancy.default_tenant(session)).id
 
 
 def _in_mode(monkeypatch, mode: str, fake: FakeIdp) -> None:
@@ -1241,14 +1308,20 @@ async def test_recovery_refuses_a_principal_it_would_leave_unable_to_sign_in(
     """Each of the three states, in each mode, with the subject in the default tenant
     beside the claimed administrator or in a second tenant with an administrator of its
     own: the command exits non-zero with the server's sentence alone on standard error,
-    quoting nothing typed (rule 20), and the principal, its membership, every session,
-    every MCP grant row (its record and its attribution), every security event and every
-    audit row are as they were. On `main` each reported success. Another tenant's
+    quoting nothing typed (rule 20), and every row of the ten tables in
+    `RECOVERY_TABLES` is as it was, whole (#159): principals, credentials, memberships,
+    sessions, personal access tokens, the MCP OAuth state, security events, audit rows,
+    tenant settings and OIDC login transactions. Each table holds rows before the
+    command runs, and each but the MCP OAuth state and the OIDC login transactions,
+    which belong to no tenant, holds rows of both tenants, so a write to either tenant's
+    has something to change. On `main` each reported success. Another tenant's
     administrator never makes a refusal about this principal's own role or membership
     go away."""
     fake, *_ = claimed_through_the_provider
-    second = await second_tenant()
-    await claim_principal(login_name="their-admin", tenant_id=second, oidc=(fake.issuer, "theirs"))
+    second, _ = await _their_tenant(fake)
+    # A password in the default tenant whatever the row: its administrator was claimed
+    # at the provider and has none.
+    await _principal(role="user", login_name="lodger")
     tenant_id = second if tenant == "second" else None
     nameless = "nameless" in flags
     subject_id = await _principal(
@@ -1274,7 +1347,10 @@ async def test_recovery_refuses_a_principal_it_would_leave_unable_to_sign_in(
         argv.append("--password-stdin")
     _in_mode(monkeypatch, mode, fake)
     before = await _what_any_recovery_writes()
-    assert before["mcp_oauth_state"], "a linked MCP client's grant is there to keep"
+    assert [table for table in RECOVERY_TABLES if not before[table]] == [], "empty tables"
+    default = await _default_tenant_id()
+    for table, tenants in _tenants_holding(before).items():
+        assert {str(default), str(second)} <= tenants, f"{table} holds a row of each tenant"
     code, out, err = await asyncio.to_thread(_command, argv)
     assert (code, out, err) == (1, "", refusal + "\n")
     assert str(subject_id) not in err and PASSWORD not in err and NEW not in err
@@ -1302,7 +1378,7 @@ async def test_a_rebind_naming_no_principal_refuses_a_user_holding_the_only_bind
 ):
     """Named by neither flag, `rebind-oidc` acts on the only principal holding a
     binding. When that principal is a user, it is refused as `--principal` naming it
-    is, and nothing is written."""
+    is, and no row of `RECOVERY_TABLES` changes."""
     fake = _provider()
     await claim_principal(login_name="admin")
     await _principal(role="user", login_name="lodger", oidc=(fake.issuer, BEFORE_SUB), mode=mode)
@@ -1399,10 +1475,11 @@ async def test_every_reported_success_leaves_a_way_in(
     """The sweep: each command that names a principal, against each state a principal
     can be in (administrator, user, no membership; bound and unbound; with a sign-in name
     and a password, and with neither), in each mode, beside an administrator the
-    instance was claimed by. A refusal writes nothing. A success leaves the principal
-    able to sign in in the mode the instance is in, or its report says what does, and
-    the test does what the report says: a password signs in in local mode; a rebind's
-    claim, in oidc mode, binds the subject with the setup token the next start prints.
+    instance was claimed by. A refusal changes no row of `RECOVERY_TABLES`. A success
+    leaves the principal able to sign in in the mode the instance is in, or its report
+    says what does, and the test does what the report says: a password signs in in
+    local mode; a rebind's claim, in oidc mode, binds the subject with the setup token
+    the next start prints.
     `list-principals`, `revoke-sessions` and `prune-audit` name no principal."""
     fake = _provider()
     await claim_principal(login_name=None, oidc=(fake.issuer, OWNER_SUB))
