@@ -89,6 +89,7 @@ from app.auth.mcp_oauth_state import (
     TRANSACTION_COLLECTION,
     GrantAttribution,
     lock_key,
+    parse_stored,
     state_value_opener,
     stored_attribution,
 )
@@ -1333,8 +1334,9 @@ async def _attributions(session: AsyncSession, keys: list[str]) -> dict[str, Gra
     record, so whatever signing key wrote it, or with none. Every row the purge ends is
     read, live or expired: the rebind and a start in local mode end an expired row too,
     and its ending is attributed like any other. A row that stores none (a grant issued
-    before #124), or whose attribution is not of the shape written, is absent here. A
-    key is matched by its digest, never bound itself (T10)."""
+    before #124), whose attribution is not of the shape written, or whose attribution
+    Python cannot parse (`parse_stored`, #142), is absent here, and reading one never
+    stops the purge. A key is matched by its digest, never bound itself (T10)."""
     if not keys:
         return {}
     rows = await session.execute(
@@ -1351,7 +1353,7 @@ async def _attributions(session: AsyncSession, keys: list[str]) -> dict[str, Gra
     )
     found: dict[str, GrantAttribution] = {}
     for key, stored in rows:
-        attribution = stored_attribution(json.loads(stored)) if stored is not None else None
+        attribution = stored_attribution(parse_stored(stored)) if stored is not None else None
         if attribution is not None:
             found[key] = attribution
     return found

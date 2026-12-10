@@ -241,6 +241,22 @@ def grant_attribution(record: Mapping[str, Any]) -> GrantAttribution | None:
     return GrantAttribution(tenant_id, external_reference(str(record.get("client_id") or "")))
 
 
+def parse_stored(stored: str) -> object:
+    """JSON text a row of the state table holds, as Python reads it, or None for text
+    Python cannot read (#142): the one place a reader of the table in the caller's
+    transaction parses what it read, a whole stored value (`state_value_opener`) or the
+    attribution beside a record (`oidc._attributions`). Postgres keeps as `jsonb` what
+    Python's parser refuses: a number past Python's limit on an integer's digits
+    (`ValueError`), arrays or objects nested past the depth the parser reaches
+    (`RecursionError`), and text that is not JSON at all (`ValueError`, should a row ever
+    hold any). None is also what JSON's `null` reads as, which every reader of this takes
+    as nothing to believe alike. Nothing of the text or the error is kept (rule 20)."""
+    try:
+        return json.loads(stored)
+    except (ValueError, RecursionError):
+        return None
+
+
 def stored_attribution(stored: object) -> GrantAttribution | None:
     """The attribution a grant row stores beside its record (`ATTRIBUTION_KEY`), read
     without opening the record. None for a row that stores none, which a grant issued
@@ -323,16 +339,14 @@ def state_value_opener(settings: Settings) -> Callable[[str], dict | None]:
     in its own transaction (`oidc._purge_mcp_grants`, #125): the JSON the adapter keeps
     in `value`, decrypted by the wrapper `build_state_store` builds for `settings`, which
     connects to nothing until it is used. None for a value this instance cannot open,
-    which another signing key wrote. It says nothing of expiry: the store would read an
-    expired row as absent by the process's clock, and the reader's own query decides
-    which rows are live, by the database's."""
+    which another signing key wrote, and for one Python cannot parse (`parse_stored`,
+    #142), which the store's own read refuses too. It says nothing of expiry: the store
+    would read an expired row as absent by the process's clock, and the reader's own query
+    decides which rows are live, by the database's."""
     _, wrapped = build_state_store(settings)
 
     def open_value(stored: str) -> dict | None:
-        try:
-            value = json.loads(stored)
-        except ValueError:
-            return None
+        value = parse_stored(stored)
         if not isinstance(value, dict):
             return None
         # The wrapper's own decryption, which its `get` applies to what the store reads;

@@ -551,20 +551,34 @@ NOT_BELIEVED = {
 async def _store_beside_the_second_grant(principals, grants, stored: str) -> None:
     """Replace what the second tenant's grant's row holds beside its record by
     `NOT_BELIEVED[stored]`: remove it, or write it in another shape."""
+    if stored == "none":
+        await _write_beside_the_second_grant(principals, None)
+        return
+    written = _written_for_the_second_grant(principals, grants)
+    await _write_beside_the_second_grant(
+        principals, json.dumps(NOT_BELIEVED[stored](written, grants[SECOND_SUB]["client_id"]))
+    )
+
+
+def _written_for_the_second_grant(principals, grants) -> dict[str, str]:
+    """The attribution the second tenant's grant's row holds as written."""
+    return {
+        "tenant_id": str(principals[SECOND_SUB][1]),
+        "client": _audit_reference(grants[SECOND_SUB]["client_id"]),
+    }
+
+
+async def _write_beside_the_second_grant(principals, stored: str | None) -> None:
+    """Replace what the second tenant's grant's row holds beside its record by the JSON
+    text `stored`, which Postgres must take as `jsonb`, or remove it (None)."""
     tenant_id = str(principals[SECOND_SUB][1])
     where = "WHERE collection = :collection AND value -> :attribution ->> 'tenant_id' = :tenant"
     params = {"collection": GRANT_COLLECTION, "attribution": ATTRIBUTION_KEY, "tenant": tenant_id}
     async with get_sessionmaker()() as session:
-        if stored == "none":
+        if stored is None:
             statement = f"UPDATE {MCP_OAUTH_STATE_TABLE} SET value = value - :attribution {where}"
         else:
-            written = {
-                "tenant_id": tenant_id,
-                "client": _audit_reference(grants[SECOND_SUB]["client_id"]),
-            }
-            params["stored"] = json.dumps(
-                NOT_BELIEVED[stored](written, grants[SECOND_SUB]["client_id"])
-            )
+            params["stored"] = stored
             statement = (
                 f"UPDATE {MCP_OAUTH_STATE_TABLE} SET value = jsonb_set(value, "
                 f"ARRAY[CAST(:attribution AS text)], CAST(:stored AS jsonb)) {where}"
@@ -730,3 +744,144 @@ async def _strip_attribution(tenant_id: uuid.UUID) -> None:
         )
         assert changed.rowcount == 1
         await session.commit()
+
+
+# --- an attribution Python cannot parse (#142) ---------------------------------------------
+
+#: What a grant's row can hold beside its record that Postgres keeps as `jsonb` and that
+#: Python's parser refuses — a literal, as JSON text made from the attribution written,
+#: with the error the parser raises: a number past Python's limit on an integer's digits
+#: (4,300), the attribution as written with its tenant id such a number, and arrays nested
+#: past the depth the parser reaches (about 10,000 levels; Postgres keeps about 16,000).
+#: Each is the second tenant's grant's, so the default tenant is the wrong answer.
+UNPARSABLE = {
+    "a_number_past_the_digit_limit": (lambda _: "9" * 5000, ValueError),
+    "a_tenant_id_past_the_digit_limit": (
+        lambda written: f'{{"tenant_id": {"9" * 5000}, "client": {json.dumps(written["client"])}}}',
+        ValueError,
+    ),
+    "a_nesting_past_the_parser_depth": (lambda _: "[" * 12000 + "]" * 12000, RecursionError),
+}
+#: The control beside them: a number at the limit, which parses, to a number, no object.
+AT_THE_LIMIT = {"a_number_at_the_digit_limit": lambda _: "9" * 4300}
+STORED_TEXT = {**{name: make for name, (make, _) in UNPARSABLE.items()}, **AT_THE_LIMIT}
+
+
+async def _damage_the_second_grant(principals, grants, stored: str) -> None:
+    """Write `STORED_TEXT[stored]` beside the second tenant's grant's record."""
+    written = _written_for_the_second_grant(principals, grants)
+    await _write_beside_the_second_grant(principals, STORED_TEXT[stored](written))
+
+
+def test_each_unparsable_value_is_one_python_refuses():
+    """The control for the rows below: each value Postgres takes (the write's own
+    assertion) is one Python's parser refuses, with the error named, and the row at the
+    limit parses, to a number."""
+    written = {"tenant_id": str(uuid.uuid4()), "client": "sha256:" + "0" * 64}
+    for name, (make, error) in UNPARSABLE.items():
+        with pytest.raises(error):
+            json.loads(make(written))
+        assert name in STORED_TEXT
+    assert json.loads(AT_THE_LIMIT["a_number_at_the_digit_limit"](written)) == int("9" * 4300)
+
+
+@pytest.mark.parametrize("stored", list(STORED_TEXT))
+@pytest.mark.parametrize("purge", UNREAD_PURGES)
+async def test_a_grant_whose_attribution_cannot_be_parsed_is_ended_with_no_tenant(purge, stored):
+    """A grant whose row stores beside its record a value Python cannot parse is ended
+    by a purge that cannot read the record all the same, and its row says the tenant is
+    unknown, naming no tenant and no client; the other tenant's grant is ended and
+    attributed as ever (#142). On `main` the parse raised in the purge, which rolled back:
+    no grant was ended, no row was written, and the command or the start failed. The row
+    at the limit parses, to no object, and was already read as no attribution."""
+    principals = await _two_tenants()
+    grants = await _link_both(principals)
+    await _records_unreadable_to(purge)
+    await _damage_the_second_grant(principals, grants, stored)
+    await _purge_unread(purge, principals)
+    await _nothing_of_the_tenants_in_the_clear(principals)
+    assert GRANT_COLLECTION not in {c for c, _ in await _state_rows()}
+    target, ended_by = PURGED_AS[purge]
+    owner_tenant = principals[OWNER_SUB][1]
+    assert await _endings() == sorted(
+        [
+            (
+                f"client={_audit_reference(grants[OWNER_SUB]['client_id'])} ended_by={ended_by}",
+                owner_tenant,
+                target,
+                "internal",
+                None,
+            ),
+            (f"tenant=unknown ended_by={ended_by}", None, target, "internal", None),
+        ]
+    )
+
+
+@pytest.mark.parametrize("stored", list(STORED_TEXT))
+@pytest.mark.parametrize("purge", READ_PURGES)
+async def test_a_grant_whose_stored_value_cannot_be_parsed_is_read_as_unreadable(
+    purge, stored, monkeypatch
+):
+    """The other state: a purge holding the signing key that wrote both records (#142).
+    A row whose stored value Python cannot parse is one this instance cannot read, as the
+    store's own read finds it, so its record goes unread too: the grant is ended, and its
+    row says the tenant is unknown. The other tenant's grant is attributed from its record.
+    The row at the limit parses, so its record is read and names its tenant and client. On
+    `main` the purge raised and rolled back, ending nothing."""
+    monkeypatch.setattr(oidc_module, "get_settings", oidc_settings, raising=False)
+    principals = await _two_tenants()
+    grants = await _link_both(principals)
+    await _damage_the_second_grant(principals, grants, stored)
+    if purge == "rebind_purge":
+        async with get_sessionmaker()() as session:
+            outcome = await oidc_module.recovery_rebind_oidc(
+                session, principal_id=principals[OWNER_SUB][0]
+            )
+        assert outcome.grants_purged == 2
+    else:
+        await _end_under_another_binding(purge, grants, monkeypatch)
+    await _nothing_of_the_tenants_in_the_clear(principals)
+    assert GRANT_COLLECTION not in {c for c, _ in await _state_rows()}
+    target, ended_by = (
+        ("recovery rebind-oidc", "rebind")
+        if purge == "rebind_purge"
+        else ("startup", "binding_changed")
+    )
+    second = (f"tenant=unknown ended_by={ended_by}", None)
+    if stored in AT_THE_LIMIT:
+        second = (
+            f"client={_audit_reference(grants[SECOND_SUB]['client_id'])} ended_by={ended_by}",
+            principals[SECOND_SUB][1],
+        )
+    assert await _endings() == sorted(
+        [
+            (
+                f"client={_audit_reference(grants[OWNER_SUB]['client_id'])} ended_by={ended_by}",
+                principals[OWNER_SUB][1],
+                target,
+                "internal",
+                None,
+            ),
+            (*second, target, "internal", None),
+        ]
+    )
+
+
+@pytest.mark.parametrize("stored", list(UNPARSABLE))
+async def test_a_start_with_nothing_changed_ends_only_the_grant_it_cannot_parse(stored):
+    """Every start in OIDC mode reads every grant (#101), so a start at the same issuer
+    under the same signing key meets the damaged row too (#142): it ends that grant alone,
+    as a row it cannot read, saying the tenant is unknown, and keeps the other tenant's,
+    whose attribution stays as written. On `main` the start raised, and the API did not
+    start."""
+    principals = await _two_tenants()
+    grants = await _link_both(principals)
+    await _damage_the_second_grant(principals, grants, stored)
+    async with oauth_app(FakeIdp()):
+        pass
+    assert await _endings() == [
+        ("tenant=unknown ended_by=binding_changed", None, "startup", "internal", None)
+    ]
+    assert await _attributions_in_the_clear() == _attributed(
+        {OWNER_SUB: grants[OWNER_SUB]}, principals
+    )
