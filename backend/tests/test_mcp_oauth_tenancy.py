@@ -17,7 +17,9 @@ A purge that cannot read a grant's record (the rebind under another signing key,
 start in local mode with no key, a start in OIDC mode under another key) attributes its
 ending from what the grant's row stores beside the record: its tenant and its client's
 fingerprint, in the clear, written with the record and gone with it (#124). A grant
-whose row stores none is ended with no tenant and says so, and nothing guesses one.
+whose row stores none is ended with no tenant and says so, and nothing guesses one. So is
+one whose row holds a value Python cannot parse, which Postgres keeps all the same: reading
+it never stops the purge, whichever key the purge holds (#142).
 
 Two principals in two tenants throughout, so a tenant that came from the wrong
 place — the default tenant, the other grant's, a lookup — shows.
@@ -750,21 +752,27 @@ async def _strip_attribution(tenant_id: uuid.UUID) -> None:
 
 #: What a grant's row can hold beside its record that Postgres keeps as `jsonb` and that
 #: Python's parser refuses — a literal, as JSON text made from the attribution written,
-#: with the error the parser raises: a number past Python's limit on an integer's digits
-#: (4,300), the attribution as written with its tenant id such a number, and arrays nested
-#: past the depth the parser reaches (about 10,000 levels; Postgres keeps about 16,000).
+#: with the error the parser raises and words of its message: a number past Python's
+#: limit on an integer's digits (4,300), the attribution as written with its tenant id such
+#: a number, and arrays nested past the depth the parser reaches (about 10,000 levels;
+#: Postgres keeps about 16,000).
 #: Each is the second tenant's grant's, so the default tenant is the wrong answer.
 UNPARSABLE = {
-    "a_number_past_the_digit_limit": (lambda _: "9" * 5000, ValueError),
+    "a_number_past_the_digit_limit": (lambda _: "9" * 5000, ValueError, "4300 digits"),
     "a_tenant_id_past_the_digit_limit": (
         lambda written: f'{{"tenant_id": {"9" * 5000}, "client": {json.dumps(written["client"])}}}',
         ValueError,
+        "4300 digits",
     ),
-    "a_nesting_past_the_parser_depth": (lambda _: "[" * 12000 + "]" * 12000, RecursionError),
+    "a_nesting_past_the_parser_depth": (
+        lambda _: "[" * 12000 + "]" * 12000,
+        RecursionError,
+        "recursion depth",
+    ),
 }
 #: The control beside them: a number at the limit, which parses, to a number, no object.
 AT_THE_LIMIT = {"a_number_at_the_digit_limit": lambda _: "9" * 4300}
-STORED_TEXT = {**{name: make for name, (make, _) in UNPARSABLE.items()}, **AT_THE_LIMIT}
+STORED_TEXT = {**{name: make for name, (make, _, _) in UNPARSABLE.items()}, **AT_THE_LIMIT}
 
 
 async def _damage_the_second_grant(principals, grants, stored: str) -> None:
@@ -775,13 +783,13 @@ async def _damage_the_second_grant(principals, grants, stored: str) -> None:
 
 def test_each_unparsable_value_is_one_python_refuses():
     """The control for the rows below: each value Postgres takes (the write's own
-    assertion) is one Python's parser refuses, with the error named, and the row at the
-    limit parses, to a number."""
+    assertion) is one Python's parser refuses, for the reason named, and not a text that
+    is no JSON; the row at the limit parses, to a number."""
     written = {"tenant_id": str(uuid.uuid4()), "client": "sha256:" + "0" * 64}
-    for name, (make, error) in UNPARSABLE.items():
-        with pytest.raises(error):
+    for make, error, words in UNPARSABLE.values():
+        with pytest.raises(error, match=words) as refused:
             json.loads(make(written))
-        assert name in STORED_TEXT
+        assert not isinstance(refused.value, json.JSONDecodeError)
     assert json.loads(AT_THE_LIMIT["a_number_at_the_digit_limit"](written)) == int("9" * 4300)
 
 
