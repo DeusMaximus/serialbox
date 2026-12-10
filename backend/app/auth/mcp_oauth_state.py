@@ -241,16 +241,19 @@ def grant_attribution(record: Mapping[str, Any]) -> GrantAttribution | None:
     return GrantAttribution(tenant_id, external_reference(str(record.get("client_id") or "")))
 
 
-def parse_stored(stored: str) -> object:
+def parse_stored(stored: str | bytes) -> object:
     """JSON text a row of the state table holds, as Python reads it, or None for text
     Python cannot read (#142): the one place a reader of the table in the caller's
-    transaction parses what it read, a whole stored value (`state_value_opener`) or the
-    attribution beside a record (`oidc._attributions`). Postgres keeps as `jsonb` what
-    Python's parser refuses: a number past Python's limit on an integer's digits
-    (`ValueError`), arrays or objects nested past the depth the parser reaches
-    (`RecursionError`), and text that is not JSON at all (`ValueError`, should a row ever
-    hold any). None is also what JSON's `null` reads as, which every reader of this takes
-    as nothing to believe alike. Nothing of the text or the error is kept (rule 20)."""
+    transaction parses what it read, a whole stored value (`state_value_opener`), the
+    attribution beside a record (`oidc._attributions`), or the payload of the id_token a
+    pending code's stored provider response holds (`oidc._code_issuer`), which nothing
+    verifies before the exchange. Postgres keeps as `jsonb` what Python's parser
+    refuses: a number past Python's limit on an integer's digits (`ValueError`), arrays
+    or objects nested past the depth the parser reaches (`RecursionError`), and text that
+    is not JSON at all or bytes that encode no text (`ValueError`: a row should hold
+    neither, and an id_token's payload can be either). None is also what JSON's `null`
+    reads as, which every reader of this takes as nothing to believe alike. Nothing of
+    the text or the error is kept (rule 20)."""
     try:
         return json.loads(stored)
     except (ValueError, RecursionError):

@@ -54,7 +54,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
-import json
 import logging
 import math
 import secrets
@@ -1446,15 +1445,19 @@ def _code_issuer(record: dict) -> str | None:
     """The issuer an authorization code's provider response names: the `iss` of the
     id_token it holds, read and not verified. It decides only whether the code goes,
     which reduces authority; the exchange verifies the id_token in full, against the
-    configured provider, before anything is minted."""
+    configured provider, before anything is minted. None for a response that names
+    none, including a payload that is not base64url or that Python cannot parse
+    (`parse_stored`, #142): the provider's response is stored unverified until the
+    exchange, so whatever it sent is read here, and reading it never stops the sweep."""
     id_token = (record.get("idp_tokens") or {}).get("id_token")
     if not isinstance(id_token, str) or id_token.count(".") != 2:
         return None
     payload = id_token.split(".")[1]
     try:
-        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        decoded = base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))
     except ValueError:
         return None
+    claims = parse_stored(decoded)
     issuer = claims.get("iss") if isinstance(claims, dict) else None
     return issuer if isinstance(issuer, str) else None
 

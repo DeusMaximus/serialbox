@@ -19,7 +19,9 @@ ending from what the grant's row stores beside the record: its tenant and its cl
 fingerprint, in the clear, written with the record and gone with it (#124). A grant
 whose row stores none is ended with no tenant and says so, and nothing guesses one. So is
 one whose row holds a value Python cannot parse, which Postgres keeps all the same: reading
-it never stops the purge, whichever key the purge holds (#142).
+it never stops the purge, whichever key the purge holds (#142). Nor does a pending code
+whose provider response carries an id_token Python cannot parse: a start's sweep reads its
+issuer as none, which ends it.
 
 Two principals in two tenants throughout, so a tenant that came from the wrong
 place — the default tenant, the other grant's, a lookup — shows.
@@ -27,9 +29,11 @@ place — the default tenant, the other grant's, a lookup — shows.
 
 from __future__ import annotations
 
+import base64
 import json
 import secrets
 import uuid
+from urllib.parse import parse_qsl, urlsplit
 
 import pytest
 from sqlalchemy import delete, text
@@ -60,8 +64,13 @@ from tests.test_mcp_oauth import (
     _bind_administrator,
     _decode_issued,
     _events,
+    _pkce,
     _provider_refresh,
+    _provider_tokens,
+    _query,
     _state_rows,
+    authorize,
+    consent,
     initialize,
     link,
     oauth_app,
@@ -893,3 +902,108 @@ async def test_a_start_with_nothing_changed_ends_only_the_grant_it_cannot_parse(
     assert await _attributions_in_the_clear() == _attributed(
         {OWNER_SUB: grants[OWNER_SUB]}, principals
     )
+
+
+# --- a pending code whose id_token Python cannot parse (#142) ----------------------------
+
+#: The id_token payloads a provider's token response can carry that Python's parser
+#: refuses — a literal, as JSON text: arrays nested past the parser's depth (the measured
+#: one) and a number past the digit limit, which the issuer's read already took as no
+#: issuer. Each is the payload of an id_token of three parts, base64url as a JWT spells
+#: it, unsigned: nothing verifies it before the exchange.
+UNPARSABLE_PAYLOADS = {
+    "a_nesting_past_the_parser_depth": "[" * 12000 + "]" * 12000,
+    "a_number_past_the_digit_limit": "9" * 5000,
+}
+#: The starts whose sweep reads each pending code's issuer (`keep_issuer`) — a literal: at
+#: the issuer the codes were issued under, and at another.
+CODE_STARTS = ["nothing_changed", "at_another_issuer"]
+CODE_COLLECTION = "mcp-authorization-codes"
+
+
+def _unsigned_id_token(payload: str) -> str:
+    """An id_token whose payload is `payload`, as a provider could send one."""
+    encoded = base64.urlsafe_b64encode(payload.encode()).decode().rstrip("=")
+    return f"eyJhbGciOiJSUzI1NiJ9.{encoded}.c2lnbmF0dXJl"
+
+
+async def _pending_code(client, fake: FakeIdp, *, id_token: str | None = None) -> str:
+    """An authorization code the provider answered and nobody exchanged, written by the
+    proxy's own callback from the provider's token response: the usual one, or one whose
+    id_token is `id_token`. Returns the code."""
+    registered = await register(client)
+    assert registered.status_code == 201, registered.text
+    _, challenge = _pkce()
+    started = await authorize(client, registered.json()["client_id"], challenge=challenge)
+    approved = await consent(client, started.headers["location"])
+    fake.next_token = _provider_tokens(fake)
+    if id_token is not None:
+        fake.next_token["id_token"] = id_token
+    returned = await client.get(
+        "/mcp/auth/callback",
+        params={"code": FakeIdp.GOOD_CODE, "state": _query(approved.headers["location"])["state"]},
+    )
+    assert returned.status_code == 302, returned.text
+    return dict(parse_qsl(urlsplit(returned.headers["location"]).query))["code"]
+
+
+async def _code_keys() -> set[str]:
+    async with get_sessionmaker()() as session:
+        rows = await session.execute(
+            text(f"SELECT key FROM {MCP_OAUTH_STATE_TABLE} WHERE collection = :c"),
+            {"c": CODE_COLLECTION},
+        )
+        return {row[0] for row in rows}
+
+
+@pytest.mark.parametrize("payload", list(UNPARSABLE_PAYLOADS))
+@pytest.mark.parametrize("start", CODE_STARTS)
+async def test_a_code_whose_id_token_cannot_be_parsed_never_stops_the_start(start, payload):
+    """A pending code whose provider response carries an id_token whose payload Python
+    cannot parse, put in the store by the provider's own answer at the callback, with no
+    write to the table: the start's sweep reads its issuer as none, which the sweep's
+    contract ends, and completes (#142). The control code beside it, issued under the
+    same issuer, is kept by a start with nothing changed and ended by one at another
+    issuer, as any code is; each tenant's grant likewise, its ending in its own tenant.
+    On `main` the nested payload raised in the sweep and the API did not start; the
+    long number already read as no issuer."""
+    with pytest.raises((ValueError, RecursionError)):
+        json.loads(UNPARSABLE_PAYLOADS[payload])
+    principals = await _two_tenants()
+    fake = FakeIdp()
+    grants: dict[str, dict] = {}
+    async with oauth_app(fake) as (_, client):
+        for sub in principals:
+            grants[sub] = await link(client, fake, sub=sub)
+            assert grants[sub]["status"] == 200, grants[sub]["body"]
+        control = await _pending_code(client, fake)
+        damaged = await _pending_code(
+            client, fake, id_token=_unsigned_id_token(UNPARSABLE_PAYLOADS[payload])
+        )
+    assert await _code_keys() == {control, damaged}
+    if start == "nothing_changed":
+        async with oauth_app(FakeIdp()):
+            pass
+        assert await _code_keys() == {control}
+        assert await _endings() == []
+        assert await _attributions_in_the_clear() == _attributed(grants, principals)
+        codes, grants_purged = 1, 0
+    else:
+        other = FakeIdp()
+        other.issuer = OTHER_ISSUER
+        async with oauth_app(other, issuer=OTHER_ISSUER):
+            pass
+        assert await _code_keys() == set()
+        assert await _endings() == sorted(
+            (
+                f"client={_audit_reference(grants[sub]['client_id'])} ended_by=binding_changed",
+                tenant_id,
+                "startup",
+                "internal",
+                None,
+            )
+            for sub, (_, tenant_id) in principals.items()
+        )
+        codes, grants_purged = 2, 2
+    [summary] = await _events(audit.SIGN_IN_BINDING_CHANGED)
+    assert f"grants_purged={grants_purged} codes_purged={codes} " in summary.detail

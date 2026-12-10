@@ -8164,16 +8164,19 @@ CASES += [
     ),
 ]
 
-# --- #142: a stored value Python cannot parse never stops a purge. The rows of the state
-# table are parsed in one place, `parse_stored`, by both readers in the purge's own
-# transaction: the attribution beside a grant's record (`oidc._attributions`) and the whole
-# stored value, when a purge holding a key opens a record (`state_value_opener`). Each part
-# of the catch is broken on its own, and each reader is made to read past it; every case
+# --- #142: a stored value Python cannot parse never stops a purge. Stored state is parsed
+# in one place, `parse_stored`, by the three readers in the purge's own transaction: the
+# attribution beside a grant's record (`oidc._attributions`), the whole stored value, when a
+# purge holding a key opens a record (`state_value_opener`), and the payload of a pending
+# code's id_token, which a start's sweep reads for its issuer (`oidc._code_issuer`). Each
+# part of the catch is broken on its own, and each reader is made to read past it; every case
 # names the run of each purge it reaches, so each purge is shown reading through the catch.
 # A start in local mode with no key opens no record, so the record's reader names the two
-# purges under another key and a start with nothing changed, which reads every grant.
+# purges under another key and a start with nothing changed, which reads every grant. Only a
+# start in OIDC mode reads a code's issuer, at the same issuer or at another.
 _T142 = _T124 + "test_a_grant_whose_attribution_cannot_be_parsed_is_ended_with_no_tenant"
 _T142_START = _T124 + "test_a_start_with_nothing_changed_ends_only_the_grant_it_cannot_parse"
+_T142_CODE = _T124 + "test_a_code_whose_id_token_cannot_be_parsed_never_stops_the_start"
 _UNREAD142 = (
     "rebind_under_another_key",
     "start_in_local_mode_without_a_key",
@@ -8202,7 +8205,7 @@ CASES += [
         "unparse142-attribution-read-past-the-catch",
         _OIDC,
         "stored_attribution(parse_stored(stored))",
-        "stored_attribution(json.loads(stored))",
+        'stored_attribution(__import__("json").loads(stored))',
         "attribution_cannot_be_parsed and past_the_digit_limit",
         tuple(f"{_T142}[asyncio-{purge}-{_NUMBER142}]" for purge in _UNREAD142),
     ),
@@ -8219,6 +8222,20 @@ CASES += [
             f"{_T142}[asyncio-rebind_under_another_key-{_NESTING142}]",
             f"{_T142}[asyncio-start_under_another_key-{_NESTING142}]",
             f"{_T142_START}[asyncio-{_NESTING142}]",
+        ),
+    ),
+    (
+        "unparse142-code-issuer-read-past-the-catch",
+        _OIDC,
+        "    claims = parse_stored(decoded)\n",
+        "    try:\n"
+        '        claims = __import__("json").loads(decoded)\n'
+        "    except ValueError:\n"
+        "        return None\n",
+        "id_token_cannot_be_parsed and nesting",
+        (
+            f"{_T142_CODE}[asyncio-nothing_changed-{_NESTING142}]",
+            f"{_T142_CODE}[asyncio-at_another_issuer-{_NESTING142}]",
         ),
     ),
 ]
