@@ -7885,6 +7885,83 @@ CASES += [
     ),
 ]
 
+# --- #159: a refused recovery command leaves every row of the ten tables
+# `RECOVERY_TABLES` names as it was, whole. Held by
+# tests/test_sign_in_changes.py::test_recovery_refuses_a_principal_it_would_leave_unable_to_sign_in,
+# whose snapshot before #159 left out personal access tokens, tenant settings and OIDC
+# login transactions, and read only some columns of the tables it did compare. One
+# mutant writes each table it left out, committed before a refusal: every token revoked
+# (the briefed reviewer's mutant on PR #156), the other tenant's settings changed, the
+# login transactions culled as a sign-in culls them. Two change a column it did not
+# read in a table it did: every session's expiry, and every security event's detail.
+_SQL159 = "        from sqlalchemy import text as sql159\n\n"
+CASES += [
+    (
+        "snap159-tokens-revoked-before-the-no-membership-refusal",
+        _AUTH58,
+        _MEMBERSHIP_CHECK,
+        "    if await tenancy.membership_of(session, principal.id) is None:\n"
+        + _SQL159
+        + "        await session.execute(\n"
+        '            sql159("UPDATE personal_access_token SET revoked_at = now()")\n'
+        "        )\n"
+        "        await session.commit()\n"
+        "        raise RecoveryError(NO_MEMBERSHIP)\n",
+        _K121_RESET,
+        (_SIC121 + "[asyncio-reset-none-principal-local-default]",),
+    ),
+    (
+        "snap159-their-settings-changed-before-the-role-refusal",
+        _OIDC58,
+        _ROLE_CHECK,
+        "        if caller is None or caller.role != Role.ADMINISTRATOR:\n"
+        "            from sqlalchemy import text as sql159\n\n"
+        "            await session.execute(\n"
+        "                sql159(\n"
+        "                    \"UPDATE tenant_settings SET asset_tag_prefix = 'X' \"\n"
+        '                    "WHERE tenant_id IN (SELECT id FROM tenant WHERE NOT is_default)"\n'
+        "                )\n"
+        "            )\n"
+        "            await session.commit()\n"
+        "            raise auth_service.RecoveryError(NOT_AN_ADMINISTRATOR)\n",
+        _K121_REBIND,
+        (_SIC121 + "[asyncio-rebind-user-bound-local-default]",),
+    ),
+    (
+        "snap159-logins-culled-before-the-another-refusal",
+        _OIDC58,
+        "            raise auth_service.RecoveryError(ANOTHER_ADMINISTRATOR_UNBOUND)\n",
+        "            await session.execute(delete(OidcLogin))\n"
+        "            await session.commit()\n"
+        "            raise auth_service.RecoveryError(ANOTHER_ADMINISTRATOR_UNBOUND)\n",
+        _K121_REBIND,
+        (_SIC121 + "[asyncio-rebind-another-unbound-same-tenant-oidc-default]",),
+    ),
+    (
+        "snap159-sessions-shortened-before-the-no-membership-refusal",
+        _AUTH58,
+        _MEMBERSHIP_CHECK,
+        "    if await tenancy.membership_of(session, principal.id) is None:\n"
+        "        await session.execute(update(SessionRow).values(expires_at=datetime.now(UTC)))\n"
+        "        await session.commit()\n"
+        "        raise RecoveryError(NO_MEMBERSHIP)\n",
+        _K121_RESET,
+        (_SIC121 + "[asyncio-reset-none-own-name-oidc-second]",),
+    ),
+    (
+        "snap159-events-rewritten-before-the-role-refusal",
+        _OIDC58,
+        _ROLE_CHECK,
+        "        if caller is None or caller.role != Role.ADMINISTRATOR:\n"
+        "            from sqlalchemy import text as sql159\n\n"
+        '            await session.execute(sql159("UPDATE security_event SET detail = NULL"))\n'
+        "            await session.commit()\n"
+        "            raise auth_service.RecoveryError(NOT_AN_ADMINISTRATOR)\n",
+        _K121_REBIND,
+        (_SIC121 + "[asyncio-rebind-none-unbound-local-second]",),
+    ),
+]
+
 # --- #127: a port is at most five digits as written, to every reader of every setting
 # that holds one. Held by the host corpus in tests/test_ingress.py (the API and the web
 # image's startup script over the same rows, `base-port-padded-80` the issue's first
