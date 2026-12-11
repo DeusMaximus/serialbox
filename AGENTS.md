@@ -471,8 +471,11 @@ mechanism.
     and nowhere else. A real third-party domain appears only where a working endpoint
     is the point: the package, image and source hosts a build or install command
     fetches from, and a public service's published callback named in configuration
-    documentation so an operator can admit it. Never a person's, a household's or a
-    deployment's own domain. (brief → *Architecture carried over*, *Ways of working*;
+    documentation so an operator can admit it. A link a dependency writes into its
+    own error text (pydantic's documentation link under a settings refusal, #149) stays
+    as the dependency wrote it, in the record that keeps that text and where a PR quotes
+    it as measured output; no file of the project's spells one. Never a person's, a
+    household's or a deployment's own domain. (brief → *Architecture carried over*, *Ways of working*;
     *Open decisions*, Name and licence.)
     *Prevents:* a person's or a deployment's own domain, or a home-network detail, in
     a history that is public.
