@@ -8551,6 +8551,131 @@ CASES += [
     ),
 ]
 
+# --- #185: a chain is cut into hops as nginx cuts it. Held by the rows in
+# tests/test_ingress.py whose expected clients are nginx's, measured in the built web image,
+# by the refused request's stored address and refusal-budget key, and by the shared rows in
+# tests/test_audit_privacy.py. Each case breaks one decision of the cut: what separates two
+# hops, the separators dropped at a line's end after every cut, the line's first character
+# never one, an empty line one piece, and each line cut on its own, the last first, as the
+# middleware hands them over.
+_SPLIT185 = _T117 + "test_a_chain_is_cut_as_nginx_cuts_it"
+_KEYED185 = _T117 + "test_the_rate_limit_address_for_a_cut_chain_is_nginxs_client"
+_STORED185 = _T117 + "test_a_cut_chains_audit_row_and_budget_key_are_nginxs_client"
+_PRIVACY185 = "tests/test_audit_privacy.py::test_forwarded_audit_address_is_the_last_validated_ip"
+_K185 = "cut or forwarded_audit_address"
+_WALK185 = "        chain = (hop for line in reversed(forwarded_for) for hop in _hops(line))\n"
+_SCOPE185 = "    return policy.resolve_client_address(peer, *lines)\n"
+CASES += [
+    # A comma alone separates two hops, as `main` had it: a space is part of a hop.
+    (
+        "map185-comma-only",
+        _INGRESS117,
+        '_HOP_SEPARATORS = frozenset(" ,")\n',
+        '_HOP_SEPARATORS = frozenset(",")\n',
+        _K185,
+        (
+            f"{_SPLIT185}[loopback-issue-space-between]",
+            f"{_KEYED185}[ipv4-everything-spaces-in-a-chain-of-three]",
+            f"{_STORED185}[issue-space-before-the-last]",
+        ),
+    ),
+    # The separators at a line's end kept: the piece behind them is empty.
+    (
+        "map185-trailing-separators-kept",
+        _INGRESS117,
+        "        while end > 1 and line[end - 1] in _HOP_SEPARATORS:\n",
+        "        while False:\n",
+        _K185,
+        (
+            f"{_SPLIT185}[loopback-issue-trailing-comma-space]",
+            f"{_SPLIT185}[ipv4-everything-trailing-spaces]",
+            f"{_PRIVACY185}[203.0.113.8,-203.0.113.8]",
+        ),
+    ),
+    # The separators dropped at the line's end alone, never after a cut: a run of them
+    # between two addresses leaves an empty piece.
+    (
+        "map185-run-of-separators-a-piece",
+        _INGRESS117,
+        "    while True:\n        while end > 1 and line[end - 1] in _HOP_SEPARATORS:\n"
+        "            end -= 1\n",
+        "    while end > 1 and line[end - 1] in _HOP_SEPARATORS:\n        end -= 1\n"
+        "    while True:\n",
+        _K185,
+        (
+            f"{_SPLIT185}[loopback-issue-repeated-comma]",
+            f"{_STORED185}[issue-repeated-comma]",
+            f"{_PRIVACY185}[203.0.113.8, , 198.51.100.9-203.0.113.8]",
+        ),
+    ),
+    # Separators at the start dropped too (the issue's "skip every empty piece"): a leading
+    # comma no longer spoils the leftmost piece.
+    (
+        "map185-leading-separators-dropped",
+        _INGRESS117,
+        "            yield line[:end]\n",
+        '            yield line[:end].lstrip(" ,")\n',
+        _K185,
+        (
+            f"{_SPLIT185}[loopback-issue-leading-comma]",
+            f"{_SPLIT185}[ipv4-everything-leading-comma-behind-two]",
+            f"{_STORED185}[issue-leading-comma]",
+        ),
+    ),
+    # An empty line no piece at all: the walk goes on to the line before it.
+    (
+        "map185-empty-line-skipped",
+        _INGRESS117,
+        "    if end == 0:\n        yield line\n        return\n",
+        "    if end == 0:\n        return\n",
+        _K185,
+        (
+            f"{_SPLIT185}[loopback-lines-empty-last]",
+            f"{_SPLIT185}[ipv4-everything-lines-empty-between]",
+            f"{_STORED185}[lines-empty-last]",
+        ),
+    ),
+    # The lines joined into one before the cut, as `main` joined them.
+    (
+        "map185-lines-joined",
+        _INGRESS117,
+        _WALK185,
+        '        chain = _hops(", ".join(forwarded_for))\n',
+        _K185,
+        (f"{_SPLIT185}[loopback-lines-empty-last]", f"{_SPLIT185}[loopback-lines-comma-last]"),
+    ),
+    # The lines walked first to last.
+    (
+        "map185-lines-in-order",
+        _INGRESS117,
+        _WALK185,
+        "        chain = (hop for line in iter(forwarded_for) for hop in _hops(line))\n",
+        _K185,
+        (
+            f"{_SPLIT185}[loopback-lines-empty-first]",
+            f"{_SPLIT185}[ipv4-everything-lines-two-reversed]",
+        ),
+    ),
+    # The middleware joins the scope's lines into one, as `main` did.
+    (
+        "map185-scope-lines-joined",
+        _INGRESS117,
+        _SCOPE185,
+        '    return policy.resolve_client_address(peer, ", ".join(lines))\n',
+        _K185,
+        (f"{_KEYED185}[loopback-lines-empty-last]", f"{_STORED185}[lines-empty-last]"),
+    ),
+    # The middleware hands over the last line alone.
+    (
+        "map185-scope-last-line-only",
+        _INGRESS117,
+        _SCOPE185,
+        "    return policy.resolve_client_address(peer, *lines[-1:])\n",
+        _K185,
+        (f"{_KEYED185}[loopback-lines-two]", f"{_KEYED185}[ipv4-everything-lines-three]"),
+    ),
+]
+
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.
 TEST_FILES = ["tests"]

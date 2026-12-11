@@ -2105,6 +2105,296 @@ async def test_a_refused_requests_audit_row_and_budget_key_are_nginxs_client(hop
     assert budget._per_address == {expected: 1}
 
 
+# --- #185: a chain is cut into hops as nginx cuts it -------------------------------------
+
+#: How nginx 1.27 cuts an `X-Forwarded-For` chain, measured in the web image built from
+#: `main` at `fb0b28c` as #150's rows were: one container per `TRUSTED_PROXIES` value, a
+#: request from 127.0.0.1 inside it carrying the header's lines as written, each a line of
+#: its own, and the access record's `$remote_addr`. Literals, never either side's answer;
+#: the commands, the records and the wider sweep are in the PR body. (id, the header's
+#: lines in the order sent, nginx's client with `127.0.0.1` trusted, nginx's client with
+#: `127.0.0.1,0.0.0.0/0` trusted.)
+SPLIT_CLIENTS = [
+    # The issue's five rows.
+    ("issue-trailing-comma-space", ("198.51.100.8, ",), "198.51.100.8", "198.51.100.8"),
+    ("issue-repeated-comma", ("198.51.100.8,,127.0.0.1",), "198.51.100.8", "198.51.100.8"),
+    ("issue-space-between", ("198.51.100.8 192.0.2.1",), "192.0.2.1", "198.51.100.8"),
+    ("issue-leading-comma", (",198.51.100.8",), "127.0.0.1", "127.0.0.1"),
+    (
+        "issue-space-before-the-last",
+        ("198.51.100.8, ::ffff:ffff:ffff 127.0.0.1",),
+        "::ffff:255.255.255.255",
+        "198.51.100.8",
+    ),
+    # Separators at the end of a line: every one is dropped.
+    ("trailing-comma", ("198.51.100.8,",), "198.51.100.8", "198.51.100.8"),
+    ("trailing-commas", ("198.51.100.8,,",), "198.51.100.8", "198.51.100.8"),
+    ("trailing-space-comma", ("198.51.100.8 ,",), "198.51.100.8", "198.51.100.8"),
+    ("trailing-comma-space-comma", ("198.51.100.8, ,",), "198.51.100.8", "198.51.100.8"),
+    ("trailing-spaces", ("198.51.100.8  ",), "198.51.100.8", "198.51.100.8"),
+    # Separators at the start.
+    ("leading-comma-space", (", 198.51.100.8",), "198.51.100.8", "198.51.100.8"),
+    ("leading-commas", (",,198.51.100.8",), "198.51.100.8", "198.51.100.8"),
+    ("leading-comma-space-comma", (", ,198.51.100.8",), "198.51.100.8", "198.51.100.8"),
+    ("leading-comma-in-a-chain", (",198.51.100.8, 127.0.0.1",), "127.0.0.1", "127.0.0.1"),
+    (
+        "leading-comma-space-in-a-chain",
+        (", 198.51.100.8, 127.0.0.1",),
+        "198.51.100.8",
+        "198.51.100.8",
+    ),
+    ("leading-commas-in-a-chain", (",,198.51.100.8, 127.0.0.1",), "198.51.100.8", "198.51.100.8"),
+    (
+        "leading-comma-behind-two",
+        (",192.0.2.1, 198.51.100.8, 127.0.0.1",),
+        "198.51.100.8",
+        "198.51.100.8",
+    ),
+    # Between two addresses.
+    ("one-space", ("198.51.100.8 127.0.0.1",), "198.51.100.8", "198.51.100.8"),
+    ("two-spaces", ("198.51.100.8  127.0.0.1",), "198.51.100.8", "198.51.100.8"),
+    (
+        "spaces-in-a-chain-of-three",
+        ("192.0.2.1 198.51.100.8 127.0.0.1",),
+        "198.51.100.8",
+        "192.0.2.1",
+    ),
+    ("space-before-a-comma", ("198.51.100.8 ,127.0.0.1",), "198.51.100.8", "198.51.100.8"),
+    ("spaces-around-a-comma", ("198.51.100.8 , 127.0.0.1",), "198.51.100.8", "198.51.100.8"),
+    ("comma-space-comma", ("198.51.100.8, ,127.0.0.1",), "198.51.100.8", "198.51.100.8"),
+    ("three-commas", ("198.51.100.8,,,127.0.0.1",), "198.51.100.8", "198.51.100.8"),
+    # Separators alone, and nothing.
+    ("empty", ("",), "127.0.0.1", "127.0.0.1"),
+    ("comma", (",",), "127.0.0.1", "127.0.0.1"),
+    ("comma-space", (", ",), "127.0.0.1", "127.0.0.1"),
+    ("two-commas", (",,",), "127.0.0.1", "127.0.0.1"),
+    ("three-commas-alone", (",,,",), "127.0.0.1", "127.0.0.1"),
+    ("comma-spaces-comma", (",  ,",), "127.0.0.1", "127.0.0.1"),
+    # Several header lines.
+    (
+        "lines-two",
+        (
+            "198.51.100.8",
+            "127.0.0.1",
+        ),
+        "198.51.100.8",
+        "198.51.100.8",
+    ),
+    (
+        "lines-two-reversed",
+        (
+            "127.0.0.1",
+            "198.51.100.8",
+        ),
+        "198.51.100.8",
+        "127.0.0.1",
+    ),
+    (
+        "lines-empty-last",
+        (
+            "198.51.100.8",
+            "",
+        ),
+        "127.0.0.1",
+        "127.0.0.1",
+    ),
+    (
+        "lines-empty-first",
+        (
+            "",
+            "198.51.100.8",
+        ),
+        "198.51.100.8",
+        "198.51.100.8",
+    ),
+    (
+        "lines-comma-last",
+        (
+            "198.51.100.8",
+            ",",
+        ),
+        "127.0.0.1",
+        "127.0.0.1",
+    ),
+    (
+        "lines-comma-first",
+        (
+            ",",
+            "198.51.100.8",
+        ),
+        "198.51.100.8",
+        "198.51.100.8",
+    ),
+    (
+        "lines-leading-comma-first",
+        (
+            ",198.51.100.8",
+            "127.0.0.1",
+        ),
+        "127.0.0.1",
+        "127.0.0.1",
+    ),
+    (
+        "lines-trailing-comma-first",
+        (
+            "198.51.100.8,",
+            "127.0.0.1",
+        ),
+        "198.51.100.8",
+        "198.51.100.8",
+    ),
+    (
+        "lines-space-first",
+        (
+            "198.51.100.8 127.0.0.1",
+            "127.0.0.1",
+        ),
+        "198.51.100.8",
+        "198.51.100.8",
+    ),
+    (
+        "lines-empty-between",
+        (
+            "198.51.100.8",
+            "",
+            "127.0.0.1",
+        ),
+        "127.0.0.1",
+        "127.0.0.1",
+    ),
+    (
+        "lines-repeated-comma-last",
+        (
+            "192.0.2.1, 127.0.0.1",
+            "127.0.0.1,,",
+        ),
+        "192.0.2.1",
+        "192.0.2.1",
+    ),
+    (
+        "lines-unreadable-last",
+        (
+            "127.0.0.1",
+            "unknown",
+        ),
+        "127.0.0.1",
+        "127.0.0.1",
+    ),
+    (
+        "lines-three",
+        (
+            "198.51.100.8",
+            "127.0.0.1",
+            "127.0.0.1",
+        ),
+        "198.51.100.8",
+        "198.51.100.8",
+    ),
+]
+#: The two trust settings measured, each with the column of `SPLIT_CLIENTS` it fills.
+SPLIT_TRUST = [("loopback", "127.0.0.1", 2), ("ipv4-everything", "127.0.0.1,0.0.0.0/0", 3)]
+
+
+@pytest.mark.parametrize(
+    ("lines", "row"),
+    [(row[1], row) for row in SPLIT_CLIENTS],
+    ids=[row[0] for row in SPLIT_CLIENTS],
+)
+@pytest.mark.parametrize(
+    ("trusted", "column"),
+    [row[1:] for row in SPLIT_TRUST],
+    ids=[row[0] for row in SPLIT_TRUST],
+)
+def test_a_chain_is_cut_as_nginx_cuts_it(trusted, column, lines, row):
+    policy = IngressPolicy.from_settings(make_settings(trusted_proxies=trusted))
+    assert policy.resolve_client_address("127.0.0.1", *lines) == row[column]
+
+
+@pytest.mark.parametrize(
+    ("lines", "row"),
+    [(row[1], row) for row in SPLIT_CLIENTS],
+    ids=[row[0] for row in SPLIT_CLIENTS],
+)
+@pytest.mark.parametrize(
+    ("trusted", "column"),
+    [row[1:] for row in SPLIT_TRUST],
+    ids=[row[0] for row in SPLIT_TRUST],
+)
+async def test_the_rate_limit_address_for_a_cut_chain_is_nginxs_client(trusted, column, lines, row):
+    """What the sign-in failure ladder and the MCP registration quota key on: the address
+    the middleware writes into the request's state, with each of the header's lines a
+    header of its own in the scope, as the server hands them over."""
+    captured = {}
+
+    async def inner(scope, receive, send):
+        captured["address"] = scope["state"][CLIENT_ADDRESS_KEY]
+
+    async def send(message):
+        pass
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/auth/login",
+        "client": LOOPBACK_PEER,
+        "headers": [
+            *((b"x-forwarded-for", line.encode()) for line in lines),
+            (b"host", b"localhost"),
+        ],
+    }
+    policy = IngressPolicy.from_settings(make_settings(trusted_proxies=trusted))
+    await ForwardedClientMiddleware(inner, policy)(scope, None, send)
+    assert captured["address"] == row[column]
+
+
+#: The issue's five rows, and three of several lines, through the app: (id, the lines,
+#: nginx's client with `127.0.0.1` trusted). Picked from `SPLIT_CLIENTS` by id.
+_THROUGH_THE_APP = [
+    "issue-trailing-comma-space",
+    "issue-repeated-comma",
+    "issue-space-between",
+    "issue-leading-comma",
+    "issue-space-before-the-last",
+    "lines-two-reversed",
+    "lines-empty-last",
+    "lines-leading-comma-first",
+]
+SPLIT_APP_ROWS = [
+    pytest.param(row[1], row[2], id=row[0]) for row in SPLIT_CLIENTS if row[0] in _THROUGH_THE_APP
+]
+
+
+def test_the_rows_through_the_app_are_all_there():
+    """An id spelled wrong would drop its row from the app's test without a word."""
+    assert [param.id for param in SPLIT_APP_ROWS] == _THROUGH_THE_APP
+
+
+@pytest.mark.parametrize(("lines", "expected"), SPLIT_APP_ROWS)
+async def test_a_cut_chains_audit_row_and_budget_key_are_nginxs_client(lines, expected):
+    """The issue's reproduction through the app: a write refused for its Origin, from a
+    trusted loopback peer, carrying the chain. The stored `security_event.client_address`,
+    and the key the refusal budget counts the row under, are nginx's client."""
+    app = create_app(make_settings(trusted_proxies="127.0.0.1"), authorization=True)
+    async with app.router.lifespan_context(app):
+        transport = ASGITransport(app=app, client=LOOPBACK_PEER, raise_app_exceptions=False)
+        async with AsyncClient(
+            transport=transport, base_url="http://127.0.0.1:8000", headers={"Host": "localhost"}
+        ) as client:
+            refused = await client.patch(
+                "/settings",
+                json={"date_style": "short"},
+                headers=[
+                    ("Origin", "https://evil.example"),
+                    *(("X-Forwarded-For", line) for line in lines),
+                ],
+            )
+        budget = getattr(app.state, REFUSAL_BUDGET_ATTR)
+    assert refused.status_code == 403
+    rows = await _audit_rows(audit.ORIGIN_REJECTED)
+    assert [row.client_address for row in rows] == [expected]
+    assert budget._per_address == {expected: 1}
+
+
 # --- #110: a host setting is judged whole, by the API and by the script alike ---------
 
 #: A credential of the kind a password manager makes, where a host entry's parts go.
