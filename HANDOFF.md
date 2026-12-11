@@ -42,6 +42,24 @@ Template:
 
 ---
 
+## 2026-12-11 — Claude (Opus 5.5), lane 1 worker on the second host — #170 the suite refuses a database it did not choose
+- **Done:**
+  - PR #173 (closes #170), head `f00a06c`, branch `170-suite-refuses-other-database`. Test code and its harness only: nothing under `backend/app/` or `backend/alembic/` changed.
+  - **Merged:** `f6f4906` on 2026-12-11, on the owner's word, at `f00a06c`.
+  - `backend/tests/conftest.py` ends the session (`pytest.exit`, status 4, a fixed sentence) before it creates, migrates or empties anything unless the database is the one it chose: the chosen name against the configured one as Postgres reads a name (63 bytes); no query option on either URL; the engine's, the sessions' and Alembic's URLs against the chosen URL; and each connection asked `pg_catalog.current_database()`, before the migration, on every connection Alembic opens, and in cleanup on the session the deletes use.
+  - `tests/test_suite_database.py` (27 tests, each a nested session against a seeded throwaway stand-in, asserting its final state); 16 `guard170-` mutation cases; the harness holds 1249.
+- **Decisions:**
+  - Four review passes: the Codex connector's P2 at `ee8e5a7`; briefed round 1 GO with four P3s, folded in on the owner's word with a fifth the orchestrator found (a `?database=` query option); round 2 NO-GO (connection arguments under the chosen URL); round 3 NO-GO (a `search_path` shadow of `current_database()`). Rounds 1 to 3 were GPT-6 Sol with Daybreak Blue, after GPT-6.1 Sol refused round 1.
+  - The owner chose no round 4: the orchestrator checked the one-name fix `2b56acd` itself (the diff, the file at 27 passed, `guard170-identity-unqualified` RED) and replayed both later merges of `main`.
+  - Where the guard stops, stated in the PR's Deliberate calls: it does not hold a test that replaces the cleanup's tables with foreign tables, a custom pool class, or another server holding a database of the same name.
+- **State:**
+  - CI green at `f00a06c`. The dev database was checked read-only after every round and is as the 2026-12-10 incident left it.
+  - No migration. The second host's lane databases, stand-ins and `db` container are the worker's to remove; its worktree for this branch can go once it reports.
+- **Waiting on the owner:** nothing from this issue.
+- **Next:**
+  - #178 (the settings-refusal test's `migrate` row) depended on this and is launchable; #176 (the first-claim e2e helper and a 63-byte configured name) is its frontend sibling.
+  - `.agents/review-brief.md`'s line on scratch tests under `backend/tests/` stays: the guard is the backstop, not the procedure.
+
 ## 2026-12-11 — Claude (Opus 5.5), lane 1 worker — #160 rebind-oidc naming no principal refuses where nobody is bound
 - **Done:**
   - PR #180 (closes #160), head `b801567`, branch `160-rebind-nobody-bound-refuses`.
@@ -118,26 +136,3 @@ Template:
 - **Next:**
   - #174 and #175.
   - Never edit a lane's `.env` while its mutation harness runs: the harness's subprocesses read it.
-
-## 2026-12-10 — Claude (Opus 5.5), lane 1 worker — #142 a stored value Python cannot parse never stops a purge
-- **Done:**
-  - PR #167 (closes #142), head `29a7e02`, branch `142-unparsable-attribution`.
-  - **Merged:** `45e4de7` on 2026-12-11, on the owner's word, at `29a7e02`, the rule 17 clause approved with it. Briefed round 1 (GPT-6 Sol) was GO at `7a72533` with one P3, filed as #169; round 2 (GPT-6 Sol) was GO at `29a7e02` with no findings. Round 1's first run, on GPT-6.1 Sol, was refused and rerun on the fallback. The orchestrator replayed the merge commit `b774606`: it differs from the mechanical merge only in the counts row. Worktree and branches removed.
-  - `parse_stored` (`app/auth/mcp_oauth_state.py`) is the one catch for `ValueError` and `RecursionError`. Three readers in a purge's transaction parse through it: `state_value_opener` (the whole value), `oidc._attributions` (the attribution) and `oidc._code_issuer` (a pending code's id_token payload; Scope widened by the owner after round 1).
-  - Rule 17's clause updated in `AGENTS.md`.
-  - 32 new test runs in `tests/test_mcp_oauth_tenancy.py`. The code's payload is driven through the fake provider's callback.
-  - 5 `unparse142-*` mutation cases, all RED; the harness holds 1204.
-  - `main` at `55ce12c` merged in as `b774606`; only the counts row needed a hand edit.
-- **Decisions:**
-  - A row Python can't parse is unreadable as a whole, even under its own key.
-  - A start with nothing changed ends a damaged grant (`tenant=unknown`).
-  - An unparsable code payload reads as no issuer, which ends the code under the existing contract.
-  - The catch names two exceptions.
-  - Mutants spell `__import__("json").loads`, since `oidc.py` no longer imports `json`.
-- **State:**
-  - Codex connector: no findings at `7a72533`; no re-review asked.
-  - CI required checks green at `29a7e02`; local suite 5366 passed, 1 xfailed. No migration.
-  - Lane databases dropped.
-  - **The dev database was rebuilt during round 2** (orchestrator's note). A reviewer's scratch test outside `backend/tests/` imported app modules before the suite's fixture set the lane URL, so its migrations fixture took the dev database down to base and back to head on 2026-12-10. It holds the seed rows only and reads as unclaimed. What it held before is not known and is not recoverable. The owner has been told; a guard is proposed, not yet decided.
-- **Waiting on the owner:** whether to add a line to the review brief template about scratch tests and the database URL, and whether to file an issue for a fixture guard that refuses to migrate a database that is not a test database.
-- **Next:** #143 and #146 touch `_attributions` and `stored_attribution` next. #169 (the proxy's store read) builds its own read boundary in the library adapter; `parse_stored` doesn't reach that reader.
