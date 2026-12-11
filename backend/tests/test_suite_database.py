@@ -283,8 +283,8 @@ def test_a_session_whose_settings_were_cached_first_changes_no_database(
     test_database = INNER if given == "test_database_url" else None
     run, output = _session(tmp_path, module=module + _WRITES, test_database=test_database)
     _refused(run, output, SETTINGS_CACHED_FIRST)
-    assert "no tests ran" in output, output
     _left_alone(standin, INNER, STANDIN_TEST)
+    assert "no tests ran" in output, output
 
 
 def _other_spelling(url: URL) -> URL:

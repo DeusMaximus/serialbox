@@ -8240,6 +8240,67 @@ CASES += [
     ),
 ]
 
+# --- #170: the suite migrates and empties the database `tests/conftest.py` chose, and no
+# other. The guard has three comparisons (the chosen name against the configured one, the
+# engine's URL and Alembic's against the chosen URL) and two callers (the session's
+# migrations and each test's cleanup); each is broken on its own. The tests run sessions
+# of their own on a throwaway stand-in for the configured database, so a mutant that gets
+# past the guard changes only that.
+_CONFTEST170 = ROOT / "tests/conftest.py"
+_T170 = "tests/test_suite_database.py::"
+_CACHED170 = _T170 + "test_a_session_whose_settings_were_cached_first_changes_no_database"
+_NAMED170 = _T170 + "test_a_test_database_url_naming_the_configured_database_changes_nothing"
+_ENGINE170 = _T170 + "test_an_engine_on_another_database_is_refused"
+_REBUILT170 = (
+    _T170 + "test_an_engine_rebuilt_during_a_test_is_refused_before_the_tables_are_cleaned"
+)
+CASES += [
+    (
+        "guard170-migrations-unguarded",
+        _CONFTEST170,
+        "    refuse_another_database()\n",
+        "",
+        "suite_database and (cached_first or naming_the_configured)",
+        (
+            f"{_CACHED170}[tests.oidc_fake-test_database_url]",
+            f"{_CACHED170}[app.main-no_test_database_url]",
+            f"{_NAMED170}[as_configured]",
+        ),
+    ),
+    (
+        "guard170-configured-name-unchecked",
+        _CONFTEST170,
+        "    if _CHOSEN_URL.database == _configured_url.database:\n",
+        "    if False:\n",
+        "suite_database and naming_the_configured",
+        (f"{_NAMED170}[as_configured]", f"{_NAMED170}[host_spelled_otherwise]"),
+    ),
+    (
+        "guard170-engine-taken-on-trust",
+        _CONFTEST170,
+        "    resolved = _engine_urls()\n",
+        "    resolved = {_CHOSEN_URL}\n",
+        "suite_database and engine",
+        (_ENGINE170, _REBUILT170),
+    ),
+    (
+        "guard170-alembic-unchecked",
+        _CONFTEST170,
+        "        resolved.add(_alembic_url())\n",
+        "        pass\n",
+        "suite_database and alembic_resolving",
+        (_T170 + "test_alembic_resolving_another_database_is_refused",),
+    ),
+    (
+        "guard170-cleanup-unguarded",
+        _CONFTEST170,
+        "    refuse_another_database(alembic=False)\n",
+        "",
+        "suite_database and rebuilt_during",
+        (_REBUILT170,),
+    ),
+]
+
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.
 TEST_FILES = ["tests"]
