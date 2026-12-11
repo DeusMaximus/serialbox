@@ -233,11 +233,19 @@ mechanism.
     proxy's state store (client registrations, consent transactions, authorization
     codes, token mappings: registration is anonymous by protocol, so a row per
     registration would let anyone fill the table; the grants issued and ended are
-    audited, each ending in the tenant the grant was issued in, which its row keeps
-    beside the encrypted record with its client's fingerprint, so that a purge that
-    cannot open the record still attributes it, and an ending nothing attributes, a
-    grant's from before #124 or one whose row Python cannot parse (#142), says
-    `tenant=unknown`), and the `last_used_at` touches
+    audited, each ending recorded field by field from what the purge can use: its client
+    from the grant's record whenever the purge can open it (the fingerprint of the client
+    id the record holds, or of none), and only when it cannot from what the grant's row
+    keeps beside the record; its tenant from the record when the purge can open it and it
+    names one, and otherwise from what the row keeps beside it. What the row keeps is the
+    grant's tenant and its client's fingerprint (#124). That attribution is what the
+    row's last writer stored, believed as written, and not proof of whose grant it is:
+    nothing binds it to its grant, so a row rewritten to name another tenant or another
+    client, in the shape written, ends under what it says wherever the record does not
+    supply that field (#143). The purge uses it only when
+    it is of the shape written, Python can parse it (#142) and it names a tenant that
+    exists (#143); a readable record's own tenant is not yet checked for existence. An
+    ending with a tenant from neither says `tenant=unknown`), and the `last_used_at` touches
     on sessions and tokens. Also declared
     (#2, and #3 for the two rows revision 001 adds): the schema's own seed rows — the
     default tenant, the instance-settings singleton, the default tenant's settings row
@@ -471,8 +479,11 @@ mechanism.
     and nowhere else. A real third-party domain appears only where a working endpoint
     is the point: the package, image and source hosts a build or install command
     fetches from, and a public service's published callback named in configuration
-    documentation so an operator can admit it. Never a person's, a household's or a
-    deployment's own domain. (brief → *Architecture carried over*, *Ways of working*;
+    documentation so an operator can admit it. A link a dependency writes into its
+    own error text (pydantic's documentation link under a settings refusal, #149) stays
+    as the dependency wrote it, in the record that keeps that text and where a PR quotes
+    it as measured output; no file of the project's spells one. Never a person's, a
+    household's or a deployment's own domain. (brief → *Architecture carried over*, *Ways of working*;
     *Open decisions*, Name and licence.)
     *Prevents:* a person's or a deployment's own domain, or a home-network detail, in
     a history that is public.

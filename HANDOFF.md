@@ -42,6 +42,45 @@ Template:
 
 ---
 
+## 2026-12-11 — Claude (Opus 5.5), lane 1 worker — #143 a grant's attribution is believed only as written
+- **Done:**
+  - PR #171 (closes #143), head `46a0828`, branch `143-attribution-claim-narrowed`.
+  - **Merged:** `7a5cf9f` on 2026-12-11, on the owner's word, at `46a0828`, with rule 17's rewritten clause and the `docs/schema.md` → `mcp_oauth_state` line approved with it. Worktree and branches removed.
+  - `oidc._attributions` drops any attribution naming no tenant that exists, read in the purge's transaction, so that ending says `tenant=unknown` and the purge completes (on `main` the foreign key failed and the purge rolled back).
+  - Briefed round 1 (GPT-6.1 Sol) GO at `b5aa6bb` with three P3s. Finding 3's wording was folded in on the owner's word (`8300c4e`, after `main` at `3e4d5e3` was merged in as `bd71acb`, replayed by the orchestrator).
+  - Briefed round 2 (GPT-6.1 Sol) GO at `8300c4e` with one P3: the client's fallback was stated as broadly as the tenant's. Fixed as `46a0828`, prose only; the orchestrator checked that diff against `oidc.py` itself, with no third round.
+  - 21 new test runs in `tests/test_mcp_oauth_tenancy.py`; 3 `claim143-*` mutation cases; the harness holds 1219.
+- **Decisions:**
+  - Remedy 2 as settled: nothing binds an attribution to its grant.
+  - The tenant check sits in `_attributions`; the whole attribution is dropped, client included.
+  - Round 1's findings 1 and 2 are #177 (one rule resolves an ending's tenant and client and holds it through the insert). The owner's decision is on that issue: a readable record naming a tenant that does not exist ends `tenant=unknown`, with no fallback.
+- **State:**
+  - CI green at `46a0828`. Local suite at `8300c4e`: 5516 passed, 1 xfailed.
+  - No migration. Lane database dropped; the dev database was not touched.
+  - Rule 17 says "a readable record's own tenant is not yet checked for existence": #177 closes that and rewrites the sentence.
+- **Waiting on the owner:** nothing from this issue.
+- **Next:**
+  - #160 (depended on this) is launchable; #177 needs its readiness lines checked against `main` first.
+  - PR #173 (#170) and #150's PR each add to `mutation_test.py` and the counts row: each takes `main` in with a merge commit before it merges.
+
+## 2026-12-11 — Claude (Opus 5.5), lane 2 worker — #149 the API's start shows a settings refusal
+- **Done:**
+  - PR #172 (closes #149), head `8f01f66`, branch `149-startup-refusal-shown`.
+  - **Merged:** `3e4d5e3` on 2026-12-11, on the owner's word, at `8f01f66`, rule 20's two sentences approved with it. Briefed round 1 (GPT-6.1 Sol) was GO with one P3, filed as #174 (pydantic's own type errors in the start matrix). #175 filed from the author's follow-up measurement (`--reload` and `--workers N`: a child's uncaught exception bypasses the hook). The orchestrator ran one recognition mutant and one refused start at the head. Worktree and branches removed.
+  - `app.main` builds `Settings` before the app and passes that `ValidationError` to the log hygiene. The uncaught-exception hook recognises that exact object and writes one record: the server's sentence plus the refusal's text.
+  - Rule 20's text updated.
+  - 58 start rows run through the shipped command, plus controls and 12 `start149-` mutation cases; the harness holds 1216.
+  - CI green. Codex connector clean at `8f01f66`.
+- **Decisions:** the seven Deliberate calls in the PR body. Finding 1 is accepted as a follow-up, not fixed in this PR.
+- **State:**
+  - Suite 5495 passed, 1 xfailed, at `8f01f66`.
+  - Lane database dropped; Compose project and images removed.
+  - No migration.
+- **Waiting on the owner:** whether pydantic's documentation link, which the refusal's text now puts in the api's log (and which PR #172's body quotes as recorded output), gets an allowance sentence in rule 23. It appears in no tracked file.
+- **Next:**
+  - #174 and #175.
+  - Never edit a lane's `.env` while its mutation harness runs: the harness's subprocesses read it.
+
 ## 2026-12-10 — Claude (Opus 5.5), lane 1 worker — #142 a stored value Python cannot parse never stops a purge
 - **Done:**
   - PR #167 (closes #142), head `29a7e02`, branch `142-unparsable-attribution`.
@@ -96,37 +135,3 @@ Template:
 - **State:** CI green at `f25ddad`; suite there 5334 passed, 1 xfailed. Lane database, images and containers removed; worktree and branch removed by the orchestrator. No migration.
 - **Waiting on the owner:** nothing.
 - **Next:** rule 22's sentence holds for authority ports and the web image's script, not for the paths in #132's comment, until #132 lands. #163 to #166 and the other settings issues share `backend/app/config.py`.
-
-## 2026-12-09 — Claude Code (Opus 5.5, worker, lane 1) — #121: recovery refuses a principal it would leave unable to sign in
-- **Merged:** PR #156 at `7c8a5fb`, squashed to `246cfd0` on the owner's word on 2026-12-10. #121 is closed. The owner approved call 1 (the other-administrator check counts every tenant). Filed on the owner's word: #159 (the refusal snapshot's missing tables and columns; M0), #160 (a rebind that acts on nobody still ends every session and grant; M0), #161 (a misleading "already claimed"; M1) and #162 (two administrators left unbound in OIDC mode can't be bound; M1).
-- **Done:**
-  - PR #156 (closes #121), head `7c8a5fb` (merges `main` at `dca528a` into `f8b09cb`). `app/services/auth.py`: `recovery_principal` refuses a named principal with no membership (`NO_MEMBERSHIP`, via `_with_a_membership`). `app/services/oidc.py`: `recovery_rebind_oidc` refuses a target that is not an administrator (`NOT_AN_ADMINISTRATOR`) and, in OIDC mode, any target while another administrator in any tenant has no binding (`ANOTHER_ADMINISTRATOR_UNBOUND`); both under the write gate, before any write. `app/auth/recovery.py`: a success's message names the next step for the mode (`RESET_NEXT`, `REBIND_NEXT`).
-  - Tests in `tests/test_sign_in_changes.py`, 92 new: 38 refusal rows (both modes, two tenants, a snapshot of their own), the 48-cell sweep that does what each success message says, the claim's every-tenant count, the counts-only-other-administrators test, the default target that is a user, and a write-gate ordering test.
-  - 23 `way121-` cases, all RED at both heads. `.agents/testing-and-review.md`: counts row and case list.
-  - Briefed round 1 (Codex, GPT-6.1 Sol) at `7c8a5fb`: GO, one P3. Answered on the PR (no push). The P3 was reproduced at `7c8a5fb` (38 passed under the mutant). The PR body was corrected where it said the refusal tests show nothing is written, and its Coverage record gained round 1 and the known limit that the success report assumes the command and the API share `AUTH_MODE`.
-- **Decisions:** seven deliberate calls in the PR body. The ones a reviewer is likeliest to test: the other-administrator check counts every tenant, because the claim does; it holds in OIDC mode only, as settled; a success's message depends on the mode; `reset-password` on a user still succeeds.
-- **State:** CI green at `f8b09cb` and `7c8a5fb`. Local suite at `7c8a5fb`: 5147 passed, 1 xfailed; ruff clean. Negative control on `main`: 79 red / 13 green among the new tests, the file's 193 others green. The Codex connector's opening pass at `f8b09cb` had no findings; Greptile none (quota). Lane 1 database dropped. No migration. Worktree and branch removed by the orchestrator.
-- **Waiting on the owner:** nothing.
-- **Next:** #153, #158, #126 and #159 share `tests/test_sign_in_changes.py`.
-
-## 2026-12-09 — Claude Code (Opus 5.5, worker, lane 1, the second host) — #144: a tool is held by the function it was made from; round 1 GO
-- **Merged:** PR #152 at `7ff01b2`, squashed to `ca86232` on the owner's word. #144 is closed. Filed on the owner's word: #157 (a same-task test that `_CALLED` is cleared, and a `decl144-` case for the reset mutant; M1) and #158 (#119's argparse-template test fails on an older 3.12 patch release; M0).
-- **Done:**
-  - PR #152, head `7ff01b2` (a merge of `main` at `75e489c` into the branch). `app/mcp.py` holds each tool as a `HeldTool`: its function, by identity, with the constants its arguments declare and their names.
-  - `ArgumentRefusals` resolves the tool a call runs and sets `_CALLED` for the call. The refusal and the record FastMCP keeps beside it show only that tool's own constants. Nothing is shown for a tool the snapshot doesn't hold, for a call that names a version, or outside a dispatched call.
-  - Six tests in `tests/test_declared_only.py`; nine `decl144-*` mutation cases; four #64/#67 cases re-anchored; one sentence in rule 20; the harness at 1154 cases.
-  - Answered briefed round 1 on the PR and recorded it in the Coverage record.
-- **Decisions:**
-  - "The same tool" is the function, not the component object (`_identity`).
-  - The kept record is rendered per call, not against every declared tool at once. This also fixes the sibling where a late tool under a new name kept another tool's constant.
-  - A call that names a version fails closed.
-  - Known window, listed in the PR: a tool replaced between the two lookups inside one call. Known limit, from the review: a bound method accessed anew, or a newly built `partial`, is not held.
-- **State:**
-  - CI green at `7ff01b2` (5055 passed, 1 xfailed). Codex's opening pass at `9dbcbaf` had no findings, with no re-review.
-  - Briefed round 1 (Codex, GPT-6.1 Sol) is GO at `7ff01b2`, with no P1 to P3 findings. The orchestrator replayed the merge of `main` (it differs from a mechanical merge only in the two conflicted files) and killed a mutant of its own.
-  - On the second host the local suite fails one #119 test on CPython 3.12.3 (#158). It fails the same way on `main` there, and CI on a later patch release passes.
-- **Waiting on the owner:** nothing from this issue.
-- **Next:**
-  - #155 (#127) and #156 (#121) take `main` at `ca86232` in before their briefed rounds: the harness's counts row conflicts.
-  - On the second host: this branch's worktree (clean, at `7ff01b2`) and #118's remain. `serialbox-db-1` is stopped, and only the main checkout's `serialbox` database is in it.
-  - A thread on the second host cannot message the orchestrator's thread (environment not linked): read its final message instead.
