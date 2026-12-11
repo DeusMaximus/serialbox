@@ -8248,8 +8248,8 @@ CASES += [
 # rendering, and the one record.
 _T149 = _T61 + "test_the_api_start_"
 _K149 = (
-    "api_start or held or same_text or start_did_not_raise or import_that_fails_inside "
-    "or handed_no_exception"
+    "api_start or held_refusal or same_text or only_a_validation_error_is_held "
+    "or start_did_not_raise or import_that_fails_inside or handed_no_exception"
 )
 _ISSUE149 = ("not-a-cidr", "mapped")
 CASES += [
