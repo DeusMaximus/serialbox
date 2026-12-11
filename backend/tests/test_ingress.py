@@ -64,7 +64,7 @@ from app.ingress import (
     normalize_host,
     normalize_origin,
 )
-from app.main import build_mcp_app, create_app
+from app.main import REFUSAL_BUDGET_ATTR, build_mcp_app, create_app
 from app.models import SecurityEvent
 from app.services import audit
 
@@ -1927,6 +1927,182 @@ def test_the_script_and_the_api_agree_on_generated_mapped_entries():
         if said != verdict
     ]
     assert disagreements == []
+
+
+# --- #150: a dotted 255.255.255.255 is no hop to nginx, and so none to the API ---------
+
+#: How nginx 1.27 reads each hop, measured in the web image built from `main` at `7a845d0`
+#: as #117's rows were: one container per `TRUSTED_PROXIES` value, a request from
+#: 127.0.0.1 inside it carrying the chain, and the access record's `$remote_addr`. Each
+#: answer was the same in a chain of two and of three. Literals, never either side's
+#: answer; the commands and the records are in the PR body. (id, the hop, nginx's client
+#: with `127.0.0.1` trusted, nginx's client with `127.0.0.1,0.0.0.0/0` trusted.)
+BROADCAST_CLIENTS = [
+    # The issue's four rows: three dotted spellings nginx cannot read, so the walk stops
+    # at the trusted peer, and the hex one it reads, which an IPv4 `/0` trusts as
+    # `255.255.255.255`.
+    ("dotted", "255.255.255.255", "127.0.0.1", "127.0.0.1"),
+    ("dotted-mapped", "::ffff:255.255.255.255", "127.0.0.1", "127.0.0.1"),
+    ("dotted-compatible", "::255.255.255.255", "127.0.0.1", "127.0.0.1"),
+    ("hex-mapped", "::ffff:ffff:ffff", "::ffff:255.255.255.255", "198.51.100.8"),
+    # The dotted tail in other spellings, of other addresses, and with a port.
+    ("dotted-mapped-capitals", "::FFFF:255.255.255.255", "127.0.0.1", "127.0.0.1"),
+    ("dotted-mapped-no-gap", "0:0:0:0:0:ffff:255.255.255.255", "127.0.0.1", "127.0.0.1"),
+    ("dotted-compatible-no-gap", "0:0:0:0:0:0:255.255.255.255", "127.0.0.1", "127.0.0.1"),
+    ("dotted-tail-after-a-gap", "2001:db8::255.255.255.255", "127.0.0.1", "127.0.0.1"),
+    ("dotted-tail-no-gap", "2001:db8:1:2:3:4:255.255.255.255", "127.0.0.1", "127.0.0.1"),
+    ("dotted-with-a-port", "255.255.255.255:80", "127.0.0.1", "127.0.0.1"),
+    ("dotted-mapped-with-a-port", "[::ffff:255.255.255.255]:80", "127.0.0.1", "127.0.0.1"),
+    # The same 32 bits in hex, which both read, and the compatible address in hex, which
+    # no IPv4 network trusts.
+    ("hex-mapped-no-gap", "0:0:0:0:0:ffff:ffff:ffff", "::ffff:255.255.255.255", "198.51.100.8"),
+    ("hex-mapped-capitals", "::FFFF:FFFF:FFFF", "::ffff:255.255.255.255", "198.51.100.8"),
+    ("hex-mapped-with-a-port", "[::ffff:ffff:ffff]:80", "::ffff:255.255.255.255", "198.51.100.8"),
+    ("hex-compatible", "::ffff:ffff", "::255.255.255.255", "::255.255.255.255"),
+    # One below it, dotted, which both read.
+    ("dotted-one-below", "255.255.255.254", "255.255.255.254", "198.51.100.8"),
+    ("dotted-mapped-one-below", "::ffff:255.255.255.254", "::ffff:255.255.255.254", "198.51.100.8"),
+    ("dotted-compatible-one-below", "::255.255.255.254", "::255.255.255.254", "::255.255.255.254"),
+]
+#: The two trust settings measured, each with the column of `BROADCAST_CLIENTS` it fills.
+BROADCAST_TRUST = [("loopback", "127.0.0.1", 2), ("ipv4-everything", "127.0.0.1,0.0.0.0/0", 3)]
+BROADCAST_CHAINS = [
+    ("chain-of-two", f"{CLIENT}, {{hop}}"),
+    ("chain-of-three", f"{CLIENT}, {{hop}}, 127.0.0.1"),
+]
+
+
+@pytest.mark.parametrize(
+    ("hop", "row"),
+    [(row[1], row) for row in BROADCAST_CLIENTS],
+    ids=[row[0] for row in BROADCAST_CLIENTS],
+)
+@pytest.mark.parametrize(
+    ("trusted", "column"),
+    [row[1:] for row in BROADCAST_TRUST],
+    ids=[row[0] for row in BROADCAST_TRUST],
+)
+@pytest.mark.parametrize(
+    "chain", [row[1] for row in BROADCAST_CHAINS], ids=[row[0] for row in BROADCAST_CHAINS]
+)
+def test_a_broadcast_hop_resolves_to_the_client_nginx_resolves_it_to(
+    chain, trusted, column, hop, row
+):
+    policy = IngressPolicy.from_settings(make_settings(trusted_proxies=trusted))
+    assert policy.resolve_client_address("127.0.0.1", chain.format(hop=hop)) == row[column]
+
+
+#: A raw peer is a socket's address, which nginx holds as an address and never reads from
+#: text (the image listens on IPv4 alone, so it cannot be measured there): the API reads
+#: one whole, whatever its last 32 bits. (id, the peer, the trust, the client.)
+BROADCAST_PEERS = [
+    ("mapped-trusted-by-ipv4-everything", "::ffff:255.255.255.255", "0.0.0.0/0", CLIENT),
+    ("ipv4-trusted-by-ipv4-everything", "255.255.255.255", "0.0.0.0/0", CLIENT),
+    (
+        "mapped-untrusted-spelled",
+        "0:0:0:0:0:FFFF:255.255.255.255",
+        "127.0.0.1",
+        "::ffff:255.255.255.255",
+    ),
+    (
+        "compatible-untrusted-spelled",
+        "0:0:0:0:0:0:255.255.255.255",
+        "127.0.0.1",
+        "::255.255.255.255",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("peer", "trusted", "expected"),
+    [row[1:] for row in BROADCAST_PEERS],
+    ids=[row[0] for row in BROADCAST_PEERS],
+)
+def test_a_raw_peer_is_read_whole_whatever_its_last_32_bits(peer, trusted, expected):
+    policy = IngressPolicy.from_settings(make_settings(trusted_proxies=trusted))
+    assert policy.resolve_client_address(peer, CLIENT) == expected
+
+
+#: nginx's `$remote_addr` for the two hex hops above, which it hands the API in the
+#: bundled header: its output, kept as it is, never read again as a hop.
+@pytest.mark.parametrize(
+    "spelled", ["::ffff:255.255.255.255", "::255.255.255.255"], ids=["mapped", "compatible"]
+)
+async def test_the_bundled_header_keeps_a_broadcast_client_nginx_wrote(spelled):
+    captured = {}
+
+    async def inner(scope, receive, send):
+        captured["address"] = scope["state"][CLIENT_ADDRESS_KEY]
+
+    async def send(message):
+        pass
+
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/",
+        "client": ("172.20.0.4", 5000),
+        "headers": [(BUNDLED_CLIENT_HEADER.encode(), spelled.encode()), (b"host", b"localhost")],
+    }
+    policy = IngressPolicy.from_settings(make_settings(serialbox_bundled_ingress=True))
+    await ForwardedClientMiddleware(inner, policy)(scope, None, send)
+    assert captured["address"] == spelled
+
+
+#: The issue's four rows, with nginx's client for each from a trusted loopback peer.
+BROADCAST_ISSUE_ROWS = [
+    pytest.param("255.255.255.255", "127.0.0.1", id="dotted"),
+    pytest.param("::ffff:255.255.255.255", "127.0.0.1", id="dotted-mapped"),
+    pytest.param("::255.255.255.255", "127.0.0.1", id="dotted-compatible"),
+    pytest.param("::ffff:ffff:ffff", "::ffff:255.255.255.255", id="hex-mapped"),
+]
+
+
+@pytest.mark.parametrize(("hop", "expected"), BROADCAST_ISSUE_ROWS)
+async def test_the_rate_limit_address_for_a_broadcast_hop_is_nginxs_client(hop, expected):
+    """What the sign-in failure ladder and the MCP registration quota key on
+    (`audit.client_address_of`): the address the middleware writes into the request's
+    state."""
+    captured = {}
+
+    async def inner(scope, receive, send):
+        captured["address"] = scope["state"][CLIENT_ADDRESS_KEY]
+
+    async def send(message):
+        pass
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/auth/login",
+        "client": LOOPBACK_PEER,
+        "headers": [(b"x-forwarded-for", f"{CLIENT}, {hop}".encode()), (b"host", b"localhost")],
+    }
+    policy = IngressPolicy.from_settings(make_settings(trusted_proxies="127.0.0.1"))
+    await ForwardedClientMiddleware(inner, policy)(scope, None, send)
+    assert captured["address"] == expected
+
+
+@pytest.mark.parametrize(("hop", "expected"), BROADCAST_ISSUE_ROWS)
+async def test_a_refused_requests_audit_row_and_budget_key_are_nginxs_client(hop, expected):
+    """The issue's reproduction through the app: a write refused for its Origin, from a
+    trusted loopback peer, with the hop last in the chain. The stored
+    `security_event.client_address`, and the key the refusal budget counts the row under,
+    are nginx's client: the peer for a dotted hop, the hop for the hex one."""
+    app = create_app(make_settings(trusted_proxies="127.0.0.1"), authorization=True)
+    async with app.router.lifespan_context(app):
+        transport = ASGITransport(app=app, client=LOOPBACK_PEER, raise_app_exceptions=False)
+        async with AsyncClient(
+            transport=transport, base_url="http://127.0.0.1:8000", headers={"Host": "localhost"}
+        ) as client:
+            refused = await json_write(
+                client, Origin="https://evil.example", **{"X-Forwarded-For": f"{CLIENT}, {hop}"}
+            )
+        budget = getattr(app.state, REFUSAL_BUDGET_ATTR)
+    assert refused.status_code == 403
+    rows = await _audit_rows(audit.ORIGIN_REJECTED)
+    assert [row.client_address for row in rows] == [expected]
+    assert budget._per_address == {expected: 1}
 
 
 # --- #110: a host setting is judged whole, by the API and by the script alike ---------
