@@ -42,6 +42,25 @@ Template:
 
 ---
 
+## 2026-12-11 — Claude (Opus 5.5), lane 2 worker — #150 a dotted 255.255.255.255 is a hop neither nginx nor the API reads
+- **Done:**
+  - PR #179 (closes #150), head `df3fa77`, branch `150-dotted-broadcast-hop`.
+  - **Merged:** `9a56aa2` on 2026-12-11, on the owner's word, at `df3fa77`, with rule 22's new sentence approved with it. Briefed round 1 (GPT-6.1 Sol) was GO with one P3; the reviewer built the web image from the head and compared nginx with the API on 1,814 chains. The orchestrator ran `map150-dotted-broadcast-read` at the head (RED). Worktree and branches removed.
+  - `app/ingress.py`:
+    - `_parse_hop` reads an `X-Forwarded-For` hop by nginx's grammar: no hop with a dot whose last 32 bits are all set.
+    - The walk tests the parsed address (`IngressPolicy.trusts`, new) and never re-parses its own spelling.
+    - The raw peer and the bundled header are read whole.
+  - 86 new tests in `tests/test_ingress.py`; 46 red / 40 green on `main` at `7a845d0`.
+  - 8 `map150-` cases; two `map117-` cases re-anchored. The harness holds 1227.
+- **Decisions:** the seven Deliberate calls in the PR body. Only the broadcast is fixed; the other classes the sweep found are issues.
+- **State:**
+  - CI green at `df3fa77`; suite 5602 passed, 1 xfailed, locally and in CI.
+  - Lane database dropped; Docker image, containers and scratch worktrees removed. No migration.
+- **Waiting on the owner:** #184's decision (nginx reads hops the API refuses: which side changes, or a declared limit in rule 22). It carries the `owner` label and is not ready until then.
+- **Next:**
+  - Filed from this PR, all M0, rule 22, `briefed-review` with a Docker leg, and all sharing `app/ingress.py` and `tests/test_ingress.py` (so no two share a wave, nor with #131 or #133): #181 (non-space whitespace at a hop's edge), #182 (port `0`; reuses `hostnames.is_port`), #183 (seven groups and a trailing `::`), #184 (the other direction), #185 (how a chain is split: the reviewer's finding).
+  - PR #173 (#170) and PR #180 (#160) each add to `mutation_test.py` and the counts row: each takes `main` in with a merge commit before it merges.
+
 ## 2026-12-11 — Claude (Opus 5.5), lane 1 worker — #143 a grant's attribution is believed only as written
 - **Done:**
   - PR #171 (closes #143), head `46a0828`, branch `143-attribution-claim-narrowed`.
@@ -118,20 +137,3 @@ Template:
 - **State:** suite at `e061b54`: 5334 passed, 1 xfailed. `snap159-` 5/5 RED and `way121-` 23/23 RED, both run locally. Lane database `serialbox_test_159` dropped. No migration.
 - **Waiting on the owner:** nothing.
 - **Next:** #142 (lane 1, PR #167) also appends to `backend/mutation_test.py` and the counts row: it takes `main` in with a merge commit, and the counts should then be 1199 plus #142's cases. #126, #153 and #158 share `test_sign_in_changes.py`: their refusal tests can use `RECOVERY_TABLES` and `_what_any_recovery_writes`.
-
-## 2026-12-09 — Claude (Opus 5.5), lane 2 worker — #127 a port is at most five digits as written
-- **Merged:** PR #155 at `f25ddad` (a merge of `main` at `246cfd0` into `6bb8925`, which the orchestrator replayed: it differs from a mechanical merge only in `backend/mutation_test.py` and the counts row), squashed to `b3c5995` on the owner's word on 2026-12-10. #127 is closed. The owner approved the stricter-policy list, the rule 22 sentence as written and `WEB_PORT`'s inclusion. Filed on the owner's word: #163 (an IPv6 origin never matches), #164 (FastMCP's guard keeps a terminal dot), #165 (a host spelled as no browser sends it), #166 (a padded redirect port never matches the normalised callback), all M0, and a comment on #132 for `DATABASE_URL`'s query and the `PG*` environment ports.
-- **Done:**
-  - PR #155 (closes #127), head `6bb8925` at review; `main` at `dca528a` merged in as `ec98ecc`.
-  - `hostnames.is_port` bounds the raw text at five digits before `int()`, and the web image's `serialbox_is_port` does the same.
-  - Every setting that holds a port now judges it, on the text its own reader converts: ALLOWED_HOSTS, WEB_BIND, PUBLIC_BASE_URL, ALLOWED_ORIGINS, OIDC_ISSUER, the redirect patterns' literal port, DATABASE_URL's authority port, POSTGRES_PORT and WEB_PORT.
-  - New rule 22 sentence in `AGENTS.md`.
-  - 19 `port127-` mutation cases; 10 cases re-anchored, 2 retired, 3 re-pointed. The harness holds 1194 cases after both of this wave's merges.
-  - Codex connector: no findings at `3425d9d`. Briefed round 1: GO at `6bb8925` with two P3s, answered without a push.
-- **Decisions:**
-  - WEB_PORT is included in the bound although the readiness list omits it.
-  - The whole `is_port` predicate applies to OIDC_ISSUER, POSTGRES_PORT, DATABASE_URL and the redirect literal. Round 1 corrected the rationale: this is a stricter policy that refuses some spellings that worked before (`+5432`, `54_32`, a spaced port, non-ASCII digits, and a database port of 0). The PR body lists them under Deliberate calls.
-  - The origin tests leave IPv6 and terminal-dot hosts out of the whole-decision comparison, because of two existing defects (#163, #164).
-- **State:** CI green at `f25ddad`; suite there 5334 passed, 1 xfailed. Lane database, images and containers removed; worktree and branch removed by the orchestrator. No migration.
-- **Waiting on the owner:** nothing.
-- **Next:** rule 22's sentence holds for authority ports and the web image's script, not for the paths in #132's comment, until #132 lands. #163 to #166 and the other settings issues share `backend/app/config.py`.
