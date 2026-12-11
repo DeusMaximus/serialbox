@@ -8364,7 +8364,9 @@ CASES += [
     # The connection itself is asked where it is, at each place the guard asks it: the
     # engine's and a session's before migrating, each connection Alembic opens, and the
     # cleanup's session before its first delete. Each row steers one of them with
-    # `connect_args` under the chosen URL (briefed round 2's construction).
+    # `connect_args` under the chosen URL (briefed round 2's construction). The function is
+    # asked by its `pg_catalog` name: a shadow ahead of it on a `search_path` a connection
+    # argument sets answers otherwise (briefed round 3's construction).
     (
         "guard170-engine-connection-unchecked",
         _CONFTEST170,
@@ -8388,6 +8390,17 @@ CASES += [
         "    if False:\n",
         "suite_database and alembic_steered",
         (_T170 + "test_alembic_steered_by_connection_arguments_is_refused",),
+    ),
+    (
+        "guard170-identity-unqualified",
+        _CONFTEST170,
+        '_CONNECTED_TO = "SELECT pg_catalog.current_database()"\n',
+        '_CONNECTED_TO = "SELECT current_database()"\n',
+        "suite_database and shadows_the_identity_function",
+        (
+            _T170
+            + "test_sessions_steered_to_a_database_that_shadows_the_identity_function_are_refused",
+        ),
     ),
     (
         "guard170-cleanup-connection-unchecked",

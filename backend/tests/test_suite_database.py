@@ -135,6 +135,21 @@ async def _admin(*statements: str) -> None:
         await engine.dispose()
 
 
+async def _admin_on(url: URL, *statements: str) -> None:
+    """Statements run on one of this file's throwaway databases, outside `public`."""
+    engine = create_async_engine(url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
+    try:
+        async with engine.connect() as conn:
+            for statement in statements:
+                await conn.exec_driver_sql(statement)
+    finally:
+        await engine.dispose()
+
+
+def _literal(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
 async def _drop(*urls: URL) -> None:
     await _admin(*(f"DROP DATABASE IF EXISTS {_quoted(url.database)} WITH (FORCE)" for url in urls))
 
@@ -618,6 +633,41 @@ def test_alembic_steered_by_connection_arguments_is_refused(tmp_path, standin):
     run, output = _session(
         tmp_path, standin, module=textwrap.dedent(module) + _WRITES, test_database=INNER
     )
+    _refused_before_migrating(run, output, standin)
+
+
+def test_sessions_steered_to_a_database_that_shadows_the_identity_function_are_refused(
+    tmp_path, standin
+):
+    """The stand-in holds a `current_database()` of its own, in a schema of its own, that
+    answers with the chosen database's name; the sessions are rebuilt on an engine whose
+    connections reach the stand-in with that schema first on their `search_path`. The
+    conftest asks `pg_catalog`'s function by name, so the shadow never answers. The
+    construction is briefed round 3's, at `0e5f802` (#170)."""
+    asyncio.run(
+        _admin_on(
+            standin.url,
+            "CREATE SCHEMA shadow170",
+            "CREATE FUNCTION shadow170.current_database() RETURNS name LANGUAGE sql "
+            f"AS $$ SELECT {_literal(INNER.database)}::name $$",
+        )
+    )
+    module = (
+        "from tests.conftest import *  # noqa: F403\n"
+        + _STEERED
+        + "\napp.db._sessionmaker = async_sessionmaker(\n"
+        + "    create_async_engine(\n"
+        + "        _CHOSEN_URL,\n"
+        + "        connect_args={\n"
+        + '            "database": _configured_url.database,\n'
+        + '            "server_settings": {"search_path": "shadow170,pg_catalog,public"},\n'
+        + "        },\n"
+        + "        poolclass=NullPool,\n"
+        + "    ),\n"
+        + "    expire_on_commit=False,\n"
+        + ")\n"
+    )
+    run, output = _session(tmp_path, standin, module=module + _WRITES, test_database=INNER)
     _refused_before_migrating(run, output, standin)
 
 

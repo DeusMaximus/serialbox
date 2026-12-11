@@ -194,8 +194,11 @@ def refuse_a_moved_engine() -> None:
 #: database it reached, whatever its URL, its connection arguments or its factory said.
 #: SQLAlchemy lays a URL's query, `connect_args` and a `creator` over the URL's path, and
 #: none of them shows in `engine.url`, so a URL compared above can name the chosen
-#: database while the connection made from it is elsewhere.
-_CONNECTED_TO = "SELECT current_database()"
+#: database while the connection made from it is elsewhere. The function is named in
+#: `pg_catalog`, where Postgres keeps it: unqualified, it is looked up on the
+#: connection's `search_path`, which a connection argument sets, and a function of that
+#: name in a schema ahead of `pg_catalog` would answer instead.
+_CONNECTED_TO = "SELECT pg_catalog.current_database()"
 
 
 def _reaches_the_chosen(name: str) -> bool:
