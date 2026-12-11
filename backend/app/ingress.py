@@ -209,7 +209,9 @@ def _parse_ip(value: str) -> IPv4Address | IPv6Address:
 
     A scope id is local interface metadata, not a forwarded IP address. Validate
     the whole bracket/port spelling before removing it, so ignored suffixes cannot
-    turn arbitrary forwarded text into verified audit attribution.
+    turn arbitrary forwarded text into verified audit attribution. A port is read as
+    nginx's `ngx_parse_addr_port` reads a hop's (#182): ASCII digits, as many as are
+    written, valued 1 to 65535 (`_is_hop_port`).
     """
     value = value.strip()
     if "%" in value:
@@ -223,11 +225,21 @@ def _parse_ip(value: str) -> IPv4Address | IPv6Address:
             port = tail[1:]
     elif value.count(":") == 1:
         value, port = value.rsplit(":", 1)
-    if port is not None and (
-        not port or len(port) > 5 or not port.isascii() or not port.isdecimal() or int(port) > 65535
-    ):
+    if port is not None and not _is_hop_port(port):
         raise ValueError("Malformed forwarded address port")
     return ip_address(value)
+
+
+def _is_hop_port(port: str) -> bool:
+    """A hop's port as nginx reads it: `ngx_atoi` counts no digits and refuses only a value
+    past what it can hold, and `ngx_parse_addr_port` a value of 0 or past 65535. So
+    leading zeros are any number, unlike a setting's port (`hostnames.is_port`, #127),
+    which is one number to readers that count digits. The zeros are dropped before the
+    value is read, so a long run of them never meets `int()`'s digit limit."""
+    if not port or not port.isascii() or not port.isdecimal():
+        return False
+    digits = port.lstrip("0")
+    return 0 < len(digits) <= 5 and int(digits) <= 65535
 
 
 #: A dotted quad's 32 bits all set. nginx's `ngx_inet_addr` answers a dotted quad with its
@@ -236,17 +248,37 @@ def _parse_ip(value: str) -> IPv4Address | IPv6Address:
 #: (`ngx_parse_addr`) and as an IPv6 address's tail (`ngx_inet6_addr`), wherever the tail
 #: stands. Hex is read digit by digit: `::ffff:ffff:ffff` is an address to both.
 _DOTTED_ALL_ONES = 0xFFFFFFFF
+#: The colons in seven groups and a trailing `::`: six between the groups, and the gap's two.
+#: An address that ends in `::` and has eight is the one nginx refuses (#183); Python reads
+#: no address with more.
+_SEVEN_GROUPS_AND_A_GAP = 8
 
 
 def _parse_hop(value: str) -> IPv4Address | IPv6Address:
     """A hop of `X-Forwarded-For`, read as nginx's realip module reads it: what `_parse_ip`
-    reads, less a dotted `255.255.255.255`. A dot can only stand in a dotted quad, which is
-    the address's last 32 bits, so a hop with a dot whose last 32 bits are all set is one.
+    reads, less three spellings nginx cannot read.
+
+    - A hop with whitespace at an edge (#181). nginx cuts a chain at spaces and commas
+      alone and trims nothing else, so a tab, a no-break space or any other character
+      `str.strip()` removes leaves the hop unreadable to it. `_parse_ip`'s trim is kept
+      for the raw peer and the bundled header, which are an address nginx or the socket
+      already holds and never carry one.
+    - A dotted `255.255.255.255` (#150). A dot can only stand in a dotted quad, which is
+      the address's last 32 bits, so a hop with a dot whose last 32 bits are all set is one.
+    - Seven groups and a trailing `::` (#183): `ngx_inet6_addr` refuses a `::` that stands
+      for one group at the end, bare or in brackets. A `::` standing for one group at the
+      start or in the middle, and with a dotted tail, is an address to both.
+
     The raw peer and the bundled header are spellings of an address nginx already holds,
     never this grammar's input."""
+    if value != value.strip():
+        raise ValueError("nginx trims no hop")
     ip = _parse_ip(value)
     if "." in value and int(ip) & _DOTTED_ALL_ONES == _DOTTED_ALL_ONES:
         raise ValueError("nginx reads no dotted 255.255.255.255")
+    address = value.partition("]")[0]
+    if address.endswith("::") and address.count(":") == _SEVEN_GROUPS_AND_A_GAP:
+        raise ValueError("nginx reads no :: for one group at the end")
     return ip
 
 

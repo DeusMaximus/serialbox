@@ -8776,6 +8776,131 @@ CASES += [
     ),
 ]
 
+# --- #181, #182, #183: a hop is read as nginx reads it. Held by the rows in
+# tests/test_ingress.py whose expected clients are nginx's, measured in the web image built
+# from the PR's head, through the policy, the middleware and the app's stored address, and by
+# the leading-tab limit's test. Each case undoes one check of the hop grammar: the edge that
+# nginx never trims, a port's lower bound, its leading zeros and its upper bound, and the
+# trailing `::` nginx's IPv6 reader refuses, bracketed and not.
+_READ181 = _T117 + "test_a_hop_is_read_as_nginx_reads_it"
+_KEYED181 = _T117 + "test_the_rate_limit_address_for_a_hop_is_nginxs_client"
+_STORED181 = _T117 + "test_a_hops_audit_row_and_budget_key_are_nginxs_client"
+_LIMIT181 = _T117 + "test_a_leading_tab_never_reaches_the_api"
+_K181 = "hop_is_read or hop_is_nginx or hops_audit or leading_tab"
+_EDGE181 = '    if value != value.strip():\n        raise ValueError("nginx trims no hop")\n'
+_PORT182 = "    return 0 < len(digits) <= 5 and int(digits) <= 65535\n"
+_ZEROS182 = '    digits = port.lstrip("0")\n'
+_GAP183 = '    if address.endswith("::") and address.count(":") == _SEVEN_GROUPS_AND_A_GAP:\n'
+CASES += [
+    # A hop trimmed as `main` trimmed it: whatever `str.strip()` removes.
+    (
+        "map181-hop-trimmed",
+        _INGRESS117,
+        _EDGE181,
+        "",
+        _K181,
+        (
+            f"{_READ181}[loopback-181-09-trail-rightmost]",
+            f"{_READ181}[everything-181-85-both-middle]",
+            f"{_KEYED181}[documentation-181-a0-lead-rightmost]",
+            f"{_STORED181}[181-09-trail-rightmost]",
+            f"{_LIMIT181}[line-last-httptools]",
+        ),
+    ),
+    # Only the space nginx cuts at refused at an edge: a tab, a no-break space and the rest
+    # trimmed away.
+    (
+        "map181-only-spaces-refused",
+        _INGRESS117,
+        "    if value != value.strip():\n",
+        '    if value != value.strip(" "):\n',
+        _K181,
+        (
+            f"{_READ181}[documentation-181-1f-lead-alone]",
+            f"{_STORED181}[181-a0-lead-rightmost]",
+            f"{_STORED181}[round-1-space-tab]",
+        ),
+    ),
+    # A port of 0 read, as `main` read it.
+    (
+        "map182-port-zero-read",
+        _INGRESS117,
+        _PORT182,
+        '    return len(digits) <= 5 and int(digits or "0") <= 65535\n',
+        _K181,
+        (
+            f"{_READ181}[loopback-182-v4-0-rightmost]",
+            f"{_KEYED181}[everything-182-v6-00000-alone]",
+            f"{_STORED181}[182-v4-0-rightmost]",
+            f"{_STORED181}[round-1-port-0]",
+        ),
+    ),
+    # Leading zeros counted, as a setting's five digits are (`hostnames.is_port`): nginx reads
+    # a port of any length.
+    (
+        "map182-zeros-counted",
+        _INGRESS117,
+        _ZEROS182,
+        '    digits = port.lstrip("0") if len(port) <= 5 else port\n',
+        _K181,
+        (
+            f"{_READ181}[documentation-182-v4-000080-rightmost]",
+            f"{_KEYED181}[everything-182-v6-4301-zeros-80-middle]",
+            f"{_STORED181}[182-v4-000080-rightmost]",
+        ),
+    ),
+    # The upper bound one past 65535.
+    (
+        "map182-upper-bound",
+        _INGRESS117,
+        _PORT182,
+        "    return 0 < len(digits) <= 5 and int(digits) <= 65536\n",
+        _K181,
+        (
+            f"{_READ181}[everything-182-v4-65536-alone]",
+            f"{_KEYED181}[documentation-182-v6-0065536-rightmost]",
+        ),
+    ),
+    # Seven groups and a trailing `::` read, as Python reads them.
+    (
+        "map183-trailing-gap-read",
+        _INGRESS117,
+        _GAP183,
+        "    if False:\n",
+        _K181,
+        (
+            f"{_READ181}[loopback-183-bare-1:2:3:4:5:6:7::-rightmost]",
+            f"{_KEYED181}[everything-183-port-2001:db8:1:2:3:4:5::-alone]",
+            f"{_STORED181}[183-bare-1:2:3:4:5:6:7::-rightmost]",
+        ),
+    ),
+    # The address read with its brackets and port: a bracketed trailing `::` read.
+    (
+        "map183-brackets-kept",
+        _INGRESS117,
+        '    address = value.partition("]")[0]\n',
+        "    address = value\n",
+        _K181,
+        (
+            f"{_READ181}[loopback-183-port-1:2:3:4:5:6:7::-rightmost]",
+            f"{_KEYED181}[documentation-both-trailing-gap-port-commas-right]",
+        ),
+    ),
+    # A `::` for one group refused wherever it stands: nginx reads it at the start and in
+    # the middle.
+    (
+        "map183-every-one-group-gap-refused",
+        _INGRESS117,
+        _GAP183,
+        '    if "::" in address and address.count(":") == _SEVEN_GROUPS_AND_A_GAP:\n',
+        _K181,
+        (
+            f"{_READ181}[loopback-183-bare-::2:3:4:5:6:7:8-alone]",
+            f"{_KEYED181}[everything-183-bracketed-1:2:3::5:6:7:8-middle]",
+        ),
+    ),
+]
+
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.
 TEST_FILES = ["tests"]
