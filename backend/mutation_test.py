@@ -5554,8 +5554,8 @@ CASES += [
     (
         "map117-trust-reads-mapped-as-ipv6",
         _INGRESS117,
-        "            ip = tested_address(_parse_ip(address))\n",
-        "            ip = _parse_ip(address)\n",
+        "        tested = tested_address(ip)\n",
+        "        tested = ip\n",
         _K117_RESOLVE,
         (
             f"{_RESOLVES117}[raw-peer-ipv4-network]",
@@ -5589,18 +5589,15 @@ CASES += [
             f"{_RESOLVES117}[chain-of-two-compatible-under-ipv6]",
         ),
     ),
-    # A hop, and the bundled header, spelled as Python spells it.
+    # A hop spelled as Python spells it. The bundled header's and the raw peer's spelling
+    # is `map150-bundled-spelled-by-python`, since #150 parts a hop from them.
     (
         "map117-hop-spelled-by-python",
         _INGRESS117,
-        "    return spell_address(_parse_ip(value))\n",
-        "    return str(_parse_ip(value))\n",
+        "            resolved = spell_address(ip)\n",
+        "            resolved = str(ip)\n",
         _K117_RESOLVE,
-        (
-            f"{_RESOLVES117}[chain-of-three-compatible-under-ipv4]",
-            f"{_SPELLED117}[spelling-03]",
-            f"{_BUNDLED117}[spelling-08]",
-        ),
+        (f"{_RESOLVES117}[chain-of-three-compatible-under-ipv4]", f"{_SPELLED117}[spelling-03]"),
     ),
     # Each rule of nginx's dotted tail, and its first-longest run of zeros.
     (
@@ -8382,6 +8379,126 @@ CASES += [
         (
             f"{_T149}writes_the_refusal_migrate_prints[issue-mapped]",
             _OUTSIDE + "test_the_held_refusal_is_its_own_text_in_one_record",
+        ),
+    ),
+]
+
+
+# --- #150: a dotted 255.255.255.255 is no hop to nginx, and so none to the API. Held by the
+# rows in tests/test_ingress.py whose expected clients are nginx's, measured in the built
+# web image, and by the refused request's stored address and refusal-budget key. Each
+# case breaks one part: the refusal, what it reads (a dot in the hop, the last 32 bits,
+# whatever the address above them), the parsed hop carried into the membership test, and
+# the grammar kept to X-Forwarded-For's hops (the raw peer and the bundled header are
+# read whole and spelled as nginx spells them, which #150 parted from a hop's spelling).
+_RESOLVES150 = _T117 + "test_a_broadcast_hop_resolves_to_the_client_nginx_resolves_it_to"
+_PEER150 = _T117 + "test_a_raw_peer_is_read_whole_whatever_its_last_32_bits"
+_BUNDLED150 = _T117 + "test_the_bundled_header_keeps_a_broadcast_client_nginx_wrote"
+_STORED150 = _T117 + "test_a_refused_requests_audit_row_and_budget_key_are_nginxs_client"
+_K150 = (
+    "broadcast or last_32_bits or budget_key or nginx_resolves_it_to or spelled_as_nginx "
+    "or keeps_nginxs_spelling"
+)
+_REFUSAL150 = '    if "." in value and int(ip) & _DOTTED_ALL_ONES == _DOTTED_ALL_ONES:\n'
+CASES += [
+    # The refusal gone: the API reads a dotted 255.255.255.255 as an address, as `main` did.
+    (
+        "map150-dotted-broadcast-read",
+        _INGRESS117,
+        _REFUSAL150,
+        "    if False:\n",
+        _K150,
+        (
+            f"{_RESOLVES150}[chain-of-two-loopback-dotted-mapped]",
+            f"{_RESOLVES150}[chain-of-three-ipv4-everything-dotted]",
+            f"{_STORED150}[dotted-compatible]",
+        ),
+    ),
+    # Refused only as a bare IPv4 address: a dotted tail is read.
+    (
+        "map150-refused-as-ipv4-only",
+        _INGRESS117,
+        _REFUSAL150,
+        "    if isinstance(ip, IPv4Address) and int(ip) == _DOTTED_ALL_ONES:\n",
+        _K150,
+        (
+            f"{_RESOLVES150}[chain-of-two-loopback-dotted-mapped]",
+            f"{_RESOLVES150}[chain-of-three-loopback-dotted-compatible-no-gap]",
+        ),
+    ),
+    # Refused only where the bits above the last 32 are zero or map them: the tail of any
+    # other IPv6 address is read.
+    (
+        "map150-refused-under-a-zero-prefix-only",
+        _INGRESS117,
+        _REFUSAL150,
+        '    if "." in value and int(tested_address(ip)) == _DOTTED_ALL_ONES:\n',
+        _K150,
+        (
+            f"{_RESOLVES150}[chain-of-two-loopback-dotted-tail-after-a-gap]",
+            f"{_RESOLVES150}[chain-of-three-ipv4-everything-dotted-tail-no-gap]",
+        ),
+    ),
+    # Refused whatever the spelling: the hex hops both sides read are refused too.
+    (
+        "map150-hex-refused-too",
+        _INGRESS117,
+        _REFUSAL150,
+        "    if int(ip) & _DOTTED_ALL_ONES == _DOTTED_ALL_ONES:\n",
+        _K150,
+        (
+            f"{_RESOLVES150}[chain-of-two-loopback-hex-mapped]",
+            f"{_RESOLVES150}[chain-of-three-ipv4-everything-hex-compatible]",
+            f"{_STORED150}[hex-mapped]",
+        ),
+    ),
+    # The walk reads its own spelling again, through a hop's grammar (the issue's obvious
+    # remedy alone): under an IPv4 `/0` the hex hop stops the walk at itself.
+    (
+        "map150-spelling-read-again",
+        _INGRESS117,
+        "            resolved = spell_address(ip)\n            if not self.trusts(ip):\n",
+        "            resolved = spell_address(ip)\n"
+        "            try:\n"
+        "                ip = _parse_hop(resolved)\n"
+        "            except ValueError:\n"
+        "                break\n"
+        "            if not self.trusts(ip):\n",
+        _K150,
+        (
+            f"{_RESOLVES150}[chain-of-two-ipv4-everything-hex-mapped]",
+            f"{_RESOLVES150}[chain-of-three-ipv4-everything-hex-mapped-with-a-port]",
+        ),
+    ),
+    # The raw peer read by a hop's grammar: a mapped broadcast peer is trusted no more.
+    (
+        "map150-peer-read-as-a-hop",
+        _INGRESS117,
+        "            ip = _parse_ip(address)\n",
+        "            ip = _parse_hop(address)\n",
+        _K150,
+        (f"{_PEER150}[mapped-trusted-by-ipv4-everything]",),
+    ),
+    # The bundled header, and the raw peer's spelling, read by a hop's grammar.
+    (
+        "map150-bundled-read-as-a-hop",
+        _INGRESS117,
+        "    return spell_address(_parse_ip(value))\n",
+        "    return spell_address(_parse_hop(value))\n",
+        _K150,
+        (f"{_BUNDLED150}[mapped]", f"{_PEER150}[mapped-untrusted-spelled]"),
+    ),
+    # The bundled header and the raw peer spelled as Python spells them (#117's case for
+    # them, parted from a hop's by #150).
+    (
+        "map150-bundled-spelled-by-python",
+        _INGRESS117,
+        "    return spell_address(_parse_ip(value))\n",
+        "    return str(_parse_ip(value))\n",
+        _K150,
+        (
+            _T117 + "test_the_bundled_header_keeps_nginxs_spelling[spelling-08]",
+            f"{_PEER150}[compatible-untrusted-spelled]",
         ),
     ),
 ]
