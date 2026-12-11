@@ -8395,6 +8395,7 @@ _RESOLVES150 = _T117 + "test_a_broadcast_hop_resolves_to_the_client_nginx_resolv
 _PEER150 = _T117 + "test_a_raw_peer_is_read_whole_whatever_its_last_32_bits"
 _BUNDLED150 = _T117 + "test_the_bundled_header_keeps_a_broadcast_client_nginx_wrote"
 _STORED150 = _T117 + "test_a_refused_requests_audit_row_and_budget_key_are_nginxs_client"
+_KEYED150 = _T117 + "test_the_rate_limit_address_for_a_broadcast_hop_is_nginxs_client"
 _K150 = (
     "broadcast or last_32_bits or budget_key or nginx_resolves_it_to or spelled_as_nginx "
     "or keeps_nginxs_spelling"
@@ -8412,6 +8413,7 @@ CASES += [
             f"{_RESOLVES150}[chain-of-two-loopback-dotted-mapped]",
             f"{_RESOLVES150}[chain-of-three-ipv4-everything-dotted]",
             f"{_STORED150}[dotted-compatible]",
+            f"{_KEYED150}[dotted]",
         ),
     ),
     # Refused only as a bare IPv4 address: a dotted tail is read.

@@ -2049,15 +2049,41 @@ async def test_the_bundled_header_keeps_a_broadcast_client_nginx_wrote(spelled):
     assert captured["address"] == spelled
 
 
-@pytest.mark.parametrize(
-    ("hop", "expected"),
-    [
-        pytest.param("255.255.255.255", "127.0.0.1", id="dotted"),
-        pytest.param("::ffff:255.255.255.255", "127.0.0.1", id="dotted-mapped"),
-        pytest.param("::255.255.255.255", "127.0.0.1", id="dotted-compatible"),
-        pytest.param("::ffff:ffff:ffff", "::ffff:255.255.255.255", id="hex-mapped"),
-    ],
-)
+#: The issue's four rows, with nginx's client for each from a trusted loopback peer.
+BROADCAST_ISSUE_ROWS = [
+    pytest.param("255.255.255.255", "127.0.0.1", id="dotted"),
+    pytest.param("::ffff:255.255.255.255", "127.0.0.1", id="dotted-mapped"),
+    pytest.param("::255.255.255.255", "127.0.0.1", id="dotted-compatible"),
+    pytest.param("::ffff:ffff:ffff", "::ffff:255.255.255.255", id="hex-mapped"),
+]
+
+
+@pytest.mark.parametrize(("hop", "expected"), BROADCAST_ISSUE_ROWS)
+async def test_the_rate_limit_address_for_a_broadcast_hop_is_nginxs_client(hop, expected):
+    """What the sign-in failure ladder and the MCP registration quota key on
+    (`audit.client_address_of`): the address the middleware writes into the request's
+    state."""
+    captured = {}
+
+    async def inner(scope, receive, send):
+        captured["address"] = scope["state"][CLIENT_ADDRESS_KEY]
+
+    async def send(message):
+        pass
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/auth/login",
+        "client": LOOPBACK_PEER,
+        "headers": [(b"x-forwarded-for", f"{CLIENT}, {hop}".encode()), (b"host", b"localhost")],
+    }
+    policy = IngressPolicy.from_settings(make_settings(trusted_proxies="127.0.0.1"))
+    await ForwardedClientMiddleware(inner, policy)(scope, None, send)
+    assert captured["address"] == expected
+
+
+@pytest.mark.parametrize(("hop", "expected"), BROADCAST_ISSUE_ROWS)
 async def test_a_refused_requests_audit_row_and_budget_key_are_nginxs_client(hop, expected):
     """The issue's reproduction through the app: a write refused for its Origin, from a
     trusted loopback peer, with the hop last in the chain. The stored
