@@ -42,6 +42,29 @@ Template:
 
 ---
 
+## 2026-12-10 — Claude (Opus 5.5), lane 1 worker — #142 a stored value Python cannot parse never stops a purge
+- **Done:**
+  - PR #167 (closes #142), head `29a7e02`, branch `142-unparsable-attribution`.
+  - **Merged:** `45e4de7` on 2026-12-11, on the owner's word, at `29a7e02`, the rule 17 clause approved with it. Briefed round 1 (GPT-6 Sol) was GO at `7a72533` with one P3, filed as #169; round 2 (GPT-6 Sol) was GO at `29a7e02` with no findings. Round 1's first run, on GPT-6.1 Sol, was refused and rerun on the fallback. The orchestrator replayed the merge commit `b774606`: it differs from the mechanical merge only in the counts row. Worktree and branches removed.
+  - `parse_stored` (`app/auth/mcp_oauth_state.py`) is the one catch for `ValueError` and `RecursionError`. Three readers in a purge's transaction parse through it: `state_value_opener` (the whole value), `oidc._attributions` (the attribution) and `oidc._code_issuer` (a pending code's id_token payload; Scope widened by the owner after round 1).
+  - Rule 17's clause updated in `AGENTS.md`.
+  - 32 new test runs in `tests/test_mcp_oauth_tenancy.py`. The code's payload is driven through the fake provider's callback.
+  - 5 `unparse142-*` mutation cases, all RED; the harness holds 1204.
+  - `main` at `55ce12c` merged in as `b774606`; only the counts row needed a hand edit.
+- **Decisions:**
+  - A row Python can't parse is unreadable as a whole, even under its own key.
+  - A start with nothing changed ends a damaged grant (`tenant=unknown`).
+  - An unparsable code payload reads as no issuer, which ends the code under the existing contract.
+  - The catch names two exceptions.
+  - Mutants spell `__import__("json").loads`, since `oidc.py` no longer imports `json`.
+- **State:**
+  - Codex connector: no findings at `7a72533`; no re-review asked.
+  - CI required checks green at `29a7e02`; local suite 5366 passed, 1 xfailed. No migration.
+  - Lane databases dropped.
+  - **The dev database was rebuilt during round 2** (orchestrator's note). A reviewer's scratch test outside `backend/tests/` imported app modules before the suite's fixture set the lane URL, so its migrations fixture took the dev database down to base and back to head on 2026-12-10. It holds the seed rows only and reads as unclaimed. What it held before is not known and is not recoverable. The owner has been told; a guard is proposed, not yet decided.
+- **Waiting on the owner:** whether to add a line to the review brief template about scratch tests and the database URL, and whether to file an issue for a fixture guard that refuses to migrate a database that is not a test database.
+- **Next:** #143 and #146 touch `_attributions` and `stored_attribution` next. #169 (the proxy's store read) builds its own read boundary in the library adapter; `parse_stored` doesn't reach that reader.
+
 ## 2026-12-10 — Claude (Opus 5.5), lane 2 worker — #159 refusal snapshot compares whole rows
 - **Done:**
   - PR #168 (closes #159), head `e061b54`, one commit on `main` at `276dee9`. Tests only.
@@ -107,14 +130,3 @@ Template:
   - #155 (#127) and #156 (#121) take `main` at `ca86232` in before their briefed rounds: the harness's counts row conflicts.
   - On the second host: this branch's worktree (clean, at `7ff01b2`) and #118's remain. `serialbox-db-1` is stopped, and only the main checkout's `serialbox` database is in it.
   - A thread on the second host cannot message the orchestrator's thread (environment not linked): read its final message instead.
-
-## 2026-12-09 — Claude Code (Opus 5.5, worker, lane 1) — #119: the recovery command's parser refuses in the server's sentences
-- **Done:**
-  - PR #151 (closes #119), head `5a1ac55`. `backend/app/auth/recovery.py`: `_Parser`, one `argparse.ArgumentParser` subclass for the command and its five commands (`add_subparsers` makes them of the parser's class). Its `error` never writes argparse's message: it reads which refusal it is from argparse's fixed text and writes the refusing parser's usage line and a server sentence, naming an argument only as declared. Its `parse_args` chooses between the unknown-option and extra-argument sentences. `allow_abbrev=False` everywhere. `--older-than-days` now uses `_days` (not a whole number; below 1; past what `timedelta` and the calendar can count back). `main` builds through `build_parser()`.
-  - **Merged:** `386d3dc` on 2026-12-09, on the owner's word, at `5a1ac55`, with rule 20's new paragraph. The Codex connector's opening pass was clean at that head. Briefed round 1 (GPT-6.1 Sol) was GO at that head with one P3 and one correction to the coverage record's prose, both answered on the PR with no push. The P3 is filed as #153 (nothing holds what an accepted `--older-than-days` value becomes) and the worker's proposal as #154 (`AUDIT_RETENTION_DAYS` has no upper bound), both M0. The orchestrator ran the command with a placeholder in twelve refused positions at the head (none quoted) and three on `main` (all quoted). Lane 1's worktree and branch are removed.
-  - Tests in `tests/test_sign_in_changes.py` beside `test_the_command_quotes_nothing_typed_into_a_flag`: 75 real-process rows, 6 `--help` rows against `tests/fixtures/recovery_help/*.txt` (`main`'s output at 80 columns), a literal table of all 38 argparse message templates checked against argparse's source, and every refusal template handed to `error` on all six parsers.
-  - 19 `parse119-` cases (1145 in all), all RED; `reset102-principal-flag-quoted` still RED. `AGENTS.md` rule 20: a paragraph on the recovery command's parser. `.agents/testing-and-review.md`: counts row and case list.
-- **Decisions:** the bound on `--older-than-days` (`main` crashed with a traceback quoting the number above 999,999,999); "unknown option" and "extra argument" keep the top-level parser's usage line as on `main`. All seven calls are in the PR body, and the round overruled none.
-- **State:** backend suite at `5a1ac55` 5049 passed, 1 xfailed (the worker's, CI's and the reviewer's runs agree); ruff clean. Negative control on `main`: 66 red / 17 green, of which 65 reds are behavioural and one is a missing symbol. Lane databases dropped. No migration.
-- **Waiting on the owner:** nothing.
-- **Next:** #121 is the next recovery issue. #153 shares `tests/test_sign_in_changes.py` with #121 and #126. #154 is a settings issue (`backend/app/config.py`), so it runs beside none of #127 to #132 and #149.
