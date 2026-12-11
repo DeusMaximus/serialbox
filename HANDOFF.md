@@ -42,6 +42,26 @@ Template:
 
 ---
 
+## 2026-12-12 — Claude (Opus 5.5), lane 1 worker — #187 rebind-oidc naming a principal with no binding refuses
+- **Done:**
+  - PR #188 (closes #187), head `5ae675d` (work commit `10582ec`; `main` at `b53ff3c` merged in, the counts row hand-resolved), branch `187-rebind-named-unbound-refuses`.
+  - **Merged:** `5f5d118` on 2026-12-12, on the owner's word, at `5ae675d`.
+  - `oidc.recovery_rebind_oidc`: after #121's role and other-administrator checks, a target with no `oidc_subject` raises `RecoveryError(NOT_BOUND)`, under the gate and before any write. No code change in `recovery.py`; its module docstring updated.
+  - 16 new test runs in `tests/test_sign_in_changes.py`: the matrix (4 states × 2 modes, in process and as its own process, every public table compared), a caller that commits after the refusal, the control, and the rule-18 test in both interleavings. 5 existing runs changed to expect the refusal.
+  - 9 `unbound187-` mutation cases, all RED. The harness holds 1258.
+- **Decisions:**
+  - #121's refusals speak first, and `NOT_BOUND` last; three `REFUSAL_ROWS` rows and two mutants pin it.
+  - No security event for the refusal. The guards for no target are kept, as #180 kept them. A sentence of its own, not `NOBODY_BOUND`.
+  - Briefed round 1 (GPT-6.1 Sol): GO at `5ae675d`, one pre-existing P3, filed on the owner's word as #190 (with two unbound administrators in OIDC mode the refusal names a claim that is itself refused; it carries `owner`: the recovery path is the owner's to decide). The reviewer disclosed it read the brief's probe list before writing its own contract list. The orchestrator ran one mutant itself (`unbound187-grants-purged-before-the-refusal`, killed).
+- **State:**
+  - CI green at `5ae675d`. Codex reviewed `5ae675d`: no findings. Greptile silent (quota).
+  - Negative control: 17 red / 5 green on `main`, reproduced by the reviewer.
+  - Lane and review databases dropped; the dev database was not touched. No migration.
+- **Waiting on the owner:** #190's decision.
+- **Next:**
+  - `oidc.py` and `tests/test_sign_in_changes.py` are shared with #153, #158, #177 and #190: one at a time.
+  - Open PRs take `main` in with a merge commit; the counts row will conflict (`main` holds 1258).
+
 ## 2026-12-11 — Claude (Opus 5.5), lane 1 worker on the second host — #170 the suite refuses a database it did not choose
 - **Done:**
   - PR #173 (closes #170), head `f00a06c`, branch `170-suite-refuses-other-database`. Test code and its harness only: nothing under `backend/app/` or `backend/alembic/` changed.
@@ -118,21 +138,3 @@ Template:
 - **Next:**
   - #160 (depended on this) is launchable; #177 needs its readiness lines checked against `main` first.
   - PR #173 (#170) and #150's PR each add to `mutation_test.py` and the counts row: each takes `main` in with a merge commit before it merges.
-
-## 2026-12-11 — Claude (Opus 5.5), lane 2 worker — #149 the API's start shows a settings refusal
-- **Done:**
-  - PR #172 (closes #149), head `8f01f66`, branch `149-startup-refusal-shown`.
-  - **Merged:** `3e4d5e3` on 2026-12-11, on the owner's word, at `8f01f66`, rule 20's two sentences approved with it. Briefed round 1 (GPT-6.1 Sol) was GO with one P3, filed as #174 (pydantic's own type errors in the start matrix). #175 filed from the author's follow-up measurement (`--reload` and `--workers N`: a child's uncaught exception bypasses the hook). The orchestrator ran one recognition mutant and one refused start at the head. Worktree and branches removed.
-  - `app.main` builds `Settings` before the app and passes that `ValidationError` to the log hygiene. The uncaught-exception hook recognises that exact object and writes one record: the server's sentence plus the refusal's text.
-  - Rule 20's text updated.
-  - 58 start rows run through the shipped command, plus controls and 12 `start149-` mutation cases; the harness holds 1216.
-  - CI green. Codex connector clean at `8f01f66`.
-- **Decisions:** the seven Deliberate calls in the PR body. Finding 1 is accepted as a follow-up, not fixed in this PR.
-- **State:**
-  - Suite 5495 passed, 1 xfailed, at `8f01f66`.
-  - Lane database dropped; Compose project and images removed.
-  - No migration.
-- **Waiting on the owner:** whether pydantic's documentation link, which the refusal's text now puts in the api's log (and which PR #172's body quotes as recorded output), gets an allowance sentence in rule 23. It appears in no tracked file.
-- **Next:**
-  - #174 and #175.
-  - Never edit a lane's `.env` while its mutation harness runs: the harness's subprocesses read it.

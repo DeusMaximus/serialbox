@@ -8555,6 +8555,134 @@ CASES += [
     ),
 ]
 
+# --- #187: `rebind-oidc --principal` naming a principal that holds no binding refuses in
+# the server's sentence, before anything is written, under the write gate, and after
+# #121's two refusals. Held by tests/test_sign_in_changes.py: #187's matrix, its caller
+# that catches the refusal and commits, its rule-18 test of the read under the gate, and
+# #121's refusal rows that pin which sentence speaks first. One case drops the refusal
+# (the command then ends the named administrator's sessions and every grant, as before
+# #187). Three write one thing and commit it before refusing: its sessions revoked, every
+# grant purged, a rebind's security event for an ending that did not happen. One revokes
+# the sessions and refuses without committing, which only a caller that commits after
+# the refusal sees. One quotes the principal's id. Two move the refusal ahead of #121's
+# role check and of its other-administrator check. One reads the named principal before
+# taking the gate, which it then takes, and never reads it again.
+_T187 = _SIC + "test_a_rebind_naming_an_administrator_with_no_binding_refuses"
+_T187_CALLER = _SIC + "test_a_rebind_refused_for_no_binding_leaves_its_caller_nothing_to_commit"
+_T187_GATE = _SIC + "test_a_rebind_naming_a_principal_reads_its_binding_under_the_write_gate"
+_K187 = "sign_in_changes and (no_binding or reads_its_binding)"
+_NOT_BOUND_REFUSAL = (
+    "        if target.oidc_subject is None:\n"
+    "            raise auth_service.RecoveryError(NOT_BOUND)\n"
+)
+_ANOTHER_CHECK = (
+    "        if settings.auth_mode == AuthMode.OIDC and any(\n" + _OTHERS_COUNTED + "        ):\n"
+    "            raise auth_service.RecoveryError(ANOTHER_ADMINISTRATOR_UNBOUND)\n"
+)
+_NAMED_READ = (
+    "    await acquire_write_gate(session)\n"
+    "    if principal_id is not None:\n"
+    "        target = await session.get(PrincipalRecord, principal_id, with_for_update=True)\n"
+)
+CASES += [
+    (
+        "unbound187-refusal-gone",
+        _OIDC,
+        _NOT_BOUND_REFUSAL,
+        "",
+        _K187,
+        (f"{_T187}[asyncio-alone-local]", f"{_T187}[asyncio-populated-their-administrator-oidc]"),
+    ),
+    (
+        "unbound187-sessions-revoked-before-the-refusal",
+        _OIDC,
+        _NOT_BOUND_REFUSAL,
+        "        if target.oidc_subject is None:\n"
+        "            await auth_service.revoke_all_sessions(\n"
+        "                session, target='recovery rebind-oidc', of_principal=target.id\n"
+        "            )\n"
+        "            await session.commit()\n"
+        "            raise auth_service.RecoveryError(NOT_BOUND)\n",
+        _K187,
+        (f"{_T187}[asyncio-alone-local]",),
+    ),
+    (
+        "unbound187-grants-purged-before-the-refusal",
+        _OIDC,
+        _NOT_BOUND_REFUSAL,
+        "        if target.oidc_subject is None:\n"
+        + _PURGED_AND_COMMITTED
+        + "            raise auth_service.RecoveryError(NOT_BOUND)\n",
+        _K187,
+        (f"{_T187}[asyncio-populated-their-administrator-oidc]",),
+    ),
+    (
+        "unbound187-rebind-event-before-the-refusal",
+        _OIDC,
+        _NOT_BOUND_REFUSAL,
+        "        if target.oidc_subject is None:\n"
+        "            await audit.record_event(\n"
+        "                session, audit.OIDC_REBIND, principal=internal(),\n"
+        "                target='recovery rebind-oidc', detail=f'principal={target.id}',\n"
+        "                client_address='host',\n"
+        "            )\n"
+        "            await session.commit()\n"
+        "            raise auth_service.RecoveryError(NOT_BOUND)\n",
+        _K187,
+        (f"{_T187}[asyncio-alone-oidc]",),
+    ),
+    (
+        "unbound187-sessions-revoked-uncommitted-before-the-refusal",
+        _OIDC,
+        _NOT_BOUND_REFUSAL,
+        "        if target.oidc_subject is None:\n"
+        "            await auth_service.revoke_all_sessions(\n"
+        "                session, target='recovery rebind-oidc', of_principal=target.id\n"
+        "            )\n"
+        "            raise auth_service.RecoveryError(NOT_BOUND)\n",
+        _K187,
+        (f"{_T187_CALLER}[asyncio-local]",),
+    ),
+    (
+        "unbound187-refusal-quotes-the-principal",
+        _OIDC,
+        "            raise auth_service.RecoveryError(NOT_BOUND)\n",
+        '            raise auth_service.RecoveryError(f"{NOT_BOUND}: {target.id}")\n',
+        _K187,
+        (f"{_T187}[asyncio-beside-a-bound-one-local]",),
+    ),
+    # Which sentence speaks: #187's ahead of #121's role check, and of its
+    # other-administrator check.
+    (
+        "unbound187-refusal-before-the-role-check",
+        _OIDC,
+        _ROLE_CHECK + _ANOTHER_CHECK + _NOT_BOUND_REFUSAL,
+        _NOT_BOUND_REFUSAL + _ROLE_CHECK + _ANOTHER_CHECK,
+        _K121_REBIND,
+        (_SIC121 + "[asyncio-rebind-user-unbound-local-default]",),
+    ),
+    (
+        "unbound187-refusal-before-the-another-check",
+        _OIDC,
+        _ROLE_CHECK + _ANOTHER_CHECK + _NOT_BOUND_REFUSAL,
+        _ROLE_CHECK + _NOT_BOUND_REFUSAL + _ANOTHER_CHECK,
+        _K121_REBIND,
+        (_SIC121 + "[asyncio-rebind-unbound-another-unbound-oidc-default]",),
+    ),
+    # The named principal read before the gate, with no lock, and not read again after.
+    (
+        "unbound187-binding-read-before-the-gate",
+        _OIDC,
+        _NAMED_READ,
+        "    if principal_id is not None:\n"
+        "        target = await session.get(PrincipalRecord, principal_id)\n"
+        "    await acquire_write_gate(session)\n"
+        "    if principal_id is not None:\n",
+        _K187,
+        (f"{_T187_GATE}[asyncio-binds-oidc]", f"{_T187_GATE}[asyncio-unbinds-oidc]"),
+    ),
+]
+
 # --- #149: the api's own start writes a refusal of its settings as its text, held by
 # `tests/test_settings_errors.py` (the shipped command over every refusal row) and
 # `tests/test_outside_logging.py` (the hook in process, and the controls: a
