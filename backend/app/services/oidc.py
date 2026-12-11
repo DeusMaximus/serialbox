@@ -97,7 +97,7 @@ from app.auth.setup_token import SetupCase, SetupToken
 from app.config import Settings, get_settings
 from app.exceptions import UnavailableError
 from app.log_hygiene import name_outgoing_url
-from app.models import MCP_OAUTH_STATE_TABLE, OidcLogin, PrincipalRecord, Role
+from app.models import MCP_OAUTH_STATE_TABLE, OidcLogin, PrincipalRecord, Role, Tenant
 from app.models.enums import AuthMode
 from app.services import audit, audit_log, tenancy, tenant_settings
 from app.services import auth as auth_service
@@ -121,9 +121,11 @@ CLOCK_LEEWAY = 60
 #: client secret can never sign one.
 ID_TOKEN_ALGORITHMS = ("RS256", "ES256", "PS256")
 #: What an `auth.mcp_grant_revoked` row's detail says when a purge ends a grant whose
-#: tenant nothing it can read names (#124): the record unread and no attribution stored
-#: beside it, which only a grant issued before #124 lacks. The row's tenant is then
-#: null, which here means unknown and not none (rule 6), and nothing guesses one.
+#: tenant nothing it can read names (#124): the record unread and no attribution beside
+#: it that the purge can use, which is none (a grant issued before #124), one outside the
+#: shape written, one Python cannot parse (#142), or one naming no tenant that exists
+#: (#143). The row's tenant is then null, which here means unknown and not none (rule 6),
+#: and nothing guesses one.
 UNATTRIBUTED = "tenant=unknown"
 
 _DISCOVERY = "/.well-known/openid-configuration"
@@ -1187,9 +1189,9 @@ async def _purge_mcp_grants(
     provider can be asked to revoke; then the delete, and one
     `auth.mcp_grant_revoked` row per grant, in the tenant its record names (#8),
     or, for a record that went unread, the one its row stores beside it with its
-    client's fingerprint (`_attributions`, #124), on `target` and naming `ended_by`;
-    a grant with neither, issued before #124, names no tenant and says so
-    (`UNATTRIBUTED`). An
+    client's fingerprint (`_attributions`, #124: believed as written, not proof of whose
+    grant it is, #143), on `target` and naming `ended_by`; a grant with neither names no
+    tenant and says so (`UNATTRIBUTED`). An
     authorization code issued and not yet
     exchanged is read the same way — it already carries the provider's
     token response, the credential a grant would hold five minutes later — for
@@ -1333,9 +1335,16 @@ async def _attributions(session: AsyncSession, keys: list[str]) -> dict[str, Gra
     record, so whatever signing key wrote it, or with none. Every row the purge ends is
     read, live or expired: the rebind and a start in local mode end an expired row too,
     and its ending is attributed like any other. A row that stores none (a grant issued
-    before #124), whose attribution is not of the shape written, or whose attribution
-    Python cannot parse (`parse_stored`, #142), is absent here, and reading one never
-    stops the purge. A key is matched by its digest, never bound itself (T10)."""
+    before #124), whose attribution is not of the shape written, whose attribution Python
+    cannot parse (`parse_stored`, #142), or whose attribution names a tenant that does not
+    exist (#143), is absent here, and reading one never stops the purge.
+
+    What is found is what the row's last writer stored, believed as written: it is not
+    proof that the grant beside it was issued in that tenant or to that client, and
+    nothing binds the two (#143). A row whose attribution was rewritten with another
+    tenant's id or another client's fingerprint, both of the shape written, is ended
+    under what it says. A record the purge reads is believed over it (rule 17). A key is
+    matched by its digest, never bound itself (T10)."""
     if not keys:
         return {}
     rows = await session.execute(
@@ -1355,7 +1364,19 @@ async def _attributions(session: AsyncSession, keys: list[str]) -> dict[str, Gra
         attribution = stored_attribution(parse_stored(stored)) if stored is not None else None
         if attribution is not None:
             found[key] = attribution
-    return found
+    if not found:
+        return {}
+    # An attribution naming a tenant that does not exist is none (#143): it is no tenant
+    # the ending can be recorded in, and believed it would fail `security_event`'s foreign
+    # key and stop the purge. The tenants are read in the purge's own transaction.
+    existing = set(
+        (
+            await session.execute(
+                select(Tenant.id).where(Tenant.id.in_({a.tenant_id for a in found.values()}))
+            )
+        ).scalars()
+    )
+    return {key: a for key, a in found.items() if a.tenant_id in existing}
 
 
 async def _keys(session: AsyncSession, collection: str) -> list[str]:
