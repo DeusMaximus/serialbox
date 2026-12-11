@@ -933,6 +933,15 @@ ANOTHER_ADMINISTRATOR_UNBOUND = (
     "provider with the setup token the API prints at its start), then run this again "
     "(`list-principals` shows which administrators are bound)"
 )
+#: Named by neither flag, on an instance where no principal holds a binding (#160): there
+#: is no binding to clear, so the command changes nothing. It is not a way to sign every
+#: browser out or unlink every MCP client, which is what it did here before #160, and
+#: reported as a success.
+NOBODY_BOUND = (
+    "no principal holds an OIDC binding, so rebind-oidc has none to clear and changed "
+    "nothing: no session was revoked and no MCP grant purged (`list-principals` shows "
+    "which principals are bound)"
+)
 
 
 async def recovery_rebind_oidc(
@@ -965,8 +974,9 @@ async def recovery_rebind_oidc(
     another administrator already holds no binding, since the claim that follows
     could not say which of the two it binds. The administrators counted are every
     tenant's, as the claim counts them (`complete_login`): the setup token is the
-    instance's. With no principal named and none bound, it acts on nobody, as it
-    always has."""
+    instance's. With no principal named and none bound there is no binding to clear, so
+    it refuses then too (#160), under the gate and before anything is written: it never
+    signs every browser out and unlinks every MCP client for a binding nobody held."""
     settings = settings if settings is not None else get_settings()
     await acquire_write_gate(session)
     if principal_id is not None:
@@ -988,6 +998,10 @@ async def recovery_rebind_oidc(
                 "more than one principal holds an OIDC binding; name the one to rebind "
                 "with --principal (`list-principals` shows them)"
             )
+        if not bound:
+            raise auth_service.RecoveryError(NOBODY_BOUND)
+        # Never None past the refusal above: the guards below that allow for no target
+        # are as #121 left them.
         target = bound[0] if bound else None
     caller = await tenancy.caller_for(session, target.id) if target is not None else None
     if target is not None:
