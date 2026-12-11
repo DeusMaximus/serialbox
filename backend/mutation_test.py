@@ -8286,6 +8286,106 @@ CASES += [
     ),
 ]
 
+# --- #160: `rebind-oidc` naming no principal, on an instance where nobody holds a
+# binding, refuses under the write gate and before anything is written. Held by
+# tests/test_sign_in_changes.py: the matrix of instance states in both modes, compared
+# whole before and after (`RECOVERY_TABLES`), the command as its own process, and the
+# rule-18 test of the read under the gate. One case drops the refusal (the command then
+# signs every browser out and purges every grant, as before #160). Three write one thing
+# and commit it before refusing: every session revoked, every grant purged, a rebind's
+# security event for an ending that did not happen. One quotes the instance's issuer in
+# the sentence. One reads who is bound before taking the gate, which it then takes.
+_T160 = _SIC + "test_a_rebind_naming_no_principal_refuses_where_nobody_is_bound"
+_K160 = "sign_in_changes and naming_no_principal"
+_NOBODY_REFUSAL = (
+    "        if not bound:\n            raise auth_service.RecoveryError(NOBODY_BOUND)\n"
+)
+_WHO_IS_BOUND = (
+    "    if principal_id is not None:\n"
+    "        target = await session.get(PrincipalRecord, principal_id, with_for_update=True)\n"
+    "        if target is None:\n"
+    "            raise auth_service.RecoveryError(auth_service.NO_SUCH_PRINCIPAL)\n"
+    "    else:\n"
+    "        bound = list(\n"
+    "            (\n"
+    "                await session.execute(\n"
+    "                    select(PrincipalRecord)\n"
+    "                    .where(PrincipalRecord.oidc_subject.is_not(None))\n"
+    "                    .with_for_update()\n"
+    "                )\n"
+    "            ).scalars()\n"
+    "        )\n"
+    "        if len(bound) > 1:\n"
+    "            raise auth_service.RecoveryError(\n"
+    '                "more than one principal holds an OIDC binding; name the one to rebind "\n'
+    '                "with --principal (`list-principals` shows them)"\n'
+    "            )\n"
+)
+CASES += [
+    (
+        "nobody160-refusal-gone",
+        _OIDC,
+        _NOBODY_REFUSAL,
+        "",
+        _K160,
+        (f"{_T160}[asyncio-empty-local]", f"{_T160}[asyncio-populated-oidc]"),
+    ),
+    (
+        "nobody160-sessions-revoked-before-the-refusal",
+        _OIDC,
+        _NOBODY_REFUSAL,
+        "        if not bound:\n"
+        "            await auth_service.revoke_all_sessions(\n"
+        "                session, target='recovery rebind-oidc', of_principal=None\n"
+        "            )\n"
+        "            await session.commit()\n"
+        "            raise auth_service.RecoveryError(NOBODY_BOUND)\n",
+        _K160,
+        (f"{_T160}[asyncio-users-only-local]",),
+    ),
+    (
+        "nobody160-grants-purged-before-the-refusal",
+        _OIDC,
+        _NOBODY_REFUSAL,
+        "        if not bound:\n"
+        + _PURGED_AND_COMMITTED
+        + "            raise auth_service.RecoveryError(NOBODY_BOUND)\n",
+        _K160,
+        (f"{_T160}[asyncio-populated-oidc]",),
+    ),
+    (
+        "nobody160-rebind-event-before-the-refusal",
+        _OIDC,
+        _NOBODY_REFUSAL,
+        "        if not bound:\n"
+        "            await audit.record_event(\n"
+        "                session, audit.OIDC_REBIND, principal=internal(),\n"
+        "                target='recovery rebind-oidc', detail='principal=none',\n"
+        "                client_address='host',\n"
+        "            )\n"
+        "            await session.commit()\n"
+        "            raise auth_service.RecoveryError(NOBODY_BOUND)\n",
+        _K160,
+        (f"{_T160}[asyncio-empty-local]",),
+    ),
+    (
+        "nobody160-refusal-quotes-the-issuer",
+        _OIDC,
+        "            raise auth_service.RecoveryError(NOBODY_BOUND)\n",
+        '            raise auth_service.RecoveryError(f"{NOBODY_BOUND}: {settings.oidc_issuer}")\n',
+        _K160,
+        (_SIC + "test_a_rebind_naming_no_principal_refuses_as_its_own_process[asyncio-oidc]",),
+    ),
+    (
+        "nobody160-who-is-bound-read-before-the-gate",
+        _OIDC,
+        "    await acquire_write_gate(session)\n" + _WHO_IS_BOUND + _NOBODY_REFUSAL,
+        _WHO_IS_BOUND + "        await acquire_write_gate(session)\n" + _NOBODY_REFUSAL,
+        _K160,
+        (_SIC + "test_a_rebind_naming_no_principal_reads_who_is_bound_under_the_write_gate",),
+    ),
+]
+
 # --- #149: the api's own start writes a refusal of its settings as its text, held by
 # `tests/test_settings_errors.py` (the shipped command over every refusal row) and
 # `tests/test_outside_logging.py` (the hook in process, and the controls: a
