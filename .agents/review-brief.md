@@ -72,7 +72,11 @@ You are lane ‹L›: before you run any suite or server, set up as
 `.agents/testing-and-review.md` → "More than one session at a time" says, with
 `N=‹issue›r‹round›` and `LANE=‹L›`. Other sessions are running beside you on the
 defaults. Don't migrate the dev database or run reproductions against it: HTTP
-reproductions go through the test suite's fixtures. Keep scratch files in a temp
+reproductions go through the test suite's fixtures. A scratch test of your own goes
+under `backend/tests/` in your worktree, never outside it: the suite's `conftest.py`
+has to load before any module of the app's, or the app keeps the dev database's URL
+and the migrations fixture takes that database down to base (it happened on
+2026-12-10). Delete it before you finish. Keep other scratch files in a temp
 directory of your own and delete it before you finish, and drop the databases you
 made. The one thing to leave in `.dev/‹issue›/` is your review, as
 `review-‹round›.md`. **One test session at a time in your database.** ‹The suites to
