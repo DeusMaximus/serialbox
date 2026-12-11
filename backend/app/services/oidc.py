@@ -54,7 +54,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
-import json
 import logging
 import math
 import secrets
@@ -89,6 +88,7 @@ from app.auth.mcp_oauth_state import (
     TRANSACTION_COLLECTION,
     GrantAttribution,
     lock_key,
+    parse_stored,
     state_value_opener,
     stored_attribution,
 )
@@ -1333,8 +1333,9 @@ async def _attributions(session: AsyncSession, keys: list[str]) -> dict[str, Gra
     record, so whatever signing key wrote it, or with none. Every row the purge ends is
     read, live or expired: the rebind and a start in local mode end an expired row too,
     and its ending is attributed like any other. A row that stores none (a grant issued
-    before #124), or whose attribution is not of the shape written, is absent here. A
-    key is matched by its digest, never bound itself (T10)."""
+    before #124), whose attribution is not of the shape written, or whose attribution
+    Python cannot parse (`parse_stored`, #142), is absent here, and reading one never
+    stops the purge. A key is matched by its digest, never bound itself (T10)."""
     if not keys:
         return {}
     rows = await session.execute(
@@ -1351,7 +1352,7 @@ async def _attributions(session: AsyncSession, keys: list[str]) -> dict[str, Gra
     )
     found: dict[str, GrantAttribution] = {}
     for key, stored in rows:
-        attribution = stored_attribution(json.loads(stored)) if stored is not None else None
+        attribution = stored_attribution(parse_stored(stored)) if stored is not None else None
         if attribution is not None:
             found[key] = attribution
     return found
@@ -1444,15 +1445,19 @@ def _code_issuer(record: dict) -> str | None:
     """The issuer an authorization code's provider response names: the `iss` of the
     id_token it holds, read and not verified. It decides only whether the code goes,
     which reduces authority; the exchange verifies the id_token in full, against the
-    configured provider, before anything is minted."""
+    configured provider, before anything is minted. None for a response that names
+    none, including a payload that is not base64url or that Python cannot parse
+    (`parse_stored`, #142): the provider's response is stored unverified until the
+    exchange, so whatever it sent is read here, and reading it never stops the sweep."""
     id_token = (record.get("idp_tokens") or {}).get("id_token")
     if not isinstance(id_token, str) or id_token.count(".") != 2:
         return None
     payload = id_token.split(".")[1]
     try:
-        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        decoded = base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))
     except ValueError:
         return None
+    claims = parse_stored(decoded)
     issuer = claims.get("iss") if isinstance(claims, dict) else None
     return issuer if isinstance(issuer, str) else None
 
