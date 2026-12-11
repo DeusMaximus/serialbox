@@ -480,6 +480,98 @@ def test_unheld_the_failed_import_writes_its_message(row):
     assert PLACEHOLDER in result.stderr.lower(), result.stderr
 
 
+#: Rows that raise a `ValidationError` nothing catches, once `app.main` has built its
+#: settings: neither is the refusal it holds (#149), so each keeps its frames and type and
+#: no message. A model of the script's own, whose refusal quotes the caller's text
+#: (pydantic's `input_value=`), and the app's own `Settings` built and refused again,
+#: whose refusal quotes nothing: the same model and the same text, raised somewhere else.
+#: Each with what its message says unheld.
+AFTER_THE_START: dict[str, tuple[str, str]] = {
+    "another model": (
+        "from pydantic import BaseModel\nclass Row(BaseModel):\n    count: int\nRow(count=PH)\n",
+        PLACEHOLDER,
+    ),
+    "settings refused elsewhere": (
+        "from app.config import Settings\nSettings(_env_file=None, trusted_proxies=PH)\n",
+        "TRUSTED_PROXIES entry 1 is not an IP address",
+    ),
+}
+
+
+@pytest.mark.parametrize("row", list(AFTER_THE_START))
+def test_a_validation_error_the_start_did_not_raise_keeps_no_message(row):
+    """Only the refusal `app.main` raised building its settings is written as its text:
+    the hook knows it by the object, never by its type or its model (#149)."""
+    script, said = AFTER_THE_START[row]
+    result = _stderr(script, held=True)
+    assert result.returncode == 1, result.stderr
+    assert result.stderr.startswith("Uncaught exception; the process stops\n"), result.stderr
+    assert "pydantic_core._pydantic_core.ValidationError: <omitted>" in result.stderr
+    assert "The settings were refused" not in result.stderr
+    assert said not in result.stderr, result.stderr
+    assert "validation error" not in result.stderr, result.stderr
+
+
+@pytest.mark.parametrize("row", list(AFTER_THE_START))
+def test_unheld_the_validation_error_writes_its_message(row):
+    """The control: without the app the same row writes its message, so the row above
+    reaches the channel and has a message to withhold."""
+    script, said = AFTER_THE_START[row]
+    result = _stderr(script, held=False)
+    assert result.returncode == 1, result.stderr
+    assert said in result.stderr, result.stderr
+
+
+def _settings_refused(monkeypatch, value: str):
+    from pydantic import ValidationError
+
+    from app.config import Settings
+
+    monkeypatch.setenv("TRUSTED_PROXIES", value)
+    try:
+        Settings(_env_file=None)
+    except ValidationError as refused:
+        return refused
+    raise AssertionError("the settings were not refused")
+
+
+def test_the_held_refusal_is_its_own_text_in_one_record(monkeypatch, process_records):
+    """The refusal `app.main` holds is written as the server's sentence and its own text,
+    and no uncaught-exception record beside it."""
+    monkeypatch.setattr(log_hygiene, "_settings_refusal", None)
+    refused = _settings_refused(monkeypatch, "192.0.2.0/33")
+    log_hygiene.hold_settings_refusal(refused)
+    log_hygiene._uncaught(type(refused), refused, refused.__traceback__)
+    assert process_records == ["The settings were refused; the process stops\n" + str(refused)]
+    assert "TRUSTED_PROXIES entry 1 is not an IP address or a CIDR range" in process_records[0]
+    assert "192.0.2" not in process_records[0]
+
+
+def test_a_refusal_with_the_same_text_is_not_the_held_one(monkeypatch, process_records):
+    """Another refusal of the same model, with the same text, is not the one held: it is
+    known by the object, so it keeps its frames and type and no message."""
+    monkeypatch.setattr(log_hygiene, "_settings_refusal", None)
+    log_hygiene.hold_settings_refusal(_settings_refused(monkeypatch, "192.0.2.0/33"))
+    other = _settings_refused(monkeypatch, "192.0.2.0/33")
+    log_hygiene._uncaught(type(other), other, other.__traceback__)
+    (line,) = process_records
+    assert line.startswith("Uncaught exception; the process stops\n"), line
+    assert line.endswith("pydantic_core._pydantic_core.ValidationError: <omitted>"), line
+    assert "TRUSTED_PROXIES" not in line, line
+
+
+def test_only_a_validation_error_is_held(monkeypatch, process_records):
+    """What is handed over is held only when it is a `ValidationError`: any other
+    exception keeps no message, even handed over."""
+    monkeypatch.setattr(log_hygiene, "_settings_refusal", None)
+    exc = _raised(PLACEHOLDER)
+    log_hygiene.hold_settings_refusal(exc)
+    log_hygiene._uncaught(RuntimeError, exc, exc.__traceback__)
+    (line,) = process_records
+    assert line.startswith("Uncaught exception; the process stops\n"), line
+    assert PLACEHOLDER not in line, line
+
+
 def test_the_install_is_app_main_s_first_statement():
     """`app.main`'s first two statements import the hygiene and install it, so nothing it
     imports comes first: not one of the app's own modules, and not a library whose import

@@ -1,9 +1,10 @@
 # The record factory and the process hooks go in before this module imports anything
 # else (rule 20, #84): an import below that fails, whether a library's settings refusing
 # the operator's environment or one of the app's own modules, then keeps its frames and
-# type, never its message. `app.log_hygiene` imports no other module of the app's, and
-# `migrate` and the recovery CLI never import this one. The imports that follow are
-# exempt from E402 for that reason (pyproject.toml).
+# type, never its message. The one exception is the refusal of this app's own `Settings`,
+# built below before the app (#149). `app.log_hygiene` imports no other module of the
+# app's, and `migrate` and the recovery CLI never import this one. The imports that
+# follow are exempt from E402 for that reason (pyproject.toml).
 from app.log_hygiene import install_log_hygiene
 
 install_log_hygiene()
@@ -25,6 +26,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.routing import APIRoute
 from fastmcp import settings as fastmcp_settings
 from fastmcp.server.http import create_streamable_http_app
+from pydantic import ValidationError
 from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response
@@ -74,6 +76,7 @@ from app.ingress import (
     IngressPolicy,
     is_internal_peer,
 )
+from app.log_hygiene import hold_settings_refusal
 from app.mcp import freeze_declarations, mcp
 from app.mcp_transport import JsonRpcRefusals
 from app.refusals import NOTHING, Declared, declared
@@ -620,5 +623,15 @@ def create_app(config: Settings | None = None, *, authorization: bool = False) -
     setattr(app.state, ROUTE_DECLARATIONS_ATTR, route_declarations(app))
     return app
 
+
+# The settings the api starts with, built here, before the app, so that a refusal of them
+# is known by where it was raised (#149): the uncaught-exception hook writes that one
+# `ValidationError`'s own text, which names the setting, its rule and an entry's
+# position, as `migrate` prints it. Any other exception still keeps no message (#84).
+try:
+    get_settings()
+except ValidationError as refused:
+    hold_settings_refusal(refused)
+    raise
 
 app = create_app(authorization=True)

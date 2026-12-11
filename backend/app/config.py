@@ -239,7 +239,8 @@ class Settings(BaseSettings):
     # position, and quotes nothing of the value: text cannot tell a key pasted onto
     # the wrong line from a typo (#61). A parser's own message is never kept.
     # It covers str() and repr() only: a Settings ValidationError's `.errors()`
-    # still carries `input`, so never log one without `include_input=False`.
+    # still carries `input`, so never log one without `include_input=False`. str() is
+    # what `migrate` prints and what the api's own start writes (#149).
     model_config = SettingsConfigDict(
         env_file=_ENV_FILES, extra="ignore", hide_input_in_errors=True
     )
