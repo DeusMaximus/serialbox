@@ -8286,6 +8286,152 @@ CASES += [
     ),
 ]
 
+# --- #149: the api's own start writes a refusal of its settings as its text, held by
+# `tests/test_settings_errors.py` (the shipped command over every refusal row) and
+# `tests/test_outside_logging.py` (the hook in process, and the controls: a
+# `ValidationError` the start did not raise, an import that fails before it). Each case
+# breaks one part: the hand-over at the start, the hook's recognition of the object, its
+# rendering, and the one record.
+_T149 = _T61 + "test_the_api_start_"
+_K149 = (
+    "api_start or held_refusal or same_text or only_a_validation_error_is_held "
+    "or start_did_not_raise or import_that_fails_inside or handed_no_exception"
+)
+_ISSUE149 = ("not-a-cidr", "mapped")
+CASES += [
+    # The start never hands its refusal over: the hook masks it, as before #149.
+    (
+        "start149-not-held",
+        ROOT / "app/main.py",
+        "    hold_settings_refusal(refused)\n    raise\n",
+        "    raise\n",
+        _K149,
+        tuple(f"{_T149}names_the_entry_and_its_rule[{row}]" for row in _ISSUE149),
+    ),
+    # The settings are built inside `create_app`, after nothing holds them: the same.
+    (
+        "start149-built-in-the-app",
+        ROOT / "app/main.py",
+        "try:\n    get_settings()\nexcept ValidationError as refused:\n"
+        "    hold_settings_refusal(refused)\n    raise\n",
+        "",
+        _K149,
+        tuple(f"{_T149}writes_the_refusal_migrate_prints[issue-{row}]" for row in _ISSUE149),
+    ),
+    # Recognition by type: any `ValidationError` nothing caught is shown, a library's or a
+    # model's whose refusal quotes the caller's text.
+    (
+        "start149-any-validation-error",
+        _HYGIENE,
+        "        if exc_value is not None and exc_value is _settings_refusal:\n",
+        "        if isinstance(exc_value, ValidationError):\n",
+        _K149,
+        (
+            _OUTSIDE + "test_a_validation_error_the_start_did_not_raise_keeps_no_message"
+            "[another model]",
+            _OUTSIDE + "test_an_import_that_fails_inside_app_main_keeps_frames_and_type"
+            "[library settings]",
+        ),
+    ),
+    # Recognition by model: any refusal of `Settings`, wherever it was raised.
+    (
+        "start149-any-settings-refusal",
+        _HYGIENE,
+        "        if exc_value is not None and exc_value is _settings_refusal:\n",
+        "        if isinstance(exc_value, ValidationError) and exc_value.title == 'Settings':\n",
+        _K149,
+        (
+            _OUTSIDE + "test_a_validation_error_the_start_did_not_raise_keeps_no_message"
+            "[settings refused elsewhere]",
+            _OUTSIDE + "test_a_refusal_with_the_same_text_is_not_the_held_one",
+        ),
+    ),
+    # Recognition by text: a refusal that reads like the held one is shown.
+    (
+        "start149-same-text",
+        _HYGIENE,
+        "        if exc_value is not None and exc_value is _settings_refusal:\n",
+        "        if exc_value is not None and str(exc_value) == str(_settings_refusal):\n",
+        _K149,
+        (_OUTSIDE + "test_a_refusal_with_the_same_text_is_not_the_held_one",),
+    ),
+    # The control: every exception nothing caught is written as its text.
+    (
+        "start149-any-exception",
+        _HYGIENE,
+        "        if exc_value is not None and exc_value is _settings_refusal:\n",
+        "        if exc_value is not None:\n",
+        _K149,
+        (
+            _OUTSIDE + "test_an_import_that_fails_inside_app_main_keeps_frames_and_type"
+            "[app module]",
+            _OUTSIDE + "test_a_validation_error_the_start_did_not_raise_keeps_no_message"
+            "[another model]",
+        ),
+    ),
+    # A hook handed no exception reads as the held refusal while none is held.
+    (
+        "start149-none-is-held",
+        _HYGIENE,
+        "        if exc_value is not None and exc_value is _settings_refusal:\n",
+        "        if exc_value is _settings_refusal:\n",
+        _K149,
+        (_OUTSIDE + "test_a_hook_handed_no_exception_names_its_type",),
+    ),
+    # Anything handed over is held, not only a `ValidationError`.
+    (
+        "start149-hold-anything",
+        _HYGIENE,
+        "    if isinstance(refused, ValidationError):\n        _settings_refusal = refused\n",
+        "    _settings_refusal = refused\n",
+        _K149,
+        (_OUTSIDE + "test_only_a_validation_error_is_held",),
+    ),
+    # The rendering: pydantic's errors with their input, in place of the refusal's text.
+    (
+        "start149-render-errors-with-input",
+        _HYGIENE,
+        "            _process_log.error(SETTINGS_REFUSED, str(exc_value))\n",
+        "            _process_log.error(SETTINGS_REFUSED, str(exc_value.errors()))\n",
+        _K149,
+        tuple(
+            f"{_T149}names_the_setting_and_quotes_nothing[credential-{row}]"
+            for row in ("public-base-url-user-password", "trusted-proxies-zone")
+        ),
+    ),
+    # The rendering: the sentence alone, without the refusal's text.
+    (
+        "start149-render-sentence-alone",
+        _HYGIENE,
+        "            _process_log.error(SETTINGS_REFUSED, str(exc_value))\n",
+        "            _process_log.error(SETTINGS_REFUSED, '')\n",
+        _K149,
+        tuple(f"{_T149}names_the_entry_and_its_rule[{row}]" for row in _ISSUE149),
+    ),
+    # The rendering: the refusal's frames and type with its message withheld.
+    (
+        "start149-render-withheld",
+        _HYGIENE,
+        "            _process_log.error(SETTINGS_REFUSED, str(exc_value))\n",
+        "            _process_log.error(SETTINGS_REFUSED, '', exc_info=exc_value)\n",
+        _K149,
+        (_OUTSIDE + "test_the_held_refusal_is_its_own_text_in_one_record",),
+    ),
+    # Two records: the uncaught-exception record as well as the refusal's.
+    (
+        "start149-two-records",
+        _HYGIENE,
+        "            _process_log.error(SETTINGS_REFUSED, str(exc_value))\n",
+        "            _process_log.error(SETTINGS_REFUSED, str(exc_value))\n"
+        "            _report(UNCAUGHT, (), exc_type, exc_value, tb)\n",
+        _K149,
+        (
+            f"{_T149}writes_the_refusal_migrate_prints[issue-mapped]",
+            _OUTSIDE + "test_the_held_refusal_is_its_own_text_in_one_record",
+        ),
+    ),
+]
+
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.
 TEST_FILES = ["tests"]
