@@ -1,0 +1,391 @@
+"""The suite migrates and empties the database `tests/conftest.py` chose, and no other
+(#170).
+
+The session fixture migrates a database down to base and up, and `clean_tables`
+deletes from it after every test. Both act on whatever the app's engine and Alembic's
+`env.py` resolve, and those read the app's settings, which are cached on first use.
+A module that imports the app before `tests/conftest.py` has set `DATABASE_URL` (a
+scratch test outside `tests/` that imports `tests.oidc_fake` and then the conftest's
+fixtures) leaves both on the configured database: on 2026-12-10 that rebuilt a dev
+database. The conftest now refuses, in a fixed sentence, before anything is created,
+migrated or deleted.
+
+Each case runs a pytest session of its own in a subprocess, configured as the app is
+for development (`DATABASE_URL` and `POSTGRES_DB`) but on a **stand-in**: a throwaway
+database, made here from a migrated template and seeded with a row in every table the
+cleanup empties. The stand-in plays the dev database, which no test here names or
+touches. A refused session leaves the stand-in as it was, row for row and table for
+table, and creates no test database. The ordinary session, with and without
+`TEST_DATABASE_URL`, runs and passes on the database chosen for it, and leaves the
+stand-in as it was too. Every database made here is dropped after its test.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import pathlib
+import subprocess
+import sys
+import textwrap
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.engine import URL, make_url
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
+
+from app.db import get_engine, get_sessionmaker
+from tests.db_rows import Rows
+
+BACKEND = pathlib.Path(__file__).resolve().parents[1]
+
+#: The two refusals, as literals: a test sized off the fix's own constant would pass
+#: whatever the constant came to say.
+SETTINGS_CACHED_FIRST = (
+    "Refused before migrating or deleting anything: the app's engine or Alembic resolves "
+    "to a database other than the one tests/conftest.py chose. Something read the app's "
+    "settings before tests/conftest.py set them, or rebuilt the engine since: load "
+    "tests/conftest.py before anything imports the app (#170)."
+)
+NAMES_THE_CONFIGURED = (
+    "Refused before migrating or deleting anything: TEST_DATABASE_URL names the database "
+    "the app's settings configure, which the suite would empty. Give the suite a "
+    "database of its own (#170)."
+)
+#: `pytest.ExitCode.USAGE_ERROR`, as a literal.
+REFUSED = 4
+
+#: This session's own database, as the conftest chose it. The throwaway databases are
+#: named after it, so two lanes on one server never share one.
+_OURS = make_url(os.environ["DATABASE_URL"])
+STANDIN = _OURS.set(database=f"{_OURS.database}_standin170")
+TEMPLATE = _OURS.set(database=f"{_OURS.database}_standin170_template")
+#: The test database a refused session was given by `TEST_DATABASE_URL`.
+INNER = _OURS.set(database=f"{_OURS.database}_inner170")
+#: The one it would choose with no `TEST_DATABASE_URL`: the configured name, `_test`.
+STANDIN_TEST = STANDIN.set(database=f"{STANDIN.database}_test")
+THROWAWAY = (STANDIN, INNER, STANDIN_TEST)
+
+#: The node an ordinary session runs: `tests/conftest.py` loaded by pytest, first.
+ORDINARY = "tests/test_suite_database.py::test_this_session_writes_to_the_database_it_chose"
+
+
+def _url(url: URL) -> str:
+    return url.render_as_string(hide_password=False)
+
+
+def _quoted(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+async def _admin(*statements: str) -> None:
+    engine = create_async_engine(
+        _OURS.set(database="postgres"), isolation_level="AUTOCOMMIT", poolclass=NullPool
+    )
+    try:
+        async with engine.connect() as conn:
+            for statement in statements:
+                await conn.exec_driver_sql(statement)
+    finally:
+        await engine.dispose()
+
+
+async def _drop(*urls: URL) -> None:
+    await _admin(*(f"DROP DATABASE IF EXISTS {_quoted(url.database)} WITH (FORCE)" for url in urls))
+
+
+async def _exists(url: URL) -> bool:
+    engine = create_async_engine(_OURS.set(database="postgres"), poolclass=NullPool)
+    try:
+        async with engine.connect() as conn:
+            found = await conn.scalar(
+                text("SELECT 1 FROM pg_database WHERE datname = :name"), {"name": url.database}
+            )
+    finally:
+        await engine.dispose()
+    return found is not None
+
+
+async def _seed(url: URL) -> None:
+    """A row in every table the cleanup deletes from, a second tenant, and a currency
+    the cleanup would set back to none: a cleanup that reached this database changes
+    each of them."""
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        async with engine.begin() as conn:
+            rows = await Rows.default(conn)
+            principal = (await rows.add("principal"))["id"]
+            for table in ("membership", "credential", "session", "personal_access_token"):
+                await rows.add(table, principal_id=principal)
+            await rows.add("security_event")
+            await rows.add("oidc_login")
+            await conn.execute(
+                text("UPDATE tenant_settings SET reference_currency = 'EUR' WHERE tenant_id = :t"),
+                {"t": rows.tenant_id},
+            )
+            await Rows.second(conn)
+    finally:
+        await engine.dispose()
+
+
+async def _snapshot(url: URL) -> dict:
+    """Every table of the database, whole: each row as JSON, and each relation's
+    identity. A migration down and up recreates every table, so it shows in the
+    identities even where it puts the same rows back."""
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        async with engine.connect() as conn:
+            relations = (
+                await conn.execute(
+                    text(
+                        "SELECT relname, oid::text, relfilenode::text FROM pg_class "
+                        "WHERE relnamespace = 'public'::regnamespace ORDER BY relname"
+                    )
+                )
+            ).all()
+            tables = (
+                await conn.execute(
+                    text("SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY 1")
+                )
+            ).scalars()
+            rows = {}
+            for table in list(tables):
+                rows[table] = (
+                    (
+                        await conn.execute(
+                            text(f"SELECT to_jsonb(t)::text FROM {_quoted(table)} t ORDER BY 1")
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+    finally:
+        await engine.dispose()
+    return {"relations": [tuple(r) for r in relations], "rows": rows}
+
+
+@pytest.fixture(scope="module")
+def template():
+    """The stand-in's template: migrated to head once, by Alembic in a process of its
+    own (this process's settings name this session's database), then seeded."""
+    asyncio.run(_drop(TEMPLATE))
+    asyncio.run(_admin(f"CREATE DATABASE {_quoted(TEMPLATE.database)}"))
+    try:
+        migrated = subprocess.run(
+            [sys.executable, "-m", "alembic", "upgrade", "head"],
+            cwd=BACKEND,
+            env={**_environment(), "DATABASE_URL": _url(TEMPLATE)},
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        assert migrated.returncode == 0, migrated.stdout + migrated.stderr
+        asyncio.run(_seed(TEMPLATE))
+        yield TEMPLATE
+    finally:
+        asyncio.run(_drop(TEMPLATE))
+
+
+@pytest.fixture
+def standin(template):
+    """A fresh stand-in for the configured database, and its state before the session:
+    every table non-empty that the cleanup empties, so a cleanup that reached it shows."""
+    asyncio.run(_drop(*THROWAWAY))
+    asyncio.run(
+        _admin(f"CREATE DATABASE {_quoted(STANDIN.database)} TEMPLATE {_quoted(template.database)}")
+    )
+    try:
+        before = asyncio.run(_snapshot(STANDIN))
+        for table in ("principal", "membership", "session", "security_event", "oidc_login"):
+            assert before["rows"][table], table
+        assert len(before["rows"]["tenant"]) == 2
+        yield before
+    finally:
+        asyncio.run(_drop(*THROWAWAY))
+
+
+def _environment() -> dict[str, str]:
+    """This process's environment without anything that names a database or steers
+    pytest: a session started here never inherits this session's database."""
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if key not in ("DATABASE_URL", "TEST_DATABASE_URL", "DATABASE_POOL", "POSTGRES_DB")
+        and not key.startswith("PYTEST_")
+    }
+
+
+def _session(tmp_path, *, module: str | None, test_database: URL | None):
+    """A pytest session configured with the stand-in as its database, as the app is
+    for development. `module` is a test file's source, written outside `tests/` and
+    run with the backend's pytest settings; with none, the session runs `ORDINARY`."""
+    env = {
+        **_environment(),
+        "DATABASE_URL": _url(STANDIN),
+        "POSTGRES_DB": STANDIN.database,
+    }
+    if test_database is not None:
+        env["TEST_DATABASE_URL"] = _url(test_database)
+    if module is None:
+        target = [ORDINARY]
+    else:
+        path = tmp_path / "test_scratch170.py"
+        path.write_text(module)
+        target = [str(path), "-c", str(BACKEND / "pyproject.toml")]
+    run = subprocess.run(
+        [sys.executable, "-m", "pytest", *target, "-p", "no:cacheprovider", "-q"],
+        cwd=BACKEND,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    return run, run.stdout + run.stderr
+
+
+#: A test that writes through the app's sessions, as the scratch test's did.
+_WRITES = """
+from sqlalchemy import text as _text
+from app.db import get_sessionmaker as _sessions
+
+
+async def test_writes():
+    async with _sessions()() as session:
+        await session.execute(_text("DELETE FROM security_event"))
+        await session.commit()
+"""
+
+
+def _refused(run, output: str, sentence: str) -> None:
+    """Pytest's own line for `pytest.exit`, with the sentence whole: the refusal and no
+    other text, so nothing of a URL."""
+    assert run.returncode == REFUSED, output
+    assert f"_pytest.outcomes.Exit: {sentence} !" in output, output
+
+
+def _left_alone(before: dict, *never_created: URL) -> None:
+    assert asyncio.run(_snapshot(STANDIN)) == before
+    for url in never_created:
+        assert not asyncio.run(_exists(url)), url.database
+
+
+@pytest.mark.parametrize("given", ["test_database_url", "no_test_database_url"])
+@pytest.mark.parametrize("first", ["tests.oidc_fake", "app.main"])
+def test_a_session_whose_settings_were_cached_first_changes_no_database(
+    tmp_path, standin, first, given
+):
+    """The scratch test's order: a module that imports the app, then the conftest's
+    fixtures. The settings were cached with the configured database, so the engine and
+    Alembic hold the stand-in whatever the conftest set. Refused before the test
+    database is even created."""
+    module = f"import {first}  # noqa: F401\nfrom tests.conftest import *  # noqa: F403\n"
+    test_database = INNER if given == "test_database_url" else None
+    run, output = _session(tmp_path, module=module + _WRITES, test_database=test_database)
+    _refused(run, output, SETTINGS_CACHED_FIRST)
+    assert "no tests ran" in output, output
+    _left_alone(standin, INNER, STANDIN_TEST)
+
+
+def _other_spelling(url: URL) -> URL:
+    """The same server under another name: the guard compares the database's name,
+    never the host as text."""
+    return url.set(host="localhost" if url.host != "localhost" else "127.0.0.1")
+
+
+@pytest.mark.parametrize("spelled", ["as_configured", "host_spelled_otherwise"])
+def test_a_test_database_url_naming_the_configured_database_changes_nothing(
+    tmp_path, standin, spelled
+):
+    """`TEST_DATABASE_URL` names the configured database itself. The conftest is loaded
+    first, as in any ordinary session, so everything resolves to the URL it chose: the
+    name alone shows it is the configured database."""
+    named = STANDIN if spelled == "as_configured" else _other_spelling(STANDIN)
+    run, output = _session(tmp_path, module=None, test_database=named)
+    _refused(run, output, NAMES_THE_CONFIGURED)
+    _left_alone(standin, STANDIN_TEST)
+
+
+def test_alembic_resolving_another_database_is_refused(tmp_path, standin):
+    """Alembic alone resolves the stand-in: its `env.py` reads the settings through
+    `app.config`, here made to answer with the configured URL, while the engine holds
+    the one the conftest chose."""
+    module = """
+        from tests.conftest import *  # noqa: F403
+        from tests.conftest import _configured_url
+        import app.config
+
+        _cached = app.config.get_settings
+        app.config.get_settings = lambda: _cached().model_copy(
+            update={"database_url": _configured_url.render_as_string(hide_password=False)}
+        )
+    """
+    run, output = _session(tmp_path, module=textwrap.dedent(module) + _WRITES, test_database=INNER)
+    _refused(run, output, SETTINGS_CACHED_FIRST)
+    _left_alone(standin, INNER)
+
+
+_STANDIN_ENGINE = """
+import app.db
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
+from tests.conftest import _configured_url
+
+
+def _onto_the_configured_database():
+    app.db._engine = create_async_engine(_configured_url, poolclass=NullPool)
+    app.db._sessionmaker = None
+"""
+
+
+def test_an_engine_on_another_database_is_refused(tmp_path, standin):
+    """The engine alone holds the stand-in, built after the conftest ran, while Alembic
+    resolves the database the conftest chose."""
+    module = (
+        "from tests.conftest import *  # noqa: F403\n"
+        + _STANDIN_ENGINE
+        + "\n_onto_the_configured_database()\n"
+    )
+    run, output = _session(tmp_path, module=module + _WRITES, test_database=INNER)
+    _refused(run, output, SETTINGS_CACHED_FIRST)
+    _left_alone(standin, INNER)
+
+
+def test_an_engine_rebuilt_during_a_test_is_refused_before_the_tables_are_cleaned(
+    tmp_path, standin
+):
+    """The session starts on the database the conftest chose and migrates it; a test
+    then puts the engine on the stand-in. The cleanup after it refuses before it
+    deletes anything."""
+    module = (
+        "from tests.conftest import *  # noqa: F403\n"
+        + _STANDIN_ENGINE
+        + "\n\ndef test_moves_the_engine():\n    _onto_the_configured_database()\n"
+    )
+    run, output = _session(tmp_path, module=module, test_database=INNER)
+    _refused(run, output, SETTINGS_CACHED_FIRST)
+    _left_alone(standin)
+
+
+@pytest.mark.parametrize("given", ["test_database_url", "no_test_database_url"])
+def test_an_ordinary_session_runs_on_the_database_it_chose(tmp_path, standin, given):
+    """The positive control: the conftest loaded first, by pytest. The session migrates
+    and passes on `TEST_DATABASE_URL`'s database, or on the configured name with `_test`
+    when none is given, and the configured database is left as it was."""
+    test_database = INNER if given == "test_database_url" else None
+    chosen = test_database or STANDIN_TEST
+    run, output = _session(tmp_path, module=None, test_database=test_database)
+    assert run.returncode == 0, output
+    assert "1 passed" in output, output
+    _left_alone(standin)
+    assert asyncio.run(_exists(chosen))
+
+
+async def test_this_session_writes_to_the_database_it_chose():
+    """What the engine and the sessions reach is the database the conftest put in
+    `DATABASE_URL`, asked of the database itself. Also the node an ordinary session
+    runs above."""
+    chosen = make_url(os.environ["DATABASE_URL"]).database
+    assert get_engine().url.database == chosen
+    async with get_sessionmaker()() as session:
+        assert await session.scalar(text("SELECT current_database()")) == chosen

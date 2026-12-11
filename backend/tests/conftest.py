@@ -1,8 +1,11 @@
 import asyncio
+import io
 import os
 
 import pytest
 from alembic.config import Config
+from alembic.runtime.environment import EnvironmentContext
+from alembic.script import ScriptDirectory
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
@@ -20,12 +23,15 @@ _default_test_url = _configured_url.set(
     database=f"{_configured_url.database}_test"
 ).render_as_string(hide_password=False)
 os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL", _default_test_url)
+#: The database this session was told it may destroy, kept as chosen here: the
+#: environment variable can change later, this cannot (#170).
+_CHOSEN_URL = make_url(os.environ["DATABASE_URL"])
 
 # Each test runs in its own event loop; pooled asyncpg connections are loop-bound,
 # so disable pooling entirely for tests.
 os.environ["DATABASE_POOL"] = "null"
 
-from app.db import get_sessionmaker  # noqa: E402
+from app.db import get_engine, get_sessionmaker  # noqa: E402
 from app.main import app  # noqa: E402
 from app.services.instance_settings import DEFAULTS as _SETTINGS_DEFAULTS  # noqa: E402
 
@@ -81,6 +87,58 @@ _RESET_SETTINGS = (
 )
 
 
+#: The suite migrates a database down to base and up, and deletes from it after every
+#: test, so it refuses to start unless that database is the one chosen above (#170).
+#: The settings are cached on first use: a module that imports the app before this
+#: file has run (a scratch test that imports `tests.oidc_fake`, then this file) leaves
+#: the engine and Alembic on the configured database, whatever `DATABASE_URL` says by
+#: then. Both refusals are fixed sentences, and name no URL, user or password.
+SETTINGS_CACHED_FIRST = (
+    "Refused before migrating or deleting anything: the app's engine or Alembic resolves "
+    "to a database other than the one tests/conftest.py chose. Something read the app's "
+    "settings before tests/conftest.py set them, or rebuilt the engine since: load "
+    "tests/conftest.py before anything imports the app (#170)."
+)
+NAMES_THE_CONFIGURED = (
+    "Refused before migrating or deleting anything: TEST_DATABASE_URL names the database "
+    "the app's settings configure, which the suite would empty. Give the suite a "
+    "database of its own (#170)."
+)
+#: `pytest.exit`'s code for both: the session was started wrongly, as a usage error is.
+REFUSED = pytest.ExitCode.USAGE_ERROR
+
+
+def _alembic_url():
+    """The URL Alembic's own `env.py` resolves, read by running it offline with no
+    migration to apply: nothing connects, and the SQL it renders goes to a buffer."""
+    cfg = Config("alembic.ini", output_buffer=io.StringIO())
+    script = ScriptDirectory.from_config(cfg)
+    with EnvironmentContext(cfg, script, fn=lambda revision, context: [], as_sql=True):
+        script.run_env()
+    return make_url(cfg.get_main_option("sqlalchemy.url"))
+
+
+def _engine_urls():
+    """The URLs of the engine the app hands out and the one its sessions write through."""
+    return {get_engine().url, get_sessionmaker().kw["bind"].url}
+
+
+def refuse_another_database(*, alembic: bool = True) -> None:
+    """End the session unless the database it would change is the one chosen above.
+
+    The name is compared with the configured database's, wherever it is served:
+    `localhost` and `127.0.0.1` are one server spelled twice, so a host compared as
+    text would let the configured database through under its other spelling. The
+    engine and Alembic are compared with the chosen URL whole."""
+    if _CHOSEN_URL.database == _configured_url.database:
+        pytest.exit(NAMES_THE_CONFIGURED, returncode=REFUSED)
+    resolved = _engine_urls()
+    if alembic:
+        resolved.add(_alembic_url())
+    if resolved != {_CHOSEN_URL}:
+        pytest.exit(SETTINGS_CACHED_FIRST, returncode=REFUSED)
+
+
 async def _ensure_test_database() -> None:
     """Create the configured test database if it is missing."""
     url = make_url(os.environ["DATABASE_URL"])
@@ -98,7 +156,9 @@ async def _ensure_test_database() -> None:
 
 @pytest.fixture(scope="session", autouse=True)
 def apply_migrations():
-    """Exercise the real migrations (both directions) on every test run."""
+    """Exercise the real migrations (both directions) on every test run, on the
+    database this file chose and no other (#170)."""
+    refuse_another_database()
     asyncio.run(_ensure_test_database())
     cfg = Config("alembic.ini")
     command.downgrade(cfg, "base")
@@ -108,6 +168,9 @@ def apply_migrations():
 @pytest.fixture(autouse=True)
 async def clean_tables(apply_migrations):
     yield
+    # A test may have rebuilt the engine since the session started; Alembic is not
+    # run again here, since its `env.py` reconfigures logging each time it runs.
+    refuse_another_database(alembic=False)
     async with get_sessionmaker()() as session:
         for statement in _CLEANUP:
             await session.execute(text(statement))
