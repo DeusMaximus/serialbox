@@ -12,11 +12,12 @@
  *
  * It shares nothing with the rest of the suite. It has its own database (the
  * suite's, named with `_first_claim` after it within the 63 bytes Postgres
- * reads of a name, dropped and created empty, then migrated), its own API process and its own Vite server, each on a port the
- * system hands out. The instance every other spec uses is never touched, so the
- * spec runs in a project of its own with no dependency either way, in any order
- * against `setup`, and the same on a second run against a database an earlier
- * run claimed. The database is dropped again when the spec ends.
+ * reads of a name, dropped and created empty, then migrated), its own API
+ * process and its own Vite server, each on a port the system hands out. The
+ * instance every other spec uses is never touched, so the spec runs in a
+ * project of its own with no dependency either way, in any order against
+ * `setup`, and the same on a second run against a database an earlier run
+ * claimed. The database is dropped again when the spec ends.
  */
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import net from "node:net";
