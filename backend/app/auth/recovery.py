@@ -38,22 +38,25 @@ password pasted into the wrong place from a typo (#119).
 
 Every command prints what it did and appends an audit event, except
 `list-principals`, which only reads.
-`rebind-oidc` (upstream #191) clears one principal's `(issuer, subject)`, revokes its
-sessions and purges every MCP OAuth grant (upstream #214) — the provider's refresh
-tokens behind them are asked to be revoked at the provider, best effort, after
-the commit; the instance then prints a setup token at its next start, and the
-next provider login that presents it is bound to that administrator — the
-operator never types a subject. It is how a lost identity-provider account, or a
-change of provider, is recovered from.
+`rebind-oidc` (upstream #191) clears one principal's `(issuer, subject)` (the one
+`--principal` names, or else the only principal holding one), revokes its sessions and
+purges every MCP OAuth grant (upstream #214) — the provider's refresh tokens behind them
+are asked to be revoked at the provider, best effort, after the commit; the instance
+then prints a setup token at its next start, and the next provider login that presents
+it is bound to that administrator — the operator never types a subject. It is how a lost
+identity-provider account, or a change of provider, is recovered from.
 
 No command reports success for a principal it leaves unable to sign in (#121).
 `reset-password` refuses a principal that holds no membership, and `rebind-oidc` one
 that is not an administrator, since only a claim binds and a claim binds only an
 administrator; in OIDC mode `rebind-oidc` also refuses while another administrator
 already holds no binding, since the one setup token could not say which of the two it
-is for. Each refusal writes nothing. A success says what to do next in the mode the
-instance is in: a password is no way in while it signs in at a provider, and a binding
-cleared in local mode is made again only by a claim once it is in OIDC mode.
+is for. With no `--principal`, `rebind-oidc` refuses where no principal holds a binding:
+there is none to clear, and the command is never a way to sign everyone out (#160).
+Each refusal writes nothing, not even a security event, and exits with status 1. A
+success says what to do next in the mode the instance is in: a password is no way in
+while it signs in at a provider, and a binding cleared in local mode is made again only
+by a claim once it is in OIDC mode.
 """
 
 from __future__ import annotations
