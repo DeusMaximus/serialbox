@@ -8,7 +8,9 @@ A module that imports the app before `tests/conftest.py` has set `DATABASE_URL` 
 scratch test outside `tests/` that imports `tests.oidc_fake` and then the conftest's
 fixtures) leaves both on the configured database: on 2026-12-10 that rebuilt a dev
 database. The conftest now refuses, in a fixed sentence, before anything is created,
-migrated or deleted.
+migrated or deleted. It refuses the same when a query option on either URL could steer a
+connection away from the name it compares, and its cleanup refuses when a test moved the
+engine.
 
 Each case runs a pytest session of its own in a subprocess, configured as the app is
 for development (`DATABASE_URL` and `POSTGRES_DB`) but on a **stand-in**: a throwaway
@@ -42,8 +44,14 @@ from tests.db_rows import Rows
 
 BACKEND = pathlib.Path(__file__).resolve().parents[1]
 
-#: The two refusals, as literals: a test sized off the fix's own constant would pass
+#: The refusals, as literals: a test sized off the fix's own constant would pass
 #: whatever the constant came to say.
+CARRIES_AN_OPTION = (
+    "Refused before creating, migrating or deleting anything: the suite's database URL "
+    "(TEST_DATABASE_URL, or the configured one with _test) or the configured URL carries a "
+    "query option, which can steer a connection to a database other than the one its path "
+    "names. Give both without one (#170)."
+)
 SETTINGS_CACHED_FIRST = (
     "Refused before migrating or deleting anything: the app's engine or Alembic resolves "
     "to a database other than the one tests/conftest.py chose. Something read the app's "
@@ -55,6 +63,11 @@ NAMES_THE_CONFIGURED = (
     "or the configured name with _test) is the database the app's settings configure, as "
     "Postgres reads a name, by its first 63 bytes. Give the suite a database of its own "
     "(#170)."
+)
+ENGINE_MOVED_SINCE = (
+    "Refused before this test's cleanup deleted anything: the app's engine now resolves to a "
+    "database other than the one tests/conftest.py chose, and migrated when the session "
+    "started. Something rebuilt the engine during the test (#170)."
 )
 #: `pytest.ExitCode.USAGE_ERROR`, as a literal.
 REFUSED = 4
@@ -74,7 +87,11 @@ STANDIN_TEST = STANDIN.set(database=f"{STANDIN.database}_test")
 #: A stand-in whose name is 63 bytes, all Postgres keeps: the same name with anything
 #: after it, `_test` included, is this database to Postgres.
 LONG = _OURS.set(database=f"standin170_{_DIGEST}_long_".ljust(63, "x"))
-THROWAWAY = (STANDIN, INNER, STANDIN_TEST, LONG)
+#: A database a module names by changing `DATABASE_URL` after the conftest chose.
+EXTRA = _OURS.set(database=f"extra170_{_DIGEST}")
+#: The name a configured URL's path gives while its query steers to the stand-in.
+DECOY = _OURS.set(database=f"decoy170_{_DIGEST}")
+THROWAWAY = (STANDIN, INNER, STANDIN_TEST, LONG, EXTRA, DECOY)
 _NAMES = [url.database for url in (*THROWAWAY, TEMPLATE)]
 assert len(set(_NAMES)) == len(_NAMES) and _OURS.database not in _NAMES
 assert all(len(name.encode()) <= 63 for name in _NAMES)
@@ -237,14 +254,23 @@ def _environment() -> dict[str, str]:
     }
 
 
-def _session(tmp_path, standin: Standin, *, module: str | None, test_database: URL | None):
+def _session(
+    tmp_path,
+    standin: Standin,
+    *,
+    module: str | None,
+    test_database: URL | None,
+    configured: URL | None = None,
+):
     """A pytest session configured with the stand-in as its database, as the app is
-    for development. `module` is a test file's source, written outside `tests/` and
-    run with the backend's pytest settings; with none, the session runs `ORDINARY`."""
+    for development, unless `configured` spells that configuration otherwise. `module`
+    is a test file's source, written outside `tests/` and run with the backend's pytest
+    settings; with none, the session runs `ORDINARY`."""
+    configured = configured or standin.url
     env = {
         **_environment(),
-        "DATABASE_URL": _url(standin.url),
-        "POSTGRES_DB": standin.url.database,
+        "DATABASE_URL": _url(configured),
+        "POSTGRES_DB": configured.database,
     }
     if test_database is not None:
         env["TEST_DATABASE_URL"] = _url(test_database)
@@ -335,12 +361,35 @@ def test_a_name_postgres_cuts_to_the_configured_database_changes_nothing(tmp_pat
     Postgres, which cuts a name in a statement's text or a connection to 63 bytes. Before
     #170 such a session stopped by chance, in `_ensure_test_database`: Postgres refuses an
     over-long name as a bound parameter. The guard refuses it by name first, so nothing
-    rests on how that lookup is written."""
+    rests on how that lookup is written: the session's lookup is replaced by one that
+    ends it with a code of its own, so only the guard can answer 4."""
     past = standin.url.set(database=f"{standin.url.database}_inner170")
     test_database = past if given == "test_database_url_past_63_bytes" else None
-    run, output = _session(tmp_path, standin, module=None, test_database=test_database)
+    run, output = _session(tmp_path, standin, module=_NO_LOOKUP, test_database=test_database)
     _refused(run, output, NAMES_THE_CONFIGURED)
+    assert "the lookup was reached" not in output, output
     _left_alone(standin)
+
+
+#: The conftest's fixtures, with `_ensure_test_database` replaced: a session that gets
+#: past the guard ends there, with code 5, before any lookup, creation or migration.
+_NO_LOOKUP = """
+from tests.conftest import *  # noqa: F403
+import tests.conftest as _conftest
+
+
+async def _lookup():
+    import pytest as _pytest
+
+    _pytest.exit("the lookup was reached", returncode=5)
+
+
+_conftest._ensure_test_database = _lookup
+
+
+def test_nothing():
+    pass
+"""
 
 
 def test_alembic_resolving_another_database_is_refused(tmp_path, standin):
@@ -402,8 +451,85 @@ def test_an_engine_rebuilt_during_a_test_is_refused_before_the_tables_are_cleane
         + "\n\ndef test_moves_the_engine():\n    _onto_the_configured_database()\n"
     )
     run, output = _session(tmp_path, standin, module=module, test_database=INNER)
-    _refused(run, output, SETTINGS_CACHED_FIRST)
+    _refused(run, output, ENGINE_MOVED_SINCE)
     _left_alone(standin)
+
+
+def test_sessions_bound_to_another_database_are_refused(tmp_path, standin):
+    """The sessions alone write to the stand-in: the sessionmaker is rebuilt on an engine
+    of its own there, while the engine the app hands out and Alembic resolve the database
+    the conftest chose."""
+    module = """
+        from tests.conftest import *  # noqa: F403
+        from tests.conftest import _configured_url
+        import app.db
+        from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+        from sqlalchemy.pool import NullPool
+
+        app.db.get_engine()
+        app.db._sessionmaker = async_sessionmaker(
+            create_async_engine(_configured_url, poolclass=NullPool), expire_on_commit=False
+        )
+    """
+    run, output = _session(
+        tmp_path, standin, module=textwrap.dedent(module) + _WRITES, test_database=INNER
+    )
+    _refused(run, output, SETTINGS_CACHED_FIRST)
+    _left_alone(standin, INNER)
+
+
+def test_the_test_database_is_the_one_chosen_whatever_the_environment_says_later(tmp_path, standin):
+    """A module changes `DATABASE_URL` after the conftest chose. The session creates and
+    migrates the database it chose, and never the one the environment names by then."""
+    module = f"""
+from tests.conftest import *  # noqa: F403
+import os
+
+os.environ["DATABASE_URL"] = {_url(EXTRA)!r}
+"""
+    run, output = _session(tmp_path, standin, module=module + _WRITES, test_database=INNER)
+    assert run.returncode == 0, output
+    assert "1 passed" in output, output
+    _left_alone(standin, EXTRA)
+    assert asyncio.run(_exists(INNER))
+
+
+def _steered(url: URL, option: str) -> URL:
+    """`url` with one query option, each aimed at the stand-in's server, its database or
+    its user, or a driver setting that steers nothing."""
+    value = {
+        "database": STANDIN.database,
+        "host": STANDIN.host or "127.0.0.1",
+        "port": str(STANDIN.port or 5432),
+        "user": STANDIN.username or "postgres",
+        "prepared_statement_cache_size": "100",
+    }[option]
+    return url.update_query_dict({option: value})
+
+
+@pytest.mark.parametrize(
+    "option", ["database", "host", "port", "user", "prepared_statement_cache_size"]
+)
+def test_a_test_database_url_with_a_query_option_changes_nothing(tmp_path, standin, option):
+    """`TEST_DATABASE_URL` names a database of its own in its path and carries a query
+    option. SQLAlchemy hands the query to the driver, where `?database=` reaches the
+    stand-in whatever the path says; every option is refused alike, before the test
+    database is created."""
+    run, output = _session(tmp_path, standin, module=None, test_database=_steered(INNER, option))
+    _refused(run, output, CARRIES_AN_OPTION)
+    _left_alone(standin, INNER)
+
+
+def test_a_configured_url_with_a_query_option_changes_nothing(tmp_path, standin):
+    """The configured URL names a decoy in its path and steers to the stand-in in its
+    query, and `TEST_DATABASE_URL` names the stand-in. The names differ as text, so only
+    the configured URL's option shows what it reaches."""
+    configured = _steered(DECOY, "database")
+    run, output = _session(
+        tmp_path, standin, module=None, test_database=STANDIN, configured=configured
+    )
+    _refused(run, output, CARRIES_AN_OPTION)
+    _left_alone(standin, DECOY)
 
 
 @pytest.mark.parametrize("given", ["test_database_url", "no_test_database_url"])

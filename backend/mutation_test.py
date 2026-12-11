@@ -8241,9 +8241,11 @@ CASES += [
 ]
 
 # --- #170: the suite migrates and empties the database `tests/conftest.py` chose, and no
-# other. The guard has three comparisons (the chosen name against the configured one, as
-# Postgres reads a name, and the engine's URL and Alembic's against the chosen URL) and two
-# callers (the session's migrations and each test's cleanup); each is broken on its own.
+# other. The guard at the session's start refuses a query option on either URL, compares
+# the chosen name with the configured one as Postgres reads a name, and the engine's URL,
+# the sessions' bind and Alembic's with the chosen URL; the cleanup's guard compares the
+# engine and the bind again, in a sentence of its own; the test database is created from
+# the chosen URL, never the environment. Each part is broken on its own.
 # The tests run sessions of their own on a throwaway stand-in for the configured database,
 # so a mutant that gets past the guard changes only that.
 _CONFTEST170 = ROOT / "tests/conftest.py"
@@ -8252,6 +8254,7 @@ _CACHED170 = _T170 + "test_a_session_whose_settings_were_cached_first_changes_no
 _NAMED170 = _T170 + "test_a_test_database_url_naming_the_configured_database_changes_nothing"
 _CUT170 = _T170 + "test_a_name_postgres_cuts_to_the_configured_database_changes_nothing"
 _ENGINE170 = _T170 + "test_an_engine_on_another_database_is_refused"
+_OPTION170 = _T170 + "test_a_test_database_url_with_a_query_option_changes_nothing"
 _REBUILT170 = (
     _T170 + "test_an_engine_rebuilt_during_a_test_is_refused_before_the_tables_are_cleaned"
 )
@@ -8293,24 +8296,67 @@ CASES += [
         _CONFTEST170,
         "    resolved = _engine_urls()\n",
         "    resolved = {_CHOSEN_URL}\n",
-        "suite_database and engine",
-        (_ENGINE170, _REBUILT170),
+        "suite_database and engine_on_another",
+        (_ENGINE170,),
+    ),
+    (
+        "guard170-bind-unchecked",
+        _CONFTEST170,
+        '    return {get_engine().url, get_sessionmaker().kw["bind"].url}\n',
+        "    return {get_engine().url}\n",
+        "suite_database and sessions_bound",
+        (_T170 + "test_sessions_bound_to_another_database_are_refused",),
     ),
     (
         "guard170-alembic-unchecked",
         _CONFTEST170,
-        "        resolved.add(_alembic_url())\n",
-        "        pass\n",
+        "    resolved.add(_alembic_url())\n",
+        "",
         "suite_database and alembic_resolving",
         (_T170 + "test_alembic_resolving_another_database_is_refused",),
     ),
     (
         "guard170-cleanup-unguarded",
         _CONFTEST170,
-        "    refuse_another_database(alembic=False)\n",
+        "    refuse_a_moved_engine()\n",
         "",
         "suite_database and rebuilt_during",
         (_REBUILT170,),
+    ),
+    (
+        "guard170-cleanup-says-before-migrating",
+        _CONFTEST170,
+        "        pytest.exit(ENGINE_MOVED_SINCE, returncode=REFUSED)\n",
+        "        pytest.exit(SETTINGS_CACHED_FIRST, returncode=REFUSED)\n",
+        "suite_database and rebuilt_during",
+        (_REBUILT170,),
+    ),
+    (
+        "guard170-lookup-reads-the-environment",
+        _CONFTEST170,
+        "    url = _CHOSEN_URL\n",
+        '    url = make_url(os.environ["DATABASE_URL"])\n',
+        "suite_database and whatever_the_environment",
+        (_T170 + "test_the_test_database_is_the_one_chosen_whatever_the_environment_says_later",),
+    ),
+    (
+        "guard170-chosen-option-unchecked",
+        _CONFTEST170,
+        "    if _CHOSEN_URL.query or _configured_url.query:\n",
+        "    if _configured_url.query:\n",
+        "suite_database and test_database_url_with_a_query",
+        tuple(
+            f"{_OPTION170}[{option}]"
+            for option in ("database", "host", "port", "user", "prepared_statement_cache_size")
+        ),
+    ),
+    (
+        "guard170-configured-option-unchecked",
+        _CONFTEST170,
+        "    if _CHOSEN_URL.query or _configured_url.query:\n",
+        "    if _CHOSEN_URL.query:\n",
+        "suite_database and configured_url_with_a_query",
+        (_T170 + "test_a_configured_url_with_a_query_option_changes_nothing",),
     ),
 ]
 

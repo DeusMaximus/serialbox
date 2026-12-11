@@ -92,7 +92,13 @@ _RESET_SETTINGS = (
 #: The settings are cached on first use: a module that imports the app before this
 #: file has run (a scratch test that imports `tests.oidc_fake`, then this file) leaves
 #: the engine and Alembic on the configured database, whatever `DATABASE_URL` says by
-#: then. Both refusals are fixed sentences, and name no URL, user or password.
+#: then. Every refusal is a fixed sentence, and names no URL, option, user or password.
+CARRIES_AN_OPTION = (
+    "Refused before creating, migrating or deleting anything: the suite's database URL "
+    "(TEST_DATABASE_URL, or the configured one with _test) or the configured URL carries a "
+    "query option, which can steer a connection to a database other than the one its path "
+    "names. Give both without one (#170)."
+)
 SETTINGS_CACHED_FIRST = (
     "Refused before migrating or deleting anything: the app's engine or Alembic resolves "
     "to a database other than the one tests/conftest.py chose. Something read the app's "
@@ -105,7 +111,12 @@ NAMES_THE_CONFIGURED = (
     "Postgres reads a name, by its first 63 bytes. Give the suite a database of its own "
     "(#170)."
 )
-#: `pytest.exit`'s code for both: the session was started wrongly, as a usage error is.
+ENGINE_MOVED_SINCE = (
+    "Refused before this test's cleanup deleted anything: the app's engine now resolves to a "
+    "database other than the one tests/conftest.py chose, and migrated when the session "
+    "started. Something rebuilt the engine during the test (#170)."
+)
+#: `pytest.exit`'s code for each: the session was started wrongly, as a usage error is.
 REFUSED = pytest.ExitCode.USAGE_ERROR
 
 
@@ -135,26 +146,43 @@ def _engine_urls():
     return {get_engine().url, get_sessionmaker().kw["bind"].url}
 
 
-def refuse_another_database(*, alembic: bool = True) -> None:
-    """End the session unless the database it would change is the one chosen above.
+def refuse_another_database() -> None:
+    """End the session, before anything is created, unless the database it would migrate
+    and empty is the one chosen above.
+
+    A query option on either URL is refused first: SQLAlchemy hands the query to the
+    driver's connect, where `?database=`, `?host=` and their like override what the
+    path names, so a name compared here could be a decoy. No run this repository
+    describes sets one.
 
     The name is compared with the configured database's as Postgres reads both, wherever
     it is served: `localhost` and `127.0.0.1` are one server spelled twice, so a host
     compared as text would let the configured database through under its other spelling,
     and a 63-byte configured name with `_test` after it is that name to Postgres. The
     engine and Alembic are compared with the chosen URL whole."""
+    if _CHOSEN_URL.query or _configured_url.query:
+        pytest.exit(CARRIES_AN_OPTION, returncode=REFUSED)
     if as_postgres_reads(_CHOSEN_URL.database) == as_postgres_reads(_configured_url.database):
         pytest.exit(NAMES_THE_CONFIGURED, returncode=REFUSED)
     resolved = _engine_urls()
-    if alembic:
-        resolved.add(_alembic_url())
+    resolved.add(_alembic_url())
     if resolved != {_CHOSEN_URL}:
         pytest.exit(SETTINGS_CACHED_FIRST, returncode=REFUSED)
 
 
+def refuse_a_moved_engine() -> None:
+    """End the session before a test's cleanup deletes anything, unless the engine still
+    resolves to the database chosen above. Alembic is not run again here: its `env.py`
+    reconfigures logging each time it runs, and the cleanup writes only through the
+    sessions."""
+    if _engine_urls() != {_CHOSEN_URL}:
+        pytest.exit(ENGINE_MOVED_SINCE, returncode=REFUSED)
+
+
 async def _ensure_test_database() -> None:
-    """Create the configured test database if it is missing."""
-    url = make_url(os.environ["DATABASE_URL"])
+    """Create the test database chosen above if it is missing: the one the guard
+    compared, never the environment as it reads by now (#170)."""
+    url = _CHOSEN_URL
     admin = create_async_engine(
         url.set(database="postgres"), isolation_level="AUTOCOMMIT", poolclass=NullPool
     )
@@ -181,9 +209,7 @@ def apply_migrations():
 @pytest.fixture(autouse=True)
 async def clean_tables(apply_migrations):
     yield
-    # A test may have rebuilt the engine since the session started; Alembic is not
-    # run again here, since its `env.py` reconfigures logging each time it runs.
-    refuse_another_database(alembic=False)
+    refuse_a_moved_engine()
     async with get_sessionmaker()() as session:
         for statement in _CLEANUP:
             await session.execute(text(statement))
