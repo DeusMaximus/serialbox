@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 
 from tests.child_database import CHOSEN, CONFIGURED, database_reached, reaches_the_configured
-from tests.conftest import _CHOSEN_URL, _configured_url
+from tests.conftest import _CHOSEN_URL, _configured_url, as_postgres_reads
 
 #: The configured database's name and the chosen one's, as this session holds them.
 NAME = _configured_url.database
@@ -21,8 +21,9 @@ OTHER = "serialbox_178_elsewhere"
 
 def test_the_names_differ():
     """The rows below mean something only if the two databases are two."""
-    assert NAME in CONFIGURED and CHOSEN == _CHOSEN_URL.database
-    assert CHOSEN not in CONFIGURED and OTHER not in CONFIGURED
+    # As Postgres reads each: the configured name may be longer than the 63 bytes it keeps.
+    assert as_postgres_reads(NAME) in CONFIGURED and CHOSEN == _CHOSEN_URL.database
+    assert as_postgres_reads(CHOSEN) not in CONFIGURED and OTHER not in CONFIGURED
 
 
 #: (label, the environment a process is started with, whether it may reach the
