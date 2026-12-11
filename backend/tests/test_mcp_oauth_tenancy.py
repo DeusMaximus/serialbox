@@ -16,12 +16,14 @@ read (rule 15: nothing in the UI, API or MCP exposes the tenant key).
 A purge that cannot read a grant's record (the rebind under another signing key, a
 start in local mode with no key, a start in OIDC mode under another key) attributes its
 ending from what the grant's row stores beside the record: its tenant and its client's
-fingerprint, in the clear, written with the record and gone with it (#124). A grant
-whose row stores none is ended with no tenant and says so, and nothing guesses one. So is
-one whose row holds a value Python cannot parse, which Postgres keeps all the same: reading
-it never stops the purge, whichever key the purge holds (#142). Nor does a pending code
-whose provider response carries an id_token Python cannot parse: a start's sweep reads its
-issuer as none, which ends it.
+fingerprint, in the clear, written with the record and gone with it (#124), and believed
+as written, not as proof of whose grant it is (#143). A readable record that names no
+tenant takes its tenant from there too. A grant whose row stores none is ended with no
+tenant and says so, and nothing guesses one. So is one whose row holds a value Python
+cannot parse, which Postgres keeps all the same: reading it never stops the purge,
+whichever key the purge holds (#142). Nor does a pending code whose provider response
+carries an id_token Python cannot parse: a start's sweep reads its issuer as none, which
+ends it.
 
 Two principals in two tenants throughout, so a tenant that came from the wrong
 place — the default tenant, the other grant's, a lookup — shows.

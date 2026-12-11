@@ -121,11 +121,11 @@ CLOCK_LEEWAY = 60
 #: client secret can never sign one.
 ID_TOKEN_ALGORITHMS = ("RS256", "ES256", "PS256")
 #: What an `auth.mcp_grant_revoked` row's detail says when a purge ends a grant whose
-#: tenant nothing it can read names (#124): the record unread and no attribution beside
-#: it that the purge can use, which is none (a grant issued before #124), one outside the
-#: shape written, one Python cannot parse (#142), or one naming no tenant that exists
-#: (#143). The row's tenant is then null, which here means unknown and not none (rule 6),
-#: and nothing guesses one.
+#: tenant nothing it can use names (#124): the record unread or naming no tenant, and no
+#: attribution beside it that the purge can use, which is none (a grant issued before
+#: #124), one outside the shape written, one Python cannot parse (#142), or one naming no
+#: tenant that exists (#143). The row's tenant is then null, which here means unknown and
+#: not none (rule 6), and nothing guesses one.
 UNATTRIBUTED = "tenant=unknown"
 
 _DISCOVERY = "/.well-known/openid-configuration"
@@ -1187,11 +1187,13 @@ async def _purge_mcp_grants(
     left (the rotated refresh token, not the one the provider just retired) and
     nothing writes it back afterwards; then the records read for what the
     provider can be asked to revoke; then the delete, and one
-    `auth.mcp_grant_revoked` row per grant, in the tenant its record names (#8),
-    or, for a record that went unread, the one its row stores beside it with its
-    client's fingerprint (`_attributions`, #124: believed as written, not proof of whose
-    grant it is, #143), on `target` and naming `ended_by`; a grant with neither names no
-    tenant and says so (`UNATTRIBUTED`). An
+    `auth.mcp_grant_revoked` row per grant, on `target` and naming `ended_by`,
+    recorded field by field: its client from the record when it was read, and its
+    tenant from the record when it was read and names one (#8); a field the record does
+    not supply comes from what the row stores beside it, the tenant and the client's
+    fingerprint (`_attributions`, #124: believed as written, not proof of whose grant it
+    is, #143). A grant with a tenant from neither names no tenant and says so
+    (`UNATTRIBUTED`). An
     authorization code issued and not yet
     exchanged is read the same way — it already carries the provider's
     token response, the credential a grant would hold five minutes later — for
@@ -1248,10 +1250,11 @@ async def _purge_mcp_grants(
     codes_read = await _read(session, CODE_COLLECTION, code_keys, open_value)
     mappings_read = await _read(session, JTI_COLLECTION, jti_keys, open_value)
     records, pending, mappings = grants_read.records, codes_read.records, mappings_read.records
-    # Who each ending is recorded against (#124): the record's own tenant and client when
-    # it was read, else what the row stores of them beside it, which needs no key, read
-    # here, before anything is deleted. A grant with neither names no tenant, and says so,
-    # and nothing guesses one.
+    # Who each ending is recorded against (#124), field by field: the record's own client
+    # when it was read, and its tenant when it was read and names one; else what the row
+    # stores of them beside it, which needs no key, read here, before anything is deleted.
+    # A grant with a tenant from neither names no tenant, and says so, and nothing guesses
+    # one.
     attributions = await _attributions(session, grant_ids)
     if keep_issuer is None:
         ended_grants, ended_codes = grant_ids, code_keys
@@ -1343,7 +1346,8 @@ async def _attributions(session: AsyncSession, keys: list[str]) -> dict[str, Gra
     proof that the grant beside it was issued in that tenant or to that client, and
     nothing binds the two (#143). A row whose attribution was rewritten with another
     tenant's id or another client's fingerprint, both of the shape written, is ended
-    under what it says. A record the purge reads is believed over it (rule 17). A key is
+    under what it says wherever the record does not supply that field: a record the
+    purge reads supplies its client, and its tenant when it names one (rule 17). A key is
     matched by its digest, never bound itself (T10)."""
     if not keys:
         return {}
