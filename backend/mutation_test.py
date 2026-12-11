@@ -8240,6 +8240,52 @@ CASES += [
     ),
 ]
 
+# --- #143: what a grant's attribution is believed for. An attribution of the shape written
+# naming a tenant that does not exist is none, so its ending says `tenant=unknown` and the
+# purge completes (the check dropped: the event's foreign key fails and every purge that
+# cannot read the record rolls back). And a record the purge reads is believed over what
+# its row stores beside it, tenant and client each (the control: either taken from the
+# attribution instead, which the rows rewritten to name the other grant's tenant or client
+# show). Held by tests/test_mcp_oauth_tenancy.py.
+_T143_CONTROL = _T124 + "test_a_record_the_purge_reads_is_believed_over_its_rows_attribution"
+_READ143 = ("rebind_purge", "start_in_local_mode", "start_at_another_issuer")
+CASES += [
+    (
+        "claim143-tenant-unchecked",
+        _OIDC,
+        "    return {key: a for key, a in found.items() if a.tenant_id in existing}\n",
+        "    return found\n",
+        "no_attribution and does_not_exist",
+        tuple(
+            f"{_T124_NONE}[asyncio-{purge}-a_tenant_that_does_not_exist]" for purge in _UNREAD142
+        ),
+    ),
+    (
+        "claim143-attribution-tenant-over-record",
+        _OIDC,
+        "        if tenant_id is None and stored is not None:\n",
+        "        if stored is not None:\n",
+        "believed_over and (tenants_id or both)",
+        tuple(
+            f"{_T143_CONTROL}[asyncio-{purge}-{rewritten}]"
+            for purge in _READ143
+            for rewritten in ("another_tenants_id", "both")
+        ),
+    ),
+    (
+        "claim143-attribution-client-over-record",
+        _OIDC,
+        "            client = audit.external_reference(client_id)\n",
+        "            client = stored.client if stored else audit.external_reference(client_id)\n",
+        "believed_over and (clients_fingerprint or both)",
+        tuple(
+            f"{_T143_CONTROL}[asyncio-{purge}-{rewritten}]"
+            for purge in _READ143
+            for rewritten in ("another_clients_fingerprint", "both")
+        ),
+    ),
+]
+
 # --- #149: the api's own start writes a refusal of its settings as its text, held by
 # `tests/test_settings_errors.py` (the shipped command over every refusal row) and
 # `tests/test_outside_logging.py` (the hook in process, and the controls: a

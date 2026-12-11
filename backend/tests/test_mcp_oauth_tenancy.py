@@ -16,12 +16,14 @@ read (rule 15: nothing in the UI, API or MCP exposes the tenant key).
 A purge that cannot read a grant's record (the rebind under another signing key, a
 start in local mode with no key, a start in OIDC mode under another key) attributes its
 ending from what the grant's row stores beside the record: its tenant and its client's
-fingerprint, in the clear, written with the record and gone with it (#124). A grant
-whose row stores none is ended with no tenant and says so, and nothing guesses one. So is
-one whose row holds a value Python cannot parse, which Postgres keeps all the same: reading
-it never stops the purge, whichever key the purge holds (#142). Nor does a pending code
-whose provider response carries an id_token Python cannot parse: a start's sweep reads its
-issuer as none, which ends it.
+fingerprint, in the clear, written with the record and gone with it (#124), and believed
+as written, not as proof of whose grant it is (#143). A readable record that names no
+tenant takes its tenant from there too. A grant whose row stores none is ended with no
+tenant and says so, and nothing guesses one. So is one whose row holds a value Python
+cannot parse, which Postgres keeps all the same: reading it never stops the purge,
+whichever key the purge holds (#142). Nor does a pending code whose provider response
+carries an id_token Python cannot parse: a start's sweep reads its issuer as none, which
+ends it.
 
 Two principals in two tenants throughout, so a tenant that came from the wrong
 place — the default tenant, the other grant's, a lookup — shows.
@@ -542,11 +544,14 @@ async def test_a_purge_that_cannot_read_a_grant_attributes_its_ending_from_its_r
     )
 
 
+#: A tenant id of the shape written that names no tenant (#143): a literal no test makes,
+#: since a tenant's id is drawn at random.
+NO_SUCH_TENANT = "00000000-0000-4000-8000-000000000143"
 #: What a grant's row can hold beside its record that is no attribution to believe — a
-#: literal: nothing, as a grant issued before #124 holds, and four shapes no writer makes,
-#: each from the attribution written (`{"tenant_id": …, "client": …}`) and the grant's
-#: client id. Each is the second tenant's grant's, so the default tenant is the wrong
-#: answer.
+#: literal: nothing, as a grant issued before #124 holds, four shapes no writer makes,
+#: and the shape written naming a tenant that does not exist (#143), each from the
+#: attribution written (`{"tenant_id": …, "client": …}`) and the grant's client id. Each
+#: is the second tenant's grant's, so the default tenant is the wrong answer.
 NOT_BELIEVED = {
     "none": None,
     "the_raw_client_id": lambda written, client_id: {**written, "client": client_id},
@@ -556,6 +561,7 @@ NOT_BELIEVED = {
     },
     "another_field": lambda written, _: {**written, "subject": SECOND_SUB},
     "not_an_object": lambda written, _: written["tenant_id"],
+    "a_tenant_that_does_not_exist": lambda written, _: {**written, "tenant_id": NO_SUCH_TENANT},
 }
 
 
@@ -569,6 +575,11 @@ async def _store_beside_the_second_grant(principals, grants, stored: str) -> Non
     await _write_beside_the_second_grant(
         principals, json.dumps(NOT_BELIEVED[stored](written, grants[SECOND_SUB]["client_id"]))
     )
+    if stored == "a_tenant_that_does_not_exist":
+        # The control: the id is no tenant's, so believed it would fail the event's
+        # foreign key, and the shape is the one written.
+        async with get_sessionmaker()() as session:
+            assert await session.get(Tenant, uuid.UUID(NO_SUCH_TENANT)) is None
 
 
 def _written_for_the_second_grant(principals, grants) -> dict[str, str]:
@@ -607,7 +618,10 @@ async def test_a_grant_with_no_attribution_is_ended_with_no_tenant_and_says_so(p
     record all the same, and its row names no tenant and no client: its detail says the
     tenant is unknown, in a fixed word, and nothing guesses one, the default tenant
     included. The other tenant's grant is attributed as ever. On `main` the row said
-    nothing of its tenant: no tenant read as none (rule 6)."""
+    nothing of its tenant: no tenant read as none (rule 6). An attribution of the shape
+    written naming a tenant that does not exist (#143) is none either: before #143 it was
+    believed, the event's insert failed its foreign key, and the purge rolled back with
+    both grants still there."""
     principals = await _two_tenants()
     grants = await _link_both(principals)
     await _store_beside_the_second_grant(principals, grants, stored)
@@ -755,6 +769,114 @@ async def _strip_attribution(tenant_id: uuid.UUID) -> None:
         )
         assert changed.rowcount == 1
         await session.commit()
+
+
+# --- what an attribution is believed for (#143) -------------------------------------------
+
+#: How a grant's attribution can be rewritten to another grant's, each part of the shape
+#: written — a literal: the second tenant's grant's row given the first tenant's id, the
+#: first grant's client fingerprint, or both. Nothing binds an attribution to its grant
+#: (#143, remedy 2), so a purge that cannot read the record believes it as written.
+REWRITTEN = {
+    "another_tenants_id": ("tenant_id",),
+    "another_clients_fingerprint": ("client",),
+    "both": ("tenant_id", "client"),
+}
+
+
+async def _rewrite_the_second_grants_attribution(principals, grants, rewritten: str) -> None:
+    """Give the second tenant's grant's attribution the first grant's `REWRITTEN` parts."""
+    first = {
+        "tenant_id": str(principals[OWNER_SUB][1]),
+        "client": _audit_reference(grants[OWNER_SUB]["client_id"]),
+    }
+    written = _written_for_the_second_grant(principals, grants)
+    assert all(written[part] != first[part] for part in first)
+    for part in REWRITTEN[rewritten]:
+        written[part] = first[part]
+    await _write_beside_the_second_grant(principals, json.dumps(written))
+
+
+def _ended_as(grants, principals, ended_by: str, target: str, *, as_: dict[str, str]) -> list:
+    """The `auth.mcp_grant_revoked` rows expected when each grant's ending names the
+    tenant and client of the grant `as_` maps it to, field by field."""
+    return sorted(
+        (
+            f"client={_audit_reference(grants[as_[sub]['client']]['client_id'])} "
+            f"ended_by={ended_by}",
+            principals[as_[sub]["tenant"]][1],
+            target,
+            "internal",
+            None,
+        )
+        for sub in principals
+    )
+
+
+@pytest.mark.parametrize("rewritten", list(REWRITTEN))
+@pytest.mark.parametrize("purge", UNREAD_PURGES)
+async def test_an_attribution_rewritten_to_another_grants_is_believed_as_written(purge, rewritten):
+    """What an attribution is (#143, remedy 2): what its row's last writer stored,
+    believed as written, and not proof of whose grant it is. The second tenant's grant's
+    row is given the first tenant's id, the first grant's client fingerprint, or both,
+    each of the shape written and naming what exists, and a purge that cannot read either
+    record ends it under what its row now says: every grant is gone, the first grant's
+    ending is its own, and the second's names what was written, field by field. A
+    rewrite takes a direct write to the state table, and whoever can make one can write
+    the security-event log too. This pins the behaviour rule 17 states, so a change to it
+    is a visible one."""
+    principals = await _two_tenants()
+    grants = await _link_both(principals)
+    await _rewrite_the_second_grants_attribution(principals, grants, rewritten)
+    await _records_unreadable_to(purge)
+    await _purge_unread(purge, principals)
+    await _nothing_of_the_tenants_in_the_clear(principals)
+    assert GRANT_COLLECTION not in {c for c, _ in await _state_rows()}
+    target, ended_by = PURGED_AS[purge]
+    parts = REWRITTEN[rewritten]
+    second = {
+        "tenant": OWNER_SUB if "tenant_id" in parts else SECOND_SUB,
+        "client": OWNER_SUB if "client" in parts else SECOND_SUB,
+    }
+    assert await _endings() == _ended_as(
+        grants,
+        principals,
+        ended_by,
+        target,
+        as_={OWNER_SUB: {"tenant": OWNER_SUB, "client": OWNER_SUB}, SECOND_SUB: second},
+    )
+
+
+@pytest.mark.parametrize("rewritten", list(REWRITTEN))
+@pytest.mark.parametrize("purge", READ_PURGES)
+async def test_a_record_the_purge_reads_is_believed_over_its_rows_attribution(
+    purge, rewritten, monkeypatch
+):
+    """The control (#143): a current grant, whose row stores an attribution, rewritten as
+    above to name the other grant's tenant, its client, or both, and a purge that reads
+    every record. Each ending names its own record's tenant and client, field by field,
+    and nothing of what was rewritten: a record read is believed over what its row
+    stores beside it."""
+    monkeypatch.setattr(oidc_module, "get_settings", oidc_settings, raising=False)
+    principals = await _two_tenants()
+    grants = await _link_both(principals)
+    await _rewrite_the_second_grants_attribution(principals, grants, rewritten)
+    if purge == "rebind_purge":
+        async with get_sessionmaker()() as session:
+            outcome = await oidc_module.recovery_rebind_oidc(
+                session, principal_id=principals[OWNER_SUB][0]
+            )
+        assert outcome.grants_purged == 2
+    else:
+        await _end_under_another_binding(purge, grants, monkeypatch)
+    assert GRANT_COLLECTION not in {c for c, _ in await _state_rows()}
+    target, ended_by = (
+        ("recovery rebind-oidc", "rebind")
+        if purge == "rebind_purge"
+        else ("startup", "binding_changed")
+    )
+    own = {sub: {"tenant": sub, "client": sub} for sub in principals}
+    assert await _endings() == _ended_as(grants, principals, ended_by, target, as_=own)
 
 
 # --- an attribution Python cannot parse (#142) ---------------------------------------------
