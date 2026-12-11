@@ -465,10 +465,12 @@ mechanism.
     `X-Forwarded-*`. A forwarded client address is believed only from a configured
     trusted proxy. The API and nginx read one chain alike: an IPv4-mapped peer or hop
     is tested as its IPv4 address, against the IPv4 networks alone, and the client is
-    spelled as nginx spells it (#117). A port in any setting means one number to every
-    reader: one to five digits as written, leading zeros counted, valued 1 to 65535
-    (`hostnames.is_port`), judged as each reader parses it, in the API and the web image's
-    startup script alike (#127). (brief → *Homelab integrations*.)
+    spelled as nginx spells it (#117). A dotted `255.255.255.255`, bare or as an IPv6
+    address's last 32 bits, is a hop neither reads, and the walk tests the address it
+    parsed, never its own spelling of it (#150). A port in any setting means one number
+    to every reader: one to five digits as written, leading zeros counted, valued 1 to
+    65535 (`hostnames.is_port`), judged as each reader parses it, in the API and the web
+    image's startup script alike (#127). (brief → *Homelab integrations*.)
     *Prevents:* anything that can reach the container logging in by setting a
     header.
 23. **Placeholder domains only**, in code, docs, tests, fixtures, commits, issues

@@ -31,6 +31,11 @@ it (#117): as its IPv4 address, tested against the IPv4 networks alone, wherever
 address from the request or the chain meets a configured network (`tested_address`). The
 client the API reports is spelled as nginx spells it (`spell_address`), so one request
 names one client in nginx's access record, its rate-limit key and the API's audit row.
+A hop of `X-Forwarded-For` is read by nginx's grammar where the two differed (#150): a
+dotted `255.255.255.255`, bare or as an IPv6 address's last 32 bits, is no address to
+nginx, and so to the walk (`_parse_hop`). The walk tests the address it parsed, never its
+own spelling of it, and the raw peer and the bundled header, which no one typed, are
+read whole.
 
 The helpers mirror FastMCP 3.4.5's `server/http.py` normalisation on purpose
 rather than importing its private functions: the parity that matters is
@@ -224,6 +229,26 @@ def _parse_ip(value: str) -> IPv4Address | IPv6Address:
     return ip_address(value)
 
 
+#: A dotted quad's 32 bits all set. nginx's `ngx_inet_addr` answers a dotted quad with its
+#: value and text it cannot read with `INADDR_NONE`, which is this value too, so its
+#: callers take a dotted `255.255.255.255` for text they cannot read (#150), bare
+#: (`ngx_parse_addr`) and as an IPv6 address's tail (`ngx_inet6_addr`), wherever the tail
+#: stands. Hex is read digit by digit: `::ffff:ffff:ffff` is an address to both.
+_DOTTED_ALL_ONES = 0xFFFFFFFF
+
+
+def _parse_hop(value: str) -> IPv4Address | IPv6Address:
+    """A hop of `X-Forwarded-For`, read as nginx's realip module reads it: what `_parse_ip`
+    reads, less a dotted `255.255.255.255`. A dot can only stand in a dotted quad, which is
+    the address's last 32 bits, so a hop with a dot whose last 32 bits are all set is one.
+    The raw peer and the bundled header are spellings of an address nginx already holds,
+    never this grammar's input."""
+    ip = _parse_ip(value)
+    if "." in value and int(ip) & _DOTTED_ALL_ONES == _DOTTED_ALL_ONES:
+        raise ValueError("nginx reads no dotted 255.255.255.255")
+    return ip
+
+
 def _parse_address(value: str) -> str:
     """An IP literal, optionally with a port, in nginx's spelling (`spell_address`)."""
     return spell_address(_parse_ip(value))
@@ -333,10 +358,15 @@ class IngressPolicy:
         if not address:
             return False
         try:
-            ip = tested_address(_parse_ip(address))
+            ip = _parse_ip(address)
         except ValueError:
             return False
-        return any(ip in network for network in self.trusted_proxies)
+        return self.trusts(ip)
+
+    def trusts(self, ip: IPv4Address | IPv6Address) -> bool:
+        """Whether a parsed address is a configured proxy, as `tested_address` reads it."""
+        tested = tested_address(ip)
+        return any(tested in network for network in self.trusted_proxies)
 
     def resolve_client_address(self, peer: str | None, forwarded_for: str) -> str | None:
         """The client behind a chain of trusted proxies: walk X-Forwarded-For
@@ -344,17 +374,20 @@ class IngressPolicy:
         that is not one. A malformed hop (including an empty one) stops the walk
         at the last verified address. An untrusted peer's header is never read. The
         peer and each hop are tested as `tested_address` reads them, and the client is
-        spelled as nginx spells it (#117)."""
+        spelled as nginx spells it (#117). A hop is read by `_parse_hop`, and the address
+        it parsed is the one tested: the spelling is the answer, never input read again
+        (#150)."""
         if not self.is_trusted_proxy(peer):
             return _spelled_peer(peer)
         chain = forwarded_for.split(",")
         resolved = _spelled_peer(peer)
         for hop in reversed(chain):
             try:
-                resolved = _parse_address(hop)
+                ip = _parse_hop(hop)
             except ValueError:
                 break
-            if not self.is_trusted_proxy(resolved):
+            resolved = spell_address(ip)
+            if not self.trusts(ip):
                 break
         return resolved
 
