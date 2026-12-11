@@ -269,8 +269,9 @@ def _parse_hop(value: str) -> IPv4Address | IPv6Address:
       for one group at the end, bare or in brackets. A `::` standing for one group at the
       start or in the middle, and with a dotted tail, is an address to both.
 
-    The raw peer and the bundled header are spellings of an address nginx already holds,
-    never this grammar's input."""
+    nginx also reads some spellings this refuses (padded octets, stray colons, a bracketed
+    IPv4 address: #184). The raw peer and the bundled header are spellings of an address
+    nginx already holds, never this grammar's input."""
     if value != value.strip():
         raise ValueError("nginx trims no hop")
     ip = _parse_ip(value)
