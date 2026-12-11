@@ -42,6 +42,25 @@ Template:
 
 ---
 
+## 2026-12-11 — Claude (Opus 5.5), lane 1 worker — #160 rebind-oidc naming no principal refuses where nobody is bound
+- **Done:**
+  - PR #180 (closes #160), head `b801567`, branch `160-rebind-nobody-bound-refuses`.
+  - **Merged:** `283178e` on 2026-12-11, on the owner's word, at `b801567`. Briefed round 1 (GPT-6.1 Sol) was GO at `dc1c83e` with one P3; the head after it is a merge of `main` at `fb0b28c`, replayed by the orchestrator (the counts row was the one hand edit). The orchestrator ran `nobody160-grants-purged-before-the-refusal` at the head (RED). Worktree and branches removed.
+  - `oidc.recovery_rebind_oidc`: when no principal is named, the bound principals are read under the write gate. If none is bound, it raises `RecoveryError(NOBODY_BOUND)` before any write. No code change in `recovery.py`; no rule text changed.
+  - 17 new test runs in `tests/test_sign_in_changes.py`; 6 `nobody160-*` mutation cases; the harness holds 1233.
+- **Decisions:**
+  - The refusal writes no security event, following #121.
+  - `NOBODY_BOUND` is decided before #121's role and other-administrator checks.
+  - The checks that allowed for no target stay in place, since #121's and #159's mutation cases match that code by exact text.
+- **State:**
+  - CI green at `b801567`; suite 5619 passed, 1 xfailed.
+  - No migration. Lane database dropped; the dev database was not touched.
+  - #180's harness block sits before #149's block, not at the end of the file.
+- **Waiting on the owner:** nothing from this issue.
+- **Next:**
+  - #187, filed from round 1's P3 with the owner's decision in it: `rebind-oidc --principal` naming an administrator with no binding refuses and writes nothing. It shares `oidc.py` and `tests/test_sign_in_changes.py` with #153, #158 and #177.
+  - PR #173 (#170) and PR #186 (#185, which on the owner's word now also closes #181, #182 and #183) each take `main` in with a merge commit before they merge.
+
 ## 2026-12-11 — Claude (Opus 5.5), lane 2 worker — #150 a dotted 255.255.255.255 is a hop neither nginx nor the API reads
 - **Done:**
   - PR #179 (closes #150), head `df3fa77`, branch `150-dotted-broadcast-hop`.
@@ -122,18 +141,3 @@ Template:
   - **The dev database was rebuilt during round 2** (orchestrator's note). A reviewer's scratch test outside `backend/tests/` imported app modules before the suite's fixture set the lane URL, so its migrations fixture took the dev database down to base and back to head on 2026-12-10. It holds the seed rows only and reads as unclaimed. What it held before is not known and is not recoverable. The owner has been told; a guard is proposed, not yet decided.
 - **Waiting on the owner:** whether to add a line to the review brief template about scratch tests and the database URL, and whether to file an issue for a fixture guard that refuses to migrate a database that is not a test database.
 - **Next:** #143 and #146 touch `_attributions` and `stored_attribution` next. #169 (the proxy's store read) builds its own read boundary in the library adapter; `parse_stored` doesn't reach that reader.
-
-## 2026-12-10 — Claude (Opus 5.5), lane 2 worker — #159 refusal snapshot compares whole rows
-- **Done:**
-  - PR #168 (closes #159), head `e061b54`, one commit on `main` at `276dee9`. Tests only.
-  - **Merged:** `55ce12c` on 2026-12-10, on the owner's word, at `e061b54`. CI green and the Codex connector clean at that head; no briefed round was owed. The orchestrator re-measured the reviewer's mutant at the head: 16 of 38 refusal rows fail. Worktree and branches removed.
-  - `_what_any_recovery_writes` in `backend/tests/test_sign_in_changes.py` compares every row of ten tables whole (`to_jsonb`), listed in `RECOVERY_TABLES`. The shared `_what_recovery_writes` (#102) is unchanged.
-  - `_their_tenant` seeds the second tenant: a settings row and its currency audit row, and an administrator with a password, a session and a token. The refusal test adds a default-tenant user with a password.
-  - The 38 refusal rows assert every table non-empty, and the eight tenant-bearing tables hold rows of both tenants.
-  - The over-claiming docstrings now name what is compared.
-  - 5 `snap159-` mutation cases; the counts row reads 1199.
-  - CI green at `e061b54`. Codex connector: no findings at `e061b54`. Greptile: no comment (quota).
-- **Decisions:** the four deliberate calls listed in PR #168's body (tables no command writes, ten tables only, both tenants asserted, the extra default-tenant user).
-- **State:** suite at `e061b54`: 5334 passed, 1 xfailed. `snap159-` 5/5 RED and `way121-` 23/23 RED, both run locally. Lane database `serialbox_test_159` dropped. No migration.
-- **Waiting on the owner:** nothing.
-- **Next:** #142 (lane 1, PR #167) also appends to `backend/mutation_test.py` and the counts row: it takes `main` in with a merge commit, and the counts should then be 1199 plus #142's cases. #126, #153 and #158 share `test_sign_in_changes.py`: their refusal tests can use `RECOVERY_TABLES` and `_what_any_recovery_writes`.
