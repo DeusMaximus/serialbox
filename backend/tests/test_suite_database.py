@@ -23,11 +23,13 @@ stand-in as it was too. Every database made here is dropped after its test.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import pathlib
 import subprocess
 import sys
 import textwrap
+from typing import NamedTuple
 
 import pytest
 from sqlalchemy import text
@@ -49,23 +51,34 @@ SETTINGS_CACHED_FIRST = (
     "tests/conftest.py before anything imports the app (#170)."
 )
 NAMES_THE_CONFIGURED = (
-    "Refused before migrating or deleting anything: TEST_DATABASE_URL names the database "
-    "the app's settings configure, which the suite would empty. Give the suite a "
-    "database of its own (#170)."
+    "Refused before migrating or deleting anything: the suite's database (TEST_DATABASE_URL, "
+    "or the configured name with _test) is the database the app's settings configure, as "
+    "Postgres reads a name, by its first 63 bytes. Give the suite a database of its own "
+    "(#170)."
 )
 #: `pytest.ExitCode.USAGE_ERROR`, as a literal.
 REFUSED = 4
 
 #: This session's own database, as the conftest chose it. The throwaway databases are
-#: named after it, so two lanes on one server never share one.
+#: named by a digest of its name, so two lanes on one server never share one, and each
+#: name stays short: Postgres reads only a name's first 63 bytes, so a suffix after a
+#: long name could reach this session's own database.
 _OURS = make_url(os.environ["DATABASE_URL"])
-STANDIN = _OURS.set(database=f"{_OURS.database}_standin170")
-TEMPLATE = _OURS.set(database=f"{_OURS.database}_standin170_template")
+_DIGEST = hashlib.sha256(_OURS.database.encode()).hexdigest()[:12]
+STANDIN = _OURS.set(database=f"standin170_{_DIGEST}")
+TEMPLATE = _OURS.set(database=f"standin170_{_DIGEST}_template")
 #: The test database a refused session was given by `TEST_DATABASE_URL`.
-INNER = _OURS.set(database=f"{_OURS.database}_inner170")
+INNER = _OURS.set(database=f"inner170_{_DIGEST}")
 #: The one it would choose with no `TEST_DATABASE_URL`: the configured name, `_test`.
 STANDIN_TEST = STANDIN.set(database=f"{STANDIN.database}_test")
-THROWAWAY = (STANDIN, INNER, STANDIN_TEST)
+#: A stand-in whose name is 63 bytes, all Postgres keeps: the same name with anything
+#: after it, `_test` included, is this database to Postgres.
+LONG = _OURS.set(database=f"standin170_{_DIGEST}_long_".ljust(63, "x"))
+THROWAWAY = (STANDIN, INNER, STANDIN_TEST, LONG)
+_NAMES = [url.database for url in (*THROWAWAY, TEMPLATE)]
+assert len(set(_NAMES)) == len(_NAMES) and _OURS.database not in _NAMES
+assert all(len(name.encode()) <= 63 for name in _NAMES)
+assert len(LONG.database.encode()) == 63
 
 #: The node an ordinary session runs: `tests/conftest.py` loaded by pytest, first.
 ORDINARY = "tests/test_suite_database.py::test_this_session_writes_to_the_database_it_chose"
@@ -187,20 +200,28 @@ def template():
         asyncio.run(_drop(TEMPLATE))
 
 
+class Standin(NamedTuple):
+    url: URL
+    #: Its every table and row before the session (`_snapshot`).
+    before: dict
+
+
 @pytest.fixture
-def standin(template):
-    """A fresh stand-in for the configured database, and its state before the session:
-    every table non-empty that the cleanup empties, so a cleanup that reached it shows."""
+def standin(request, template):
+    """A fresh stand-in for the configured database (`STANDIN`, unless a test names
+    another), and its state before the session: every table non-empty that the cleanup
+    empties, so a cleanup that reached it shows."""
+    url = getattr(request, "param", STANDIN)
     asyncio.run(_drop(*THROWAWAY))
     asyncio.run(
-        _admin(f"CREATE DATABASE {_quoted(STANDIN.database)} TEMPLATE {_quoted(template.database)}")
+        _admin(f"CREATE DATABASE {_quoted(url.database)} TEMPLATE {_quoted(template.database)}")
     )
     try:
-        before = asyncio.run(_snapshot(STANDIN))
+        before = asyncio.run(_snapshot(url))
         for table in ("principal", "membership", "session", "security_event", "oidc_login"):
             assert before["rows"][table], table
         assert len(before["rows"]["tenant"]) == 2
-        yield before
+        yield Standin(url, before)
     finally:
         asyncio.run(_drop(*THROWAWAY))
 
@@ -216,14 +237,14 @@ def _environment() -> dict[str, str]:
     }
 
 
-def _session(tmp_path, *, module: str | None, test_database: URL | None):
+def _session(tmp_path, standin: Standin, *, module: str | None, test_database: URL | None):
     """A pytest session configured with the stand-in as its database, as the app is
     for development. `module` is a test file's source, written outside `tests/` and
     run with the backend's pytest settings; with none, the session runs `ORDINARY`."""
     env = {
         **_environment(),
-        "DATABASE_URL": _url(STANDIN),
-        "POSTGRES_DB": STANDIN.database,
+        "DATABASE_URL": _url(standin.url),
+        "POSTGRES_DB": standin.url.database,
     }
     if test_database is not None:
         env["TEST_DATABASE_URL"] = _url(test_database)
@@ -264,8 +285,8 @@ def _refused(run, output: str, sentence: str) -> None:
     assert f"_pytest.outcomes.Exit: {sentence} !" in output, output
 
 
-def _left_alone(before: dict, *never_created: URL) -> None:
-    assert asyncio.run(_snapshot(STANDIN)) == before
+def _left_alone(standin: Standin, *never_created: URL) -> None:
+    assert asyncio.run(_snapshot(standin.url)) == standin.before
     for url in never_created:
         assert not asyncio.run(_exists(url)), url.database
 
@@ -281,7 +302,7 @@ def test_a_session_whose_settings_were_cached_first_changes_no_database(
     database is even created."""
     module = f"import {first}  # noqa: F401\nfrom tests.conftest import *  # noqa: F403\n"
     test_database = INNER if given == "test_database_url" else None
-    run, output = _session(tmp_path, module=module + _WRITES, test_database=test_database)
+    run, output = _session(tmp_path, standin, module=module + _WRITES, test_database=test_database)
     _refused(run, output, SETTINGS_CACHED_FIRST)
     _left_alone(standin, INNER, STANDIN_TEST)
     assert "no tests ran" in output, output
@@ -301,9 +322,25 @@ def test_a_test_database_url_naming_the_configured_database_changes_nothing(
     first, as in any ordinary session, so everything resolves to the URL it chose: the
     name alone shows it is the configured database."""
     named = STANDIN if spelled == "as_configured" else _other_spelling(STANDIN)
-    run, output = _session(tmp_path, module=None, test_database=named)
+    run, output = _session(tmp_path, standin, module=None, test_database=named)
     _refused(run, output, NAMES_THE_CONFIGURED)
     _left_alone(standin, STANDIN_TEST)
+
+
+@pytest.mark.parametrize("standin", [LONG], indirect=True, ids=["63_byte_name"])
+@pytest.mark.parametrize("given", ["test_database_url_past_63_bytes", "no_test_database_url"])
+def test_a_name_postgres_cuts_to_the_configured_database_changes_nothing(tmp_path, standin, given):
+    """The configured name is 63 bytes. `TEST_DATABASE_URL` naming it with more after it,
+    and the default, the name with `_test` after it, differ from it as text and are it to
+    Postgres, which cuts a name in a statement's text or a connection to 63 bytes. Before
+    #170 such a session stopped by chance, in `_ensure_test_database`: Postgres refuses an
+    over-long name as a bound parameter. The guard refuses it by name first, so nothing
+    rests on how that lookup is written."""
+    past = standin.url.set(database=f"{standin.url.database}_inner170")
+    test_database = past if given == "test_database_url_past_63_bytes" else None
+    run, output = _session(tmp_path, standin, module=None, test_database=test_database)
+    _refused(run, output, NAMES_THE_CONFIGURED)
+    _left_alone(standin)
 
 
 def test_alembic_resolving_another_database_is_refused(tmp_path, standin):
@@ -320,7 +357,9 @@ def test_alembic_resolving_another_database_is_refused(tmp_path, standin):
             update={"database_url": _configured_url.render_as_string(hide_password=False)}
         )
     """
-    run, output = _session(tmp_path, module=textwrap.dedent(module) + _WRITES, test_database=INNER)
+    run, output = _session(
+        tmp_path, standin, module=textwrap.dedent(module) + _WRITES, test_database=INNER
+    )
     _refused(run, output, SETTINGS_CACHED_FIRST)
     _left_alone(standin, INNER)
 
@@ -346,7 +385,7 @@ def test_an_engine_on_another_database_is_refused(tmp_path, standin):
         + _STANDIN_ENGINE
         + "\n_onto_the_configured_database()\n"
     )
-    run, output = _session(tmp_path, module=module + _WRITES, test_database=INNER)
+    run, output = _session(tmp_path, standin, module=module + _WRITES, test_database=INNER)
     _refused(run, output, SETTINGS_CACHED_FIRST)
     _left_alone(standin, INNER)
 
@@ -362,7 +401,7 @@ def test_an_engine_rebuilt_during_a_test_is_refused_before_the_tables_are_cleane
         + _STANDIN_ENGINE
         + "\n\ndef test_moves_the_engine():\n    _onto_the_configured_database()\n"
     )
-    run, output = _session(tmp_path, module=module, test_database=INNER)
+    run, output = _session(tmp_path, standin, module=module, test_database=INNER)
     _refused(run, output, SETTINGS_CACHED_FIRST)
     _left_alone(standin)
 
@@ -374,7 +413,7 @@ def test_an_ordinary_session_runs_on_the_database_it_chose(tmp_path, standin, gi
     when none is given, and the configured database is left as it was."""
     test_database = INNER if given == "test_database_url" else None
     chosen = test_database or STANDIN_TEST
-    run, output = _session(tmp_path, module=None, test_database=test_database)
+    run, output = _session(tmp_path, standin, module=None, test_database=test_database)
     assert run.returncode == 0, output
     assert "1 passed" in output, output
     _left_alone(standin)

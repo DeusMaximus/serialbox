@@ -8241,15 +8241,16 @@ CASES += [
 ]
 
 # --- #170: the suite migrates and empties the database `tests/conftest.py` chose, and no
-# other. The guard has three comparisons (the chosen name against the configured one, the
-# engine's URL and Alembic's against the chosen URL) and two callers (the session's
-# migrations and each test's cleanup); each is broken on its own. The tests run sessions
-# of their own on a throwaway stand-in for the configured database, so a mutant that gets
-# past the guard changes only that.
+# other. The guard has three comparisons (the chosen name against the configured one, as
+# Postgres reads a name, and the engine's URL and Alembic's against the chosen URL) and two
+# callers (the session's migrations and each test's cleanup); each is broken on its own.
+# The tests run sessions of their own on a throwaway stand-in for the configured database,
+# so a mutant that gets past the guard changes only that.
 _CONFTEST170 = ROOT / "tests/conftest.py"
 _T170 = "tests/test_suite_database.py::"
 _CACHED170 = _T170 + "test_a_session_whose_settings_were_cached_first_changes_no_database"
 _NAMED170 = _T170 + "test_a_test_database_url_naming_the_configured_database_changes_nothing"
+_CUT170 = _T170 + "test_a_name_postgres_cuts_to_the_configured_database_changes_nothing"
 _ENGINE170 = _T170 + "test_an_engine_on_another_database_is_refused"
 _REBUILT170 = (
     _T170 + "test_an_engine_rebuilt_during_a_test_is_refused_before_the_tables_are_cleaned"
@@ -8270,10 +8271,22 @@ CASES += [
     (
         "guard170-configured-name-unchecked",
         _CONFTEST170,
-        "    if _CHOSEN_URL.database == _configured_url.database:\n",
+        "    if as_postgres_reads(_CHOSEN_URL.database) == as_postgres_reads("
+        "_configured_url.database):\n",
         "    if False:\n",
         "suite_database and naming_the_configured",
         (f"{_NAMED170}[as_configured]", f"{_NAMED170}[host_spelled_otherwise]"),
+    ),
+    (
+        "guard170-name-compared-as-text",
+        _CONFTEST170,
+        '    return name.encode()[:_NAME_BYTES].decode(errors="ignore")\n',
+        "    return name\n",
+        "suite_database and postgres_cuts",
+        (
+            f"{_CUT170}[no_test_database_url-63_byte_name]",
+            f"{_CUT170}[test_database_url_past_63_bytes-63_byte_name]",
+        ),
     ),
     (
         "guard170-engine-taken-on-trust",

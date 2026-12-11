@@ -100,12 +100,24 @@ SETTINGS_CACHED_FIRST = (
     "tests/conftest.py before anything imports the app (#170)."
 )
 NAMES_THE_CONFIGURED = (
-    "Refused before migrating or deleting anything: TEST_DATABASE_URL names the database "
-    "the app's settings configure, which the suite would empty. Give the suite a "
-    "database of its own (#170)."
+    "Refused before migrating or deleting anything: the suite's database (TEST_DATABASE_URL, "
+    "or the configured name with _test) is the database the app's settings configure, as "
+    "Postgres reads a name, by its first 63 bytes. Give the suite a database of its own "
+    "(#170)."
 )
 #: `pytest.exit`'s code for both: the session was started wrongly, as a usage error is.
 REFUSED = pytest.ExitCode.USAGE_ERROR
+
+
+#: The bytes of a name Postgres keeps: `NAMEDATALEN` less one, its default. A longer
+#: name is cut to them, at a character's boundary, everywhere it is used, `CREATE` and
+#: `DROP` included, so two names that differ only past them name one database.
+_NAME_BYTES = 63
+
+
+def as_postgres_reads(name: str) -> str:
+    """The database a name reaches: its first 63 bytes, less a character they split."""
+    return name.encode()[:_NAME_BYTES].decode(errors="ignore")
 
 
 def _alembic_url():
@@ -126,11 +138,12 @@ def _engine_urls():
 def refuse_another_database(*, alembic: bool = True) -> None:
     """End the session unless the database it would change is the one chosen above.
 
-    The name is compared with the configured database's, wherever it is served:
-    `localhost` and `127.0.0.1` are one server spelled twice, so a host compared as
-    text would let the configured database through under its other spelling. The
+    The name is compared with the configured database's as Postgres reads both, wherever
+    it is served: `localhost` and `127.0.0.1` are one server spelled twice, so a host
+    compared as text would let the configured database through under its other spelling,
+    and a 63-byte configured name with `_test` after it is that name to Postgres. The
     engine and Alembic are compared with the chosen URL whole."""
-    if _CHOSEN_URL.database == _configured_url.database:
+    if as_postgres_reads(_CHOSEN_URL.database) == as_postgres_reads(_configured_url.database):
         pytest.exit(NAMES_THE_CONFIGURED, returncode=REFUSED)
     resolved = _engine_urls()
     if alembic:
