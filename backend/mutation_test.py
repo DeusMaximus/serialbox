@@ -8886,17 +8886,17 @@ CASES += [
             f"{_KEYED181}[documentation-both-trailing-gap-port-commas-right]",
         ),
     ),
-    # A `::` for one group refused wherever it stands: nginx reads it at the start and in
-    # the middle.
+    # A `::` for one group refused at the start too, where it also leaves eight colons:
+    # nginx reads it there.
     (
-        "map183-every-one-group-gap-refused",
+        "map183-leading-gap-refused",
         _INGRESS117,
         _GAP183,
         '    if "::" in address and address.count(":") == _SEVEN_GROUPS_AND_A_GAP:\n',
         _K181,
         (
             f"{_READ181}[loopback-183-bare-::2:3:4:5:6:7:8-alone]",
-            f"{_KEYED181}[everything-183-bracketed-1:2:3::5:6:7:8-middle]",
+            f"{_KEYED181}[everything-183-bracketed-::2:3:4:5:6:7:8-middle]",
         ),
     ),
 ]
