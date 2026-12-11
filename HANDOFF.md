@@ -42,6 +42,24 @@ Template:
 
 ---
 
+## 2026-12-11 — Claude (Opus 5.5), lane 2 worker — #149 the API's start shows a settings refusal
+- **Done:**
+  - PR #172 (closes #149), head `8f01f66`, branch `149-startup-refusal-shown`.
+  - **Merged:** `3e4d5e3` on 2026-12-11, on the owner's word, at `8f01f66`, rule 20's two sentences approved with it. Briefed round 1 (GPT-6.1 Sol) was GO with one P3, filed as #174 (pydantic's own type errors in the start matrix). #175 filed from the author's follow-up measurement (`--reload` and `--workers N`: a child's uncaught exception bypasses the hook). The orchestrator ran one recognition mutant and one refused start at the head. Worktree and branches removed.
+  - `app.main` builds `Settings` before the app and passes that `ValidationError` to the log hygiene. The uncaught-exception hook recognises that exact object and writes one record: the server's sentence plus the refusal's text.
+  - Rule 20's text updated.
+  - 58 start rows run through the shipped command, plus controls and 12 `start149-` mutation cases; the harness holds 1216.
+  - CI green. Codex connector clean at `8f01f66`.
+- **Decisions:** the seven Deliberate calls in the PR body. Finding 1 is accepted as a follow-up, not fixed in this PR.
+- **State:**
+  - Suite 5495 passed, 1 xfailed, at `8f01f66`.
+  - Lane database dropped; Compose project and images removed.
+  - No migration.
+- **Waiting on the owner:** whether pydantic's documentation link, which the refusal's text now puts in the api's log (and which PR #172's body quotes as recorded output), gets an allowance sentence in rule 23. It appears in no tracked file.
+- **Next:**
+  - #174 and #175.
+  - Never edit a lane's `.env` while its mutation harness runs: the harness's subprocesses read it.
+
 ## 2026-12-10 — Claude (Opus 5.5), lane 1 worker — #142 a stored value Python cannot parse never stops a purge
 - **Done:**
   - PR #167 (closes #142), head `29a7e02`, branch `142-unparsable-attribution`.
@@ -108,25 +126,3 @@ Template:
 - **State:** CI green at `f8b09cb` and `7c8a5fb`. Local suite at `7c8a5fb`: 5147 passed, 1 xfailed; ruff clean. Negative control on `main`: 79 red / 13 green among the new tests, the file's 193 others green. The Codex connector's opening pass at `f8b09cb` had no findings; Greptile none (quota). Lane 1 database dropped. No migration. Worktree and branch removed by the orchestrator.
 - **Waiting on the owner:** nothing.
 - **Next:** #153, #158, #126 and #159 share `tests/test_sign_in_changes.py`.
-
-## 2026-12-09 — Claude Code (Opus 5.5, worker, lane 1, the second host) — #144: a tool is held by the function it was made from; round 1 GO
-- **Merged:** PR #152 at `7ff01b2`, squashed to `ca86232` on the owner's word. #144 is closed. Filed on the owner's word: #157 (a same-task test that `_CALLED` is cleared, and a `decl144-` case for the reset mutant; M1) and #158 (#119's argparse-template test fails on an older 3.12 patch release; M0).
-- **Done:**
-  - PR #152, head `7ff01b2` (a merge of `main` at `75e489c` into the branch). `app/mcp.py` holds each tool as a `HeldTool`: its function, by identity, with the constants its arguments declare and their names.
-  - `ArgumentRefusals` resolves the tool a call runs and sets `_CALLED` for the call. The refusal and the record FastMCP keeps beside it show only that tool's own constants. Nothing is shown for a tool the snapshot doesn't hold, for a call that names a version, or outside a dispatched call.
-  - Six tests in `tests/test_declared_only.py`; nine `decl144-*` mutation cases; four #64/#67 cases re-anchored; one sentence in rule 20; the harness at 1154 cases.
-  - Answered briefed round 1 on the PR and recorded it in the Coverage record.
-- **Decisions:**
-  - "The same tool" is the function, not the component object (`_identity`).
-  - The kept record is rendered per call, not against every declared tool at once. This also fixes the sibling where a late tool under a new name kept another tool's constant.
-  - A call that names a version fails closed.
-  - Known window, listed in the PR: a tool replaced between the two lookups inside one call. Known limit, from the review: a bound method accessed anew, or a newly built `partial`, is not held.
-- **State:**
-  - CI green at `7ff01b2` (5055 passed, 1 xfailed). Codex's opening pass at `9dbcbaf` had no findings, with no re-review.
-  - Briefed round 1 (Codex, GPT-6.1 Sol) is GO at `7ff01b2`, with no P1 to P3 findings. The orchestrator replayed the merge of `main` (it differs from a mechanical merge only in the two conflicted files) and killed a mutant of its own.
-  - On the second host the local suite fails one #119 test on CPython 3.12.3 (#158). It fails the same way on `main` there, and CI on a later patch release passes.
-- **Waiting on the owner:** nothing from this issue.
-- **Next:**
-  - #155 (#127) and #156 (#121) take `main` at `ca86232` in before their briefed rounds: the harness's counts row conflicts.
-  - On the second host: this branch's worktree (clean, at `7ff01b2`) and #118's remain. `serialbox-db-1` is stopped, and only the main checkout's `serialbox` database is in it.
-  - A thread on the second host cannot message the orchestrator's thread (environment not linked): read its final message instead.
