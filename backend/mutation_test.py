@@ -8409,6 +8409,108 @@ CASES += [
     ),
 ]
 
+# --- #178: a process a test starts with an environment it assembled reaches the suite's
+# own database, never the configured one. The settings-refusal rows that blank
+# DATABASE_URL have their child assemble a URL from POSTGRES_*, so each child is given the
+# chosen database's name (the control: given none, the `migrate` row is stopped before it
+# runs, by the assertion made of its environment). And the helper that reads an
+# environment as a process does, each way a process finds its database broken on its own.
+_ROWS178 = ROOT / "tests/test_settings_errors.py"
+_CHILD178 = ROOT / "tests/child_database.py"
+_T178 = "tests/test_settings_errors.py::"
+_HANDED178 = _T178 + "test_a_child_is_handed_a_database_of_the_suites_own"
+_REACH178 = "tests/test_child_database.py::test_what_a_process_may_reach"
+_K178 = "what_a_process_may_reach or read_as_postgres_reads or reaches_nothing"
+CASES += [
+    (
+        "child178-postgres-db-not-given",
+        _ROWS178,
+        '    env |= {"POSTGRES_DB": CHOSEN} | overrides\n',
+        "    env |= overrides\n",
+        "handed_a_database_of_the_suites_own or (prints_the_key and postgres)",
+        (
+            f"{_HANDED178}[process-postgres-host-encoded-dsn]",
+            f"{_HANDED178}[start-refusal-postgres-host-port]",
+            f"{_HANDED178}[start-refusal-postgres-host-brackets]",
+            f"{_HANDED178}[start-credential-postgres-host-userinfo]",
+            _T178 + "test_no_process_that_reads_settings_prints_the_key"
+            "[postgres-host-encoded-dsn-migrate]",
+        ),
+    ),
+    (
+        "child178-left-out-read-as-chosen",
+        _CHILD178,
+        '    if "DATABASE_URL" not in env:\n'
+        "        return as_postgres_reads(_configured_url.database)\n",
+        '    if "DATABASE_URL" not in env:\n        return as_postgres_reads(CHOSEN)\n',
+        _K178,
+        (f"{_REACH178}[no-database-url]", f"{_REACH178}[no-database-url-postgres-db-given]"),
+    ),
+    (
+        "child178-blank-read-as-chosen",
+        _CHILD178,
+        "            return as_postgres_reads(_CONFIGURED_SETTINGS.postgres_db)\n",
+        "            return as_postgres_reads(CHOSEN)\n",
+        _K178,
+        (f"{_REACH178}[blank-no-postgres-db]",),
+    ),
+    (
+        "child178-postgres-db-ignored",
+        _CHILD178,
+        '        return _named(env["POSTGRES_DB"], user, env)\n',
+        "        return _named(CHOSEN, user, env)\n",
+        _K178,
+        (f"{_REACH178}[blank-configured-postgres-db]",),
+    ),
+    (
+        "child178-unreadable-taken-as-configured",
+        _CHILD178,
+        "    except (ArgumentError, ValueError):\n        return None\n",
+        "    except (ArgumentError, ValueError):\n"
+        "        return as_postgres_reads(_configured_url.database)\n",
+        _K178,
+        (f"{_REACH178}[unreadable]", f"{_REACH178}[unreadable-port]"),
+    ),
+    (
+        "child178-query-ignored",
+        _CHILD178,
+        "    if url.query:\n",
+        "    if False:\n",
+        _K178,
+        (f"{_REACH178}[query-option]", f"{_REACH178}[query-option-harmless-looking]"),
+    ),
+    (
+        "child178-default-database-ignored",
+        _CHILD178,
+        '    name = database or env.get("PGDATABASE") or user or env.get("PGUSER")\n',
+        "    name = database\n",
+        _K178,
+        (
+            f"{_REACH178}[blank-empty-postgres-db-other-user]",
+            f"{_REACH178}[url-no-database-other-user]",
+        ),
+    ),
+    (
+        "child178-pgdatabase-ignored",
+        _CHILD178,
+        '    name = database or env.get("PGDATABASE") or user or env.get("PGUSER")\n',
+        '    name = database or user or env.get("PGUSER")\n',
+        _K178,
+        (
+            f"{_REACH178}[blank-empty-postgres-db-pgdatabase]",
+            f"{_REACH178}[url-no-database-pgdatabase]",
+        ),
+    ),
+    (
+        "child178-name-compared-as-text",
+        _CHILD178,
+        "    return as_postgres_reads(name) if name else",
+        "    return name if name else",
+        _K178,
+        ("tests/test_child_database.py::test_a_name_is_read_as_postgres_reads_it",),
+    ),
+]
+
 # --- #143: what a grant's attribution is believed for. An attribution of the shape written
 # naming a tenant that does not exist is none, so its ending says `tenant=unknown` and the
 # purge completes (the check dropped: the event's foreign key fails and every purge that

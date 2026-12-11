@@ -43,6 +43,8 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.db import get_engine, get_sessionmaker
+from tests.child_database import CONFIGURED
+from tests.conftest import as_postgres_reads
 from tests.db_rows import Rows
 
 BACKEND = pathlib.Path(__file__).resolve().parents[1]
@@ -108,6 +110,9 @@ DECOY = _OURS.set(database=f"decoy170_{_DIGEST}")
 THROWAWAY = (STANDIN, INNER, STANDIN_TEST, LONG, EXTRA, DECOY)
 _NAMES = [url.database for url in (*THROWAWAY, TEMPLATE)]
 assert len(set(_NAMES)) == len(_NAMES) and _OURS.database not in _NAMES
+# Each is the configured database of a process of its own here (Alembic, a session), so
+# none is a name the configured database goes by, as Postgres reads a name (#178).
+assert not CONFIGURED & {as_postgres_reads(name) for name in _NAMES}
 assert all(len(name.encode()) <= 63 for name in _NAMES)
 assert len(LONG.database.encode()) == 63
 

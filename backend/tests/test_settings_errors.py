@@ -26,6 +26,7 @@ from pydantic import ValidationError
 import release_artifacts as release
 from app import config
 from app.config import Settings
+from tests.child_database import CHOSEN, reaches_the_configured
 
 DB_PASSWORD = "pw-4e1b-9c77-db"
 CLIENT_SECRET = "cs-8d20-a5f3-oidc"
@@ -670,6 +671,21 @@ _PARSER_WORDS = (
     "4301",
     "9" * 8,
 )
+
+
+def _child_env(overrides: dict[str, str]) -> dict[str, str]:
+    """The settings a row runs a process that reads them with: every secret the instance
+    holds, as `.env` sets it, and the row's. The suite's own database URL stays, so a
+    process that failed to refuse reaches the test database and no other. POSTGRES_HOST is
+    read only with no DATABASE_URL, and then the URL is assembled from POSTGRES_*: its
+    database is the suite's own too, never the configured one's name (#178)."""
+    env = {k: v for k, v in SECRETS.items() if k != "DATABASE_URL"}
+    env |= {"POSTGRES_DB": CHOSEN} | overrides
+    if "POSTGRES_HOST" in overrides:
+        env["DATABASE_URL"] = ""
+    return env
+
+
 #: (label, settings, what the operator must read, what must be nowhere in the output).
 WHOLE_PROCESS = [
     (label, dict(MISPLACED)[label], named, _KEY_STRETCHES)
@@ -701,12 +717,9 @@ WHOLE_PROCESS = [
     ("label", "overrides", "named", "absent"), WHOLE_PROCESS, ids=[w[0] for w in WHOLE_PROCESS]
 )
 def test_no_process_that_reads_settings_prints_the_key(process, label, overrides, named, absent):
-    # The suite's own database URL stays, so a refusal that failed to happen migrates
-    # the test database and no other. POSTGRES_HOST is read only with no DATABASE_URL.
-    secrets = {k: v for k, v in SECRETS.items() if k != "DATABASE_URL"}
-    env = {**os.environ, **secrets, **overrides}
-    if "POSTGRES_HOST" in overrides:
-        env["DATABASE_URL"] = ""
+    env = {**os.environ, **_child_env(overrides)}
+    # Before the child runs: a refusal that failed to happen reaches no configured name.
+    assert not reaches_the_configured(env), label
     run = subprocess.run(
         PROCESSES[process],
         cwd=ROOT / "backend",
@@ -812,23 +825,16 @@ START_ROWS = {
 }
 
 
-def _start_env(overrides: dict[str, str]) -> dict[str, str]:
-    """The settings a row starts the api with: every secret the instance holds, as `.env`
-    sets it, and the row's. The suite's own database URL stays, so a start that failed to
-    refuse reaches the test database and no other. POSTGRES_HOST is read only with no
-    DATABASE_URL."""
-    env = {k: v for k, v in SECRETS.items() if k != "DATABASE_URL"} | overrides
-    if "POSTGRES_HOST" in overrides:
-        env["DATABASE_URL"] = ""
-    return env
-
-
 def _start(overrides: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    env = {**os.environ, **_child_env(overrides)}
+    # Before the api starts: a start that failed to refuse reaches no configured name. A
+    # row that would is every start test's error, never a start.
+    assert not reaches_the_configured(env), sorted(overrides)
     try:
         return subprocess.run(
             SHIPPED,
             cwd=ROOT / "backend",
-            env={**os.environ, **_start_env(overrides)},
+            env=env,
             capture_output=True,
             text=True,
             timeout=120,
@@ -854,7 +860,7 @@ def test_the_api_start_writes_the_refusal_migrate_prints(monkeypatch, api_starts
     prints after the frames). The process still stops, with the status the
     uncaught-exception hook leaves."""
     run = api_starts[label]
-    for key, value in _start_env(START_ROWS[label]).items():
+    for key, value in _child_env(START_ROWS[label]).items():
         monkeypatch.setenv(key, value)
     with pytest.raises(ValidationError) as refused:
         Settings()
@@ -902,6 +908,52 @@ def test_every_credential_row_carries_the_credential():
     """The credential rows reach a refusal with the placeholder in the value."""
     for label in START_CREDENTIALS:
         assert any(WORD in value for value in START_ROWS[f"credential-{label}"].values()), label
+
+
+# --- #178: a child reaches the suite's own database, never the configured one ---------
+#
+# A row that blanks DATABASE_URL has its child assemble the URL from POSTGRES_*, and
+# POSTGRES_DB, unless the row's child is given another, is the configured database's
+# name. Each row expects its child to refuse before it connects; if that refusal ever
+# failed, `migrate` would run `alembic upgrade head` on whatever the URL reaches. So each
+# child is given the suite's own database's name, and its environment is asserted before
+# it runs (above) and here, row by row.
+
+#: Every row a process that reads the settings is run with: `migrate`, the recovery
+#: command and the api alike for `WHOLE_PROCESS`, the api's start for `START_ROWS`.
+CHILD_ROWS = {
+    **{f"process-{row[0]}": row[1] for row in WHOLE_PROCESS},
+    **{f"start-{label}": overrides for label, overrides in START_ROWS.items()},
+}
+
+#: The rows that blank DATABASE_URL, named as literals: the class #178 is about.
+ASSEMBLING = {
+    "process-postgres-host-encoded-dsn",
+    "start-refusal-postgres-host-port",
+    "start-refusal-postgres-host-brackets",
+    "start-credential-postgres-host-userinfo",
+}
+
+
+@pytest.mark.parametrize("label", list(CHILD_ROWS))
+def test_a_child_is_handed_a_database_of_the_suites_own(label):
+    """Whatever its host, the child reaches the suite's own database or none, never a name
+    the configured database goes by, as Postgres reads a name; a child that assembles its
+    URL is given the chosen database's name."""
+    env = {**os.environ, **_child_env(CHILD_ROWS[label])}
+    assert not reaches_the_configured(env)
+    if label in ASSEMBLING:
+        assert env["DATABASE_URL"] == "" and env["POSTGRES_DB"] == CHOSEN
+
+
+def test_the_rows_that_assemble_a_url_are_the_ones_named():
+    """The rows the test above holds to the chosen name are every row that blanks
+    DATABASE_URL, so a row added later that assembles its URL is held too."""
+    assert {
+        label
+        for label, overrides in CHILD_ROWS.items()
+        if _child_env(overrides).get("DATABASE_URL") == ""
+    } == ASSEMBLING
 
 
 # --- #110: a host setting is judged whole ------------------------------------------
