@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tomllib
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -629,16 +630,33 @@ def test_the_https_refusal_names_the_setting_and_quotes_nothing(monkeypatch):
     assert "nas.home.arpa" not in text
 
 
+#: The api as the image starts it (`Dockerfile`'s command), on a port the system hands
+#: out: a refusal stops it before it binds, and a start that failed to refuse serves on
+#: no port another process uses.
+SHIPPED = [
+    sys.executable,
+    "-m",
+    "uvicorn",
+    "app.main:app",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "0",
+    "--no-proxy-headers",
+    "--workers",
+    "1",
+]
+
 #: Each process that builds `Settings`, as `docker compose` runs it, read by its whole
-#: output: `migrate` (`alembic upgrade head`), the recovery command and the api's import.
+#: output: `migrate` (`alembic upgrade head`), the recovery command and the api's start.
 #: Migrate and recovery print an uncaught refusal through the interpreter (they install
-#: no log hygiene), so the refusal's own text is what keeps a key out, and the operator
-#: reads there which setting and which rule. The api masks the whole refusal today
-#: (#84, #98), so only the absence holds for it.
+#: no log hygiene), and the api writes the refusal of its settings as its own text
+#: (#149): in each, the refusal's own text is what keeps a key out, and the operator
+#: reads there which setting and which rule.
 PROCESSES = {
     "migrate": [sys.executable, "-m", "alembic", "upgrade", "head"],
     "recovery": [sys.executable, "-m", "app.auth.recovery", "list-principals"],
-    "api": [sys.executable, "-c", "import app.main"],
+    "api": SHIPPED,
 }
 _KEY_STRETCHES = (KEY, KEY[:8], KEY[-8:])
 #: `int()`'s own words past its limit ("Exceeds the limit (4300 digits) for integer string
@@ -701,8 +719,7 @@ def test_no_process_that_reads_settings_prints_the_key(process, label, overrides
     assert run.returncode != 0, output  # the refusal stopped it
     for stretch in absent:
         assert stretch not in output
-    if process != "api":
-        assert named in output  # the operator still reads which setting and which rule
+    assert named in output  # the operator still reads which setting and which rule
 
 
 #: Each translation of a parser's or a conversion's own refusal, called directly, as
@@ -727,6 +744,164 @@ def test_a_translation_carries_nothing_of_the_native_refusal(label, call, value)
     printed = "".join(traceback.format_exception(refused.value))
     for said in (KEY[:8], "digits", "4301"):
         assert said not in printed
+
+
+# --- #149: the api's own start writes a refusal of its settings ---------------------
+#
+# The api started alone (or recreated with a changed environment while the rest stays up)
+# does not go through `migrate`, so its own output is the only place the operator reads
+# why it stopped. Its log hygiene keeps an uncaught exception's frames and type and no
+# message (#84), which hid the refusal's sentence too. `app.main` builds the settings
+# before the app and hands the hygiene that one `ValidationError`: the record is the
+# server's sentence and the refusal's own text, as `migrate` prints it.
+
+#: The record's first line, as a literal: a test naming the fix's constant fails to
+#: import against a tree without it, and masks the whole file.
+REFUSED_AT_START = "The settings were refused; the process stops\n"
+
+#: The issue's rows, each with the sentence the operator must read: a refusal from before
+#: #117, the mapped network in both spellings, and the position of a second entry.
+ISSUE_ROWS = {
+    "not-a-cidr": (
+        {"TRUSTED_PROXIES": "192.0.2.0/33"},
+        "TRUSTED_PROXIES entry 1 is not an IP address or a CIDR range",
+    ),
+    "mapped": (
+        {"TRUSTED_PROXIES": "::ffff:c000:200/120"},
+        "TRUSTED_PROXIES entry 1 is an IPv4-mapped IPv6 network, which trusts no proxy: "
+        "write the IPv4 network it maps",
+    ),
+    "mapped-dotted": (
+        {"TRUSTED_PROXIES": "::ffff:192.0.2.0/120"},
+        "TRUSTED_PROXIES entry 1 is an IPv4-mapped IPv6 network, which trusts no proxy: "
+        "write the IPv4 network it maps",
+    ),
+    "mapped-second-entry": (
+        {"TRUSTED_PROXIES": "127.0.0.1,::ffff:c000:200/120"},
+        "TRUSTED_PROXIES entry 2 is an IPv4-mapped IPv6 network",
+    ),
+    "not-a-cidr-second-entry": (
+        {"TRUSTED_PROXIES": "127.0.0.1,192.0.2.0/33"},
+        "TRUSTED_PROXIES entry 2 is not an IP address or a CIDR range",
+    ),
+}
+
+#: A placeholder credential in each setting that can carry one, from `CREDENTIALS`.
+START_CREDENTIALS = (
+    "public-base-url-user-password",
+    "public-base-url-oidc-plain-http",
+    "oidc-issuer-userinfo",
+    "allowed-origins-userinfo",
+    "redirect-uris-userinfo",
+    "allowed-hosts-userinfo",
+    "web-bind-wildcard",
+    "postgres-host-userinfo",
+    "trusted-proxies-userinfo",
+    "trusted-proxies-zone",
+    "web-port-userinfo",
+    "auth-mode-userinfo",
+)
+
+#: Every row the api's start is driven with: each of `STARTUP_REFUSALS`, the issue's,
+#: and the credentials'. Literal rows, so nothing the code under test computes decides
+#: what is driven.
+START_ROWS = {
+    **{f"refusal-{label}": overrides for label, overrides in STARTUP_REFUSALS.items()},
+    **{f"issue-{label}": overrides for label, (overrides, _said) in ISSUE_ROWS.items()},
+    **{f"credential-{label}": dict(CREDENTIALS)[label] for label in START_CREDENTIALS},
+}
+
+
+def _start_env(overrides: dict[str, str]) -> dict[str, str]:
+    """The settings a row starts the api with: every secret the instance holds, as `.env`
+    sets it, and the row's. The suite's own database URL stays, so a start that failed to
+    refuse reaches the test database and no other. POSTGRES_HOST is read only with no
+    DATABASE_URL."""
+    env = {k: v for k, v in SECRETS.items() if k != "DATABASE_URL"} | overrides
+    if "POSTGRES_HOST" in overrides:
+        env["DATABASE_URL"] = ""
+    return env
+
+
+def _start(overrides: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(
+            SHIPPED,
+            cwd=ROOT / "backend",
+            env={**os.environ, **_start_env(overrides)},
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+    except subprocess.TimeoutExpired as hung:
+        # A start that failed to refuse serves until it is stopped: a failed row, not a
+        # failed fixture.
+        return subprocess.CompletedProcess(SHIPPED, None, str(hung.stdout), str(hung.stderr))
+
+
+@pytest.fixture(scope="module")
+def api_starts() -> dict[str, subprocess.CompletedProcess[str]]:
+    """Every row's start, run once, several at a time: each is a process of its own."""
+    with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as pool:
+        runs = {label: pool.submit(_start, overrides) for label, overrides in START_ROWS.items()}
+    return {label: run.result() for label, run in runs.items()}
+
+
+@pytest.mark.parametrize("label", list(START_ROWS))
+def test_the_api_start_writes_the_refusal_migrate_prints(monkeypatch, api_starts, label):
+    """One record, and nothing else: the server's sentence, then the refusal's own text,
+    exactly as building `Settings` in the same environment raises it (what `migrate`
+    prints after the frames). The process still stops, with the status the
+    uncaught-exception hook leaves."""
+    run = api_starts[label]
+    for key, value in _start_env(START_ROWS[label]).items():
+        monkeypatch.setenv(key, value)
+    with pytest.raises(ValidationError) as refused:
+        Settings()
+    assert run.returncode == 1, run.stderr
+    assert run.stdout == ""
+    assert run.stderr == REFUSED_AT_START + str(refused.value) + "\n"
+
+
+@pytest.mark.parametrize("label", list(START_ROWS))
+def test_the_api_start_names_the_setting_and_quotes_nothing(api_starts, label):
+    """Read off literals alone: the refusal's sentence is there, it names a setting the
+    row sets, and neither stream holds anything of the value, a secret the instance holds
+    or a placeholder credential."""
+    run = api_starts[label]
+    overrides = START_ROWS[label]
+    output = run.stdout + run.stderr
+    assert run.stderr.startswith(REFUSED_AT_START), run.stderr
+    assert "Value error, " in run.stderr, run.stderr  # one of ours, not pydantic's own
+    assert "<omitted>" not in output and "Uncaught exception" not in output
+    assert any(setting in run.stderr for setting in overrides), run.stderr
+    text = FOOTER.sub("", output)
+    for value in overrides.values():
+        stripped = value.strip()
+        if value not in AROUND and len(stripped) > 3:
+            assert stripped not in text, f"{label} quotes {stripped!r}"
+    for secret in (DB_PASSWORD, CLIENT_SECRET, SIGNING_KEY, WORD):
+        for stretch in (secret, secret[:8], secret[-8:]):
+            assert stretch not in output
+    assert "input_value" not in output and "(got " not in output
+
+
+@pytest.mark.parametrize("row", list(ISSUE_ROWS))
+def test_the_api_start_names_the_entry_and_its_rule(api_starts, row):
+    """The issue's reproduction, through the shipped command: the setting, the rule and
+    the entry's position, and nothing of the entry."""
+    overrides, said = ISSUE_ROWS[row]
+    run = api_starts[f"issue-{row}"]
+    assert run.returncode == 1, run.stderr
+    assert said in run.stderr, run.stderr
+    for fragment in ("192.0.2", "c000", "/33", "/120"):
+        assert fragment not in run.stdout + run.stderr
+
+
+def test_every_credential_row_carries_the_credential():
+    """The credential rows reach a refusal with the placeholder in the value."""
+    for label in START_CREDENTIALS:
+        assert any(WORD in value for value in START_ROWS[f"credential-{label}"].values()), label
 
 
 # --- #110: a host setting is judged whole ------------------------------------------

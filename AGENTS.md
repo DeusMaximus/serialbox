@@ -400,7 +400,13 @@ mechanism.
     writes to the stream itself (`faulthandler`, a fatal interpreter error, an extension's
     own output), is not held. An import inside `app.main` that fails is not in it, whether a
     library's settings refusing the operator's environment or one of the app's own modules:
-    it is an exception nothing caught, held as above (#84). A lifespan's failure is not in it: the
+    it is an exception nothing caught, held as above (#84). The one exception nothing caught
+    that keeps its words is the refusal of the app's own `Settings`, which `app.main` builds
+    before the app and hands the hook (#149): its one record is the server's sentence and
+    the refusal's own text, as `migrate` prints it, with pydantic's input hidden, and no
+    uncaught-exception record beside it. The hook knows it by that object, never by its type
+    or its model, so a `ValidationError` of any other model, or of `Settings` built anywhere
+    else, keeps its frames and type and no message. A lifespan's failure is not in it: the
     app is built, and the record factory installed, before the lifespan runs (#98). A
     failure under `--factory`, which the shipped command never passes, is also a known
     limit: importing `app.main` builds the app and installs the record factory, after
@@ -409,7 +415,8 @@ mechanism.
     **A startup refusal** (`app/config.py`, and the host grammar in `app/hostnames.py`)
     names the setting, its rule and, in a list, the entry's position, and quotes nothing
     of the value: text cannot tell a key pasted onto the wrong line from a typo, and
-    `migrate` and the recovery command print a refusal whole. A parser's or a
+    `migrate`, the recovery command and the API's own start print a refusal whole (#149,
+    above). A parser's or a
     conversion's own message (`urlsplit`'s, `ipaddress`'s, SQLAlchemy's URL parser's, a
     port's, `int()`'s past its digit limit) can say what it could not read, so every
     failure of a conversion a validator makes is translated to the server's sentence

@@ -61,6 +61,14 @@ What the process writes outside the logging module is held the same way (#79), b
   record on `serialbox.process`, so the exception keeps its frames and type. An ignored
   exception's object is named by its type and its code's name (`_described`), never by
   its repr.
+- **A refusal of the settings the api starts with** (#149) is the one uncaught exception
+  that keeps its words: `app.main` builds `Settings` before the app and hands this module
+  the `ValidationError` that building raised (`hold_settings_refusal`), and the hook knows
+  it by that object alone, never by its type. Its record is the server's sentence and the
+  refusal's own text, as `migrate` prints it: each sentence names the setting, its rule
+  and an entry's position, and pydantic's input is hidden (`hide_input_in_errors`). Any
+  other `ValidationError` (a library's settings refusing the operator's environment, a
+  model's anywhere else) keeps its frames and type, never its message.
 - **A warning** (`warnings.showwarning`) is a record on `py.warnings` with its place and
   category, never its words; any other record there (`logging.captureWarnings`' own)
   keeps its code location.
@@ -543,6 +551,9 @@ _process_log = logging.getLogger(PROCESS_LOGGER)
 #: What each channel says. Each is the server's sentence; the arguments are a thread's
 #: name, a sentence below, or a description of code (`_described`).
 UNCAUGHT = "Uncaught exception; the process stops"
+#: The one record a refusal of the api's settings writes in place of `UNCAUGHT` (#149):
+#: the refusal's own text follows, as `migrate` prints it.
+SETTINGS_REFUSED = "The settings were refused; the process stops\n%s"
 THREAD_DIED = "Exception in thread %s"
 UNRAISABLE = "%s: %s"
 
@@ -620,12 +631,33 @@ def _report(msg: str, args: tuple, exc_type: Any, exc_value: Any, tb: Any) -> No
     _process_log.error(msg, *args, exc_info=exc_info)
 
 
+#: The `ValidationError` that building the api's `Settings` raised, as `app.main` handed
+#: it over (#149), or None. The object itself: nothing else is a refusal of the settings.
+_settings_refusal: ValidationError | None = None
+
+
+def hold_settings_refusal(refused: ValidationError) -> None:
+    """Name `refused` as the refusal of the settings the api starts with: `app.main`
+    calls this where it builds them, before the app, so the uncaught-exception hook writes
+    that refusal's own text (`SETTINGS_REFUSED`). Only that object is shown: the hook
+    compares by identity, so another `ValidationError`, of the same model or another,
+    keeps its frames and type and no message."""
+    global _settings_refusal
+    if isinstance(refused, ValidationError):
+        _settings_refusal = refused
+
+
 def _uncaught(exc_type: Any, exc_value: Any, tb: Any, _failed=_failed) -> None:
     """`sys.excepthook`: an exception nothing caught in the main thread. Like every hook
     here it never raises: an exception escaping a hook is printed by CPython, message
-    and all, so a failure leaves `CHANNEL_FAILED` instead."""
+    and all, so a failure leaves `CHANNEL_FAILED` instead. The refusal of the api's
+    settings, and nothing else, is written as its own text, in one record (#149)."""
     try:
-        _report(UNCAUGHT, (), exc_type, exc_value, tb)
+        if exc_value is not None and exc_value is _settings_refusal:
+            # str() is the text `migrate` prints: `Settings` hides pydantic's input from it.
+            _process_log.error(SETTINGS_REFUSED, str(exc_value))
+        else:
+            _report(UNCAUGHT, (), exc_type, exc_value, tb)
     except BaseException:
         _failed()
 
