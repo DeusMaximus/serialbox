@@ -47,6 +47,11 @@ And `rebind-oidc` naming no principal where nobody is bound (#160): there is no 
 to clear, so it refuses in the server's sentence under the write gate and changes no row
 of `RECOVERY_TABLES`, in both modes and every state an instance with nobody bound can be
 in; with one principal bound it rebinds that one, as it always has.
+
+And `rebind-oidc --principal` naming a principal that holds no binding (#187): there is
+none to clear either, so it refuses the same way, after #121's two refusals, which speak
+first, in both modes, as its own process too, and changes no row of any table; named,
+the bound administrator is rebound as it always has been.
 """
 
 from __future__ import annotations
@@ -1260,6 +1265,9 @@ REFUSAL_ROWS = [
         None,
         NOT_AN_ADMINISTRATOR,
     ),
+    # The two rows above with the subject unbound, and the last row below, pin which
+    # sentence speaks when #187's refusal of a principal with no binding applies too:
+    # #121's, which is decided first.
     # In oidc mode, another administrator already waiting to be bound, in the subject's
     # tenant or the other one: the claim counts every tenant's.
     (
@@ -1410,7 +1418,9 @@ async def test_a_rebind_counts_only_the_other_administrators_left_unbound(monkey
     not its own other: an unbound user and a principal with no membership beside it, and
     a bound administrator in another tenant, refuse nothing in oidc mode, and the claim
     that follows binds the subject. In local mode an unbound administrator beside it
-    refuses nothing either: no claim follows there."""
+    refuses nothing either: no claim follows there. An unbound subject is refused, since
+    it holds no binding to clear (#187), and the sentence that refuses it says so: were
+    the subject its own other, #121's sentence would speak first."""
     fake = _provider()
     await claim_principal(
         login_name="their-admin", tenant_id=await second_tenant(), oidc=(fake.issuer, OWNER_SUB)
@@ -1421,9 +1431,14 @@ async def test_a_rebind_counts_only_the_other_administrators_left_unbound(monkey
     await _principal(role="user", login_name="lodger")
     await _principal(role="none", login_name="nobody")
     _in_mode(monkeypatch, "oidc", fake)
+    before = await _what_any_recovery_writes()
     code, out, err = await asyncio.to_thread(
         _command, ["rebind-oidc", "--principal", str(subject_id)]
     )
+    if subject == "unbound":
+        assert (code, out, err) == (1, "", NOT_BOUND + "\n")
+        assert await _what_any_recovery_writes() == before
+        return
     assert (code, out, err) == (0, REBIND_DONE.format(sessions=1, next=REBIND_NEXT["oidc"]), "")
     async with _oidc_start(fake) as (live, _):
         assert _printed_a_setup_token(live)
@@ -1739,6 +1754,329 @@ async def test_a_rebind_naming_no_principal_reads_who_is_bound_under_the_write_g
     assert (await _principal_row(admin_id)).oidc_subject is None
 
 
+# --- a rebind naming a principal that holds no binding (#187) -------------------------
+#
+# Named by `--principal`, `rebind-oidc` acts on that principal. Where it holds no binding
+# there is none to clear, so it refuses in the server's sentence, under the write gate and
+# before anything is written, as #160's refusal does with nobody bound. Before #187 it
+# revoked that principal's browser sessions, purged every MCP grant and pending code on
+# the instance, and reported a success. #121's two refusals speak first: a principal that
+# is not an administrator, and, in oidc mode, any principal while another administrator
+# is left unbound, are refused in #121's sentence whether or not it is bound, as the
+# `rebind-user-unbound`, `rebind-none-unbound` and `rebind-unbound-another-unbound` rows
+# of `REFUSAL_ROWS` pin. Each state is driven in both modes, in process and as its own
+# process: an administrator alone, one beside a bound administrator, and a populated
+# two-tenant instance with browser sessions (one expired), a personal access token, an
+# MCP grant, an authorization code not yet exchanged, a consent transaction and a
+# provider sign-in in flight, the named administrator being the one the grant is of
+# (its binding cleared in the database, as no shipped path leaves it) or the second
+# tenant's, never bound, beside the bound one (as a claim in local mode leaves it).
+
+NOT_BOUND = (
+    "this principal holds no OIDC binding, so rebind-oidc has none to clear and changed "
+    "nothing: no session was revoked and no MCP grant purged (`list-principals` shows "
+    "which principals are bound)"
+)
+#: The instance states #187's matrix names an unbound administrator in, written out.
+NOT_BOUND_STATES = [
+    "alone",
+    "beside-a-bound-one",
+    "populated",
+    "populated-their-administrator",
+]
+
+
+async def _every_table() -> dict[str, list[str]]:
+    """Every row of every table in the database's public schema, whole, as
+    `_what_any_recovery_writes` reads the ten in `RECOVERY_TABLES`. The tables are named
+    by Postgres's catalogue, never by the code under test."""
+    async with get_sessionmaker()() as session:
+        tables = (
+            await session.execute(
+                sa_text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
+            )
+        ).scalars()
+        return {
+            table: sorted(
+                (await session.execute(sa_text(f'SELECT to_jsonb(t)::text FROM "{table}" t')))
+                .scalars()
+                .all()
+            )
+            for table in sorted(tables)
+        }
+
+
+async def _populated_in_flight(fake: FakeIdp, mode: str) -> dict:
+    """#160's populated instance (`_populated`), its administrator bound, with what is in
+    flight beside it: an authorization code issued and not exchanged and a consent
+    transaction whose browser never came back (`_pending_code_and_transaction`), a
+    provider sign-in started and never finished, and an expired browser session of the
+    administrator's, never revoked. What is in flight is opened before the users are
+    added, since the start that opens it ends a session of another mode's, or of a
+    principal bound nowhere, as every start does (#101). Returns the MCP link
+    `_claimed_at` made."""
+    _, _, linked = await _claimed_at(fake)
+    async with _oidc_start(fake) as (live, client):
+        await _pending_code_and_transaction(client, fake)
+        async with _browser(live) as browser:
+            started = await browser.post("/auth/oidc/start", json={}, headers=ORIGIN)
+            assert started.status_code == 200, started.text
+    await _principal(role="user", login_name="lodger", mode=mode)
+    second = await _a_claimed_tenant()
+    await _principal(role="user", tenant_id=second, login_name="their-lodger", mode=mode)
+    async with get_sessionmaker()() as session:
+        (admin,) = await tenancy.administrators(session)
+        _, row = auth_service.new_session_row(
+            datetime.now(UTC) - timedelta(days=90), principal_id=admin.id, auth_mode=AuthMode(mode)
+        )
+        session.add(row)
+        await session.commit()
+    return linked
+
+
+async def _named_unbound(state: str, fake: FakeIdp, mode: str) -> uuid.UUID:
+    """The instance in `state`, every browser session of `mode`, and the administrator
+    the command names, which holds no binding."""
+    if state == "alone":
+        return await _principal(role="administrator", login_name="admin", mode=mode)
+    if state == "beside-a-bound-one":
+        await _principal(
+            role="administrator", login_name="bound", oidc=(fake.issuer, OWNER_SUB), mode=mode
+        )
+        return await _principal(role="administrator", login_name="admin", mode=mode)
+    await _populated_in_flight(fake, mode)
+    if state == "populated":
+        await _unbind_everyone()
+        async with get_sessionmaker()() as session:
+            (admin,) = await tenancy.administrators(session)
+        return admin.id
+    assert state == "populated-their-administrator"
+    async with get_sessionmaker()() as session:
+        (second,) = (
+            await session.execute(sa_text("SELECT id FROM tenant WHERE NOT is_default"))
+        ).scalars()
+    return await _principal(
+        role="administrator", tenant_id=second, login_name="their-admin", mode=mode
+    )
+
+
+def _own_process(argv: list[str], mode: str, fake: FakeIdp) -> subprocess.CompletedProcess:
+    """`python -m app.auth.recovery <argv>` as its own process, as the operator runs it,
+    on the settings its environment gives it in `mode`: in oidc mode, the provider `fake`
+    stands for."""
+    environment = {"AUTH_MODE": mode}
+    if mode == "oidc":
+        environment |= {
+            "OIDC_ISSUER": fake.issuer,
+            "OIDC_CLIENT_ID": CLIENT_ID,
+            "OIDC_CLIENT_SECRET": CLIENT_SECRET,
+            "PUBLIC_BASE_URL": BASE,
+            "MCP_OAUTH_SIGNING_KEY": SIGNING_KEY_HEX,
+        }
+    return subprocess.run(
+        [sys.executable, "-m", "app.auth.recovery", *argv],
+        cwd=Path(__file__).resolve().parents[1],
+        env={**os.environ, **environment},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=120,
+    )
+
+
+@pytest.mark.parametrize("mode", ["local", "oidc"])
+@pytest.mark.parametrize("state", NOT_BOUND_STATES)
+async def test_a_rebind_naming_an_administrator_with_no_binding_refuses(monkeypatch, state, mode):
+    """Each state, in each mode, the unbound administrator named by `--principal`: the
+    command exits 1 with the server's sentence alone on standard error, prints nothing,
+    never reaches the provider step, and every row of the ten tables in
+    `RECOVERY_TABLES` is as it was, whole (#159), and so is every row of every other
+    table. Run again as its own process, it says the same, byte for byte, and still
+    changes nothing. The sentence is written out here, so it holds nothing of the
+    command line but the command's name and nothing of the instance; the principal's id,
+    the issuer and the subject are checked for by name too. Before #187 each reported a
+    success: it revoked the named administrator's browser sessions, and in the populated
+    states purged every MCP grant and pending code too."""
+    fake = _provider()
+    subject_id = await _named_unbound(state, fake, mode)
+    assert (await _principal_row(subject_id)).oidc_subject is None
+    handed = _provider_step_recorded(monkeypatch)
+    _in_mode(monkeypatch, mode, fake)
+    before = await _what_any_recovery_writes()
+    everything = await _every_table()
+    live = [
+        row
+        for row in before["session"]
+        if f'"principal_id": "{subject_id}"' in row and '"revoked_at": null' in row
+    ]
+    assert live, "the named administrator has a session to end"
+    if state.startswith("populated"):
+        assert [table for table in RECOVERY_TABLES if not before[table]] == [], "empty tables"
+        assert {GRANT_COLLECTION, CODE_COLLECTION, TRANSACTION_COLLECTION} <= (await _collections())
+        held = _tenants_holding(before)
+        for table in ("principal", "credential", "membership", "session", "tenant_settings"):
+            assert len(held[table] - {None}) == 2, f"{table} holds a row of each tenant"
+    argv = ["rebind-oidc", "--principal", str(subject_id)]
+    code, out, err = await asyncio.to_thread(_command, argv)
+    assert (code, out, err) == (1, "", NOT_BOUND + "\n")
+    assert handed == []
+    assert await _what_any_recovery_writes() == before
+    assert await _every_table() == everything
+    run = await asyncio.to_thread(_own_process, argv, mode, fake)
+    assert (run.returncode, run.stdout, run.stderr) == (1, b"", NOT_BOUND.encode() + b"\n")
+    for said in (err, run.stderr.decode()):
+        for held_back in (str(subject_id), fake.issuer, OWNER_SUB, CLIENT_ID):
+            assert held_back not in said
+    assert await _every_table() == everything
+
+
+@pytest.mark.parametrize("mode", ["local", "oidc"])
+async def test_a_rebind_refused_for_no_binding_leaves_its_caller_nothing_to_commit(mode):
+    """The service, called as a caller that catches the refusal and commits what its
+    session holds: the refusal is the service's `RecoveryError` in the server's sentence,
+    and every table is as it was, so nothing was written, flushed or not, before it was
+    raised. The instance is the populated one with the second tenant's administrator
+    named, which a claim in local mode leaves as it is."""
+    fake = _provider()
+    subject_id = await _named_unbound("populated-their-administrator", fake, mode)
+    settings = oidc_settings(issuer=fake.issuer) if mode == "oidc" else Settings(auth_mode="local")
+    everything = await _every_table()
+    async with get_sessionmaker()() as session:
+        with pytest.raises(RecoveryError) as refused:
+            await oidc.recovery_rebind_oidc(session, settings=settings, principal_id=subject_id)
+        await session.commit()
+    assert type(refused.value) is RecoveryError
+    assert str(refused.value) == NOT_BOUND
+    assert await _every_table() == everything
+
+
+@pytest.mark.parametrize("mode", ["local", "oidc"])
+async def test_a_rebind_naming_the_bound_administrator_still_rebinds_it(monkeypatch, mode):
+    """The control: the populated instance of the matrix with its administrator still
+    bound, named by `--principal`. The command does what it did before #187, and what it
+    ends is recorded: the administrator's binding is cleared and its two browser
+    sessions revoked (the expired one too), the users' sessions and the personal access
+    token are left as they were, the MCP grant and the pending code are purged and,
+    after the commit, handed to the provider step (in oidc mode, where their records can
+    be read; in local mode the purge has no key to read them with), and the security
+    events say each of those, on the host, with the run's counts."""
+    fake = _provider()
+    linked = await _populated_in_flight(fake, mode)
+    handed = _provider_step_recorded(monkeypatch)
+    _in_mode(monkeypatch, mode, fake)
+    async with get_sessionmaker()() as session:
+        (admin,) = await tenancy.administrators(session)
+        tenant_id = (await tenancy.caller_for(session, admin.id)).tenant_id
+    assert (admin.oidc_issuer, admin.oidc_subject) == (fake.issuer, OWNER_SUB)
+    seen = await _events()
+    before = await _what_any_recovery_writes()
+    code, out, err = await asyncio.to_thread(
+        _command, ["rebind-oidc", "--principal", str(admin.id)]
+    )
+    upstream = 2 if mode == "oidc" else 0
+    assert (code, err) == (0, "")
+    assert out == (
+        f"OIDC binding cleared. 2 session(s) revoked. 1 MCP grant(s) and 1 pending code(s) "
+        f"purged, {upstream} revoked at the provider. {REBIND_NEXT[mode]}\n"
+    )
+    assert [len(purged) for purged in handed] == [upstream]
+    row = await _principal_row(admin.id)
+    assert (row.oidc_issuer, row.oidc_subject) == (None, None)
+    async with get_sessionmaker()() as session:
+        sessions = (await session.execute(select(SessionRow))).scalars().all()
+    assert sorted((s.principal_id == admin.id, s.revoked_at is not None) for s in sessions) == [
+        (False, False),
+        (False, False),
+        (True, True),
+        (True, True),
+    ]
+    assert not {GRANT_COLLECTION, CODE_COLLECTION} & await _collections()
+    after = await _what_any_recovery_writes()
+    for table in ("credential", "membership", "personal_access_token", "audit_log"):
+        assert after[table] == before[table], table
+    for table in ("tenant_settings", "oidc_login"):
+        assert after[table] == before[table], table
+    host = ("internal", "recovery rebind-oidc", "host")
+    written = [row for row in await _events() if row.id not in {r.id for r in seen}]
+    assert all((r.principal_kind, r.target, r.client_address) == host for r in written)
+    assert sorted((r.event_type, r.detail, r.tenant_id) for r in written) == sorted(
+        [
+            (audit.SESSIONS_REVOKED, "count=2", tenant_id),
+            (
+                audit.MCP_GRANT_REVOKED,
+                f"client={_audit_reference(linked['client_id'])} ended_by=rebind",
+                tenant_id,
+            ),
+            (audit.OIDC_REBIND, f"principal={admin.id}", tenant_id),
+            (
+                audit.RECOVERY_RUN,
+                "sessions_revoked=2 grants_purged=1 codes_purged=1",
+                None,
+            ),
+        ]
+    )
+
+
+@pytest.mark.parametrize("mode", ["local", "oidc"])
+@pytest.mark.parametrize("writer", ["binds", "unbinds"])
+async def test_a_rebind_naming_a_principal_reads_its_binding_under_the_write_gate(writer, mode):
+    """Rule 18: whether the named principal holds a binding is read under the write
+    gate, before the refusal is decided. A writer holding the gate binds the named
+    administrator, as a claim's callback binds an unbound one under the gate, or clears
+    its binding, as another rebind of it does. The rebind waits behind it having written
+    nothing, then reads what the writer committed: it rebinds the administrator the
+    writer bound, and refuses the one the writer unbound, writing nothing. Read before
+    the gate, it would refuse the first and end the second's sessions."""
+    fake = _provider()
+    admin_id = await _principal(
+        role="administrator",
+        login_name="admin",
+        oidc=None if writer == "binds" else (fake.issuer, BEFORE_SUB),
+        mode=mode,
+    )
+    settings = oidc_settings(issuer=fake.issuer) if mode == "oidc" else Settings(auth_mode="local")
+    before = await _what_any_recovery_writes()
+    loop = asyncio.get_running_loop()
+    rebinder_pid: asyncio.Future[int] = loop.create_future()
+
+    async def rebind() -> oidc.RebindOutcome:
+        async with get_sessionmaker()() as session:
+            rebinder_pid.set_result(await _backend_pid(session))
+            return await oidc.recovery_rebind_oidc(
+                session, settings=settings, principal_id=admin_id
+            )
+
+    async with session_scope() as holder:
+        await acquire_write_gate(holder)
+        holder_pid = await _backend_pid(holder)
+        row = await holder.get(PrincipalRecord, admin_id)
+        if writer == "binds":
+            row.oidc_issuer, row.oidc_subject = fake.issuer, BEFORE_SUB
+        else:
+            row.oidc_issuer = row.oidc_subject = None
+        await holder.flush()
+        task = asyncio.create_task(rebind())
+        await asyncio.wait_for(asyncio.shield(rebinder_pid), timeout=5)
+        for _ in range(400):
+            if task.done() or await _parked_behind(holder_pid, rebinder_pid.result()):
+                break
+            await asyncio.sleep(0.01)
+        assert not task.done(), "the rebind ran while the gate was held"
+        assert await _parked_behind(holder_pid, rebinder_pid.result())
+    if writer == "binds":
+        outcome = await asyncio.wait_for(task, timeout=10)
+        assert (outcome.sessions_revoked, outcome.grants_purged) == (1, 0)
+        assert (await _principal_row(admin_id)).oidc_subject is None
+        return
+    with pytest.raises(RecoveryError) as refused:
+        await asyncio.wait_for(task, timeout=10)
+    assert str(refused.value) == NOT_BOUND
+    after = await _what_any_recovery_writes()
+    assert {table: rows for table, rows in after.items() if table != "principal"} == {
+        table: rows for table, rows in before.items() if table != "principal"
+    }
+    assert (await _principal_row(admin_id)).oidc_subject is None
+
+
 @pytest.mark.parametrize("mode", ["local", "oidc"])
 @pytest.mark.parametrize("named", ["named", "nameless"])
 @pytest.mark.parametrize("bound", ["bound", "unbound"])
@@ -1754,7 +2092,8 @@ async def test_every_reported_success_leaves_a_way_in(
     leaves the principal able to sign in in the mode the instance is in, or its report
     says what does, and the test does what the report says: a password signs in in
     local mode; a rebind's claim, in oidc mode, binds the subject with the setup token
-    the next start prints.
+    the next start prints. `rebind-oidc` naming a principal that holds no binding refuses
+    (#187): there is no binding to clear.
     `list-principals`, `revoke-sessions` and `prune-audit` name no principal."""
     fake = _provider()
     await claim_principal(login_name=None, oidc=(fake.issuer, OWNER_SUB))
@@ -1774,6 +2113,11 @@ async def test_every_reported_success_leaves_a_way_in(
     if role == "none" or (command == "rebind-oidc" and role == "user"):
         refusal = NO_MEMBERSHIP if command == "reset-password" else NOT_AN_ADMINISTRATOR
         assert (code, out, err) == (1, "", refusal + "\n")
+        assert await _what_any_recovery_writes() == before
+        return
+    if command == "rebind-oidc" and bound == "unbound":
+        # No binding to clear (#187).
+        assert (code, out, err) == (1, "", NOT_BOUND + "\n")
         assert await _what_any_recovery_writes() == before
         return
     if command == "reset-password":

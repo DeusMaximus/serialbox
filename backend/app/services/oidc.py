@@ -942,6 +942,16 @@ NOBODY_BOUND = (
     "nothing: no session was revoked and no MCP grant purged (`list-principals` shows "
     "which principals are bound)"
 )
+#: Named by `--principal`, a principal that holds no binding (#187): there is none to
+#: clear, so the command changes nothing, as with nobody bound at all (#160). It is not a
+#: way to sign one administrator out and unlink every MCP client, which is what it did
+#: here before #187, and reported as a success. The sentence names the command and the
+#: condition, never the id that was typed (rule 20).
+NOT_BOUND = (
+    "this principal holds no OIDC binding, so rebind-oidc has none to clear and changed "
+    "nothing: no session was revoked and no MCP grant purged (`list-principals` shows "
+    "which principals are bound)"
+)
 
 
 async def recovery_rebind_oidc(
@@ -976,7 +986,11 @@ async def recovery_rebind_oidc(
     tenant's, as the claim counts them (`complete_login`): the setup token is the
     instance's. With no principal named and none bound there is no binding to clear, so
     it refuses then too (#160), under the gate and before anything is written: it never
-    signs every browser out and unlinks every MCP client for a binding nobody held."""
+    signs every browser out and unlinks every MCP client for a binding nobody held. A
+    principal named by id that holds no binding is refused for the same reason (#187),
+    under the gate and before anything is written, after #121's two checks: a principal
+    that is not an administrator, or another administrator left unbound in OIDC mode, is
+    refused in #121's sentence whether or not it is bound."""
     settings = settings if settings is not None else get_settings()
     await acquire_write_gate(session)
     if principal_id is not None:
@@ -1011,6 +1025,8 @@ async def recovery_rebind_oidc(
             other.id != target.id for other in await unbound_administrators(session)
         ):
             raise auth_service.RecoveryError(ANOTHER_ADMINISTRATOR_UNBOUND)
+        if target.oidc_subject is None:
+            raise auth_service.RecoveryError(NOT_BOUND)
     tenant_id = caller.tenant_id if caller is not None else None
     if target is not None:
         target.oidc_issuer = None
