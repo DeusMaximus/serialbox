@@ -8237,6 +8237,178 @@ CASES += [
     ),
 ]
 
+# --- #170: the suite migrates and empties the database `tests/conftest.py` chose, and no
+# other. The guard at the session's start refuses a query option on either URL, compares
+# the chosen name with the configured one as Postgres reads a name, and the engine's URL,
+# the sessions' bind and Alembic's with the chosen URL; the cleanup's guard compares the
+# engine and the bind again, in a sentence of its own; the test database is created from
+# the chosen URL, never the environment. Then each connection is asked which database it
+# reached, before migrating and before the cleanup's first delete: a URL can name the
+# chosen database while `connect_args` sends its connections elsewhere. Each part is
+# broken on its own.
+# The tests run sessions of their own on a throwaway stand-in for the configured database,
+# so a mutant that gets past the guard changes only that.
+_CONFTEST170 = ROOT / "tests/conftest.py"
+_T170 = "tests/test_suite_database.py::"
+_CACHED170 = _T170 + "test_a_session_whose_settings_were_cached_first_changes_no_database"
+_NAMED170 = _T170 + "test_a_test_database_url_naming_the_configured_database_changes_nothing"
+_CUT170 = _T170 + "test_a_name_postgres_cuts_to_the_configured_database_changes_nothing"
+_ENGINE170 = _T170 + "test_an_engine_on_another_database_is_refused"
+_OPTION170 = _T170 + "test_a_test_database_url_with_a_query_option_changes_nothing"
+_REBUILT170 = (
+    _T170 + "test_an_engine_rebuilt_during_a_test_is_refused_before_the_tables_are_cleaned"
+)
+CASES += [
+    (
+        "guard170-migrations-unguarded",
+        _CONFTEST170,
+        "    refuse_another_database()\n",
+        "",
+        "suite_database and (cached_first or naming_the_configured)",
+        (
+            f"{_CACHED170}[tests.oidc_fake-test_database_url]",
+            f"{_CACHED170}[app.main-no_test_database_url]",
+            f"{_NAMED170}[as_configured]",
+        ),
+    ),
+    (
+        "guard170-configured-name-unchecked",
+        _CONFTEST170,
+        "    if as_postgres_reads(_CHOSEN_URL.database) == as_postgres_reads("
+        "_configured_url.database):\n",
+        "    if False:\n",
+        "suite_database and naming_the_configured",
+        (f"{_NAMED170}[as_configured]", f"{_NAMED170}[host_spelled_otherwise]"),
+    ),
+    (
+        "guard170-name-compared-as-text",
+        _CONFTEST170,
+        '    return name.encode()[:_NAME_BYTES].decode(errors="ignore")\n',
+        "    return name\n",
+        "suite_database and postgres_cuts",
+        (
+            f"{_CUT170}[no_test_database_url-63_byte_name]",
+            f"{_CUT170}[test_database_url_past_63_bytes-63_byte_name]",
+        ),
+    ),
+    (
+        "guard170-engine-taken-on-trust",
+        _CONFTEST170,
+        "    resolved = _engine_urls()\n",
+        "    resolved = {_CHOSEN_URL}\n",
+        "suite_database and engine_on_another",
+        (_ENGINE170,),
+    ),
+    (
+        "guard170-bind-unchecked",
+        _CONFTEST170,
+        '    return {get_engine().url, get_sessionmaker().kw["bind"].url}\n',
+        "    return {get_engine().url}\n",
+        "suite_database and sessions_bound",
+        (_T170 + "test_sessions_bound_to_another_database_are_refused",),
+    ),
+    (
+        "guard170-alembic-unchecked",
+        _CONFTEST170,
+        "    resolved.add(_alembic_url())\n",
+        "",
+        "suite_database and alembic_resolving",
+        (_T170 + "test_alembic_resolving_another_database_is_refused",),
+    ),
+    (
+        "guard170-cleanup-unguarded",
+        _CONFTEST170,
+        "    refuse_a_moved_engine()\n",
+        "",
+        "suite_database and rebuilt_during",
+        (_REBUILT170,),
+    ),
+    (
+        "guard170-cleanup-says-before-migrating",
+        _CONFTEST170,
+        "        pytest.exit(ENGINE_MOVED_SINCE, returncode=REFUSED)\n",
+        "        pytest.exit(SETTINGS_CACHED_FIRST, returncode=REFUSED)\n",
+        "suite_database and rebuilt_during",
+        (_REBUILT170,),
+    ),
+    (
+        "guard170-lookup-reads-the-environment",
+        _CONFTEST170,
+        "    url = _CHOSEN_URL\n",
+        '    url = make_url(os.environ["DATABASE_URL"])\n',
+        "suite_database and whatever_the_environment",
+        (_T170 + "test_the_test_database_is_the_one_chosen_whatever_the_environment_says_later",),
+    ),
+    (
+        "guard170-chosen-option-unchecked",
+        _CONFTEST170,
+        "    if _CHOSEN_URL.query or _configured_url.query:\n",
+        "    if _configured_url.query:\n",
+        "suite_database and test_database_url_with_a_query",
+        tuple(
+            f"{_OPTION170}[{option}]"
+            for option in ("database", "host", "port", "user", "prepared_statement_cache_size")
+        ),
+    ),
+    (
+        "guard170-configured-option-unchecked",
+        _CONFTEST170,
+        "    if _CHOSEN_URL.query or _configured_url.query:\n",
+        "    if _CHOSEN_URL.query:\n",
+        "suite_database and configured_url_with_a_query",
+        (_T170 + "test_a_configured_url_with_a_query_option_changes_nothing",),
+    ),
+    # The connection itself is asked where it is, at each place the guard asks it: the
+    # engine's and a session's before migrating, each connection Alembic opens, and the
+    # cleanup's session before its first delete. Each row steers one of them with
+    # `connect_args` under the chosen URL (briefed round 2's construction). The function is
+    # asked by its `pg_catalog` name: a shadow ahead of it on a `search_path` a connection
+    # argument sets answers otherwise (briefed round 3's construction).
+    (
+        "guard170-engine-connection-unchecked",
+        _CONFTEST170,
+        "    if not _reaches_the_chosen(engine_reaches):\n",
+        "    if False:\n",
+        "suite_database and engine_steered",
+        (_T170 + "test_an_engine_steered_by_connection_arguments_is_refused",),
+    ),
+    (
+        "guard170-session-connection-unchecked",
+        _CONFTEST170,
+        "    if not _reaches_the_chosen(session_reaches):\n",
+        "    if False:\n",
+        "suite_database and sessions_steered_by",
+        (_T170 + "test_sessions_steered_by_connection_arguments_are_refused",),
+    ),
+    (
+        "guard170-alembic-connection-unchecked",
+        _CONFTEST170,
+        "    if not _reaches_the_chosen(name):\n",
+        "    if False:\n",
+        "suite_database and alembic_steered",
+        (_T170 + "test_alembic_steered_by_connection_arguments_is_refused",),
+    ),
+    (
+        "guard170-identity-unqualified",
+        _CONFTEST170,
+        '_CONNECTED_TO = "SELECT pg_catalog.current_database()"\n',
+        '_CONNECTED_TO = "SELECT current_database()"\n',
+        "suite_database and shadows_the_identity_function",
+        (
+            _T170
+            + "test_sessions_steered_to_a_database_that_shadows_the_identity_function_are_refused",
+        ),
+    ),
+    (
+        "guard170-cleanup-connection-unchecked",
+        _CONFTEST170,
+        "        if not _reaches_the_chosen(await session.scalar(text(_CONNECTED_TO))):\n",
+        "        if False:\n",
+        "suite_database and steered_during",
+        (_T170 + "test_sessions_steered_during_a_test_are_refused_before_the_tables_are_cleaned",),
+    ),
+]
+
 # --- #143: what a grant's attribution is believed for. An attribution of the shape written
 # naming a tenant that does not exist is none, so its ending says `tenant=unknown` and the
 # purge completes (the check dropped: the event's foreign key fails and every purge that

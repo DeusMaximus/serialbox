@@ -1,13 +1,16 @@
 import asyncio
+import io
 import os
 
 import pytest
 from alembic.config import Config
+from alembic.runtime.environment import EnvironmentContext
+from alembic.script import ScriptDirectory
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
-from sqlalchemy.pool import NullPool
+from sqlalchemy.pool import NullPool, Pool
 
 from alembic import command
 from app.config import Settings
@@ -20,12 +23,15 @@ _default_test_url = _configured_url.set(
     database=f"{_configured_url.database}_test"
 ).render_as_string(hide_password=False)
 os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL", _default_test_url)
+#: The database this session was told it may destroy, kept as chosen here: the
+#: environment variable can change later, this cannot (#170).
+_CHOSEN_URL = make_url(os.environ["DATABASE_URL"])
 
 # Each test runs in its own event loop; pooled asyncpg connections are loop-bound,
 # so disable pooling entirely for tests.
 os.environ["DATABASE_POOL"] = "null"
 
-from app.db import get_sessionmaker  # noqa: E402
+from app.db import get_engine, get_sessionmaker  # noqa: E402
 from app.main import app  # noqa: E402
 from app.services.instance_settings import DEFAULTS as _SETTINGS_DEFAULTS  # noqa: E402
 
@@ -81,9 +87,156 @@ _RESET_SETTINGS = (
 )
 
 
+#: The suite migrates a database down to base and up, and deletes from it after every
+#: test, so it refuses to start unless that database is the one chosen above (#170).
+#: The settings are cached on first use: a module that imports the app before this
+#: file has run (a scratch test that imports `tests.oidc_fake`, then this file) leaves
+#: the engine and Alembic on the configured database, whatever `DATABASE_URL` says by
+#: then. Every refusal is a fixed sentence, and names no URL, option, user or password.
+CARRIES_AN_OPTION = (
+    "Refused before creating, migrating or deleting anything: the suite's database URL "
+    "(TEST_DATABASE_URL, or the configured one with _test) or the configured URL carries a "
+    "query option, which can steer a connection to a database other than the one its path "
+    "names. Give both without one (#170)."
+)
+SETTINGS_CACHED_FIRST = (
+    "Refused before migrating or deleting anything: the app's engine or Alembic resolves "
+    "to a database other than the one tests/conftest.py chose. Something read the app's "
+    "settings before tests/conftest.py set them, or rebuilt the engine since: load "
+    "tests/conftest.py before anything imports the app (#170)."
+)
+NAMES_THE_CONFIGURED = (
+    "Refused before migrating or deleting anything: the suite's database (TEST_DATABASE_URL, "
+    "or the configured name with _test) is the database the app's settings configure, as "
+    "Postgres reads a name, by its first 63 bytes. Give the suite a database of its own "
+    "(#170)."
+)
+ENGINE_MOVED_SINCE = (
+    "Refused before this test's cleanup deleted anything: the app's engine now resolves to a "
+    "database other than the one tests/conftest.py chose, and migrated when the session "
+    "started. Something rebuilt the engine during the test (#170)."
+)
+CONNECTS_ELSEWHERE = (
+    "Refused before migrating or deleting anything: a connection the app's engine, its "
+    "sessions or Alembic opened is to a database other than the one tests/conftest.py "
+    "chose, though the URL it was made from names that one. Something gave it connection "
+    "arguments or a connection factory of its own (#170)."
+)
+CLEANUP_CONNECTS_ELSEWHERE = (
+    "Refused before this test's cleanup deleted anything: the session the cleanup deletes "
+    "through is connected to a database other than the one tests/conftest.py chose, "
+    "whatever URL its engine shows. Something rebuilt the sessions during the test (#170)."
+)
+#: `pytest.exit`'s code for each: the session was started wrongly, as a usage error is.
+REFUSED = pytest.ExitCode.USAGE_ERROR
+
+
+#: The bytes of a name Postgres keeps: `NAMEDATALEN` less one, its default. A longer
+#: name is cut to them, at a character's boundary, everywhere it is used, `CREATE` and
+#: `DROP` included, so two names that differ only past them name one database.
+_NAME_BYTES = 63
+
+
+def as_postgres_reads(name: str) -> str:
+    """The database a name reaches: its first 63 bytes, less a character they split."""
+    return name.encode()[:_NAME_BYTES].decode(errors="ignore")
+
+
+def _alembic_url():
+    """The URL Alembic's own `env.py` resolves, read by running it offline with no
+    migration to apply: nothing connects, and the SQL it renders goes to a buffer."""
+    cfg = Config("alembic.ini", output_buffer=io.StringIO())
+    script = ScriptDirectory.from_config(cfg)
+    with EnvironmentContext(cfg, script, fn=lambda revision, context: [], as_sql=True):
+        script.run_env()
+    return make_url(cfg.get_main_option("sqlalchemy.url"))
+
+
+def _engine_urls():
+    """The URLs of the engine the app hands out and the one its sessions write through."""
+    return {get_engine().url, get_sessionmaker().kw["bind"].url}
+
+
+def refuse_another_database() -> None:
+    """End the session, before anything is created, unless the database it would migrate
+    and empty is the one chosen above.
+
+    A query option on either URL is refused first: SQLAlchemy hands the query to the
+    driver's connect, where `?database=`, `?host=` and their like override what the
+    path names, so a name compared here could be a decoy. No run this repository
+    describes sets one.
+
+    The name is compared with the configured database's as Postgres reads both, wherever
+    it is served: `localhost` and `127.0.0.1` are one server spelled twice, so a host
+    compared as text would let the configured database through under its other spelling,
+    and a 63-byte configured name with `_test` after it is that name to Postgres. The
+    engine and Alembic are compared with the chosen URL whole."""
+    if _CHOSEN_URL.query or _configured_url.query:
+        pytest.exit(CARRIES_AN_OPTION, returncode=REFUSED)
+    if as_postgres_reads(_CHOSEN_URL.database) == as_postgres_reads(_configured_url.database):
+        pytest.exit(NAMES_THE_CONFIGURED, returncode=REFUSED)
+    resolved = _engine_urls()
+    resolved.add(_alembic_url())
+    if resolved != {_CHOSEN_URL}:
+        pytest.exit(SETTINGS_CACHED_FIRST, returncode=REFUSED)
+
+
+def refuse_a_moved_engine() -> None:
+    """End the session before a test's cleanup deletes anything, unless the engine still
+    resolves to the database chosen above. Alembic is not run again here: its `env.py`
+    reconfigures logging each time it runs, and the cleanup writes only through the
+    sessions."""
+    if _engine_urls() != {_CHOSEN_URL}:
+        pytest.exit(ENGINE_MOVED_SINCE, returncode=REFUSED)
+
+
+#: What each connection is asked before anything is migrated or deleted through it: the
+#: database it reached, whatever its URL, its connection arguments or its factory said.
+#: SQLAlchemy lays a URL's query, `connect_args` and a `creator` over the URL's path, and
+#: none of them shows in `engine.url`, so a URL compared above can name the chosen
+#: database while the connection made from it is elsewhere. The function is named in
+#: `pg_catalog`, where Postgres keeps it: unqualified, it is looked up on the
+#: connection's `search_path`, which a connection argument sets, and a function of that
+#: name in a schema ahead of `pg_catalog` would answer instead.
+_CONNECTED_TO = "SELECT pg_catalog.current_database()"
+
+
+def _reaches_the_chosen(name: str) -> bool:
+    """Postgres answers with the name as it keeps it: compared as it reads the chosen."""
+    return name == as_postgres_reads(_CHOSEN_URL.database)
+
+
+async def refuse_a_steered_connection() -> None:
+    """End the session before anything is migrated unless a connection from the app's
+    engine, and one from a session as the cleanup opens it, each reached the chosen
+    database."""
+    async with get_engine().connect() as connection:
+        engine_reaches = await connection.scalar(text(_CONNECTED_TO))
+    async with get_sessionmaker()() as session:
+        session_reaches = await session.scalar(text(_CONNECTED_TO))
+    if not _reaches_the_chosen(engine_reaches):
+        pytest.exit(CONNECTS_ELSEWHERE, returncode=REFUSED)
+    if not _reaches_the_chosen(session_reaches):
+        pytest.exit(CONNECTS_ELSEWHERE, returncode=REFUSED)
+
+
+def _refuse_where_alembic_connects(dbapi_connection, _record) -> None:
+    """A pool `connect` listener, held while Alembic migrates: every connection its
+    `env.py` opens is asked where it is before a statement of the migration runs on it.
+    Alembic's engine is its own, built inside `env.py`, so it is asked here, as it
+    connects, rather than through an engine this file can reach."""
+    cursor = dbapi_connection.cursor()
+    cursor.execute(_CONNECTED_TO)
+    (name,) = cursor.fetchone()
+    cursor.close()
+    if not _reaches_the_chosen(name):
+        pytest.exit(CONNECTS_ELSEWHERE, returncode=REFUSED)
+
+
 async def _ensure_test_database() -> None:
-    """Create the configured test database if it is missing."""
-    url = make_url(os.environ["DATABASE_URL"])
+    """Create the test database chosen above if it is missing: the one the guard
+    compared, never the environment as it reads by now (#170)."""
+    url = _CHOSEN_URL
     admin = create_async_engine(
         url.set(database="postgres"), isolation_level="AUTOCOMMIT", poolclass=NullPool
     )
@@ -98,17 +251,27 @@ async def _ensure_test_database() -> None:
 
 @pytest.fixture(scope="session", autouse=True)
 def apply_migrations():
-    """Exercise the real migrations (both directions) on every test run."""
+    """Exercise the real migrations (both directions) on every test run, on the
+    database this file chose and no other (#170)."""
+    refuse_another_database()
     asyncio.run(_ensure_test_database())
+    asyncio.run(refuse_a_steered_connection())
     cfg = Config("alembic.ini")
-    command.downgrade(cfg, "base")
-    command.upgrade(cfg, "head")
+    event.listen(Pool, "connect", _refuse_where_alembic_connects)
+    try:
+        command.downgrade(cfg, "base")
+        command.upgrade(cfg, "head")
+    finally:
+        event.remove(Pool, "connect", _refuse_where_alembic_connects)
 
 
 @pytest.fixture(autouse=True)
 async def clean_tables(apply_migrations):
     yield
+    refuse_a_moved_engine()
     async with get_sessionmaker()() as session:
+        if not _reaches_the_chosen(await session.scalar(text(_CONNECTED_TO))):
+            pytest.exit(CLEANUP_CONNECTS_ELSEWHERE, returncode=REFUSED)
         for statement in _CLEANUP:
             await session.execute(text(statement))
         await session.execute(text(_DROP_OTHER_SETTINGS))
