@@ -8245,7 +8245,10 @@ CASES += [
 # the chosen name with the configured one as Postgres reads a name, and the engine's URL,
 # the sessions' bind and Alembic's with the chosen URL; the cleanup's guard compares the
 # engine and the bind again, in a sentence of its own; the test database is created from
-# the chosen URL, never the environment. Each part is broken on its own.
+# the chosen URL, never the environment. Then each connection is asked which database it
+# reached, before migrating and before the cleanup's first delete: a URL can name the
+# chosen database while `connect_args` sends its connections elsewhere. Each part is
+# broken on its own.
 # The tests run sessions of their own on a throwaway stand-in for the configured database,
 # so a mutant that gets past the guard changes only that.
 _CONFTEST170 = ROOT / "tests/conftest.py"
@@ -8357,6 +8360,42 @@ CASES += [
         "    if _CHOSEN_URL.query:\n",
         "suite_database and configured_url_with_a_query",
         (_T170 + "test_a_configured_url_with_a_query_option_changes_nothing",),
+    ),
+    # The connection itself is asked where it is, at each place the guard asks it: the
+    # engine's and a session's before migrating, each connection Alembic opens, and the
+    # cleanup's session before its first delete. Each row steers one of them with
+    # `connect_args` under the chosen URL (briefed round 2's construction).
+    (
+        "guard170-engine-connection-unchecked",
+        _CONFTEST170,
+        "    if not _reaches_the_chosen(engine_reaches):\n",
+        "    if False:\n",
+        "suite_database and engine_steered",
+        (_T170 + "test_an_engine_steered_by_connection_arguments_is_refused",),
+    ),
+    (
+        "guard170-session-connection-unchecked",
+        _CONFTEST170,
+        "    if not _reaches_the_chosen(session_reaches):\n",
+        "    if False:\n",
+        "suite_database and sessions_steered_by",
+        (_T170 + "test_sessions_steered_by_connection_arguments_are_refused",),
+    ),
+    (
+        "guard170-alembic-connection-unchecked",
+        _CONFTEST170,
+        "    if not _reaches_the_chosen(name):\n",
+        "    if False:\n",
+        "suite_database and alembic_steered",
+        (_T170 + "test_alembic_steered_by_connection_arguments_is_refused",),
+    ),
+    (
+        "guard170-cleanup-connection-unchecked",
+        _CONFTEST170,
+        "        if not _reaches_the_chosen(await session.scalar(text(_CONNECTED_TO))):\n",
+        "        if False:\n",
+        "suite_database and steered_during",
+        (_T170 + "test_sessions_steered_during_a_test_are_refused_before_the_tables_are_cleaned",),
     ),
 ]
 

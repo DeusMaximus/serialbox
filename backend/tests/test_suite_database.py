@@ -10,7 +10,10 @@ fixtures) leaves both on the configured database: on 2026-12-10 that rebuilt a d
 database. The conftest now refuses, in a fixed sentence, before anything is created,
 migrated or deleted. It refuses the same when a query option on either URL could steer a
 connection away from the name it compares, and its cleanup refuses when a test moved the
-engine.
+engine. A URL can name the chosen database while `connect_args` sends the connections
+made from it elsewhere, so the conftest asks each connection which database it reached:
+the engine's and a session's before migrating, each of Alembic's as it opens, and the
+cleanup's session before its first delete.
 
 Each case runs a pytest session of its own in a subprocess, configured as the app is
 for development (`DATABASE_URL` and `POSTGRES_DB`) but on a **stand-in**: a throwaway
@@ -68,6 +71,17 @@ ENGINE_MOVED_SINCE = (
     "Refused before this test's cleanup deleted anything: the app's engine now resolves to a "
     "database other than the one tests/conftest.py chose, and migrated when the session "
     "started. Something rebuilt the engine during the test (#170)."
+)
+CONNECTS_ELSEWHERE = (
+    "Refused before migrating or deleting anything: a connection the app's engine, its "
+    "sessions or Alembic opened is to a database other than the one tests/conftest.py "
+    "chose, though the URL it was made from names that one. Something gave it connection "
+    "arguments or a connection factory of its own (#170)."
+)
+CLEANUP_CONNECTS_ELSEWHERE = (
+    "Refused before this test's cleanup deleted anything: the session the cleanup deletes "
+    "through is connected to a database other than the one tests/conftest.py chose, "
+    "whatever URL its engine shows. Something rebuilt the sessions during the test (#170)."
 )
 #: `pytest.ExitCode.USAGE_ERROR`, as a literal.
 REFUSED = 4
@@ -135,6 +149,19 @@ async def _exists(url: URL) -> bool:
     finally:
         await engine.dispose()
     return found is not None
+
+
+async def _migrated(url: URL) -> bool:
+    """Whether Alembic has run on the database: its version table is there."""
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        async with engine.connect() as conn:
+            found = await conn.scalar(
+                text("SELECT to_regclass('public.alembic_version') IS NOT NULL")
+            )
+    finally:
+        await engine.dispose()
+    return found
 
 
 async def _seed(url: URL) -> None:
@@ -301,6 +328,18 @@ async def test_writes():
     async with _sessions()() as session:
         await session.execute(_text("DELETE FROM security_event"))
         await session.commit()
+"""
+
+
+#: A test that writes through the app's engine, as `tests/db_rows.py` does.
+_WRITES_THROUGH_THE_ENGINE = """
+from sqlalchemy import text as _text
+from app.db import get_engine as _engine
+
+
+async def test_writes_through_the_engine():
+    async with _engine().begin() as connection:
+        await connection.execute(_text("DELETE FROM security_event"))
 """
 
 
@@ -488,10 +527,117 @@ import os
 os.environ["DATABASE_URL"] = {_url(EXTRA)!r}
 """
     run, output = _session(tmp_path, standin, module=module + _WRITES, test_database=INNER)
+    # The database the environment named is looked for first: a lookup that reads the
+    # environment creates it, and that creation is the defect, whatever the session did
+    # after it. Then the session's own result, then that it ran on the one it chose.
+    _left_alone(standin, EXTRA)
     assert run.returncode == 0, output
     assert "1 passed" in output, output
-    _left_alone(standin, EXTRA)
-    assert asyncio.run(_exists(INNER))
+    assert asyncio.run(_migrated(INNER))
+
+
+#: An engine whose URL is the one the conftest chose and whose connections reach the
+#: stand-in: SQLAlchemy lays `connect_args` over the URL's path, and `engine.url` shows
+#: the path. The construction is briefed round 2's, at `3d586b8` (#170).
+_STEERED = """
+import app.db
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
+from tests.conftest import _CHOSEN_URL, _configured_url
+
+
+def _steered_engine():
+    return create_async_engine(
+        _CHOSEN_URL, connect_args={"database": _configured_url.database}, poolclass=NullPool
+    )
+
+
+def _steered_sessions():
+    return async_sessionmaker(_steered_engine(), expire_on_commit=False)
+"""
+
+
+def _refused_before_migrating(run, output: str, standin: Standin) -> None:
+    """Refused for a connection, before Alembic ran on the chosen database: it was
+    created to be connected to, and is empty."""
+    _left_alone(standin)
+    _refused(run, output, CONNECTS_ELSEWHERE)
+    assert not asyncio.run(_migrated(INNER))
+
+
+def test_sessions_steered_by_connection_arguments_are_refused(tmp_path, standin):
+    """The sessions alone are rebuilt on an engine made from the chosen URL whose
+    connections reach the stand-in: every URL the guard compares is the chosen one."""
+    module = (
+        "from tests.conftest import *  # noqa: F403\n"
+        + _STEERED
+        + "\napp.db._sessionmaker = _steered_sessions()\n"
+    )
+    run, output = _session(tmp_path, standin, module=module + _WRITES, test_database=INNER)
+    _refused_before_migrating(run, output, standin)
+
+
+def test_an_engine_steered_by_connection_arguments_is_refused(tmp_path, standin):
+    """The engine the app hands out alone reaches the stand-in, and a test writes through
+    it, as `tests/db_rows.py` does; the sessions write through an engine of their own on
+    the chosen database."""
+    module = (
+        "from tests.conftest import *  # noqa: F403\n"
+        + _STEERED
+        + "\napp.db._engine = _steered_engine()\n"
+        + "app.db._sessionmaker = async_sessionmaker(\n"
+        + "    create_async_engine(_CHOSEN_URL, poolclass=NullPool), expire_on_commit=False\n"
+        + ")\n"
+    )
+    run, output = _session(
+        tmp_path, standin, module=module + _WRITES_THROUGH_THE_ENGINE, test_database=INNER
+    )
+    _refused_before_migrating(run, output, standin)
+
+
+def test_alembic_steered_by_connection_arguments_is_refused(tmp_path, standin):
+    """Alembic's own engine alone reaches the stand-in. Its `env.py` builds the engine
+    with `async_engine_from_config`, here made to add `connect_args`, so the URL it
+    reports, read offline, is the chosen one. Unrefused, the migration down to base runs
+    on the stand-in."""
+    module = """
+        from tests.conftest import *  # noqa: F403
+        from tests.conftest import _configured_url
+        import sqlalchemy.ext.asyncio
+
+        _build = sqlalchemy.ext.asyncio.async_engine_from_config
+
+
+        def _steered(configuration, prefix="sqlalchemy.", **kwargs):
+            kwargs["connect_args"] = {"database": _configured_url.database}
+            return _build(configuration, prefix, **kwargs)
+
+
+        sqlalchemy.ext.asyncio.async_engine_from_config = _steered
+    """
+    run, output = _session(
+        tmp_path, standin, module=textwrap.dedent(module) + _WRITES, test_database=INNER
+    )
+    _refused_before_migrating(run, output, standin)
+
+
+def test_sessions_steered_during_a_test_are_refused_before_the_tables_are_cleaned(
+    tmp_path, standin
+):
+    """The session starts on the database the conftest chose and migrates it; a test
+    then rebuilds the sessions on an engine whose URL is still the chosen one and whose
+    connections reach the stand-in. The cleanup asks the session it deletes through and
+    refuses before the first delete."""
+    module = (
+        "from tests.conftest import *  # noqa: F403\n"
+        + _STEERED
+        + "\n\ndef test_steers_the_sessions():\n"
+        + "    app.db._sessionmaker = _steered_sessions()\n"
+    )
+    run, output = _session(tmp_path, standin, module=module, test_database=INNER)
+    _left_alone(standin)
+    _refused(run, output, CLEANUP_CONNECTS_ELSEWHERE)
+    assert asyncio.run(_migrated(INNER))
 
 
 def _steered(url: URL, option: str) -> URL:
