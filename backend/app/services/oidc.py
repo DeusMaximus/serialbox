@@ -1188,12 +1188,12 @@ async def _purge_mcp_grants(
     nothing writes it back afterwards; then the records read for what the
     provider can be asked to revoke; then the delete, and one
     `auth.mcp_grant_revoked` row per grant, on `target` and naming `ended_by`,
-    recorded field by field: its client from the record when it was read, and its
-    tenant from the record when it was read and names one (#8); a field the record does
-    not supply comes from what the row stores beside it, the tenant and the client's
-    fingerprint (`_attributions`, #124: believed as written, not proof of whose grant it
-    is, #143). A grant with a tenant from neither names no tenant and says so
-    (`UNATTRIBUTED`). An
+    recorded field by field (#8): its client from the record whenever it was read (the
+    fingerprint of the client id it holds, or of none), and only when it was not from
+    the client fingerprint the row stores beside it; its tenant from the record when it
+    was read and names one, and otherwise from the tenant the row stores beside it
+    (`_attributions`, #124: believed as written, not proof of whose grant it is, #143).
+    A grant with a tenant from neither names no tenant and says so (`UNATTRIBUTED`). An
     authorization code issued and not yet
     exchanged is read the same way — it already carries the provider's
     token response, the credential a grant would hold five minutes later — for

@@ -234,13 +234,15 @@ mechanism.
     codes, token mappings: registration is anonymous by protocol, so a row per
     registration would let anyone fill the table; the grants issued and ended are
     audited, each ending recorded field by field from what the purge can use: its client
-    from the grant's record when the purge can open it, and its tenant from that record
-    when it names one; a field the record does not supply comes from what the grant's
-    row keeps beside it, the grant's tenant and its client's fingerprint (#124). That
-    attribution is what the row's last writer stored, believed as written, and not proof
-    of whose grant it is: nothing binds it to its grant, so a row rewritten to name
-    another tenant or another client, in the shape written, ends under what it says
-    wherever the record does not supply that field (#143). The purge uses it only when
+    from the grant's record whenever the purge can open it (the fingerprint of the client
+    id the record holds, or of none), and only when it cannot from what the grant's row
+    keeps beside the record; its tenant from the record when the purge can open it and it
+    names one, and otherwise from what the row keeps beside it. What the row keeps is the
+    grant's tenant and its client's fingerprint (#124). That attribution is what the
+    row's last writer stored, believed as written, and not proof of whose grant it is:
+    nothing binds it to its grant, so a row rewritten to name another tenant or another
+    client, in the shape written, ends under what it says wherever the record does not
+    supply that field (#143). The purge uses it only when
     it is of the shape written, Python can parse it (#142) and it names a tenant that
     exists (#143); a readable record's own tenant is not yet checked for existence. An
     ending with a tenant from neither says `tenant=unknown`), and the `last_used_at` touches
