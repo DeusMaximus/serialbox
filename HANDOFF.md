@@ -42,6 +42,24 @@ Template:
 
 ---
 
+## 2026-12-13 — Claude (Opus 5.5), lane 2 worker — #169 a state row the MCP OAuth proxy cannot read is a protocol answer, never a 500
+- **Done:**
+  - PR #194 (closes #169), head `0f8d658` (work commits to `013e14b`, the round 1 fix `7d7f49b`; `main` merged in at `b947cfe` and `bd000c9`), branch `169-mcp-oauth-state-unparseable-row`.
+  - **Merged:** `d3c2f51` on 2026-12-13, on the owner's word, at `0f8d658`.
+  - The store reads a row itself (`_read_entry`, through #142's `parse_stored`): a value Python cannot parse, one that is not an object, and one whose envelope opens to another shape all read as no record, for all seven collections, so each route answers in the protocol's terms.
+  - Each adapter keeps raising, as the SDK built it, and `_absent_when_refused` (`backend/app/auth/mcp_oauth.py`) reads the refusal as absent with the shared `read_as_absent` sentence, so `key_value` writes no record. The start-up guard refuses an adapter set that is not the seven, or one whose validation method moved.
+  - A revocation, or a use or a refresh under another issuer, that meets a live grant it cannot read ends it, with one attributed `auth.mcp_grant_revoked` event (`tenant=unknown` where the row names none). `oidc.stored_attribution_of` is the purges' reading, shared.
+  - `tests/test_mcp_oauth_unreadable.py` (238 tests; an autouse capture of every logger, the library loggers re-enabled). 20 `unread169-` mutation cases, all RED. The harness holds 1329.
+  - `AGENTS.md` rules 17 and 20 each gain a clause; `docs/schema.md` → `mcp_oauth_state` says seven collections and the rule for an unreadable row.
+- **Decisions:**
+  - Known limits, declared in the PR and approved at merge: a readable grant behind an unreadable mapping is not ended by revocation and stays usable through its sibling token; a client whose record is unreadable cannot revoke.
+  - Briefed round 1 (GPT-6 Sol, after GPT-6.1 Sol was stopped by a safety filter): GO at `013e14b`, one P3 (the library logged the decrypted stored value when told not to raise), fixed in the PR on the owner's word. Round 2, same reviewer: GO at `0f8d658`, one P3, filed as #197.
+  - Follow-ups filed on the owner's word: #197 (`ttl_many` keeps a damaged row's TTL; also a docstring citing rule 9 for rule 21), #198 (an unencrypted value of a record's own shape is read as that record; the owner decides refuse or declare), #199 (nothing holds a log record's `extra`). A revocation whose readable record names a tenant that no longer exists was not filed: #31 already owns it, and #177 the purges' side.
+- **State:** CI green at `0f8d658`; the Codex connector's two passes found nothing (`013e14b`, `3908897`). No migration. Not tested, as the PR says: re-registration and CIMD client lookup over a damaged row. The lane's worktree, branch and databases are removed.
+- **Waiting on the owner:** #198's decision.
+- **Next:** #177 still owns the rule for a grant ending's tenant and client. #197, #177 and #31 share `mcp_oauth.py`; #198 and #177 share `mcp_oauth_state.py`: one at a time.
+- **In flight (orchestrator's note):** PR #196 (#154, second host) has CI green and no Codex finding at `a60a0c1`; it needs `main` merged in for the counts row (1329 + 6), then its briefed round. #190 (the sentence only, decided 2026-12-12) is next for a local lane. M0's other open issues are the settings-grammar group (#128–#133, #163–#166), #153, #174, #175, #177 and #197.
+
 ## 2026-12-12 — Claude (Opus 5.5), lane 1 worker — #184 nginx reads hops the API refuses: a declared limit
 - **Done:**
   - PR #193 (closes #184), branch `184-forwarded-hops-nginx-reads-declared`.
@@ -168,27 +186,3 @@ Template:
   - #184 can start (decided: a known limit in rule 22 with a pinned test). #192 filed: the
     argparse-template test's table matches only some Python 3.12 patch releases.
 
-## 2026-12-12 — Claude (Opus 5.5), lane 2 worker — #185 (+ #181, #182, #183) a forwarded chain is cut and its hops read as nginx does
-- **Done:**
-  - PR #186 (closes #185, #181, #182, #183), branch `185-forwarded-chain-split`.
-    **Merged:** `276114a`, at head `1cff3de`, on the owner's word.
-  - `_hops` cuts an `X-Forwarded-For` chain the way nginx realip does (#185). `_parse_hop` reads three
-    hop spellings as nginx does: an edge whitespace character means no address (#181), a port is
-    `_is_hop_port` (any length of digits, valued 1 to 65535) (#182), and seven groups with a trailing
-    `::` mean no address (#183).
-  - Rule 22 states this, with two known limits: a leading tab (httptools and h11 alike) and a trailing
-    tab (h11 only, which the shipped command never selects).
-  - 17 mutation cases; the harness holds 1275 on `main` after this merge.
-- **Decisions:** (each approved by the owner at merge)
-  - The leading-tab and h11 trailing-tab limits are declared in rule 22, not fixed.
-  - A hop's port follows nginx's reading, not `hostnames.is_port`.
-- **State:**
-  - Briefed round 2 (GPT-6.1 Sol) gave GO at `93db6b5`; after it, a merge of `main` (replayed by the
-    orchestrator: counts row only) and one prose clause in rule 22 for its P3. CI green at `1cff3de`.
-  - The worker's last local full run was at `93db6b5`: 8564 passed, 1 xfailed. No migration.
-  - Lane database dropped; worktree and branch removed.
-- **Waiting on the owner:** nothing from this lane. PRs #191 (#176) and #189 (#178) are approved and
-  merge next, each after taking `main` in for the counts row. #190 awaits a decision on its recovery path.
-- **Next:**
-  - #184 (spellings nginx reads that the API refuses): decided, declared in rule 22 as a known limit
-    with a pinned test, in its own small PR. It can start now.

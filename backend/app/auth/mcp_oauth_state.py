@@ -1,7 +1,7 @@
 """The MCP OAuth proxy's state table — what both of its writers agree on (upstream #214).
 
 `mcp_oauth_state` (Alembic-owned; never portable, rule 9) is one key-value
-table holding FastMCP's six collections. Two writers reach it: the proxy in
+table holding FastMCP's seven collections. Two writers reach it: the proxy in
 `app/auth/mcp_oauth.py`, on every OAuth transition, and the host-side
 `recovery rebind-oidc` (`app/services/oidc.py`), which purges the grants of an
 owner the instance no longer trusts. The proxy imports the service module, so
@@ -15,16 +15,18 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import re
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, SupportsFloat
+from typing import Any, SupportsFloat
 
 import asyncpg
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from key_value.aio._utils.managed_entry import ManagedEntry
 from key_value.aio.stores.postgresql import PostgreSQLStore
 from key_value.aio.wrappers.encryption import FernetEncryptionWrapper
 from sqlalchemy.engine import make_url
@@ -34,8 +36,7 @@ from app.models import MCP_OAUTH_STATE_TABLE
 from app.services.audit import external_reference
 from app.services.text import is_storable_text
 
-if TYPE_CHECKING:
-    from key_value.aio._utils.managed_entry import ManagedEntry
+log = logging.getLogger("serialbox.auth")
 
 # --- the collections ----------------------------------------------------------------------
 
@@ -55,6 +56,38 @@ CODE_COLLECTION = "mcp-authorization-codes"
 CLIENT_COLLECTION = "mcp-oauth-proxy-clients"
 #: Consent transactions in flight.
 TRANSACTION_COLLECTION = "mcp-oauth-transactions"
+#: The consent page's CSRF tokens, keyed by the token's hash: one per render of the page.
+CSRF_COLLECTION = "mcp-consent-csrf-tokens"
+
+#: Every collection the proxy keeps in the table: what it builds an adapter for, each a
+#: collection whose unreadable row reads as absent (#169). A collection FastMCP adds is
+#: not here, and the proxy refuses to build until it is.
+STATE_COLLECTIONS: frozenset[str] = frozenset(
+    {
+        GRANT_COLLECTION,
+        JTI_COLLECTION,
+        REFRESH_COLLECTION,
+        CODE_COLLECTION,
+        CLIENT_COLLECTION,
+        TRANSACTION_COLLECTION,
+        CSRF_COLLECTION,
+    }
+)
+
+#: The one record a stored value this instance cannot read writes (#169): the store's read
+#: of a value Python cannot parse or that is no object, and an adapter's of one that is not
+#: its record. It names the collection, one of the server's constants, and nothing of the
+#: value or of the error that refused it (rule 20).
+UNREADABLE_VALUE = "MCP OAuth: a stored value of %s could not be read; read as absent"
+
+
+def read_as_absent(collection: object) -> None:
+    """Record that a stored value of `collection` was read as absent (`UNREADABLE_VALUE`)."""
+    log.warning(
+        UNREADABLE_VALUE,
+        collection if collection in STATE_COLLECTIONS else "another collection",
+    )
+
 
 #: The collections that are *a grant's* — every row of them names, maps to or
 #: holds an upstream credential — and so what a rebind purges. A registered
@@ -134,7 +167,50 @@ class OAuthStateStore(PostgreSQLStore):
     async def _get_managed_entry(self, *, key: str, collection: str) -> ManagedEntry | None:
         if not is_storable_text(key):
             return None
-        return await super()._get_managed_entry(key=key, collection=collection)
+        return await self._read_entry(key=key, collection=collection)
+
+    # The adapter's own read, with the row's value read by `parse_stored` (#169). The
+    # library's parse catches what `json.loads` raises for text that is not JSON and
+    # refuses a value that is not an object, as exceptions the proxy's routes did not
+    # catch: a value Postgres keeps as `jsonb` and Python cannot parse (a number past
+    # Python's limit on an integer's digits, nesting past the parser's depth) and a value
+    # that is a scalar or an array were each a 500 on refresh and revocation. Such a row
+    # is one this instance cannot read, as one another signing key wrote is: it reads as
+    # absent, so each route answers what the protocol answers for a record it does not
+    # hold, and nothing of the value or the error is kept (rule 20). Every read the store
+    # makes of a value, for every collection, is this one: the library's batch reads call
+    # it key by key.
+    async def _read_entry(self, *, key: str, collection: str) -> ManagedEntry | None:
+        row = await self._initialized_pool.fetchrow(
+            f"SELECT value, created_at, expires_at FROM {self._table_name} "  # noqa: S608
+            "WHERE collection = $1 AND key = $2",
+            collection,
+            key,
+        )
+        if row is None:
+            return None
+        value = parse_stored(row["value"])
+        if not isinstance(value, dict):
+            read_as_absent(collection)
+            return None
+        return ManagedEntry(value=value, created_at=row["created_at"], expires_at=row["expires_at"])
+
+    async def holds_live(self, collection: str, key: str) -> bool:
+        """Whether `collection` holds a row under `key` that has not expired, by the
+        database's clock, whatever its value: what tells a row a read could not open from
+        no row at all (#169). Its keys are the proxy's own: a grant id, a token id from
+        the proxy's signed token, a token's hash."""
+        await self.setup()
+        pool = self._initialized_pool
+        return bool(
+            await pool.fetchval(
+                f"SELECT EXISTS (SELECT 1 FROM {self._table_name} "  # noqa: S608
+                "WHERE collection = $1 AND key = $2 "
+                "AND (expires_at IS NULL OR expires_at > now()))",
+                collection,
+                key,
+            )
+        )
 
     async def count_live(self, collection: str) -> int:
         """Rows of `collection` that have not expired."""
@@ -243,8 +319,9 @@ def grant_attribution(record: Mapping[str, Any]) -> GrantAttribution | None:
 
 def parse_stored(stored: str | bytes) -> object:
     """JSON text a row of the state table holds, as Python reads it, or None for text
-    Python cannot read (#142): the one place a reader of the table in the caller's
-    transaction parses what it read, a whole stored value (`state_value_opener`), the
+    Python cannot read (#142): the one place a reader of the table parses what it read,
+    the store's own read for the proxy (`OAuthStateStore._read_entry`, #169) and, in the
+    caller's transaction, a whole stored value (`state_value_opener`), the
     attribution beside a record (`oidc._attributions`), or the payload of the id_token a
     pending code's stored provider response holds (`oidc._code_issuer`), which nothing
     verifies before the exchange. Postgres keeps as `jsonb` what Python's parser

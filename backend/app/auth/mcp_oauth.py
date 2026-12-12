@@ -320,6 +320,7 @@ from fastmcp.utilities.ui import create_secure_html_response
 from joserfc import jwk as jose_jwk
 from joserfc.errors import JoseError
 from key_value.aio.adapters.pydantic import PydanticAdapter
+from key_value.aio.errors import DeserializationError
 from key_value.aio.wrappers.encryption import FernetEncryptionWrapper
 from mcp.server.auth.errors import stringify_pydantic_error
 from mcp.server.auth.handlers.metadata import MetadataHandler
@@ -367,10 +368,14 @@ from app.auth.mcp_oauth_state import (  # the two writers' shared contract (upst
     ENDED_BY_BINDING_CHANGE,
     GRANT_COLLECTION,
     GRANT_LOCK_NAMESPACE,
+    JTI_COLLECTION,
     MAX_CLIENT_RECORDS,
+    REFRESH_COLLECTION,
+    STATE_COLLECTIONS,
     UNLINKED_CLIENT_TTL_SECONDS,
     OAuthStateStore,
     build_state_store,
+    read_as_absent,
     storage_key,  # noqa: F401 — the suite imports it here
 )
 from app.auth.mcp_oauth_state import lock_key as _lock_key
@@ -382,7 +387,12 @@ from app.config import Settings
 from app.db import get_sessionmaker, session_scope
 from app.exceptions import UnavailableError
 from app.services import audit, tenancy
-from app.services.oidc import OidcLoginRefused, OidcProvider
+from app.services.oidc import (
+    UNATTRIBUTED,
+    OidcLoginRefused,
+    OidcProvider,
+    stored_attribution_of,
+)
 from app.services.text import has_utf8_form
 
 log = logging.getLogger("serialbox.auth")
@@ -540,6 +550,22 @@ _REGISTRATIONS_FULL = (
     "unused registrations expire after a day."
 )
 _REGISTRATIONS_THROTTLED = "Too many client registrations from your address; try again later."
+
+
+def _absent_when_refused(validate: Callable[..., Any], collection: object) -> Callable[..., Any]:
+    """An adapter's validation, its refusal of a record not of its model's shape read as
+    absent (#169). The refusal, and the pydantic error inside it, which quotes the value,
+    goes no further: the one record kept is the server's sentence naming the collection
+    (`read_as_absent`)."""
+
+    def read(value: Any) -> Any:
+        try:
+            return validate(value=value)
+        except DeserializationError:
+            read_as_absent(collection)
+            return None
+
+    return read
 
 
 class ClientRecordsFull(Exception):
@@ -881,6 +907,25 @@ _transition_in_flight: ContextVar[_Transition | None] = ContextVar(
 )
 
 
+@dataclass(frozen=True)
+class _UnreadGrant:
+    """A grant whose live row this instance cannot read (#169), as an ending finds it:
+    the tenant its ending is recorded in, or None for one no source names."""
+
+    tenant_id: uuid.UUID | None
+
+
+def _ending_tenant(
+    grant: UpstreamTokenSet | None, unread: _UnreadGrant | None
+) -> tuple[uuid.UUID | None, str]:
+    """The tenant a grant's ending is recorded in, and what its detail says of it before
+    the rest: a record's own tenant, as ever, or an unreadable grant's (#169), whose
+    detail says when it names none (`tenant=unknown`, as a purge's does: #142)."""
+    if unread is None:
+        return getattr(grant, "tenant_id", None), ""
+    return unread.tenant_id, "" if unread.tenant_id is not None else f"{UNATTRIBUTED} "
+
+
 class _GrantLock:
     """`_one_redemption`'s lock: one transaction holding the advisory lock for
     the handle, committed or rolled back — either releases it — when the
@@ -1081,7 +1126,10 @@ class RevocationLookup:
     async def load_refresh_token(
         self, client: OAuthClientInformationFull, refresh_token: str
     ) -> RefreshToken | None:
-        return await self._proxy.load_refresh_token(client, refresh_token)
+        found = await self._proxy.load_refresh_token(client, refresh_token)
+        if found is not None:
+            return found
+        return await self._proxy.locate_refresh_token(refresh_token)
 
     async def revoke_token(self, token: AccessToken | RefreshToken) -> None:
         await self._proxy.revoke_token(token)
@@ -1942,6 +1990,7 @@ class SerialboxOAuthProxy(OAuthProxy):
             default_collection=CLIENT_COLLECTION,
             raise_on_validation_error=True,
         )
+        self._read_unreadable_as_absent()
         # And the in-memory CIMD document cache on FastMCP's fetcher — the
         # bound on the CIMD side, since a CIMD client is resolved through it on
         # every lookup and stored nowhere (upstream #242).
@@ -1951,6 +2000,40 @@ class SerialboxOAuthProxy(OAuthProxy):
                 "MCP OAuth: FastMCP moved its CIMD document cache; the bound must follow"
             )
         fetcher._cache = BoundedCache(CIMD_CACHE_ENTRIES)
+
+    def _read_unreadable_as_absent(self) -> None:
+        """Every adapter the proxy reads the state store through reads a record that is
+        not of its model's shape as absent, as the store reads a value Python cannot
+        parse (#169): a record of the wrong shape is one this instance cannot read, and
+        the SDK built each adapter to raise on it, which no route caught, so refresh and
+        revocation answered 500. Read as absent, each route answers what the protocol
+        answers for a record it does not hold.
+
+        Each adapter goes on raising, as the SDK built it, and its refusal is read here
+        (`_absent_when_refused`): an adapter told not to raise writes its own record of
+        the refusal instead, at ERROR, with pydantic's error and so the decrypted value it
+        refused, and its findings as the record's `extra`, which no record factory sees
+        (rule 20; #169's second review). Raising, the library writes no record at all.
+
+        One adapter per collection the state module declares (`STATE_COLLECTIONS`): an
+        adapter FastMCP adds for another, or one that moved its switch or its validation,
+        refuses to build rather than go unheld."""
+        adapters = [value for value in vars(self).values() if isinstance(value, PydanticAdapter)]
+        adapters.append(self._upstream_token_store._inner)  # noqa: SLF001 — the gate's own
+        held: set[str] = set()
+        for adapter in adapters:
+            validate = getattr(type(adapter), "_validate_model", None)
+            switch = getattr(adapter, "_raise_on_validation_error", None)
+            if not isinstance(switch, bool) or not callable(validate):
+                raise RuntimeError("MCP OAuth: FastMCP moved its adapters' validation switch")
+            collection = getattr(adapter, "_default_collection", None)
+            adapter._raise_on_validation_error = True  # noqa: SLF001
+            adapter._validate_model = _absent_when_refused(  # noqa: SLF001
+                validate.__get__(adapter), collection
+            )
+            held.add(collection)
+        if held != STATE_COLLECTIONS:
+            raise RuntimeError("MCP OAuth: FastMCP moved a collection; its reads must follow")
 
     # -- the upstream: a view of the provider's document ---------------------------
 
@@ -2539,21 +2622,27 @@ class SerialboxOAuthProxy(OAuthProxy):
         provider is not asked to revoke anything: it is not the configured one. A
         token behind which nothing remains ends nothing and writes nothing."""
         grant: UpstreamTokenSet | None = None
+        unread: _UnreadGrant | None = None
         mapping = await self._jti_mapping_store.get(key=jti)
         if mapping is not None:
             async with _GrantLock(mapping.upstream_token_id):
                 grant = await self._upstream_token_store.get(key=mapping.upstream_token_id)
+                if grant is None:
+                    # A record this instance cannot read is ended too (#169).
+                    unread = await self._unread_grant(mapping.upstream_token_id)
                 await self._upstream_token_store.delete(key=mapping.upstream_token_id)
                 await self._jti_mapping_store.delete(key=jti)
         if refresh_hash is not None:
             await self._refresh_token_store.delete(key=refresh_hash)
-        if grant is None:
+        if grant is None and unread is None:
             return
+        tenant_id, unknown = _ending_tenant(grant, unread)
         await self._record(
             audit.MCP_GRANT_REVOKED,
-            principal=_binding_principal(binding, getattr(grant, "tenant_id", None)),
+            principal=_binding_principal(binding, tenant_id),
             detail=(
-                f"client={audit.external_reference(client_id)} ended_by={ENDED_BY_BINDING_CHANGE}"
+                f"client={audit.external_reference(client_id)} "
+                f"{unknown}ended_by={ENDED_BY_BINDING_CHANGE}"
             ),
             target=target,
         )
@@ -2681,7 +2770,11 @@ class SerialboxOAuthProxy(OAuthProxy):
         if binding is None:
             return None
         jti = payload["jti"]
-        if await self._jti_mapping_store.get(key=jti) is None:
+        if await self._jti_mapping_store.get(
+            key=jti
+        ) is None and not await self._state_store.holds_live(JTI_COLLECTION, jti):
+            # Nothing of ours behind it. A mapping row this instance cannot read is
+            # still the token's own (#169): it is located, so its revocation removes it.
             return None
         client_id = str(payload.get("client_id") or "")
         return AccessToken(
@@ -2700,6 +2793,37 @@ class SerialboxOAuthProxy(OAuthProxy):
             },
         )
 
+    async def locate_refresh_token(self, token: str) -> RefreshToken | None:
+        """The revocation handler's second lookup of a presented refresh token, when
+        the SDK's found no metadata it could read for it (#169): the proxy's own
+        signature proves the token is ours and names its client, and a live metadata
+        row under its hash that this instance cannot read says the token was issued
+        and not yet rotated or revoked. Located, not authorized, as an access token is
+        (`locate_access_token`): its revocation removes the row and ends the grant its
+        mapping leads to. A token with no live row under its hash is `None`, as
+        before: the RFC's silent 200."""
+        try:
+            payload = self.jwt_issuer.verify_token(token, expected_token_use="refresh")
+        except Exception:
+            return None
+        if not await self._state_store.holds_live(REFRESH_COLLECTION, _hash_token(token)):
+            return None
+        return RefreshToken(token=token, client_id=str(payload.get("client_id") or ""), scopes=[])
+
+    async def _unread_grant(self, grant_id: str) -> _UnreadGrant | None:
+        """A grant whose record the proxy found none of, under the grant's lock, before
+        its row is deleted: `None` when no live row holds it, and otherwise a grant whose
+        record this instance cannot read (#169), which is ended like any other. Its
+        ending names the tenant the purge would name for the same row: the one the row
+        stores beside the record, read by the purge's own reader (`oidc`'s, #124 and
+        #143), or none, which the ending says (`tenant=unknown`, #142). Its client is
+        the presented token's, as for any revocation."""
+        if not await self._state_store.holds_live(GRANT_COLLECTION, grant_id):
+            return None
+        async with session_scope() as session:
+            attribution = await stored_attribution_of(session, grant_id)
+        return _UnreadGrant(tenant_id=attribution.tenant_id if attribution else None)
+
     async def revoke_token(self, token: AccessToken | RefreshToken) -> None:
         """RFC 7009 §2.1 for the grant: whichever half is presented — located
         by `RevocationLookup`, checked by the SDK's handler to be this
@@ -2712,6 +2836,7 @@ class SerialboxOAuthProxy(OAuthProxy):
         presented = "refresh_token" if isinstance(token, RefreshToken) else "access_token"
         handle = self._grant_handle(token)
         grant: UpstreamTokenSet | None = None
+        unread: _UnreadGrant | None = None
         if handle is not None:
             jti, binding = handle
             mapping = await self._jti_mapping_store.get(key=jti)
@@ -2721,22 +2846,33 @@ class SerialboxOAuthProxy(OAuthProxy):
                 # is gone, which the gate refuses — never over it.
                 async with _GrantLock(mapping.upstream_token_id):
                     grant = await self._upstream_token_store.get(key=mapping.upstream_token_id)
+                    if grant is None:
+                        unread = await self._unread_grant(mapping.upstream_token_id)
                     await self._upstream_token_store.delete(key=mapping.upstream_token_id)
                     await self._jti_mapping_store.delete(key=jti)
             else:
+                # None held, or one this instance cannot read (#169), which leads to
+                # no grant: the token's own row goes.
                 await self._jti_mapping_store.delete(key=jti)
         if isinstance(token, RefreshToken):
             # Its own hash entry; not what serializes a concurrent refresh — the
             # mapping and the record, under the lock, are — so outside it.
             await self._refresh_token_store.delete(key=_hash_token(token.token))
-        if grant is None or handle is None:
+        if handle is None or (grant is None and unread is None):
             return
+        tenant_id, unknown = _ending_tenant(grant, unread)
         await self._record(
             audit.MCP_GRANT_REVOKED,
-            principal=_binding_principal(handle[1], getattr(grant, "tenant_id", None)),
-            detail=f"client={audit.external_reference(token.client_id)} presented={presented}",
+            principal=_binding_principal(handle[1], tenant_id),
+            detail=(
+                f"client={audit.external_reference(token.client_id)} {unknown}presented={presented}"
+            ),
             target=f"{MCP_MOUNT}/revoke",
         )
+        if grant is None:
+            # Nothing of the record could be read, so nothing to ask the provider.
+            log.info("MCP OAuth: a grant record could not be read; ended locally only")
+            return
         await self._revoke_upstream(grant)
 
     def _grant_handle(
