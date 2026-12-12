@@ -3373,6 +3373,490 @@ async def test_a_trailing_tab_reaches_the_api_under_the_shipped_server(http, sen
     assert await _delivered(http, ("198.51.100.8, 192.0.2.1\t",)) == [sent_on]
 
 
+# --- #184: hops nginx reads and the API refuses, a declared limit --------------------------
+
+#: Spellings nginx's address reader accepts and Python's refuses (#184): an octet padded with
+#: zeros or left empty, bare or in an IPv6 address's dotted tail; a stray colon before an IPv6
+#: address's first group or after its last; and an IPv4 address in brackets. The owner decided
+#: on 2026-12-11 that neither reader changes: rule 22 declares the difference, and these rows
+#: hold the API to its answer, the trusted address the walk stopped at. (id, the hop.)
+NGINX_ONLY_HOPS = [
+    # The issue's five rows.
+    ("padded-octet", "0192.0.2.1"),
+    ("empty-last-octet", "192.0.2."),
+    ("bracketed-v4-port", "[192.0.2.1]:80"),
+    ("colon-before", ":2001:db8::1"),
+    ("colon-after", "2001:db8::1:"),
+    # The same shapes in an IPv4 address's other octets, padded further, and with a port.
+    ("padded-last-octet", "192.0.2.01"),
+    ("padded-to-five", "00192.0.2.1"),
+    ("padded-to-twelve", "0000000000192.0.2.1"),
+    ("empty-middle-octet", "192..2.1"),
+    ("empty-first-octet", ".0.2.1"),
+    ("every-octet-empty", "..."),
+    ("padded-octet-port", "0192.0.2.1:80"),
+    ("empty-octet-port", "192.0.2.:80"),
+    ("bracketed-v4", "[192.0.2.1]"),
+    ("bracketed-padded-port", "[0192.0.2.1]:80"),
+    ("bracketed-empty-port", "[192.0.2.]:80"),
+    # The same shapes inside a dotted tail, mapped and not, bare and bracketed with a port.
+    ("tail-padded-mapped", "::ffff:0192.0.2.1"),
+    ("tail-padded", "2001:db8::0192.0.2.1"),
+    ("tail-padded-last-mapped", "::ffff:192.0.2.01"),
+    ("tail-empty-mapped", "::ffff:192.0.2."),
+    ("tail-empty", "2001:db8::192.0.2."),
+    ("tail-empty-middle-mapped", "::ffff:192..2.1"),
+    ("tail-padded-mapped-port", "[::ffff:0192.0.2.1]:80"),
+    ("tail-empty-mapped-port", "[::ffff:192.0.2.]:80"),
+    ("tail-colon-before", ":2001:db8::192.0.2.1"),
+    # A stray colon after a `::`, and either stray colon in brackets with a port.
+    ("colon-after-gap", "::1:"),
+    ("colon-before-port", "[:2001:db8::1]:80"),
+    ("colon-after-port", "[2001:db8::1:]:80"),
+]
+#: Where the limit ends: the neighbouring spellings neither reader reads, so both stop at the
+#: trusted address. A stray colon before a `::` or after a dotted tail, or beside an IPv4
+#: address; a tail octet padded past four characters, which nginx reads as a fifth hex digit;
+#: an octet past 255; a dot after the fourth octet; a stray colon inside an IPv4 address's
+#: brackets. (id, the hop.)
+NEITHER_READS_HOPS = [
+    ("colon-before-gap", ":::1"),
+    ("colon-before-bare-gap", ":::"),
+    ("colon-before-gap-tail", ":::ffff:192.0.2.1"),
+    ("colon-after-tail", "2001:db8::192.0.2.1:"),
+    ("colon-after-mapped-tail", "::ffff:192.0.2.1:"),
+    ("tail-padded-to-five", "2001:db8::00192.0.2.1"),
+    ("colon-before-v4", ":192.0.2.1"),
+    ("colon-after-v4", "192.0.2.1:"),
+    ("octet-past-255", "0256.0.2.1"),
+    ("dot-after", "192.0.2.1."),
+    ("bracketed-v4-colon-after", "[192.0.2.1:]:80"),
+]
+#: The address the API's walk stops at for every chain below: the trusted loopback peer, or
+#: the trusted loopback hop beside it, which nginx spells the same.
+_TRUSTED_PEER = "127.0.0.1"
+
+
+def _limit_chains(rows: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """`(id, chain)` for each row's hop rightmost, in the middle and alone."""
+    chains: list[tuple[str, str]] = []
+    for label, hop in rows:
+        chains.append((f"184-{label}-rightmost", f"{_A}, {hop}"))
+        chains.append((f"184-{label}-middle", f"{_A}, {hop}, {_L}"))
+        chains.append((f"184-{label}-alone", hop))
+    return chains
+
+
+#: nginx's client for each chain of `NGINX_ONLY_HOPS`, under each trust setting of
+#: `GRAMMAR_TRUST`: measured in the web image built from `main` at `ae199f0` (nginx 1.27.5),
+#: one container per setting, each chain sent from 127.0.0.1 inside it on a connection of its
+#: own, written after `X-Forwarded-For:` with no space, and read from the access record's
+#: `$remote_addr`. Literals, never either side's answer; the commands and the records are in
+#: the PR body. All 99 chains of `NEITHER_READS_HOPS` were measured the same way, and nginx
+#: answered 127.0.0.1 to each under every setting. They are measured evidence, which no test
+#: here compares with nginx: pytest checks only that each chain has one and that each differs
+#: from the trusted address. The bundled stack's rows hand each to the API as the
+#: `$remote_addr` nginx writes into `X-Serialbox-Client-Address`.
+NGINX_ONLY_CLIENTS = {
+    "184-padded-octet-rightmost": ("192.0.2.1", "198.51.100.8", "198.51.100.8"),
+    "184-padded-octet-middle": ("192.0.2.1", "198.51.100.8", "198.51.100.8"),
+    "184-padded-octet-alone": ("192.0.2.1", "192.0.2.1", "192.0.2.1"),
+    "184-empty-last-octet-rightmost": ("192.0.2.0", "198.51.100.8", "198.51.100.8"),
+    "184-empty-last-octet-middle": ("192.0.2.0", "198.51.100.8", "198.51.100.8"),
+    "184-empty-last-octet-alone": ("192.0.2.0", "192.0.2.0", "192.0.2.0"),
+    "184-bracketed-v4-port-rightmost": ("192.0.2.1", "198.51.100.8", "198.51.100.8"),
+    "184-bracketed-v4-port-middle": ("192.0.2.1", "198.51.100.8", "198.51.100.8"),
+    "184-bracketed-v4-port-alone": ("192.0.2.1", "192.0.2.1", "192.0.2.1"),
+    "184-colon-before-rightmost": ("2001:db8::1", "2001:db8::1", "198.51.100.8"),
+    "184-colon-before-middle": ("2001:db8::1", "2001:db8::1", "198.51.100.8"),
+    "184-colon-before-alone": ("2001:db8::1", "2001:db8::1", "2001:db8::1"),
+    "184-colon-after-rightmost": ("2001:db8::1:0", "2001:db8::1:0", "198.51.100.8"),
+    "184-colon-after-middle": ("2001:db8::1:0", "2001:db8::1:0", "198.51.100.8"),
+    "184-colon-after-alone": ("2001:db8::1:0", "2001:db8::1:0", "2001:db8::1:0"),
+    "184-padded-last-octet-rightmost": ("192.0.2.1", "198.51.100.8", "198.51.100.8"),
+    "184-padded-last-octet-middle": ("192.0.2.1", "198.51.100.8", "198.51.100.8"),
+    "184-padded-last-octet-alone": ("192.0.2.1", "192.0.2.1", "192.0.2.1"),
+    "184-padded-to-five-rightmost": ("192.0.2.1", "198.51.100.8", "198.51.100.8"),
+    "184-padded-to-five-middle": ("192.0.2.1", "198.51.100.8", "198.51.100.8"),
+    "184-padded-to-five-alone": ("192.0.2.1", "192.0.2.1", "192.0.2.1"),
+    "184-padded-to-twelve-rightmost": ("192.0.2.1", "198.51.100.8", "198.51.100.8"),
+    "184-padded-to-twelve-middle": ("192.0.2.1", "198.51.100.8", "198.51.100.8"),
+    "184-padded-to-twelve-alone": ("192.0.2.1", "192.0.2.1", "192.0.2.1"),
+    "184-empty-middle-octet-rightmost": ("192.0.2.1", "198.51.100.8", "198.51.100.8"),
+    "184-empty-middle-octet-middle": ("192.0.2.1", "198.51.100.8", "198.51.100.8"),
+    "184-empty-middle-octet-alone": ("192.0.2.1", "192.0.2.1", "192.0.2.1"),
+    "184-empty-first-octet-rightmost": ("0.0.2.1", "0.0.2.1", "198.51.100.8"),
+    "184-empty-first-octet-middle": ("0.0.2.1", "0.0.2.1", "198.51.100.8"),
+    "184-empty-first-octet-alone": ("0.0.2.1", "0.0.2.1", "0.0.2.1"),
+    "184-every-octet-empty-rightmost": ("0.0.0.0", "0.0.0.0", "198.51.100.8"),
+    "184-every-octet-empty-middle": ("0.0.0.0", "0.0.0.0", "198.51.100.8"),
+    "184-every-octet-empty-alone": ("0.0.0.0", "0.0.0.0", "0.0.0.0"),
+    "184-padded-octet-port-rightmost": ("192.0.2.1", "198.51.100.8", "198.51.100.8"),
+    "184-padded-octet-port-middle": ("192.0.2.1", "198.51.100.8", "198.51.100.8"),
+    "184-padded-octet-port-alone": ("192.0.2.1", "192.0.2.1", "192.0.2.1"),
+    "184-empty-octet-port-rightmost": ("192.0.2.0", "198.51.100.8", "198.51.100.8"),
+    "184-empty-octet-port-middle": ("192.0.2.0", "198.51.100.8", "198.51.100.8"),
+    "184-empty-octet-port-alone": ("192.0.2.0", "192.0.2.0", "192.0.2.0"),
+    "184-bracketed-v4-rightmost": ("192.0.2.1", "198.51.100.8", "198.51.100.8"),
+    "184-bracketed-v4-middle": ("192.0.2.1", "198.51.100.8", "198.51.100.8"),
+    "184-bracketed-v4-alone": ("192.0.2.1", "192.0.2.1", "192.0.2.1"),
+    "184-bracketed-padded-port-rightmost": ("192.0.2.1", "198.51.100.8", "198.51.100.8"),
+    "184-bracketed-padded-port-middle": ("192.0.2.1", "198.51.100.8", "198.51.100.8"),
+    "184-bracketed-padded-port-alone": ("192.0.2.1", "192.0.2.1", "192.0.2.1"),
+    "184-bracketed-empty-port-rightmost": ("192.0.2.0", "198.51.100.8", "198.51.100.8"),
+    "184-bracketed-empty-port-middle": ("192.0.2.0", "198.51.100.8", "198.51.100.8"),
+    "184-bracketed-empty-port-alone": ("192.0.2.0", "192.0.2.0", "192.0.2.0"),
+    "184-tail-padded-mapped-rightmost": ("::ffff:192.0.2.1", "198.51.100.8", "198.51.100.8"),
+    "184-tail-padded-mapped-middle": ("::ffff:192.0.2.1", "198.51.100.8", "198.51.100.8"),
+    "184-tail-padded-mapped-alone": ("::ffff:192.0.2.1", "::ffff:192.0.2.1", "::ffff:192.0.2.1"),
+    "184-tail-padded-rightmost": ("2001:db8::c000:201", "2001:db8::c000:201", "198.51.100.8"),
+    "184-tail-padded-middle": ("2001:db8::c000:201", "2001:db8::c000:201", "198.51.100.8"),
+    "184-tail-padded-alone": ("2001:db8::c000:201", "2001:db8::c000:201", "2001:db8::c000:201"),
+    "184-tail-padded-last-mapped-rightmost": ("::ffff:192.0.2.1", "198.51.100.8", "198.51.100.8"),
+    "184-tail-padded-last-mapped-middle": ("::ffff:192.0.2.1", "198.51.100.8", "198.51.100.8"),
+    "184-tail-padded-last-mapped-alone": (
+        "::ffff:192.0.2.1",
+        "::ffff:192.0.2.1",
+        "::ffff:192.0.2.1",
+    ),
+    "184-tail-empty-mapped-rightmost": ("::ffff:192.0.2.0", "198.51.100.8", "198.51.100.8"),
+    "184-tail-empty-mapped-middle": ("::ffff:192.0.2.0", "198.51.100.8", "198.51.100.8"),
+    "184-tail-empty-mapped-alone": ("::ffff:192.0.2.0", "::ffff:192.0.2.0", "::ffff:192.0.2.0"),
+    "184-tail-empty-rightmost": ("2001:db8::c000:200", "2001:db8::c000:200", "198.51.100.8"),
+    "184-tail-empty-middle": ("2001:db8::c000:200", "2001:db8::c000:200", "198.51.100.8"),
+    "184-tail-empty-alone": ("2001:db8::c000:200", "2001:db8::c000:200", "2001:db8::c000:200"),
+    "184-tail-empty-middle-mapped-rightmost": ("::ffff:192.0.2.1", "198.51.100.8", "198.51.100.8"),
+    "184-tail-empty-middle-mapped-middle": ("::ffff:192.0.2.1", "198.51.100.8", "198.51.100.8"),
+    "184-tail-empty-middle-mapped-alone": (
+        "::ffff:192.0.2.1",
+        "::ffff:192.0.2.1",
+        "::ffff:192.0.2.1",
+    ),
+    "184-tail-padded-mapped-port-rightmost": ("::ffff:192.0.2.1", "198.51.100.8", "198.51.100.8"),
+    "184-tail-padded-mapped-port-middle": ("::ffff:192.0.2.1", "198.51.100.8", "198.51.100.8"),
+    "184-tail-padded-mapped-port-alone": (
+        "::ffff:192.0.2.1",
+        "::ffff:192.0.2.1",
+        "::ffff:192.0.2.1",
+    ),
+    "184-tail-empty-mapped-port-rightmost": ("::ffff:192.0.2.0", "198.51.100.8", "198.51.100.8"),
+    "184-tail-empty-mapped-port-middle": ("::ffff:192.0.2.0", "198.51.100.8", "198.51.100.8"),
+    "184-tail-empty-mapped-port-alone": (
+        "::ffff:192.0.2.0",
+        "::ffff:192.0.2.0",
+        "::ffff:192.0.2.0",
+    ),
+    "184-tail-colon-before-rightmost": ("2001:db8::c000:201", "2001:db8::c000:201", "198.51.100.8"),
+    "184-tail-colon-before-middle": ("2001:db8::c000:201", "2001:db8::c000:201", "198.51.100.8"),
+    "184-tail-colon-before-alone": (
+        "2001:db8::c000:201",
+        "2001:db8::c000:201",
+        "2001:db8::c000:201",
+    ),
+    "184-colon-after-gap-rightmost": ("::0.1.0.0", "::0.1.0.0", "198.51.100.8"),
+    "184-colon-after-gap-middle": ("::0.1.0.0", "::0.1.0.0", "198.51.100.8"),
+    "184-colon-after-gap-alone": ("::0.1.0.0", "::0.1.0.0", "::0.1.0.0"),
+    "184-colon-before-port-rightmost": ("2001:db8::1", "2001:db8::1", "198.51.100.8"),
+    "184-colon-before-port-middle": ("2001:db8::1", "2001:db8::1", "198.51.100.8"),
+    "184-colon-before-port-alone": ("2001:db8::1", "2001:db8::1", "2001:db8::1"),
+    "184-colon-after-port-rightmost": ("2001:db8::1:0", "2001:db8::1:0", "198.51.100.8"),
+    "184-colon-after-port-middle": ("2001:db8::1:0", "2001:db8::1:0", "198.51.100.8"),
+    "184-colon-after-port-alone": ("2001:db8::1:0", "2001:db8::1:0", "2001:db8::1:0"),
+}
+NGINX_ONLY_ROWS = [
+    pytest.param(chain, chain_id, id=chain_id) for chain_id, chain in _limit_chains(NGINX_ONLY_HOPS)
+]
+NEITHER_READS_ROWS = [
+    pytest.param(chain, id=chain_id) for chain_id, chain in _limit_chains(NEITHER_READS_HOPS)
+]
+
+
+def test_every_nginx_only_chain_has_nginxs_answer():
+    """An id added to the chains or left in the answers would drop a row without a word."""
+    assert [chain_id for chain_id, _ in _limit_chains(NGINX_ONLY_HOPS)] == list(NGINX_ONLY_CLIENTS)
+
+
+@pytest.mark.parametrize(("chain", "chain_id"), NGINX_ONLY_ROWS)
+@pytest.mark.parametrize(("trusted", "column"), GRAMMAR_TRUST_ROWS)
+def test_a_hop_only_nginx_reads_resolves_to_the_trusted_address(trusted, column, chain, chain_id):
+    """The declared limit in rule 22 (#184): nginx reads the hop and walks on, or stops at it;
+    the API refuses it and stops at the trusted address before it. Each row is one the limit
+    covers: nginx's measured client is another address."""
+    policy = IngressPolicy.from_settings(make_settings(trusted_proxies=trusted))
+    assert policy.resolve_client_address("127.0.0.1", chain) == _TRUSTED_PEER
+    assert NGINX_ONLY_CLIENTS[chain_id][column] != _TRUSTED_PEER
+
+
+@pytest.mark.parametrize(("chain", "chain_id"), NGINX_ONLY_ROWS)
+@pytest.mark.parametrize(("trusted", "column"), GRAMMAR_TRUST_ROWS)
+async def test_the_walks_rate_limit_address_for_a_hop_only_nginx_reads_is_the_trusted_address(
+    trusted, column, chain, chain_id
+):
+    """The address the middleware writes into the request's state, from the header as bytes in
+    the scope: the MCP quota's and the sign-in ladder's key. `SERIALBOX_BUNDLED_INGRESS` is
+    off, as when the API is run from source or reached without the web image: the API walks
+    the chain itself."""
+    captured = {}
+
+    async def inner(scope, receive, send):
+        captured["address"] = scope["state"][CLIENT_ADDRESS_KEY]
+
+    async def send(message):
+        pass
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/auth/login",
+        "client": LOOPBACK_PEER,
+        "headers": [(b"x-forwarded-for", chain.encode("latin-1")), (b"host", b"localhost")],
+    }
+    policy = IngressPolicy.from_settings(make_settings(trusted_proxies=trusted))
+    await ForwardedClientMiddleware(inner, policy)(scope, None, send)
+    assert captured["address"] == _TRUSTED_PEER
+    assert NGINX_ONLY_CLIENTS[chain_id][column] != _TRUSTED_PEER
+
+
+@pytest.mark.parametrize("chain", NEITHER_READS_ROWS)
+@pytest.mark.parametrize(("trusted", "column"), GRAMMAR_TRUST_ROWS)
+def test_where_the_limit_ends_neither_reader_reads_the_hop(trusted, column, chain):
+    """The neighbouring spellings: nginx answered the trusted address to each, and so does the
+    API."""
+    policy = IngressPolicy.from_settings(make_settings(trusted_proxies=trusted))
+    assert policy.resolve_client_address("127.0.0.1", chain) == _TRUSTED_PEER
+
+
+#: The issue's five rows through the app, with 192.0.2.0/24 trusted beside the loopback peer:
+#: picked from `_limit_chains` by id.
+_NGINX_ONLY_THROUGH_THE_APP = [
+    "184-padded-octet-rightmost",
+    "184-empty-last-octet-rightmost",
+    "184-bracketed-v4-port-rightmost",
+    "184-colon-before-rightmost",
+    "184-colon-after-rightmost",
+]
+NGINX_ONLY_APP_ROWS = [
+    pytest.param(chain, NGINX_ONLY_CLIENTS[chain_id][1], id=chain_id)
+    for chain_id, chain in _limit_chains(NGINX_ONLY_HOPS)
+    if chain_id in _NGINX_ONLY_THROUGH_THE_APP
+]
+
+
+def test_the_nginx_only_rows_through_the_app_are_all_there():
+    assert [param.id for param in NGINX_ONLY_APP_ROWS] == _NGINX_ONLY_THROUGH_THE_APP
+
+
+@pytest.mark.parametrize(("chain", "nginx"), NGINX_ONLY_APP_ROWS)
+async def test_a_hop_only_nginx_reads_is_kept_as_the_walks_trusted_address(chain, nginx):
+    """What differs between the two sides' records where the API walks the chain itself (rule
+    22, `SERIALBOX_BUNDLED_INGRESS` off): a write refused for its Origin, from a trusted
+    loopback peer, carrying the chain. The stored `security_event.client_address` and the
+    refusal budget's key are the trusted address, where nginx's access line and rate-limit
+    key name the address it read."""
+    app = create_app(make_settings(trusted_proxies="127.0.0.1,192.0.2.0/24"), authorization=True)
+    async with app.router.lifespan_context(app):
+        transport = ASGITransport(app=app, client=LOOPBACK_PEER, raise_app_exceptions=False)
+        async with AsyncClient(
+            transport=transport, base_url="http://127.0.0.1:8000", headers={"Host": "localhost"}
+        ) as client:
+            refused = await client.patch(
+                "/settings",
+                json={"date_style": "short"},
+                headers=[
+                    (b"Origin", b"https://evil.example"),
+                    (b"X-Forwarded-For", chain.encode("latin-1")),
+                ],
+            )
+        budget = getattr(app.state, REFUSAL_BUDGET_ATTR)
+    assert refused.status_code == 403
+    rows = await _audit_rows(audit.ORIGIN_REJECTED)
+    assert [row.client_address for row in rows] == [_TRUSTED_PEER]
+    assert budget._per_address == {_TRUSTED_PEER: 1}
+    assert nginx != _TRUSTED_PEER
+
+
+#: The web container's address on the Compose network, as the API's socket sees it.
+_WEB_PEER = ("172.20.0.4", 5000)
+
+
+def _as_nginx_forwards(chain: str, nginx: str) -> list[tuple[bytes, bytes]]:
+    """The two headers the web image's nginx hands the API for a request that carried `chain`
+    and that it resolved to `nginx`: `X-Forwarded-For` as `$proxy_add_x_forwarded_for` writes
+    it, and `X-Serialbox-Client-Address` as `$remote_addr`."""
+    return [
+        (b"x-forwarded-for", f"{chain}, {nginx}".encode("latin-1")),
+        (BUNDLED_CLIENT_HEADER.encode(), nginx.encode("latin-1")),
+    ]
+
+
+@pytest.mark.parametrize(("chain", "chain_id"), NGINX_ONLY_ROWS)
+@pytest.mark.parametrize(("trusted", "column"), GRAMMAR_TRUST_ROWS)
+async def test_the_bundled_api_keys_a_hop_only_nginx_reads_on_nginxs_address(
+    trusted, column, chain, chain_id
+):
+    """The bundled stack (rule 22, `SERIALBOX_BUNDLED_INGRESS` on): the API believes the
+    address nginx hands it and never walks the chain, so the address in the request's state,
+    the MCP quota's and the sign-in ladder's key, is the one nginx read, never the trusted
+    address the walk would stop at."""
+    nginx = NGINX_ONLY_CLIENTS[chain_id][column]
+    captured = {}
+
+    async def inner(scope, receive, send):
+        captured["address"] = scope["state"][CLIENT_ADDRESS_KEY]
+
+    async def send(message):
+        pass
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/auth/login",
+        "client": _WEB_PEER,
+        "headers": [*_as_nginx_forwards(chain, nginx), (b"host", b"localhost")],
+    }
+    policy = IngressPolicy.from_settings(
+        make_settings(trusted_proxies=trusted, serialbox_bundled_ingress=True)
+    )
+    await ForwardedClientMiddleware(inner, policy)(scope, None, send)
+    assert captured["address"] == nginx
+    assert nginx != _TRUSTED_PEER
+
+
+@pytest.mark.parametrize(("chain", "nginx"), NGINX_ONLY_APP_ROWS)
+async def test_a_hop_only_nginx_reads_is_kept_as_nginxs_address_in_the_bundle(chain, nginx):
+    """The bundled stack's records (rule 22): the same refused write, reaching the API from
+    the web container with the headers nginx writes. The stored
+    `security_event.client_address` and the refusal budget's key are the address nginx
+    read, as nginx's own access line and rate-limit key are."""
+    settings = make_settings(
+        trusted_proxies="127.0.0.1,192.0.2.0/24", serialbox_bundled_ingress=True
+    )
+    app = create_app(settings, authorization=True)
+    async with app.router.lifespan_context(app):
+        transport = ASGITransport(app=app, client=_WEB_PEER, raise_app_exceptions=False)
+        async with AsyncClient(
+            transport=transport, base_url="http://127.0.0.1:8000", headers={"Host": "localhost"}
+        ) as client:
+            refused = await client.patch(
+                "/settings",
+                json={"date_style": "short"},
+                headers=[(b"Origin", b"https://evil.example"), *_as_nginx_forwards(chain, nginx)],
+            )
+        budget = getattr(app.state, REFUSAL_BUDGET_ATTR)
+    assert refused.status_code == 403
+    rows = await _audit_rows(audit.ORIGIN_REJECTED)
+    assert [row.client_address for row in rows] == [nginx]
+    assert budget._per_address == {nginx: 1}
+    assert nginx != _TRUSTED_PEER
+
+
+#: What the bundled API keeps when the bundled header is not nginx's address (rule 22): a
+#: request that reaches it from a Compose-network peer without the web image, the flag still
+#: on. An absent or empty header falls through to the API's own walk, which reads a trusted
+#: peer's chain and stops at once at an untrusted one; a header that is no address keeps the
+#: raw peer and walks nothing. (id, the header's value or None, the peer trusted, the client.)
+BUNDLED_FALLTHROUGH = [
+    ("absent-trusted-peer", None, True, "198.51.100.8"),
+    ("empty-trusted-peer", "", True, "198.51.100.8"),
+    ("unreadable-trusted-peer", "not-an-address", True, "172.20.0.4"),
+    ("absent-untrusted-peer", None, False, "172.20.0.4"),
+    ("empty-untrusted-peer", "", False, "172.20.0.4"),
+    ("unreadable-untrusted-peer", "not-an-address", False, "172.20.0.4"),
+]
+
+
+@pytest.mark.parametrize(
+    ("header", "peer_trusted", "expected"),
+    [row[1:] for row in BUNDLED_FALLTHROUGH],
+    ids=[row[0] for row in BUNDLED_FALLTHROUGH],
+)
+async def test_the_bundled_api_walks_the_chain_only_when_the_header_is_absent_or_empty(
+    header, peer_trusted, expected
+):
+    captured = {}
+
+    async def inner(scope, receive, send):
+        captured["address"] = scope["state"][CLIENT_ADDRESS_KEY]
+
+    async def send(message):
+        pass
+
+    headers = [(b"x-forwarded-for", b"198.51.100.8, 192.0.2.1"), (b"host", b"localhost")]
+    if header is not None:
+        headers.append((BUNDLED_CLIENT_HEADER.encode(), header.encode("latin-1")))
+    trusted = "127.0.0.1,192.0.2.0/24" + (",172.20.0.4" if peer_trusted else "")
+    scope = {"type": "http", "method": "GET", "path": "/", "client": _WEB_PEER, "headers": headers}
+    policy = IngressPolicy.from_settings(
+        make_settings(trusted_proxies=trusted, serialbox_bundled_ingress=True)
+    )
+    await ForwardedClientMiddleware(inner, policy)(scope, None, send)
+    assert captured["address"] == expected
+
+
+#: The #185 tab limits in the bundled stack (rule 22): what the web image's nginx handed
+#: upstream for a chain whose value starts or ends with a tab, captured by a recorder behind
+#: its `/api/` location, in the image built from this PR's head (nginx 1.27.5), the same under
+#: `127.0.0.1` and `127.0.0.1,192.0.2.0/24` trusted. nginx stopped at the trusted address in
+#: each and wrote it into `X-Serialbox-Client-Address`; the tab travels on inside
+#: `X-Forwarded-For` alone. Literals; the records are in the PR body. (id, the
+#: `X-Forwarded-For` value nginx sent on, the bundled header's value.)
+BUNDLED_TAB_CAPTURES = [
+    ("lead-alone", " \t192.0.2.1, 127.0.0.1", "127.0.0.1"),
+    ("lead-leftmost", " \t198.51.100.8, 192.0.2.1, 192.0.2.1", "192.0.2.1"),
+    ("trail", " 198.51.100.8, 192.0.2.1\t, 127.0.0.1", "127.0.0.1"),
+]
+
+
+class _WebTransport(_Transport):
+    """A connection from the web container, as the bundled API's socket sees one."""
+
+    def get_extra_info(self, name, default=None):
+        return {"peername": _WEB_PEER, "sockname": ("172.20.0.5", 8000)}.get(name, default)
+
+
+@pytest.mark.parametrize("http", ["httptools", "h11"])
+@pytest.mark.parametrize(("trusted", "column"), GRAMMAR_TRUST_ROWS[:2])
+@pytest.mark.parametrize(
+    ("forwarded", "nginx"),
+    [row[1:] for row in BUNDLED_TAB_CAPTURES],
+    ids=[row[0] for row in BUNDLED_TAB_CAPTURES],
+)
+async def test_the_bundled_api_keeps_nginxs_address_whatever_its_parser_does_to_a_tab(
+    forwarded, nginx, trusted, column, http
+):
+    """The request nginx sent on, as captured, read by each of uvicorn's parsers into the
+    middleware with the flag on: the address kept is the one nginx wrote, under httptools,
+    which the shipped command runs, and under h11, which removes a trailing tab too."""
+    captured = {}
+
+    async def inner(scope, receive, send):
+        captured["address"] = scope["state"][CLIENT_ADDRESS_KEY]
+        await send({"type": "http.response.start", "status": 204, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    policy = IngressPolicy.from_settings(
+        make_settings(trusted_proxies=trusted, serialbox_bundled_ingress=True)
+    )
+    app = ForwardedClientMiddleware(inner, policy)
+    config = uvicorn.Config(
+        app=app, http=http, lifespan="off", proxy_headers=False, log_config=None
+    )
+    config.load()
+    protocol = config.http_protocol_class(config=config, server_state=ServerState(), app_state={})
+    transport = _WebTransport()
+    protocol.connection_made(transport)
+    protocol.data_received(
+        (
+            "GET /health HTTP/1.1\r\nHost: localhost\r\n"
+            f"X-Forwarded-For:{forwarded}\r\nX-Forwarded-Proto: http\r\n"
+            f"X-Serialbox-Client-Address: {nginx}\r\nConnection: close\r\n\r\n"
+        ).encode("latin-1")
+    )
+    await asyncio.wait_for(transport.closed.wait(), 5)
+    assert transport.written.startswith(b"HTTP/1.1 204 ")
+    assert captured["address"] == nginx
+
+
 # --- #110: a host setting is judged whole, by the API and by the script alike ---------
 
 #: A credential of the kind a password manager makes, where a host entry's parts go.

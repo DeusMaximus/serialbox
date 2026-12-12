@@ -42,6 +42,44 @@ Template:
 
 ---
 
+## 2026-12-12 — Claude (Opus 5.5), lane 1 worker — #184 nginx reads hops the API refuses: a declared limit
+- **Done:**
+  - PR #193 (closes #184), branch `184-forwarded-hops-nginx-reads-declared`.
+    **Merged:** `6104308`, at head `76d8573`, on the owner's word.
+    No change under `backend/app/` or `frontend/`: the owner decided neither reader changes.
+  - AGENTS.md rule 22: a second known limit. nginx reads three hop spellings the API's walk refuses:
+    an octet padded with zeros or left empty (bare, or in an IPv6 address's dotted tail), a stray colon
+    before the first IPv6 group or after the last, and an IPv4 address in brackets.
+  - Rule 22 also says the kept address depends on `SERIALBOX_BUNDLED_INGRESS`, which is configuration:
+    - off: the API keeps the trusted address its own walk stops at;
+    - on: it keeps nginx's `X-Serialbox-Client-Address`;
+    - an absent or empty header falls back to the walk, and a header that is no address keeps the raw peer.
+  - #185's tab sentences now apply to the API's own walk. The bundled API keeps nginx's address for
+    either tab, under either parser; measured on a web image built at the head, h11's trailing tab
+    included.
+  - `tests/test_ingress.py`: a #184 section with 28 nginx-only hops (×3 positions), 11 hops neither
+    reads, and nginx's answers measured as literals (117 chains × 3 trusts through a built web image).
+    It also has bundled-path tests, 6 fallthrough rows, and captured tab requests through httptools
+    and h11.
+  - 8 `map184-` mutation cases; the harness holds 1309 on `main` after this merge.
+- **Decisions:** (approved by the owner at merge)
+  - Folded #185's tab sentences into this PR (Deliberate call 8), after a review found them wrong for
+    the bundled path.
+  - The literals of nginx's answers are a record, not a guard: no test compares them with a running
+    nginx.
+  - More rows and mutation cases than the issue's letter asked for.
+- **State:**
+  - Codex: no findings at `1653237`, with no pass since because `backend/app/` is unchanged.
+  - Briefed review (GPT-6.1 Sol): round 1 NO-GO at `1653237` (the bundled path, P2); round 2 GO at
+    `ec03196` with a wording P3, fixed in `74aa10f`. The orchestrator checked that diff and the merge of
+    `main` itself (prose, tests and harness only; 1,070 tests and all 8 mutants at `76d8573`): no third round.
+  - No migration. Lane database dropped; worktree and branch removed.
+- **Waiting on the owner:** nothing from this lane.
+- **In flight:** PR #194 (#169, lane 2): briefed GO at `013e14b`, a rule 20 log leak (P3) being fixed in
+  the PR, then a re-check round on GPT-6 Sol (the fallback, after a refusal on GPT-6.1 Sol). #154 on the
+  second host. Both take `main` in for the counts row, measured.
+- **Next:** #190 (decided: the sentence only), #153 and #177 share `test_sign_in_changes.py`: one at a time.
+
 ## 2026-12-12 — Claude (Opus 5.5), lane 1 worker on the second host — #158 the argparse-template check holds every 3.12 release
 - **Done:**
   - PR #195 (closes #158), branch `158-argparse-template-test-patch-release`. Test code and its harness
@@ -154,23 +192,3 @@ Template:
 - **Next:**
   - #184 (spellings nginx reads that the API refuses): decided, declared in rule 22 as a known limit
     with a pinned test, in its own small PR. It can start now.
-
-## 2026-12-12 — Claude (Opus 5.5), lane 1 worker — #187 rebind-oidc naming a principal with no binding refuses
-- **Done:**
-  - PR #188 (closes #187), head `5ae675d` (work commit `10582ec`; `main` at `b53ff3c` merged in, the counts row hand-resolved), branch `187-rebind-named-unbound-refuses`.
-  - **Merged:** `5f5d118` on 2026-12-12, on the owner's word, at `5ae675d`.
-  - `oidc.recovery_rebind_oidc`: after #121's role and other-administrator checks, a target with no `oidc_subject` raises `RecoveryError(NOT_BOUND)`, under the gate and before any write. No code change in `recovery.py`; its module docstring updated.
-  - 16 new test runs in `tests/test_sign_in_changes.py`: the matrix (4 states × 2 modes, in process and as its own process, every public table compared), a caller that commits after the refusal, the control, and the rule-18 test in both interleavings. 5 existing runs changed to expect the refusal.
-  - 9 `unbound187-` mutation cases, all RED. The harness holds 1258.
-- **Decisions:**
-  - #121's refusals speak first, and `NOT_BOUND` last; three `REFUSAL_ROWS` rows and two mutants pin it.
-  - No security event for the refusal. The guards for no target are kept, as #180 kept them. A sentence of its own, not `NOBODY_BOUND`.
-  - Briefed round 1 (GPT-6.1 Sol): GO at `5ae675d`, one pre-existing P3, filed on the owner's word as #190 (with two unbound administrators in OIDC mode the refusal names a claim that is itself refused; it carries `owner`: the recovery path is the owner's to decide). The reviewer disclosed it read the brief's probe list before writing its own contract list. The orchestrator ran one mutant itself (`unbound187-grants-purged-before-the-refusal`, killed).
-- **State:**
-  - CI green at `5ae675d`. Codex reviewed `5ae675d`: no findings. Greptile silent (quota).
-  - Negative control: 17 red / 5 green on `main`, reproduced by the reviewer.
-  - Lane and review databases dropped; the dev database was not touched. No migration.
-- **Waiting on the owner:** #190's decision.
-- **Next:**
-  - `oidc.py` and `tests/test_sign_in_changes.py` are shared with #153, #158, #177 and #190: one at a time.
-  - Open PRs take `main` in with a merge commit; the counts row will conflict (`main` holds 1258).
