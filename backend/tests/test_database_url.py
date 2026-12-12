@@ -33,6 +33,7 @@ from sqlalchemy.engine import make_url
 
 from app.auth.mcp_oauth_state import asyncpg_dsn
 from app.config import Settings
+from tests.child_database import reaches_the_configured
 
 BACKEND = Path(__file__).resolve().parents[1]
 
@@ -232,6 +233,9 @@ def test_alembic_reads_the_url_it_was_given(tmp_path, setting, host, user, passw
         "POSTGRES_USER": user,
         "POSTGRES_PASSWORD": password,
     }
+    # Offline, so nothing connects; and the database it renders for is not the configured
+    # one's, as Postgres reads a name, whatever its host (#178).
+    assert not reaches_the_configured(env)
     run = subprocess.run(
         [sys.executable, "-c", _ALEMBIC_PROBE, str(result)],
         cwd=BACKEND,

@@ -43,6 +43,7 @@ import pytest
 
 from app import log_hygiene
 from app.log_hygiene import PrivateLogRecords
+from tests.child_database import reaches_the_configured
 
 #: The caller's text in every row: a value nothing the server keeps may hold.
 PLACEHOLDER = "placeholder-credential-value"
@@ -351,13 +352,16 @@ def test_migrate_and_the_recovery_cli_keep_their_whole_error(command):
     error is how the operator finds out why (the owner's call on PR #77); the recovery
     CLI is the operator's own tool. Neither installs the hooks: their uncaught
     exception keeps its message."""
+    env = {**os.environ, "DATABASE_URL": UNREACHABLE}
+    # A port nothing listens on, and a database that is not the configured one (#178).
+    assert not reaches_the_configured(env)
     result = subprocess.run(
         [sys.executable, *command],
         capture_output=True,
         text=True,
         timeout=60,
         cwd=BACKEND,
-        env={**os.environ, "DATABASE_URL": UNREACHABLE},
+        env=env,
     )
     assert result.returncode == 1, result.stderr
     assert "Traceback (most recent call last):" in result.stderr, result.stderr
