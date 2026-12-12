@@ -18,14 +18,19 @@ import sys
 import tomllib
 import traceback
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import select
 
 import release_artifacts as release
 from app import config
 from app.config import Settings
+from app.db import get_sessionmaker
+from app.models import SecurityEvent
+from app.services import audit
 from tests.child_database import CHOSEN, reaches_the_configured
 
 DB_PASSWORD = "pw-4e1b-9c77-db"
@@ -134,6 +139,10 @@ STARTUP_REFUSALS = {
     "allowed-origins-not-an-origin": {"ALLOWED_ORIGINS": "app.example"},
     "allowed-origins-path": {"ALLOWED_ORIGINS": "https://app.example/x"},
     "audit-retention": {"AUDIT_RETENTION_DAYS": "0"},
+    # #154: past the calendar's first day, and past what `timedelta` holds, each a count
+    # every retention pass failed on, with the API up.
+    "audit-retention-past-the-calendar": {"AUDIT_RETENTION_DAYS": "800000"},
+    "audit-retention-past-timedelta": {"AUDIT_RETENTION_DAYS": "1500000000"},
     "database-url": {"DATABASE_URL": "postgresql+asyncpg://u:pw@db:notaport/x"},
     "trusted-proxies": {"TRUSTED_PROXIES": "proxy"},
     "trusted-proxies-broadcast": {"TRUSTED_PROXIES": "255.255.255.255/32"},
@@ -687,29 +696,45 @@ def _child_env(overrides: dict[str, str]) -> dict[str, str]:
 
 
 #: (label, settings, what the operator must read, what must be nowhere in the output).
-WHOLE_PROCESS = [
-    (label, dict(MISPLACED)[label], named, _KEY_STRETCHES)
-    for label, named in (
-        ("web-port-key", "WEB_PORT"),
-        ("trusted-proxies-second-entry-key", "TRUSTED_PROXIES entry 2"),
-        ("postgres-host-encoded-dsn", "POSTGRES_HOST"),
-        ("public-base-url-encoded-at", "PUBLIC_BASE_URL"),
-        ("oidc-issuer-bracketed-key", "OIDC_ISSUER"),
-        ("database-url-port-key", "DATABASE_URL"),
-        # #127: a port `make_url` cannot read is refused by the port rule too; this one
-        # only `make_url` refuses, so it is the row that shows the engine never sees it.
-        ("database-url-unreadable-key", "DATABASE_URL"),
-        ("database-url-driver-key", "DATABASE_URL names a driver this image does not ship"),
+WHOLE_PROCESS = (
+    [
+        (label, dict(MISPLACED)[label], named, _KEY_STRETCHES)
+        for label, named in (
+            ("web-port-key", "WEB_PORT"),
+            ("trusted-proxies-second-entry-key", "TRUSTED_PROXIES entry 2"),
+            ("postgres-host-encoded-dsn", "POSTGRES_HOST"),
+            ("public-base-url-encoded-at", "PUBLIC_BASE_URL"),
+            ("oidc-issuer-bracketed-key", "OIDC_ISSUER"),
+            ("database-url-port-key", "DATABASE_URL"),
+            # #127: a port `make_url` cannot read is refused by the port rule too; this one
+            # only `make_url` refuses, so it is the row that shows the engine never sees it.
+            ("database-url-unreadable-key", "DATABASE_URL"),
+            ("database-url-driver-key", "DATABASE_URL names a driver this image does not ship"),
+            (
+                "database-url-driver-key-dialect",
+                "DATABASE_URL names a driver this image does not ship",
+            ),
+        )
+    ]
+    + [
+        (label, overrides, rule, _PARSER_WORDS)
+        for label, overrides, rule in BOUNDARY
+        if label in ("web-port-4300-digits", "web-port-4301-digits")
+    ]
+    + [
+        # #154: each process that reads the settings refuses a count the clock cannot count
+        # back, where `migrate` and the recovery command ran with it and the api served.
+        # Nothing of the number, and nothing of `timedelta`'s or `datetime`'s own refusal.
         (
-            "database-url-driver-key-dialect",
-            "DATABASE_URL names a driver this image does not ship",
-        ),
-    )
-] + [
-    (label, overrides, rule, _PARSER_WORDS)
-    for label, overrides, rule in BOUNDARY
-    if label in ("web-port-4300-digits", "web-port-4301-digits")
-]
+            f"audit-retention-{label}",
+            {"AUDIT_RETENTION_DAYS": days},
+            "AUDIT_RETENTION_DAYS must be a whole number of days, at least 1, "
+            "and no more days than the calendar goes back",
+            (days, "magnitude", "out of range", "OverflowError"),
+        )
+        for label, days in (("past-the-calendar", "800000"), ("past-timedelta", "1500000000"))
+    ]
+)
 
 
 @pytest.mark.parametrize("process", list(PROCESSES))
@@ -746,6 +771,9 @@ TRANSLATIONS = [
     ("trusted-proxies", Settings._validate_trusted_proxies, f"127.0.0.1,{KEY}"),
     ("database-url", Settings._validate_database_url, f"postgresql+asyncpg://u:pw@db:{KEY}/x"),
     ("postgres-host-brackets", config._database_host, f"[{KEY}]"),
+    # #154: `timedelta`'s refusal quotes the number, `datetime`'s says what it missed.
+    ("audit-retention-past-timedelta", Settings._validate_audit_retention_days, 1500000000),
+    ("audit-retention-past-the-calendar", Settings._validate_audit_retention_days, 800000),
 ]
 
 
@@ -755,7 +783,7 @@ def test_a_translation_carries_nothing_of_the_native_refusal(label, call, value)
         call(value)
     assert refused.value.__cause__ is None and refused.value.__suppress_context__
     printed = "".join(traceback.format_exception(refused.value))
-    for said in (KEY[:8], "digits", "4301"):
+    for said in (KEY[:8], "digits", "4301", str(value), "magnitude", "out of range"):
         assert said not in printed
 
 
@@ -1367,3 +1395,115 @@ def test_the_redirect_pattern_port_is_the_text_fastmcp_compares(netloc):
     from fastmcp.server.auth.redirect_validation import _parse_host_port
 
     assert config._redirect_pattern_port(netloc) == _parse_host_port(netloc)[1]
+
+
+# --- #154: AUDIT_RETENTION_DAYS is a count the clock can count back -------------------
+#
+# Each retention pass prunes what is older than AUDIT_RETENTION_DAYS ago
+# (`prune_retained`). A count the calendar cannot go back from now was accepted, and every
+# pass failed on it with the API up, logged as "audit retention pass failed" and nothing
+# that named the setting. The bound is the calendar's on the day of the start, as #119
+# took it for `prune-audit --older-than-days`.
+
+#: The rule's sentence, written out: never read from the code under test.
+RETENTION_RULE = (
+    "AUDIT_RETENTION_DAYS must be a whole number of days, at least 1, "
+    "and no more days than the calendar goes back"
+)
+
+#: (label, the instant the clock is pinned to, the most days the calendar goes back from
+#: it), the days written out as `date.toordinal() - 1` gives them. The first and the last
+#: microsecond of a day go back as far, to the calendar's first day; a year on goes a year
+#: further, so the bound is the day's and never a fixed number.
+RETENTION_CLOCKS = [
+    ("midnight", datetime(2026, 12, 13, tzinfo=UTC), 739962),
+    ("last-microsecond", datetime(2026, 12, 13, 23, 59, 59, 999999, tzinfo=UTC), 739962),
+    ("a-year-on", datetime(2027, 12, 13, tzinfo=UTC), 740327),
+]
+
+
+def _pin_the_clock(monkeypatch, instant: datetime) -> None:
+    """`app.config`'s clock reads `instant`: the bound is a rule about the day, so the
+    day is pinned, never hoped for."""
+
+    class Pinned(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return instant if tz is None else instant.astimezone(tz)
+
+    # Not raising: a tree whose `app.config` reads no clock (unfixed `main`) still runs
+    # the test, and fails on what it accepts, never on a missing name.
+    monkeypatch.setattr(config, "datetime", Pinned, raising=False)
+
+
+@pytest.mark.parametrize(
+    ("label", "instant", "bound"), RETENTION_CLOCKS, ids=[c[0] for c in RETENTION_CLOCKS]
+)
+def test_the_retention_bound_is_the_calendars_on_the_day(monkeypatch, label, instant, bound):
+    """The bound is accepted and the next day refused, by the rule's own raise, in its
+    sentence and quoting nothing of the number."""
+    _pin_the_clock(monkeypatch, instant)
+    with monkeypatch.context() as patch:
+        patch.setenv("AUDIT_RETENTION_DAYS", str(bound))
+        assert Settings(_env_file=None).audit_retention_days == bound
+    refused = _refused(monkeypatch, {"AUDIT_RETENTION_DAYS": str(bound + 1)})
+    (error,) = refused.errors(include_input=False)
+    assert (error["type"], error["loc"]) == ("value_error", ("audit_retention_days",))
+    assert str(error["ctx"]["error"]) == RETENTION_RULE
+    text = str(refused)
+    assert RETENTION_RULE in text
+    for said in (str(bound + 1), str(bound), "input_value"):
+        assert said not in text
+
+
+async def _security_rows(*event_types: str) -> list[str]:
+    async with get_sessionmaker()() as session:
+        rows = await session.scalars(
+            select(SecurityEvent.event_type)
+            .where(SecurityEvent.event_type.in_(event_types))
+            .order_by(SecurityEvent.occurred_at)
+        )
+        return list(rows)
+
+
+async def test_the_bound_is_where_the_retention_pass_stops_running():
+    """On today's clock: the calendar's bound is a pass that runs against the database
+    and writes its row, and past it the setting and the pass both refuse. Two days past,
+    so a day that turns during the test moves the bound one and no further."""
+    bound = (datetime.now(UTC) - datetime(1, 1, 1, tzinfo=UTC)).days
+    days = Settings(_env_file=None, audit_retention_days=bound).audit_retention_days
+    assert days == bound
+    assert await audit.prune_retained(days) == 0
+    assert await _security_rows(audit.AUDIT_PRUNED) == [audit.AUDIT_PRUNED]
+    with pytest.raises(ValidationError) as refused:
+        Settings(_env_file=None, audit_retention_days=bound + 2)
+    assert RETENTION_RULE in str(refused.value)
+    with pytest.raises(OverflowError):
+        await audit.prune_retained(bound + 2)
+
+
+@pytest.mark.parametrize("days", ["180", "3650"])
+async def test_a_real_retention_period_is_accepted_and_prunes(monkeypatch, days):
+    """The control: a period an operator sets is the number written, and its pass prunes
+    what is older and keeps what is not."""
+    monkeypatch.setenv("AUDIT_RETENTION_DAYS", days)
+    configured = Settings(_env_file=None).audit_retention_days
+    assert configured == int(days)
+    now = datetime.now(UTC)
+    async with get_sessionmaker()() as session:
+        session.add_all(
+            (
+                SecurityEvent(
+                    event_type="test.old", occurred_at=now - timedelta(days=configured, hours=1)
+                ),
+                SecurityEvent(
+                    event_type="test.kept", occurred_at=now - timedelta(days=configured - 1)
+                ),
+            )
+        )
+        await session.commit()
+    assert await audit.prune_retained(configured) == 1
+    assert await _security_rows("test.old", "test.kept", audit.AUDIT_PRUNED) == [
+        "test.kept",
+        audit.AUDIT_PRUNED,
+    ]

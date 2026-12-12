@@ -4761,7 +4761,8 @@ CASES += [
 # entry's position; the issuer's two halves (an `@` in its path kept, a malformed
 # authority refused) broken in turn; DATABASE_URL left to the engine; and the list of
 # refusals the file check drives losing a row. Left out: AUDIT_RETENTION_DAYS (an
-# integer, whose refusal has no text of the operator's to quote), the missing-settings
+# integer, whose floor's refusal has no text of the operator's to quote; its bound, whose
+# native refusal quotes the number, is #154's below), the missing-settings
 # refusal (it names settings that are blank), and `from None` on each translation (a
 # pydantic `ValidationError` prints no cause of the error inside it, so a mutant there
 # is equivalent).
@@ -9915,6 +9916,107 @@ CASES += [
         '    "(`list-principals` shows which administrators are bound)"\n',
         "sign_in_changes and (names_no_step_that_refuses or refuses_a_principal)",
         (f"{_T190}[asyncio-two-waiting-named]", f"{_T190}[asyncio-both-unbound-named]"),
+    ),
+]
+
+# --- #154: AUDIT_RETENTION_DAYS is a count the clock can count back from the day of the
+# start, as `prune-audit --older-than-days` is (#119). Held by the bound and the next day
+# on a pinned clock, in three states of it, by today's bound being a pass that runs, by
+# the rows of the startup-refusal matrix (`STARTUP_REFUSALS`, `WHOLE_PROCESS`) and by the
+# translation's own row: the calendar's check gone, the bound fixed at one day's, the
+# check left uncaught, `timedelta`'s refusal chained, the sentence quoting the number, and
+# the floor gone. The api's start is held by the same rows (#149's tests) and is left out
+# of the `-k`, whose module fixture starts every row.
+_T154 = "tests/test_settings_errors.py::"
+_DAY154 = f"{_T154}test_the_retention_bound_is_the_calendars_on_the_day"
+_PASS154 = f"{_T154}test_the_bound_is_where_the_retention_pass_stops_running"
+_NOTHING154 = f"{_T154}test_a_startup_refusal_quotes_nothing_of_the_value"
+_TRANSL154 = f"{_T154}test_a_translation_carries_nothing_of_the_native_refusal"
+_PROCESS154 = f"{_T154}test_no_process_that_reads_settings_prints_the_key"
+_K154 = (
+    "test_settings_errors and (calendars_on_the_day or stops_running"
+    " or quotes_nothing_of_the_value or translation)"
+)
+_KPROCESS154 = f"{_K154[:-1]} or (no_process and audit))"
+_CHECK154 = (
+    "        try:\n"
+    "            datetime.now(UTC) - timedelta(days=value)\n"
+    "        except OverflowError:\n"
+    "            raise ValueError(_RETENTION_REFUSAL) from None\n"
+)
+CASES += [
+    # #154's defect: no count past the floor refused, so every pass fails on it.
+    (
+        "ret154-calendar-gone",
+        _CONFIG61,
+        _CHECK154,
+        "",
+        _K154,
+        (
+            f"{_DAY154}[midnight]",
+            f"{_PASS154}",
+            f"{_NOTHING154}[audit-retention-past-the-calendar]",
+            f"{_NOTHING154}[audit-retention-past-timedelta]",
+        ),
+    ),
+    # A fixed number of days, the calendar's bound on one day: a year on it refuses a
+    # count the clock can count back.
+    (
+        "ret154-bound-fixed",
+        _CONFIG61,
+        "            datetime.now(UTC) - timedelta(days=value)\n",
+        "            datetime(2026, 12, 13, tzinfo=UTC) - timedelta(days=value)\n",
+        _K154,
+        (f"{_DAY154}[a-year-on]",),
+    ),
+    # The check left uncaught: `Settings` raises `timedelta`'s or `datetime`'s own
+    # refusal, which `migrate` and the recovery command print whole.
+    (
+        "ret154-overflow-uncaught",
+        _CONFIG61,
+        _CHECK154,
+        "        datetime.now(UTC) - timedelta(days=value)\n",
+        _KPROCESS154,
+        (
+            f"{_DAY154}[midnight]",
+            f"{_PROCESS154}[audit-retention-past-timedelta-migrate]",
+            f"{_PROCESS154}[audit-retention-past-the-calendar-recovery]",
+        ),
+    ),
+    # The translation chained to `timedelta`'s refusal, which a traceback prints. Through
+    # `Settings` it is equivalent: a `ValidationError` prints no cause (#61).
+    (
+        "ret154-translation-chained",
+        _CONFIG61,
+        "            raise ValueError(_RETENTION_REFUSAL) from None\n",
+        "            raise ValueError(_RETENTION_REFUSAL)\n",
+        _K154,
+        (
+            f"{_TRANSL154}[audit-retention-past-timedelta]",
+            f"{_TRANSL154}[audit-retention-past-the-calendar]",
+        ),
+    ),
+    # The sentence quoting the count it refused.
+    (
+        "ret154-sentence-quotes",
+        _CONFIG61,
+        "            raise ValueError(_RETENTION_REFUSAL) from None\n",
+        '            raise ValueError(f"{_RETENTION_REFUSAL}: {value}") from None\n',
+        _K154,
+        (
+            f"{_DAY154}[a-year-on]",
+            f"{_NOTHING154}[audit-retention-past-the-calendar]",
+            f"{_NOTHING154}[audit-retention-past-timedelta]",
+        ),
+    ),
+    # The floor gone: `0` prunes everything up to now, and a negative count reaches ahead.
+    (
+        "ret154-floor-gone",
+        _CONFIG61,
+        "        if value < 1:\n            raise ValueError(_RETENTION_REFUSAL)\n",
+        "",
+        _K154,
+        (f"{_NOTHING154}[audit-retention]",),
     ),
 ]
 
