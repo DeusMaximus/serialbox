@@ -321,10 +321,12 @@ mechanism.
       it is answered with the code's own sentence. A tool body's unexpected exception
       is masked;
     - **the MCP OAuth proxy's state store** answers a row this instance cannot read (one
-      Python cannot parse, one that is not an object, one not of its record's shape) as no
-      record, on every read and for every collection, so each route answers in the
-      protocol's terms and never 500, and its one log record names the collection and
-      nothing of the value (#169);
+      Python cannot parse, one that is not an object, one whose envelope opens to something
+      not of its record's shape) as no record, on every read and for every collection, so
+      each route answers in the protocol's terms and never 500. Its one log record names
+      the collection and nothing of the value: each adapter goes on raising, as the SDK
+      built it, and the proxy reads the refusal, so `key_value`, which logs a refusal it is
+      told not to raise with the decrypted value in pydantic's error, writes nothing (#169);
     - **the MCP libraries' log records** keep their words only when registered, with a
       policy for each argument; any other keeps its code location, and an exception
       its frames and type, never its message (`app/log_hygiene.py`);

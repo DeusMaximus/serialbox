@@ -74,6 +74,21 @@ STATE_COLLECTIONS: frozenset[str] = frozenset(
     }
 )
 
+#: The one record a stored value this instance cannot read writes (#169): the store's read
+#: of a value Python cannot parse or that is no object, and an adapter's of one that is not
+#: its record. It names the collection, one of the server's constants, and nothing of the
+#: value or of the error that refused it (rule 20).
+UNREADABLE_VALUE = "MCP OAuth: a stored value of %s could not be read; read as absent"
+
+
+def read_as_absent(collection: object) -> None:
+    """Record that a stored value of `collection` was read as absent (`UNREADABLE_VALUE`)."""
+    log.warning(
+        UNREADABLE_VALUE,
+        collection if collection in STATE_COLLECTIONS else "another collection",
+    )
+
+
 #: The collections that are *a grant's* — every row of them names, maps to or
 #: holds an upstream credential — and so what a rebind purges. A registered
 #: client and a consent transaction belong to no grant and stay: the client can
@@ -176,10 +191,7 @@ class OAuthStateStore(PostgreSQLStore):
             return None
         value = parse_stored(row["value"])
         if not isinstance(value, dict):
-            log.warning(
-                "MCP OAuth: a stored value of %s could not be read; read as absent",
-                collection if collection in STATE_COLLECTIONS else "another collection",
-            )
+            read_as_absent(collection)
             return None
         return ManagedEntry(value=value, created_at=row["created_at"], expires_at=row["expires_at"])
 

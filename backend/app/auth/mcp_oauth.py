@@ -320,6 +320,7 @@ from fastmcp.utilities.ui import create_secure_html_response
 from joserfc import jwk as jose_jwk
 from joserfc.errors import JoseError
 from key_value.aio.adapters.pydantic import PydanticAdapter
+from key_value.aio.errors import DeserializationError
 from key_value.aio.wrappers.encryption import FernetEncryptionWrapper
 from mcp.server.auth.errors import stringify_pydantic_error
 from mcp.server.auth.handlers.metadata import MetadataHandler
@@ -374,6 +375,7 @@ from app.auth.mcp_oauth_state import (  # the two writers' shared contract (upst
     UNLINKED_CLIENT_TTL_SECONDS,
     OAuthStateStore,
     build_state_store,
+    read_as_absent,
     storage_key,  # noqa: F401 — the suite imports it here
 )
 from app.auth.mcp_oauth_state import lock_key as _lock_key
@@ -548,6 +550,22 @@ _REGISTRATIONS_FULL = (
     "unused registrations expire after a day."
 )
 _REGISTRATIONS_THROTTLED = "Too many client registrations from your address; try again later."
+
+
+def _absent_when_refused(validate: Callable[..., Any], collection: object) -> Callable[..., Any]:
+    """An adapter's validation, its refusal of a record not of its model's shape read as
+    absent (#169). The refusal, and the pydantic error inside it, which quotes the value,
+    goes no further: the one record kept is the server's sentence naming the collection
+    (`read_as_absent`)."""
+
+    def read(value: Any) -> Any:
+        try:
+            return validate(value=value)
+        except DeserializationError:
+            read_as_absent(collection)
+            return None
+
+    return read
 
 
 class ClientRecordsFull(Exception):
@@ -1952,7 +1970,7 @@ class SerialboxOAuthProxy(OAuthProxy):
                 key_value=self._client_storage,
                 pydantic_model=GrantRecord,
                 default_collection=GRANT_COLLECTION,
-                raise_on_validation_error=False,
+                raise_on_validation_error=True,
             ),
         )
         # The client records under their bounds (upstream #221 item 2): the same
@@ -1970,7 +1988,7 @@ class SerialboxOAuthProxy(OAuthProxy):
             key_value=self._client_storage,
             pydantic_model=ProxyDCRClient,
             default_collection=CLIENT_COLLECTION,
-            raise_on_validation_error=False,
+            raise_on_validation_error=True,
         )
         self._read_unreadable_as_absent()
         # And the in-memory CIMD document cache on FastMCP's fetcher — the
@@ -1989,17 +2007,31 @@ class SerialboxOAuthProxy(OAuthProxy):
         parse (#169): a record of the wrong shape is one this instance cannot read, and
         the SDK built each adapter to raise on it, which no route caught, so refresh and
         revocation answered 500. Read as absent, each route answers what the protocol
-        answers for a record it does not hold. One adapter per collection the state
-        module declares (`STATE_COLLECTIONS`): an adapter FastMCP adds for another, or
-        one that moved its switch, refuses to build rather than go unheld."""
+        answers for a record it does not hold.
+
+        Each adapter goes on raising, as the SDK built it, and its refusal is read here
+        (`_absent_when_refused`): an adapter told not to raise writes its own record of
+        the refusal instead, at ERROR, with pydantic's error and so the decrypted value it
+        refused, and its findings as the record's `extra`, which no record factory sees
+        (rule 20; #169's second review). Raising, the library writes no record at all.
+
+        One adapter per collection the state module declares (`STATE_COLLECTIONS`): an
+        adapter FastMCP adds for another, or one that moved its switch or its validation,
+        refuses to build rather than go unheld."""
         adapters = [value for value in vars(self).values() if isinstance(value, PydanticAdapter)]
         adapters.append(self._upstream_token_store._inner)  # noqa: SLF001 — the gate's own
         held: set[str] = set()
         for adapter in adapters:
-            if not isinstance(getattr(adapter, "_raise_on_validation_error", None), bool):
+            validate = getattr(type(adapter), "_validate_model", None)
+            switch = getattr(adapter, "_raise_on_validation_error", None)
+            if not isinstance(switch, bool) or not callable(validate):
                 raise RuntimeError("MCP OAuth: FastMCP moved its adapters' validation switch")
-            adapter._raise_on_validation_error = False  # noqa: SLF001
-            held.add(getattr(adapter, "_default_collection", None))
+            collection = getattr(adapter, "_default_collection", None)
+            adapter._raise_on_validation_error = True  # noqa: SLF001
+            adapter._validate_model = _absent_when_refused(  # noqa: SLF001
+                validate.__get__(adapter), collection
+            )
+            held.add(collection)
         if held != STATE_COLLECTIONS:
             raise RuntimeError("MCP OAuth: FastMCP moved a collection; its reads must follow")
 

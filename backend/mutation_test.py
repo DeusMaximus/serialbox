@@ -9309,11 +9309,12 @@ CASES += [
 # never a 500; and a revocation, or a use or a refresh under another issuer, that meets a
 # grant whose record cannot be read ends it with its one attributed event. Held by
 # `tests/test_mcp_oauth_unreadable.py`. Each place the fix reaches is broken on its own: the
-# store's own read (its parse and its object check), each adapter's switch and the guard
-# over them, the ending of an unreadable grant on each path, its liveness by the database's
-# clock, its tenant from the purges' reader and the detail that says when there is none,
-# the two revocation lookups that locate a token whose own row cannot be read, and the one
-# record a damaged read writes.
+# store's own read (its parse and its object check), each adapter's refusal read as absent
+# while it goes on raising (so the library writes no record of the value), the guard over
+# the adapters, the ending of an unreadable grant on each path, its liveness by the
+# database's clock, its tenant from the purges' reader and the detail that says when there
+# is none, the two revocation lookups that locate a token whose own row cannot be read, and
+# the one record a damaged read writes, from the store and from an adapter.
 _PROXY169 = ROOT / "app/auth/mcp_oauth.py"
 _T169 = "tests/test_mcp_oauth_unreadable.py::"
 _GRANT169 = _T169 + "test_a_grant_whose_record_cannot_be_read"
@@ -9327,6 +9328,9 @@ _ADAPTERS169 = (
     _T169 + "test_every_collection_the_proxy_reads_reads_a_record_of_another_shape_as_absent"
 )
 _LOGGED169 = _T169 + "test_a_damaged_row_is_logged_by_its_collection_and_nothing_of_its_value"
+_EVERY_READ169 = (
+    _T169 + "test_every_read_an_adapter_makes_reads_a_record_of_another_shape_as_absent"
+)
 _K169 = "mcp_oauth_unreadable"
 CASES += [
     # The library's own read: its parse raises for a number past the digit limit, for
@@ -9361,8 +9365,8 @@ CASES += [
     (
         "unread169-store-keeps-a-scalar",
         _STATE124,
-        "        if not isinstance(value, dict):\n            log.warning(\n",
-        "        if value is None:\n            log.warning(\n",
+        "        if not isinstance(value, dict):\n            read_as_absent(collection)\n",
+        "        if value is None:\n            read_as_absent(collection)\n",
         _K169 + " and a_scalar",
         (
             f"{_GRANT169}[asyncio-revoke_access_token-a_scalar]",
@@ -9370,8 +9374,8 @@ CASES += [
             f"{_LINK169}[asyncio-transaction_at_the_consent_page-a_scalar]",
         ),
     ),
-    # The adapters left as the SDK built them, raising on a record of another shape: the
-    # record gate's and the client records' are built not to, so the rest show it.
+    # The adapters left as built, raising on a record of another shape, which no route
+    # catches.
     (
         "unread169-adapters-left-as-built",
         _PROXY169,
@@ -9386,27 +9390,81 @@ CASES += [
             _ADAPTERS169 + "[asyncio]",
         ),
     ),
-    # Every adapter switched to raise.
+    # Every adapter told not to raise, as #169's first fix did: the library then writes its
+    # own record of the refusal, the decrypted value in pydantic's error (#169's second
+    # review).
     (
-        "unread169-adapters-raise",
+        "unread169-adapters-told-not-to-raise",
         _PROXY169,
-        "            adapter._raise_on_validation_error = False  # noqa: SLF001\n",
         "            adapter._raise_on_validation_error = True  # noqa: SLF001\n",
-        _K169 + " and (another_shape or every_collection)",
+        "            adapter._raise_on_validation_error = False  # noqa: SLF001\n",
+        _K169 + " and (sealed or every_collection or every_read or damaged_row_is_logged)",
+        (
+            f"{_GRANT169}[asyncio-refresh-a_sealed_record_with_a_field_of_another_type]",
+            f"{_CLIENT169}[asyncio-authorize-a_sealed_object_of_another_shape]",
+            f"{_LINK169}[asyncio-transaction_at_the_callback-a_sealed_scalar]",
+            _ADAPTERS169 + "[asyncio]",
+            _EVERY_READ169 + "[asyncio]",
+            _LOGGED169 + "[asyncio-a_sealed_record_with_a_field_of_another_type]",
+        ),
+    ),
+    # Each adapter's refusal left to the route, which does not catch it.
+    (
+        "unread169-refusal-not-read",
+        _PROXY169,
+        "            adapter._validate_model = _absent_when_refused(  # noqa: SLF001\n"
+        "                validate.__get__(adapter), collection\n"
+        "            )\n",
+        "",
+        _K169 + " and (another_shape or sealed or every_collection or every_read)",
         (
             f"{_GRANT169}[asyncio-revoke_refresh_token-an_object_of_another_shape]",
-            f"{_CLIENT169}[asyncio-authorize-an_object_of_another_shape]",
-            f"{_LINK169}[asyncio-transaction_at_the_callback-an_object_of_another_shape]",
+            f"{_MAPPING169}[asyncio-refresh-a_sealed_record_with_a_field_of_another_type]",
+            f"{_LINK169}[asyncio-csrf_token_at_the_consent_form-a_sealed_scalar]",
             _ADAPTERS169 + "[asyncio]",
+            _EVERY_READ169 + "[asyncio]",
+        ),
+    ),
+    # An adapter's refusal read as absent and recorded nowhere.
+    (
+        "unread169-refusal-unrecorded",
+        _PROXY169,
+        "        except DeserializationError:\n            read_as_absent(collection)\n",
+        "        except DeserializationError:\n            pass\n",
+        "every_read or damaged_row_is_logged",
+        (
+            _EVERY_READ169 + "[asyncio]",
+            _LOGGED169 + "[asyncio-a_sealed_record_with_a_field_of_another_type]",
+        ),
+    ),
+    # …or recorded with the value it refused.
+    (
+        "unread169-refusal-logs-the-value",
+        _PROXY169,
+        "        except DeserializationError:\n            read_as_absent(collection)\n",
+        '        except DeserializationError:\n            log.warning("%s", value)\n',
+        _K169 + " and (sealed or every_read)",
+        (
+            f"{_GRANT169}[asyncio-refresh-a_sealed_object_of_another_shape]",
+            f"{_METADATA169}[asyncio-refresh-a_sealed_scalar]",
+            _EVERY_READ169 + "[asyncio]",
         ),
     ),
     # An adapter whose switch moved is set all the same, and reads as it was built.
     (
         "unread169-switch-unchecked",
         _PROXY169,
-        '            if not isinstance(getattr(adapter, "_raise_on_validation_error", None), '
-        "bool):\n",
-        "            if False:\n",
+        "            if not isinstance(switch, bool) or not callable(validate):\n",
+        "            if not callable(validate):\n",
+        "every_collection",
+        (_ADAPTERS169 + "[asyncio]",),
+    ),
+    # …and one whose validation moved.
+    (
+        "unread169-validation-unchecked",
+        _PROXY169,
+        "            if not isinstance(switch, bool) or not callable(validate):\n",
+        "            if not isinstance(switch, bool):\n",
         "every_collection",
         (_ADAPTERS169 + "[asyncio]",),
     ),
@@ -9442,8 +9500,8 @@ CASES += [
         "                    unread = None\n",
         _K169 + " and another_binding",
         (
-            f"{_BINDING169}[asyncio-another_issuer_on_use-a_scalar]",
-            f"{_BINDING169}[asyncio-another_issuer_on_refresh-the_record_past_the_digit_limit]",
+            f"{_BINDING169}[asyncio-another_issuer_on_use-a_scalar-unreadable_first]",
+            f"{_BINDING169}[asyncio-another_issuer_on_refresh-the_record_past_the_digit_limit-readable_first]",
         ),
     ),
     # No grant row taken for one: every unreadable grant left unended.
@@ -9455,7 +9513,7 @@ CASES += [
         _K169 + " and (record_cannot_be_read or another_binding or only_a_live)",
         (
             f"{_GRANT169}[asyncio-revoke_access_token-a_nesting_past_the_parser_depth]",
-            f"{_BINDING169}[asyncio-another_issuer_on_use-a_number_past_the_digit_limit]",
+            f"{_BINDING169}[asyncio-another_issuer_on_use-a_number_past_the_digit_limit-unreadable_first]",
             f"{_LIVE169}[asyncio-refresh_token-live]",
         ),
     ),
@@ -9477,7 +9535,7 @@ CASES += [
         _K169 + " and the_record_past_the_digit_limit",
         (
             f"{_GRANT169}[asyncio-revoke_access_token-the_record_past_the_digit_limit]",
-            f"{_BINDING169}[asyncio-another_issuer_on_refresh-the_record_past_the_digit_limit]",
+            f"{_BINDING169}[asyncio-another_issuer_on_refresh-the_record_past_the_digit_limit-readable_first]",
         ),
     ),
     # A tenant from neither source, and the detail silent about it.
@@ -9489,7 +9547,7 @@ CASES += [
         _K169 + " and (record_cannot_be_read or another_binding)",
         (
             f"{_GRANT169}[asyncio-revoke_refresh_token-a_scalar]",
-            f"{_BINDING169}[asyncio-another_issuer_on_use-the_attribution_past_the_digit_limit]",
+            f"{_BINDING169}[asyncio-another_issuer_on_use-the_attribution_past_the_digit_limit-readable_first]",
         ),
     ),
     # An access token whose mapping cannot be read is not located: its row stays.
@@ -9520,11 +9578,10 @@ CASES += [
     (
         "unread169-log-keeps-the-value",
         _STATE124,
-        "                collection if collection in STATE_COLLECTIONS "
-        'else "another collection",\n',
-        '                row["value"][:80],\n',
+        "            read_as_absent(collection)\n            return None\n",
+        '            log.warning(UNREADABLE_VALUE, row["value"][:80])\n            return None\n',
         "damaged_row_is_logged",
-        (_LOGGED169 + "[asyncio]",),
+        (_LOGGED169 + "[asyncio-a_number_past_the_digit_limit]",),
     ),
 ]
 
