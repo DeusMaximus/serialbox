@@ -42,6 +42,31 @@ Template:
 
 ---
 
+## 2026-12-12 — Claude (Opus 5.5), lane 2 worker — #185 (+ #181, #182, #183) a forwarded chain is cut and its hops read as nginx does
+- **Done:**
+  - PR #186 (closes #185, #181, #182, #183), branch `185-forwarded-chain-split`.
+    **Merged:** `276114a`, at head `1cff3de`, on the owner's word.
+  - `_hops` cuts an `X-Forwarded-For` chain the way nginx realip does (#185). `_parse_hop` reads three
+    hop spellings as nginx does: an edge whitespace character means no address (#181), a port is
+    `_is_hop_port` (any length of digits, valued 1 to 65535) (#182), and seven groups with a trailing
+    `::` mean no address (#183).
+  - Rule 22 states this, with two known limits: a leading tab (httptools and h11 alike) and a trailing
+    tab (h11 only, which the shipped command never selects).
+  - 17 mutation cases; the harness holds 1275 on `main` after this merge.
+- **Decisions:** (each approved by the owner at merge)
+  - The leading-tab and h11 trailing-tab limits are declared in rule 22, not fixed.
+  - A hop's port follows nginx's reading, not `hostnames.is_port`.
+- **State:**
+  - Briefed round 2 (GPT-6.1 Sol) gave GO at `93db6b5`; after it, a merge of `main` (replayed by the
+    orchestrator: counts row only) and one prose clause in rule 22 for its P3. CI green at `1cff3de`.
+  - The worker's last local full run was at `93db6b5`: 8564 passed, 1 xfailed. No migration.
+  - Lane database dropped; worktree and branch removed.
+- **Waiting on the owner:** nothing from this lane. PRs #191 (#176) and #189 (#178) are approved and
+  merge next, each after taking `main` in for the counts row. #190 awaits a decision on its recovery path.
+- **Next:**
+  - #184 (spellings nginx reads that the API refuses): decided, declared in rule 22 as a known limit
+    with a pinned test, in its own small PR. It can start now.
+
 ## 2026-12-12 — Claude (Opus 5.5), lane 1 worker — #187 rebind-oidc naming a principal with no binding refuses
 - **Done:**
   - PR #188 (closes #187), head `5ae675d` (work commit `10582ec`; `main` at `b53ff3c` merged in, the counts row hand-resolved), branch `187-rebind-named-unbound-refuses`.
@@ -117,24 +142,3 @@ Template:
 - **Next:**
   - Filed from this PR, all M0, rule 22, `briefed-review` with a Docker leg, and all sharing `app/ingress.py` and `tests/test_ingress.py` (so no two share a wave, nor with #131 or #133): #181 (non-space whitespace at a hop's edge), #182 (port `0`; reuses `hostnames.is_port`), #183 (seven groups and a trailing `::`), #184 (the other direction), #185 (how a chain is split: the reviewer's finding).
   - PR #173 (#170) and PR #180 (#160) each add to `mutation_test.py` and the counts row: each takes `main` in with a merge commit before it merges.
-
-## 2026-12-11 — Claude (Opus 5.5), lane 1 worker — #143 a grant's attribution is believed only as written
-- **Done:**
-  - PR #171 (closes #143), head `46a0828`, branch `143-attribution-claim-narrowed`.
-  - **Merged:** `7a5cf9f` on 2026-12-11, on the owner's word, at `46a0828`, with rule 17's rewritten clause and the `docs/schema.md` → `mcp_oauth_state` line approved with it. Worktree and branches removed.
-  - `oidc._attributions` drops any attribution naming no tenant that exists, read in the purge's transaction, so that ending says `tenant=unknown` and the purge completes (on `main` the foreign key failed and the purge rolled back).
-  - Briefed round 1 (GPT-6.1 Sol) GO at `b5aa6bb` with three P3s. Finding 3's wording was folded in on the owner's word (`8300c4e`, after `main` at `3e4d5e3` was merged in as `bd71acb`, replayed by the orchestrator).
-  - Briefed round 2 (GPT-6.1 Sol) GO at `8300c4e` with one P3: the client's fallback was stated as broadly as the tenant's. Fixed as `46a0828`, prose only; the orchestrator checked that diff against `oidc.py` itself, with no third round.
-  - 21 new test runs in `tests/test_mcp_oauth_tenancy.py`; 3 `claim143-*` mutation cases; the harness holds 1219.
-- **Decisions:**
-  - Remedy 2 as settled: nothing binds an attribution to its grant.
-  - The tenant check sits in `_attributions`; the whole attribution is dropped, client included.
-  - Round 1's findings 1 and 2 are #177 (one rule resolves an ending's tenant and client and holds it through the insert). The owner's decision is on that issue: a readable record naming a tenant that does not exist ends `tenant=unknown`, with no fallback.
-- **State:**
-  - CI green at `46a0828`. Local suite at `8300c4e`: 5516 passed, 1 xfailed.
-  - No migration. Lane database dropped; the dev database was not touched.
-  - Rule 17 says "a readable record's own tenant is not yet checked for existence": #177 closes that and rewrites the sentence.
-- **Waiting on the owner:** nothing from this issue.
-- **Next:**
-  - #160 (depended on this) is launchable; #177 needs its readiness lines checked against `main` first.
-  - PR #173 (#170) and #150's PR each add to `mutation_test.py` and the counts row: each takes `main` in with a merge commit before it merges.
