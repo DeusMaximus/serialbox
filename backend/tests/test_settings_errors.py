@@ -1431,7 +1431,9 @@ def _pin_the_clock(monkeypatch, instant: datetime) -> None:
         def now(cls, tz=None):
             return instant if tz is None else instant.astimezone(tz)
 
-    monkeypatch.setattr(config, "datetime", Pinned)
+    # Not raising: a tree whose `app.config` reads no clock (unfixed `main`) still runs
+    # the test, and fails on what it accepts, never on a missing name.
+    monkeypatch.setattr(config, "datetime", Pinned, raising=False)
 
 
 @pytest.mark.parametrize(
