@@ -3453,7 +3453,10 @@ def _limit_chains(rows: list[tuple[str, str]]) -> list[tuple[str, str]]:
 #: own, written after `X-Forwarded-For:` with no space, and read from the access record's
 #: `$remote_addr`. Literals, never either side's answer; the commands and the records are in
 #: the PR body. All 99 chains of `NEITHER_READS_HOPS` were measured the same way, and nginx
-#: answered 127.0.0.1 to each under every setting.
+#: answered 127.0.0.1 to each under every setting. They are measured evidence, which no test
+#: here compares with nginx: pytest checks only that each chain has one and that each differs
+#: from the trusted address. The bundled stack's rows hand each to the API as the
+#: `$remote_addr` nginx writes into `X-Serialbox-Client-Address`.
 NGINX_ONLY_CLIENTS = {
     "184-padded-octet-rightmost": ("192.0.2.1", "198.51.100.8", "198.51.100.8"),
     "184-padded-octet-middle": ("192.0.2.1", "198.51.100.8", "198.51.100.8"),
@@ -3586,11 +3589,13 @@ def test_a_hop_only_nginx_reads_resolves_to_the_trusted_address(trusted, column,
 
 @pytest.mark.parametrize(("chain", "chain_id"), NGINX_ONLY_ROWS)
 @pytest.mark.parametrize(("trusted", "column"), GRAMMAR_TRUST_ROWS)
-async def test_the_rate_limit_address_for_a_hop_only_nginx_reads_is_the_trusted_address(
+async def test_the_walks_rate_limit_address_for_a_hop_only_nginx_reads_is_the_trusted_address(
     trusted, column, chain, chain_id
 ):
     """The address the middleware writes into the request's state, from the header as bytes in
-    the scope: the MCP quota's and the sign-in ladder's key."""
+    the scope: the MCP quota's and the sign-in ladder's key. `SERIALBOX_BUNDLED_INGRESS` is
+    off, as when the API is run from source or reached without the web image: the API walks
+    the chain itself."""
     captured = {}
 
     async def inner(scope, receive, send):
@@ -3642,11 +3647,12 @@ def test_the_nginx_only_rows_through_the_app_are_all_there():
 
 
 @pytest.mark.parametrize(("chain", "nginx"), NGINX_ONLY_APP_ROWS)
-async def test_a_hop_only_nginx_reads_is_kept_as_the_trusted_address(chain, nginx):
-    """What differs between the two sides' records (rule 22): a write refused for its Origin,
-    from a trusted loopback peer, carrying the chain. The stored
-    `security_event.client_address` and the refusal budget's key are the trusted address,
-    where nginx's access line and rate-limit key name the address it read."""
+async def test_a_hop_only_nginx_reads_is_kept_as_the_walks_trusted_address(chain, nginx):
+    """What differs between the two sides' records where the API walks the chain itself (rule
+    22, `SERIALBOX_BUNDLED_INGRESS` off): a write refused for its Origin, from a trusted
+    loopback peer, carrying the chain. The stored `security_event.client_address` and the
+    refusal budget's key are the trusted address, where nginx's access line and rate-limit
+    key name the address it read."""
     app = create_app(make_settings(trusted_proxies="127.0.0.1,192.0.2.0/24"), authorization=True)
     async with app.router.lifespan_context(app):
         transport = ASGITransport(app=app, client=LOOPBACK_PEER, raise_app_exceptions=False)
@@ -3666,6 +3672,81 @@ async def test_a_hop_only_nginx_reads_is_kept_as_the_trusted_address(chain, ngin
     rows = await _audit_rows(audit.ORIGIN_REJECTED)
     assert [row.client_address for row in rows] == [_TRUSTED_PEER]
     assert budget._per_address == {_TRUSTED_PEER: 1}
+    assert nginx != _TRUSTED_PEER
+
+
+#: The web container's address on the Compose network, as the API's socket sees it.
+_WEB_PEER = ("172.20.0.4", 5000)
+
+
+def _as_nginx_forwards(chain: str, nginx: str) -> list[tuple[bytes, bytes]]:
+    """The two headers the web image's nginx hands the API for a request that carried `chain`
+    and that it resolved to `nginx`: `X-Forwarded-For` as `$proxy_add_x_forwarded_for` writes
+    it, and `X-Serialbox-Client-Address` as `$remote_addr`."""
+    return [
+        (b"x-forwarded-for", f"{chain}, {nginx}".encode("latin-1")),
+        (BUNDLED_CLIENT_HEADER.encode(), nginx.encode("latin-1")),
+    ]
+
+
+@pytest.mark.parametrize(("chain", "chain_id"), NGINX_ONLY_ROWS)
+@pytest.mark.parametrize(("trusted", "column"), GRAMMAR_TRUST_ROWS)
+async def test_the_bundled_api_keys_a_hop_only_nginx_reads_on_nginxs_address(
+    trusted, column, chain, chain_id
+):
+    """The bundled stack (rule 22, `SERIALBOX_BUNDLED_INGRESS` on): the API believes the
+    address nginx hands it and never walks the chain, so the address in the request's state,
+    the MCP quota's and the sign-in ladder's key, is the one nginx read, never the trusted
+    address the walk would stop at."""
+    nginx = NGINX_ONLY_CLIENTS[chain_id][column]
+    captured = {}
+
+    async def inner(scope, receive, send):
+        captured["address"] = scope["state"][CLIENT_ADDRESS_KEY]
+
+    async def send(message):
+        pass
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/auth/login",
+        "client": _WEB_PEER,
+        "headers": [*_as_nginx_forwards(chain, nginx), (b"host", b"localhost")],
+    }
+    policy = IngressPolicy.from_settings(
+        make_settings(trusted_proxies=trusted, serialbox_bundled_ingress=True)
+    )
+    await ForwardedClientMiddleware(inner, policy)(scope, None, send)
+    assert captured["address"] == nginx
+    assert nginx != _TRUSTED_PEER
+
+
+@pytest.mark.parametrize(("chain", "nginx"), NGINX_ONLY_APP_ROWS)
+async def test_a_hop_only_nginx_reads_is_kept_as_nginxs_address_in_the_bundle(chain, nginx):
+    """The bundled stack's records (rule 22): the same refused write, reaching the API from
+    the web container with the headers nginx writes. The stored
+    `security_event.client_address` and the refusal budget's key are the address nginx
+    read, as nginx's own access line and rate-limit key are."""
+    settings = make_settings(
+        trusted_proxies="127.0.0.1,192.0.2.0/24", serialbox_bundled_ingress=True
+    )
+    app = create_app(settings, authorization=True)
+    async with app.router.lifespan_context(app):
+        transport = ASGITransport(app=app, client=_WEB_PEER, raise_app_exceptions=False)
+        async with AsyncClient(
+            transport=transport, base_url="http://127.0.0.1:8000", headers={"Host": "localhost"}
+        ) as client:
+            refused = await client.patch(
+                "/settings",
+                json={"date_style": "short"},
+                headers=[(b"Origin", b"https://evil.example"), *_as_nginx_forwards(chain, nginx)],
+            )
+        budget = getattr(app.state, REFUSAL_BUDGET_ATTR)
+    assert refused.status_code == 403
+    rows = await _audit_rows(audit.ORIGIN_REJECTED)
+    assert [row.client_address for row in rows] == [nginx]
+    assert budget._per_address == {nginx: 1}
     assert nginx != _TRUSTED_PEER
 
 

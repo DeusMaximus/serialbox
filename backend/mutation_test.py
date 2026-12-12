@@ -9310,9 +9310,13 @@ CASES += [
 # the last. Held by the #184 rows of `tests/test_ingress.py`, which pin the API's answer, the
 # trusted address the walk stopped at, through the policy, the middleware and the app.
 _ONLY184 = _T117 + "test_a_hop_only_nginx_reads_resolves_to_the_trusted_address"
-_KEYED184 = _T117 + "test_the_rate_limit_address_for_a_hop_only_nginx_reads_is_the_trusted_address"
-_STORED184 = _T117 + "test_a_hop_only_nginx_reads_is_kept_as_the_trusted_address"
+_KEYED184 = (
+    _T117 + "test_the_walks_rate_limit_address_for_a_hop_only_nginx_reads_is_the_trusted_address"
+)
+_STORED184 = _T117 + "test_a_hop_only_nginx_reads_is_kept_as_the_walks_trusted_address"
 _K184 = "only_nginx or nginx_only or limit_ends"
+_BUNDLED184 = _T117 + "test_the_bundled_api_keys_a_hop_only_nginx_reads_on_nginxs_address"
+_BUNDLEKEPT184 = _T117 + "test_a_hop_only_nginx_reads_is_kept_as_nginxs_address_in_the_bundle"
 _READ184 = "    ip = _parse_ip(value)\n"
 CASES += [
     # An octet's leading zeros dropped, as nginx's `ngx_inet_addr` reads them.
@@ -9378,6 +9382,19 @@ CASES += [
             f"{_ONLY184}[loopback-184-colon-after-rightmost]",
             f"{_KEYED184}[everything-184-colon-after-gap-alone]",
             f"{_STORED184}[184-colon-after-rightmost]",
+        ),
+    ),
+    # The bundled header ignored: the bundled API walks the chain itself and keeps the trusted
+    # address, where rule 22 says it keeps the address nginx read.
+    (
+        "map184-bundled-header-ignored",
+        _INGRESS117,
+        "    if policy.bundled_ingress:\n",
+        "    if False:\n",
+        _K184,
+        (
+            f"{_BUNDLED184}[loopback-184-padded-octet-rightmost]",
+            f"{_BUNDLEKEPT184}[184-colon-after-rightmost]",
         ),
     ),
 ]
