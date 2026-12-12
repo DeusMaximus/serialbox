@@ -1,4 +1,5 @@
 import re
+from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from ipaddress import IPv6Address, IPv6Network, ip_network
 from pathlib import Path
@@ -72,6 +73,17 @@ _LIMITED_BROADCAST = "255.255.255.255"
 #: by the web image's startup script, in one sentence. A wider IPv6 network that holds
 #: this space (`::/0`) is accepted, and trusts only native IPv6 proxies.
 IPV4_MAPPED_SPACE = IPv6Network("::ffff:0:0/96")
+
+#: AUDIT_RETENTION_DAYS's rule (#154): a whole number of days, at least 1, that the
+#: clock can count back from now. Each retention pass prunes what is older than `days`
+#: ago (`prune_retained`), so a count the calendar cannot go back would fail every pass
+#: and prune nothing, with the API up. The bound is the calendar's on the day of the
+#: start, as the host-side `prune-audit --older-than-days` takes it (#119): the clock
+#: only moves on, so a count it can go back at the start it can go back at every pass.
+_RETENTION_REFUSAL = (
+    "AUDIT_RETENTION_DAYS must be a whole number of days, at least 1, "
+    "and no more days than the calendar goes back"
+)
 _MAPPED_REFUSAL = (
     "TRUSTED_PROXIES entry {n} is an IPv4-mapped IPv6 network, which trusts no proxy: "
     "write the IPv4 network it maps"
@@ -290,7 +302,8 @@ class Settings(BaseSettings):
     trusted_proxies: str = ""
     # Audit rows older than this many days are pruned automatically, once at
     # start and daily after (upstream #221 item 3). Unset: kept until the host-side
-    # `prune-audit` command runs — the pre-#221 behaviour.
+    # `prune-audit` command runs — the pre-#221 behaviour. At least 1, and no more days
+    # than the calendar goes back on the day of the start (#154).
     audit_retention_days: int | None = None
     # Internal compose contract: the API port is unpublished and the bundled
     # nginx overwrites X-Serialbox-Client-Address with the client address it
@@ -571,8 +584,16 @@ class Settings(BaseSettings):
     @field_validator("audit_retention_days")
     @classmethod
     def _validate_audit_retention_days(cls, value: int | None) -> int | None:
-        if value is not None and value < 1:
-            raise ValueError("AUDIT_RETENTION_DAYS must be a whole number of days, at least 1")
+        if value is None:
+            return value
+        if value < 1:
+            raise ValueError(_RETENTION_REFUSAL)
+        # `timedelta`'s refusal quotes the number, and `datetime`'s says what it could not
+        # reach: the server's sentence here, never chained (rule 20, #61).
+        try:
+            datetime.now(UTC) - timedelta(days=value)
+        except OverflowError:
+            raise ValueError(_RETENTION_REFUSAL) from None
         return value
 
     @field_validator("trusted_proxies")
