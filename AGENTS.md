@@ -245,7 +245,10 @@ mechanism.
     supply that field (#143). The purge uses it only when
     it is of the shape written, Python can parse it (#142) and it names a tenant that
     exists (#143); a readable record's own tenant is not yet checked for existence. An
-    ending with a tenant from neither says `tenant=unknown`), and the `last_used_at` touches
+    ending with a tenant from neither says `tenant=unknown`; a client's revocation, and a
+    use or a refresh under another issuer, that meets a grant whose record cannot be read
+    ends it with its client the presented token's and its tenant read as the purge reads
+    the row's, #169), and the `last_used_at` touches
     on sessions and tokens. Also declared
     (#2, and #3 for the two rows revision 001 adds): the schema's own seed rows — the
     default tenant, the instance-settings singleton, the default tenant's settings row
@@ -317,6 +320,11 @@ mechanism.
       bytes. A body under any `content-encoding` but identity is not read and not sent:
       it is answered with the code's own sentence. A tool body's unexpected exception
       is masked;
+    - **the MCP OAuth proxy's state store** answers a row this instance cannot read (one
+      Python cannot parse, one that is not an object, one not of its record's shape) as no
+      record, on every read and for every collection, so each route answers in the
+      protocol's terms and never 500, and its one log record names the collection and
+      nothing of the value (#169);
     - **the MCP libraries' log records** keep their words only when registered, with a
       policy for each argument; any other keeps its code location, and an exception
       its frames and type, never its message (`app/log_hygiene.py`);

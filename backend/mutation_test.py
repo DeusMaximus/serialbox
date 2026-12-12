@@ -396,7 +396,7 @@ CASES += [
     (
         "grant-revoke-no-tenant",
         _MCP_OAUTH,
-        'principal=_binding_principal(handle[1], getattr(grant, "tenant_id", None)),',
+        "principal=_binding_principal(handle[1], tenant_id),",
         "principal=_binding_principal(handle[1], None),",
         _GRANT_TENANCY,
         _EVERY_ENDING,
@@ -9301,6 +9301,230 @@ CASES += [
             f"{_READ181}[loopback-183-bare-::2:3:4:5:6:7:8-alone]",
             f"{_KEYED181}[everything-183-bracketed-::2:3:4:5:6:7:8-middle]",
         ),
+    ),
+]
+
+# --- #169: a row of the MCP OAuth proxy's state store this instance cannot read reads as
+# absent, so every route answers what the protocol answers for a record it does not hold,
+# never a 500; and a revocation, or a use or a refresh under another issuer, that meets a
+# grant whose record cannot be read ends it with its one attributed event. Held by
+# `tests/test_mcp_oauth_unreadable.py`. Each place the fix reaches is broken on its own: the
+# store's own read (its parse and its object check), each adapter's switch and the guard
+# over them, the ending of an unreadable grant on each path, its liveness by the database's
+# clock, its tenant from the purges' reader and the detail that says when there is none,
+# the two revocation lookups that locate a token whose own row cannot be read, and the one
+# record a damaged read writes.
+_PROXY169 = ROOT / "app/auth/mcp_oauth.py"
+_T169 = "tests/test_mcp_oauth_unreadable.py::"
+_GRANT169 = _T169 + "test_a_grant_whose_record_cannot_be_read"
+_MAPPING169 = _T169 + "test_a_token_whose_mapping_cannot_be_read"
+_METADATA169 = _T169 + "test_a_refresh_token_whose_metadata_cannot_be_read"
+_CLIENT169 = _T169 + "test_a_client_whose_record_cannot_be_read"
+_LINK169 = _T169 + "test_a_link_whose_row_cannot_be_read_stops_with_the_protocols_answer"
+_BINDING169 = _T169 + "test_a_grant_met_under_another_binding_is_ended_unread"
+_LIVE169 = _T169 + "test_only_a_live_unreadable_grant_is_ended"
+_ADAPTERS169 = (
+    _T169 + "test_every_collection_the_proxy_reads_reads_a_record_of_another_shape_as_absent"
+)
+_LOGGED169 = _T169 + "test_a_damaged_row_is_logged_by_its_collection_and_nothing_of_its_value"
+_K169 = "mcp_oauth_unreadable"
+CASES += [
+    # The library's own read: its parse raises for a number past the digit limit, for
+    # nesting past the parser's depth and for a value that is no object.
+    (
+        "unread169-store-reads-as-the-library",
+        _STATE124,
+        "        return await self._read_entry(key=key, collection=collection)\n",
+        "        return await super()._get_managed_entry(key=key, collection=collection)\n",
+        _K169 + " and (refresh or exchange)",
+        (
+            f"{_GRANT169}[asyncio-refresh-a_number_past_the_digit_limit]",
+            f"{_MAPPING169}[asyncio-refresh-a_nesting_past_the_parser_depth]",
+            f"{_CLIENT169}[asyncio-refresh-a_scalar]",
+            f"{_LINK169}[asyncio-code_at_its_exchange-a_number_past_the_digit_limit]",
+        ),
+    ),
+    # The row's value parsed by `json.loads` itself, which raises where `parse_stored`
+    # answers None.
+    (
+        "unread169-store-parses-with-json",
+        _STATE124,
+        '        value = parse_stored(row["value"])\n',
+        '        value = json.loads(row["value"])\n',
+        _K169 + " and refresh",
+        (
+            f"{_GRANT169}[asyncio-refresh-a_number_past_the_digit_limit]",
+            f"{_METADATA169}[asyncio-refresh-a_nesting_past_the_parser_depth]",
+        ),
+    ),
+    # A value that parses to no object handed on as the entry's value.
+    (
+        "unread169-store-keeps-a-scalar",
+        _STATE124,
+        "        if not isinstance(value, dict):\n            log.warning(\n",
+        "        if value is None:\n            log.warning(\n",
+        _K169 + " and a_scalar",
+        (
+            f"{_GRANT169}[asyncio-revoke_access_token-a_scalar]",
+            f"{_MAPPING169}[asyncio-refresh-a_scalar]",
+            f"{_LINK169}[asyncio-transaction_at_the_consent_page-a_scalar]",
+        ),
+    ),
+    # The adapters left as the SDK built them, raising on a record of another shape: the
+    # record gate's and the client records' are built not to, so the rest show it.
+    (
+        "unread169-adapters-left-as-built",
+        _PROXY169,
+        "        self._read_unreadable_as_absent()\n",
+        "",
+        _K169 + " and (another_shape or every_collection)",
+        (
+            f"{_MAPPING169}[asyncio-refresh-an_object_of_another_shape]",
+            f"{_METADATA169}[asyncio-refresh-an_object_of_another_shape]",
+            f"{_LINK169}[asyncio-code_at_its_exchange-an_object_of_another_shape]",
+            f"{_LINK169}[asyncio-csrf_token_at_the_consent_form-an_object_of_another_shape]",
+            _ADAPTERS169 + "[asyncio]",
+        ),
+    ),
+    # Every adapter switched to raise.
+    (
+        "unread169-adapters-raise",
+        _PROXY169,
+        "            adapter._raise_on_validation_error = False  # noqa: SLF001\n",
+        "            adapter._raise_on_validation_error = True  # noqa: SLF001\n",
+        _K169 + " and (another_shape or every_collection)",
+        (
+            f"{_GRANT169}[asyncio-revoke_refresh_token-an_object_of_another_shape]",
+            f"{_CLIENT169}[asyncio-authorize-an_object_of_another_shape]",
+            f"{_LINK169}[asyncio-transaction_at_the_callback-an_object_of_another_shape]",
+            _ADAPTERS169 + "[asyncio]",
+        ),
+    ),
+    # An adapter whose switch moved is set all the same, and reads as it was built.
+    (
+        "unread169-switch-unchecked",
+        _PROXY169,
+        '            if not isinstance(getattr(adapter, "_raise_on_validation_error", None), '
+        "bool):\n",
+        "            if False:\n",
+        "every_collection",
+        (_ADAPTERS169 + "[asyncio]",),
+    ),
+    # A collection FastMCP adds, or moves, left unheld.
+    (
+        "unread169-collections-unchecked",
+        _PROXY169,
+        "        if held != STATE_COLLECTIONS:\n",
+        "        if False:\n",
+        "every_collection",
+        (_ADAPTERS169 + "[asyncio]",),
+    ),
+    # A revocation that meets a grant it cannot read deletes it and records nothing.
+    (
+        "unread169-revocation-ends-unread-silently",
+        _PROXY169,
+        "                    if grant is None:\n"
+        "                        unread = await self._unread_grant(mapping.upstream_token_id)\n",
+        "",
+        _K169 + " and (record_cannot_be_read or only_a_live)",
+        (
+            f"{_GRANT169}[asyncio-revoke_access_token-a_number_past_the_digit_limit]",
+            f"{_GRANT169}[asyncio-revoke_refresh_token-the_attribution_past_the_digit_limit]",
+            f"{_LIVE169}[asyncio-access_token-live]",
+        ),
+    ),
+    # …and so does a use or a refresh under another issuer.
+    (
+        "unread169-another-binding-ends-unread-silently",
+        _PROXY169,
+        "                    # A record this instance cannot read is ended too (#169).\n"
+        "                    unread = await self._unread_grant(mapping.upstream_token_id)\n",
+        "                    unread = None\n",
+        _K169 + " and another_binding",
+        (
+            f"{_BINDING169}[asyncio-another_issuer_on_use-a_scalar]",
+            f"{_BINDING169}[asyncio-another_issuer_on_refresh-the_record_past_the_digit_limit]",
+        ),
+    ),
+    # No grant row taken for one: every unreadable grant left unended.
+    (
+        "unread169-unread-never-found",
+        _PROXY169,
+        "        if not await self._state_store.holds_live(GRANT_COLLECTION, grant_id):\n",
+        "        if True:\n",
+        _K169 + " and (record_cannot_be_read or another_binding or only_a_live)",
+        (
+            f"{_GRANT169}[asyncio-revoke_access_token-a_nesting_past_the_parser_depth]",
+            f"{_BINDING169}[asyncio-another_issuer_on_use-a_number_past_the_digit_limit]",
+            f"{_LIVE169}[asyncio-refresh_token-live]",
+        ),
+    ),
+    # An expired row taken for a live one: an ending recorded for a grant that was none.
+    (
+        "unread169-expired-taken-for-live",
+        _STATE124,
+        '                "AND (expires_at IS NULL OR expires_at > now()))",\n',
+        '                ")",\n',
+        _K169 + " and only_a_live",
+        (f"{_LIVE169}[asyncio-access_token-expired]", f"{_LIVE169}[asyncio-refresh_token-expired]"),
+    ),
+    # The attribution beside the record never read: its tenant is never named.
+    (
+        "unread169-attribution-unread",
+        _PROXY169,
+        "            attribution = await stored_attribution_of(session, grant_id)\n",
+        "            attribution = None\n",
+        _K169 + " and the_record_past_the_digit_limit",
+        (
+            f"{_GRANT169}[asyncio-revoke_access_token-the_record_past_the_digit_limit]",
+            f"{_BINDING169}[asyncio-another_issuer_on_refresh-the_record_past_the_digit_limit]",
+        ),
+    ),
+    # A tenant from neither source, and the detail silent about it.
+    (
+        "unread169-unknown-unsaid",
+        _PROXY169,
+        '    return unread.tenant_id, "" if unread.tenant_id is not None else f"{UNATTRIBUTED} "\n',
+        '    return unread.tenant_id, ""\n',
+        _K169 + " and (record_cannot_be_read or another_binding)",
+        (
+            f"{_GRANT169}[asyncio-revoke_refresh_token-a_scalar]",
+            f"{_BINDING169}[asyncio-another_issuer_on_use-the_attribution_past_the_digit_limit]",
+        ),
+    ),
+    # An access token whose mapping cannot be read is not located: its row stays.
+    (
+        "unread169-mapping-not-located",
+        _PROXY169,
+        "        ) is None and not await self._state_store.holds_live(JTI_COLLECTION, jti):\n",
+        "        ) is None:\n",
+        _K169 + " and mapping_cannot_be_read and revoke_access",
+        (
+            f"{_MAPPING169}[asyncio-revoke_access_token-a_number_past_the_digit_limit]",
+            f"{_MAPPING169}[asyncio-revoke_access_token-an_object_of_another_shape]",
+        ),
+    ),
+    # A refresh token whose metadata cannot be read is not located: its grant lives on.
+    (
+        "unread169-refresh-not-located",
+        _PROXY169,
+        "        return await self._proxy.locate_refresh_token(refresh_token)\n",
+        "        return None\n",
+        _K169 + " and metadata_cannot_be_read and revoke_refresh",
+        (
+            f"{_METADATA169}[asyncio-revoke_refresh_token-a_scalar]",
+            f"{_METADATA169}[asyncio-revoke_refresh_token-a_nesting_past_the_parser_depth]",
+        ),
+    ),
+    # The damaged read's record names what the row held, not its collection.
+    (
+        "unread169-log-keeps-the-value",
+        _STATE124,
+        "                collection if collection in STATE_COLLECTIONS "
+        'else "another collection",\n',
+        '                row["value"][:80],\n',
+        "damaged_row_is_logged",
+        (_LOGGED169 + "[asyncio]",),
     ),
 ]
 
