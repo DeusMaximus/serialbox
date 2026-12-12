@@ -1413,6 +1413,14 @@ async def _attributions(session: AsyncSession, keys: list[str]) -> dict[str, Gra
     return {key: a for key, a in found.items() if a.tenant_id in existing}
 
 
+async def stored_attribution_of(session: AsyncSession, grant_id: str) -> GrantAttribution | None:
+    """What one grant's row stores of its attribution beside its record, read by the
+    purge's own reader (`_attributions`): what the proxy names the tenant of a grant by
+    when it ends one whose record it cannot read (#169), as a purge would for the same
+    row."""
+    return (await _attributions(session, [grant_id])).get(grant_id)
+
+
 async def _keys(session: AsyncSession, collection: str) -> list[str]:
     """The keys of `collection`'s rows, in order, expired or not: `_read` says which
     are live."""
