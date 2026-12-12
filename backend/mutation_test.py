@@ -8952,6 +8952,256 @@ CASES += [
     ),
 ]
 
+# --- #185: a chain is cut into hops as nginx cuts it. Held by the rows in
+# tests/test_ingress.py whose expected clients are nginx's, measured in the built web image,
+# by the refused request's stored address and refusal-budget key, and by the shared rows in
+# tests/test_audit_privacy.py. Each case breaks one decision of the cut: what separates two
+# hops, the separators dropped at a line's end after every cut, the line's first character
+# never one, an empty line one piece, and each line cut on its own, the last first, as the
+# middleware hands them over.
+_SPLIT185 = _T117 + "test_a_chain_is_cut_as_nginx_cuts_it"
+_KEYED185 = _T117 + "test_the_rate_limit_address_for_a_cut_chain_is_nginxs_client"
+_STORED185 = _T117 + "test_a_cut_chains_audit_row_and_budget_key_are_nginxs_client"
+_PRIVACY185 = "tests/test_audit_privacy.py::test_forwarded_audit_address_is_the_last_validated_ip"
+_K185 = "cut or forwarded_audit_address"
+_WALK185 = "        chain = (hop for line in reversed(forwarded_for) for hop in _hops(line))\n"
+_SCOPE185 = "    return policy.resolve_client_address(peer, *lines)\n"
+CASES += [
+    # A comma alone separates two hops, as `main` had it: a space is part of a hop.
+    (
+        "map185-comma-only",
+        _INGRESS117,
+        '_HOP_SEPARATORS = frozenset(" ,")\n',
+        '_HOP_SEPARATORS = frozenset(",")\n',
+        _K185,
+        (
+            f"{_SPLIT185}[loopback-issue-space-between]",
+            f"{_KEYED185}[ipv4-everything-spaces-in-a-chain-of-three]",
+            f"{_STORED185}[issue-space-before-the-last]",
+        ),
+    ),
+    # The separators at a line's end kept: the piece behind them is empty.
+    (
+        "map185-trailing-separators-kept",
+        _INGRESS117,
+        "        while end > 1 and line[end - 1] in _HOP_SEPARATORS:\n",
+        "        while False:\n",
+        _K185,
+        (
+            f"{_SPLIT185}[loopback-issue-trailing-comma-space]",
+            f"{_SPLIT185}[ipv4-everything-trailing-spaces]",
+            f"{_PRIVACY185}[203.0.113.8,-203.0.113.8]",
+        ),
+    ),
+    # The separators dropped at the line's end alone, never after a cut: a run of them
+    # between two addresses leaves an empty piece.
+    (
+        "map185-run-of-separators-a-piece",
+        _INGRESS117,
+        "    while True:\n        while end > 1 and line[end - 1] in _HOP_SEPARATORS:\n"
+        "            end -= 1\n",
+        "    while end > 1 and line[end - 1] in _HOP_SEPARATORS:\n        end -= 1\n"
+        "    while True:\n",
+        _K185,
+        (
+            f"{_SPLIT185}[loopback-issue-repeated-comma]",
+            f"{_STORED185}[issue-repeated-comma]",
+            f"{_PRIVACY185}[203.0.113.8, , 198.51.100.9-203.0.113.8]",
+        ),
+    ),
+    # Separators at the start dropped too (the issue's "skip every empty piece"): a leading
+    # comma no longer spoils the leftmost piece.
+    (
+        "map185-leading-separators-dropped",
+        _INGRESS117,
+        "            yield line[:end]\n",
+        '            yield line[:end].lstrip(" ,")\n',
+        _K185,
+        (
+            f"{_SPLIT185}[loopback-issue-leading-comma]",
+            f"{_SPLIT185}[ipv4-everything-leading-comma-behind-two]",
+            f"{_STORED185}[issue-leading-comma]",
+        ),
+    ),
+    # An empty line no piece at all: the walk goes on to the line before it.
+    (
+        "map185-empty-line-skipped",
+        _INGRESS117,
+        "    if end == 0:\n        yield line\n        return\n",
+        "    if end == 0:\n        return\n",
+        _K185,
+        (
+            f"{_SPLIT185}[loopback-lines-empty-last]",
+            f"{_SPLIT185}[ipv4-everything-lines-empty-between]",
+            f"{_STORED185}[lines-empty-last]",
+        ),
+    ),
+    # The lines joined into one before the cut, as `main` joined them.
+    (
+        "map185-lines-joined",
+        _INGRESS117,
+        _WALK185,
+        '        chain = _hops(", ".join(forwarded_for))\n',
+        _K185,
+        (f"{_SPLIT185}[loopback-lines-empty-last]", f"{_SPLIT185}[loopback-lines-comma-last]"),
+    ),
+    # The lines walked first to last.
+    (
+        "map185-lines-in-order",
+        _INGRESS117,
+        _WALK185,
+        "        chain = (hop for line in iter(forwarded_for) for hop in _hops(line))\n",
+        _K185,
+        (
+            f"{_SPLIT185}[loopback-lines-empty-first]",
+            f"{_SPLIT185}[ipv4-everything-lines-two-reversed]",
+        ),
+    ),
+    # The middleware joins the scope's lines into one, as `main` did.
+    (
+        "map185-scope-lines-joined",
+        _INGRESS117,
+        _SCOPE185,
+        '    return policy.resolve_client_address(peer, ", ".join(lines))\n',
+        _K185,
+        (f"{_KEYED185}[loopback-lines-empty-last]", f"{_STORED185}[lines-empty-last]"),
+    ),
+    # The middleware hands over the last line alone.
+    (
+        "map185-scope-last-line-only",
+        _INGRESS117,
+        _SCOPE185,
+        "    return policy.resolve_client_address(peer, *lines[-1:])\n",
+        _K185,
+        (f"{_KEYED185}[loopback-lines-two]", f"{_KEYED185}[ipv4-everything-lines-three]"),
+    ),
+]
+
+# --- #181, #182, #183: a hop is read as nginx reads it. Held by the rows in
+# tests/test_ingress.py whose expected clients are nginx's, measured in the web image built
+# from the PR's head, through the policy, the middleware and the app's stored address, and by
+# the leading-tab limit's test. Each case undoes one check of the hop grammar: the edge that
+# nginx never trims, a port's lower bound, its leading zeros and its upper bound, and the
+# trailing `::` nginx's IPv6 reader refuses, bracketed and not.
+_READ181 = _T117 + "test_a_hop_is_read_as_nginx_reads_it"
+_KEYED181 = _T117 + "test_the_rate_limit_address_for_a_hop_is_nginxs_client"
+_STORED181 = _T117 + "test_a_hops_audit_row_and_budget_key_are_nginxs_client"
+_LIMIT181 = _T117 + "test_a_leading_tab_never_reaches_the_api"
+_K181 = "hop_is_read or hop_is_nginx or hops_audit or leading_tab"
+_EDGE181 = '    if value != value.strip():\n        raise ValueError("nginx trims no hop")\n'
+_PORT182 = "    return 0 < len(digits) <= 5 and int(digits) <= 65535\n"
+_ZEROS182 = '    digits = port.lstrip("0")\n'
+_GAP183 = '    if address.endswith("::") and address.count(":") == _SEVEN_GROUPS_AND_A_GAP:\n'
+CASES += [
+    # A hop trimmed as `main` trimmed it: whatever `str.strip()` removes.
+    (
+        "map181-hop-trimmed",
+        _INGRESS117,
+        _EDGE181,
+        "",
+        _K181,
+        (
+            f"{_READ181}[loopback-181-09-trail-rightmost]",
+            f"{_READ181}[everything-181-85-both-middle]",
+            f"{_KEYED181}[documentation-181-a0-lead-rightmost]",
+            f"{_STORED181}[181-09-trail-rightmost]",
+            f"{_LIMIT181}[line-last-httptools]",
+        ),
+    ),
+    # Only the space nginx cuts at refused at an edge: a tab, a no-break space and the rest
+    # trimmed away.
+    (
+        "map181-only-spaces-refused",
+        _INGRESS117,
+        "    if value != value.strip():\n",
+        '    if value != value.strip(" "):\n',
+        _K181,
+        (
+            f"{_READ181}[documentation-181-1f-lead-alone]",
+            f"{_STORED181}[181-a0-lead-rightmost]",
+            f"{_STORED181}[round-1-space-tab]",
+        ),
+    ),
+    # A port of 0 read, as `main` read it.
+    (
+        "map182-port-zero-read",
+        _INGRESS117,
+        _PORT182,
+        '    return len(digits) <= 5 and int(digits or "0") <= 65535\n',
+        _K181,
+        (
+            f"{_READ181}[loopback-182-v4-0-rightmost]",
+            f"{_KEYED181}[everything-182-v6-00000-alone]",
+            f"{_STORED181}[182-v4-0-rightmost]",
+            f"{_STORED181}[round-1-port-0]",
+        ),
+    ),
+    # Leading zeros counted, as a setting's five digits are (`hostnames.is_port`): nginx reads
+    # a port of any length.
+    (
+        "map182-zeros-counted",
+        _INGRESS117,
+        _ZEROS182,
+        '    digits = port.lstrip("0") if len(port) <= 5 else port\n',
+        _K181,
+        (
+            f"{_READ181}[documentation-182-v4-000080-rightmost]",
+            f"{_KEYED181}[everything-182-v6-4301-zeros-80-middle]",
+            f"{_STORED181}[182-v4-000080-rightmost]",
+        ),
+    ),
+    # The upper bound one past 65535.
+    (
+        "map182-upper-bound",
+        _INGRESS117,
+        _PORT182,
+        "    return 0 < len(digits) <= 5 and int(digits) <= 65536\n",
+        _K181,
+        (
+            f"{_READ181}[everything-182-v4-65536-alone]",
+            f"{_KEYED181}[documentation-182-v6-0065536-rightmost]",
+        ),
+    ),
+    # Seven groups and a trailing `::` read, as Python reads them.
+    (
+        "map183-trailing-gap-read",
+        _INGRESS117,
+        _GAP183,
+        "    if False:\n",
+        _K181,
+        (
+            f"{_READ181}[loopback-183-bare-1:2:3:4:5:6:7::-rightmost]",
+            f"{_KEYED181}[everything-183-port-2001:db8:1:2:3:4:5::-alone]",
+            f"{_STORED181}[183-bare-1:2:3:4:5:6:7::-rightmost]",
+        ),
+    ),
+    # The address read with its brackets and port: a bracketed trailing `::` read.
+    (
+        "map183-brackets-kept",
+        _INGRESS117,
+        '    address = value.partition("]")[0]\n',
+        "    address = value\n",
+        _K181,
+        (
+            f"{_READ181}[loopback-183-port-1:2:3:4:5:6:7::-rightmost]",
+            f"{_KEYED181}[documentation-both-trailing-gap-port-commas-right]",
+        ),
+    ),
+    # A `::` for one group refused at the start too, where it also leaves eight colons:
+    # nginx reads it there.
+    (
+        "map183-leading-gap-refused",
+        _INGRESS117,
+        _GAP183,
+        '    if "::" in address and address.count(":") == _SEVEN_GROUPS_AND_A_GAP:\n',
+        _K181,
+        (
+            f"{_READ181}[loopback-183-bare-::2:3:4:5:6:7:8-alone]",
+            f"{_KEYED181}[everything-183-bracketed-::2:3:4:5:6:7:8-middle]",
+        ),
+    ),
+]
+
 # --- #176: the first-claim e2e spec's own database is never the configured one. The
 # helper the spec runs (`scripts/first_claim_database.py`) names it with `_first_claim`
 # after the configured name when that fits in the 63 bytes Postgres reads of a name, and

@@ -14,7 +14,10 @@ from tests.oidc_fake import FakeIdp, oidc_app
 pytestmark = pytest.mark.anyio
 
 # Literal cases shared by the pure resolver and both persisted refusal surfaces.
-# A malformed hop is a boundary: even a valid address to its left is not evidence.
+# A malformed hop is a boundary: even a valid address to its left is not evidence. A
+# run of separators is no hop at all: nginx cuts the chain past it, and so does the API
+# (#185; the three rows that said otherwise are nginx's client now, measured in the web
+# image under these networks beside loopback, from a loopback peer).
 _FORWARDING = [
     ("", "198.51.100.7"),
     ("203.0.113.8", "203.0.113.8"),
@@ -27,9 +30,9 @@ _FORWARDING = [
     ("not-an-ip-address", "198.51.100.7"),
     ("credential=query-marker", "198.51.100.7"),
     ("203.0.113.8, bad, 198.51.100.9", "198.51.100.9"),
-    ("203.0.113.8, , 198.51.100.9", "198.51.100.9"),
-    ("203.0.113.8,   , 198.51.100.9", "198.51.100.9"),
-    ("203.0.113.8,", "198.51.100.7"),
+    ("203.0.113.8, , 198.51.100.9", "203.0.113.8"),
+    ("203.0.113.8,   , 198.51.100.9", "203.0.113.8"),
+    ("203.0.113.8,", "203.0.113.8"),
     ("bad, 203.0.113.8, 198.51.100.9", "203.0.113.8"),
     ("[2001:db8::8", "198.51.100.7"),
     ("[2001:db8::8]trailing", "198.51.100.7"),
