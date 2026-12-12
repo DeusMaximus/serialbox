@@ -811,8 +811,9 @@ async def complete_login(
         candidates = await unbound_administrators(session)
         if len(candidates) != 1:
             # Several administrators left unbound: which one this identity is
-            # would be a guess. `recovery list-principals` and a rebind of all
-            # but one is the way through; nothing here picks.
+            # would be a guess, and nothing here picks. Nothing shipped binds one of
+            # them either: a rebind clears a binding and never makes one, and refuses
+            # while another administrator is unbound (#190). #162 owns the way out.
             raise await _refuse_identity(
                 session, request, subject, reason=f"unbound_administrators={len(candidates)}"
             )
@@ -927,11 +928,15 @@ NOT_AN_ADMINISTRATOR = (
     "claim binds only an administrator, and this command never gives a principal a "
     "role (`list-principals` shows each role)"
 )
+#: In OIDC mode, while another administrator holds no binding (#121). It names no step to
+#: take (#190): with two administrators that hold none, the claim refuses as this command
+#: does, and nothing shipped binds either, so it says what a claim binds and what this
+#: command cannot do, never a remedy that has not been driven. #162 owns the way out.
 ANOTHER_ADMINISTRATOR_UNBOUND = (
-    "another administrator already holds no OIDC binding, and the one setup token "
-    "cannot say which of two it is for: finish that claim first (sign in at the "
-    "provider with the setup token the API prints at its start), then run this again "
-    "(`list-principals` shows which administrators are bound)"
+    "another administrator already holds no OIDC binding, so rebind-oidc changed "
+    "nothing: a claim binds an administrator only while exactly one holds no binding, "
+    "and rebind-oidc cannot choose between two that hold none (`list-principals` shows "
+    "which administrators are bound)"
 )
 #: Named by neither flag, on an instance where no principal holds a binding (#160): there
 #: is no binding to clear, so the command changes nothing. It is not a way to sign every
