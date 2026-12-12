@@ -9681,6 +9681,102 @@ CASES += [
     ),
 ]
 
+# --- #158: the argparse-template check holds every 3.12 release it was read against.
+# A template the running argparse builds and no row holds is refused on any release; a
+# row it cannot build passes only on a release older than the one `SINCE` names as first
+# building it. Held by the check run on the running interpreter, and by the rows that hand
+# it each release's measured set, on whichever interpreter runs the suite. Reading the
+# running interpreter's release has no case: on 3.12.7 and later argparse builds every
+# row, so any release read there passes, and the harness's cases hold on every release.
+_SIC158 = ROOT / "tests/test_sign_in_changes.py"
+_RUNNING158 = _SIC + "test_every_refusal_argparse_can_raise_the_parser_has_looked_at"
+_HOLDS158 = _SIC + "test_the_table_holds_each_release_it_was_read_against"
+_REFUSED158 = _SIC + "test_a_row_a_release_cannot_build_is_refused_unless_a_later_one_added_it"
+_K158 = "argparse or read_against or later_one_added"
+_EXCUSE158 = "        if not (template in SINCE and release < SINCE[template])\n"
+CASES += [
+    # A template argparse adds, which no row holds: the running check refuses it.
+    (
+        "arg158-template-added",
+        _SIC158,
+        "    source = inspect.getsource(argparse)\n",
+        "    source = inspect.getsource(argparse) + \"_('a refusal nobody has looked at: %r')\"\n",
+        _K158,
+        (_RUNNING158,),
+    ),
+    # A row gone that argparse builds: the same template, now one no row holds.
+    (
+        "arg158-row-removed",
+        _SIC158,
+        '    "conflicting subparser: %s": _BUILT,\n',
+        "",
+        _K158,
+        (_RUNNING158,),
+    ),
+    # A template no row holds left unsaid.
+    (
+        "arg158-unheld-unchecked",
+        _SIC158,
+        "        for template in sorted(built - set(ARGPARSE_TEMPLATES))\n",
+        "        for template in sorted(set[str]())\n",
+        _K158,
+        (f"{_HOLDS158}[3.12.0]", f"{_HOLDS158}[3.12.16]"),
+    ),
+    # The check before #158: every row argparse cannot build refused, whatever the release.
+    (
+        "arg158-every-lack-refused",
+        _SIC158,
+        _EXCUSE158,
+        "        if True\n",
+        _K158,
+        (f"{_HOLDS158}[3.12.0]", f"{_HOLDS158}[3.12.3]", f"{_HOLDS158}[3.12.6]"),
+    ),
+    # Every row argparse cannot build ignored, whatever it is and whatever the release.
+    (
+        "arg158-every-lack-ignored",
+        _SIC158,
+        _EXCUSE158,
+        "        if False\n",
+        _K158,
+        (f"{_REFUSED158}[refusal-on-3.12.16]", f"{_REFUSED158}[3.12.6-as-3.12.7]"),
+    ),
+    # A row `SINCE` names excused on any release.
+    (
+        "arg158-release-unread",
+        _SIC158,
+        _EXCUSE158,
+        "        if not (template in SINCE)\n",
+        _K158,
+        (f"{_REFUSED158}[3.12.2-as-3.12.3]", f"{_REFUSED158}[dropped-by-3.13.0]"),
+    ),
+    # The release `SINCE` names excused too.
+    (
+        "arg158-since-inclusive",
+        _SIC158,
+        _EXCUSE158,
+        "        if not (template in SINCE and release <= SINCE[template])\n",
+        _K158,
+        (f"{_REFUSED158}[3.12.2-as-3.12.3]", f"{_REFUSED158}[3.12.6-as-3.12.7]"),
+    ),
+    # `SINCE` naming a release after the one that first builds the row, and one before.
+    (
+        "arg158-since-late",
+        _SIC158,
+        '    "subcommands": (3, 12, 7),\n',
+        '    "subcommands": (3, 12, 8),\n',
+        _K158,
+        (f"{_REFUSED158}[3.12.6-as-3.12.7]",),
+    ),
+    (
+        "arg158-since-early",
+        _SIC158,
+        '    "subcommands": (3, 12, 7),\n',
+        '    "subcommands": (3, 12, 6),\n',
+        _K158,
+        (f"{_HOLDS158}[3.12.6]",),
+    ),
+]
+
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.
 TEST_FILES = ["tests"]

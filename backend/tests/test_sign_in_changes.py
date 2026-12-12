@@ -2361,10 +2361,12 @@ def test_the_parsers_help_and_usage_are_unchanged(speaker):
     assert _process([speaker, "--help"] if speaker else ["--help"]) == (0, _help(speaker), "")
 
 
-#: Every message argparse (3.12) can build, by its template's first literal, and what
-#: becomes of it here: the rows that drive it, or why this parser never raises it. A
-#: template argparse adds, or one it drops, fails the check below, so a new Python
-#: cannot add a refusal nobody has looked at.
+#: Every message argparse can build, by its template's first literal, as the 3.12
+#: releases in `CHECKED_AGAINST` build them, and what becomes of it here: the rows that
+#: drive it, or why this parser never raises it. A template the running argparse can
+#: build and no row holds fails the check below, so a new Python cannot add a refusal
+#: nobody has looked at (#119). A row the running argparse cannot build fails it too,
+#: unless `SINCE` names a later release as the first to build it (#158).
 _NOT_A_REFUSAL = "help text, or the frame every refusal is written in"
 _BUILT = "raised while a parser is built, never by a command line"
 ARGPARSE_TEMPLATES: dict[str, tuple[str, ...] | str] = {
@@ -2439,6 +2441,34 @@ DECLARED_NAMES = [
 ]
 
 
+#: The Python releases whose argparse source the table was read against (#158).
+CHECKED_AGAINST = "3.12.0 to 3.12.16"
+#: The rows not every release in `CHECKED_AGAINST` builds, each with the first release
+#: whose argparse passes its literal to `_()`. Each is help text: every one of these
+#: releases builds the same refusals.
+SINCE: dict[str, tuple[int, int, int]] = {
+    " (default: %(default)s)": (3, 12, 3),
+    "%(heading)s:": (3, 12, 3),
+    "show program's version number and exit": (3, 12, 3),
+    "subcommands": (3, 12, 7),
+}
+#: The rows each release's argparse cannot build, measured from its source, for the
+#: first and last release of each set (#158). Written out, never read from `SINCE`.
+_HELP_SINCE_3_12_3 = (
+    " (default: %(default)s)",
+    "%(heading)s:",
+    "show program's version number and exit",
+)
+LACKS: dict[tuple[int, int, int], tuple[str, ...]] = {
+    (3, 12, 0): (*_HELP_SINCE_3_12_3, "subcommands"),
+    (3, 12, 2): (*_HELP_SINCE_3_12_3, "subcommands"),
+    (3, 12, 3): ("subcommands",),
+    (3, 12, 6): ("subcommands",),
+    (3, 12, 7): (),
+    (3, 12, 16): (),
+}
+
+
 def _argparse_templates() -> set[str]:
     """The first literal of each string argparse passes to `_()` or `ngettext()`."""
     source = inspect.getsource(argparse)
@@ -2449,14 +2479,76 @@ def _argparse_templates() -> set[str]:
     }
 
 
+def _unlooked_at(built: set[str], release: tuple[int, int, int]) -> list[str]:
+    """What the table misses of an argparse that builds `built` on Python `release`, one
+    sentence for each: a template no row holds, and a row it cannot build that no later
+    release is named as adding. Empty when the table holds that argparse."""
+    python = "Python " + ".".join(map(str, release))
+    said = [
+        f"argparse on {python} can build {template!r}, which no row of the table holds "
+        f"(it was read against {CHECKED_AGAINST})"
+        for template in sorted(built - set(ARGPARSE_TEMPLATES))
+    ]
+    return said + [
+        f"argparse on {python} cannot build {template!r}, which the table holds and "
+        f"names no later release as adding"
+        for template in sorted(set(ARGPARSE_TEMPLATES) - built)
+        if not (template in SINCE and release < SINCE[template])
+    ]
+
+
 def test_every_refusal_argparse_can_raise_the_parser_has_looked_at():
-    """The table above holds every message argparse can build, and each refusal is
-    either driven by a row or never raised by this parser, with the reason (#119)."""
-    assert set(ARGPARSE_TEMPLATES) == _argparse_templates()
+    """The table above holds every message the running argparse can build, and each
+    refusal is either driven by a row or never raised by this parser, with the reason
+    (#119). A row it cannot build is one a later release added (#158)."""
+    assert set(SINCE) <= set(ARGPARSE_TEMPLATES)
+    assert _unlooked_at(_argparse_templates(), sys.version_info[:3]) == []
     rows = {row for row, *_ in PARSER_ROWS}
     for template, fate in ARGPARSE_TEMPLATES.items():
         if isinstance(fate, tuple):
             assert fate and set(fate) <= rows, template
+
+
+_RELEASES = [pytest.param(r, lacks, id=".".join(map(str, r))) for r, lacks in LACKS.items()]
+#: A template no argparse builds, put where a later Python could add one.
+_UNSEEN = "a refusal nobody has looked at: %r"
+#: A refusal every release builds.
+_CALLABLE = ("%r is not callable",)
+
+
+@pytest.mark.parametrize(("release", "lacks"), _RELEASES)
+def test_the_table_holds_each_release_it_was_read_against(release, lacks):
+    """On whichever Python runs the suite, the check holds the argparse each release
+    builds: it misses nothing of it, and refuses a template no row holds (#158)."""
+    built = set(ARGPARSE_TEMPLATES) - set(lacks)
+    assert _unlooked_at(built, release) == []
+    assert _unlooked_at(built | {_UNSEEN}, release) == [
+        f"argparse on Python {'.'.join(map(str, release))} can build {_UNSEEN!r}, which "
+        f"no row of the table holds (it was read against {CHECKED_AGAINST})"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("release", "lacks", "refused"),
+    [
+        pytest.param((3, 12, 3), LACKS[(3, 12, 2)], _HELP_SINCE_3_12_3, id="3.12.2-as-3.12.3"),
+        pytest.param((3, 12, 7), LACKS[(3, 12, 6)], ("subcommands",), id="3.12.6-as-3.12.7"),
+        pytest.param((3, 13, 0), ("subcommands",), ("subcommands",), id="dropped-by-3.13.0"),
+        pytest.param((3, 12, 16), _CALLABLE, _CALLABLE, id="refusal-on-3.12.16"),
+        pytest.param((3, 12, 0), _CALLABLE, _CALLABLE, id="refusal-on-3.12.0"),
+    ],
+)
+def test_a_row_a_release_cannot_build_is_refused_unless_a_later_one_added_it(
+    release, lacks, refused
+):
+    """A row an argparse cannot build passes only on a release older than the one
+    `SINCE` names: an older argparse given a later release's number, a template a later
+    Python drops, and a refusal no release lacks are each refused, by name (#158)."""
+    assert _unlooked_at(set(ARGPARSE_TEMPLATES) - set(lacks), release) == [
+        f"argparse on Python {'.'.join(map(str, release))} cannot build {template!r}, "
+        f"which the table holds and names no later release as adding"
+        for template in sorted(refused)
+    ]
 
 
 def _filled(template: str) -> str:

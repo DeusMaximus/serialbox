@@ -42,6 +42,39 @@ Template:
 
 ---
 
+## 2026-12-12 — Claude (Opus 5.5), lane 1 worker on the second host — #158 the argparse-template check holds every 3.12 release
+- **Done:**
+  - PR #195 (closes #158), branch `158-argparse-template-test-patch-release`. Test code and its harness
+    only: nothing under `backend/app/`, `.python-version`, CI or `backend/Dockerfile`.
+    **Merged:** `e5c62e5`, at head `94704a7`, on the owner's word.
+  - `tests/test_sign_in_changes.py`: the argparse-template check is a property, not an equality. A
+    template the running argparse builds and no row holds is refused on any release; a row it cannot
+    build passes only below the release `SINCE` names as first building it. `CHECKED_AGAINST`
+    (3.12.0 to 3.12.16) and `LACKS` (each release's measured set, written out) are literals; two new
+    tests (11 rows) hand the check each set, so CI's 3.12.16 holds the older releases' logic too.
+  - 9 `arg158-` mutation cases; the harness holds 1301 on `main` after this merge.
+- **Decisions:**
+  - Remedy 3, narrowed by `SINCE` so a row no argparse builds cannot stand for ever. Not remedy 2: a
+    distribution's build (the second host's 3.12.3 is one) can change the set without changing the
+    release number. Not remedy 1: the owner's, and not needed.
+  - No harness case for reading the running release: on 3.12.7 and later every row is built, so only an
+    older interpreter could kill it. Recorded as explicitly untested.
+- **State:**
+  - 3.12 template sets: 34 (3.12.0–2), 37 (3.12.3–6), 38 (3.12.7–16); no release drops one.
+  - Worker's suite at `94704a7`: 8712 passed, 1 xfailed on 3.12.3 and on 3.12.16. CI green at `94704a7`.
+    The orchestrator ran the argparse tests and all 9 mutants (killed) on 3.12.12.
+  - Codex connector: first pass at `94704a7`, no findings. No migration. The second host is clean.
+  - #192, a second filing of #158 made by the orchestrator in error, is closed as a duplicate.
+- **Waiting on the owner:** nothing from this lane.
+- **In flight:** PR #193 (#184, lane 1): briefed GO at `ec03196`, a wording P3 and the #185 tab sentences
+  being fixed in the PR. PR #194 (#169, lane 2): briefed GO at `013e14b`, a rule 20 log leak (P3) being
+  fixed in the PR, then a re-check round on GPT-6 Sol (the fallback, after a refusal on GPT-6.1 Sol).
+  Both must take `main` in for the counts row, measured.
+- **Next:**
+  - #154 is the last before-M1 issue not started. #190 is decided (the sentence only; recovery path
+    with the second-administrator feature) and, with #153 and #177, shares `test_sign_in_changes.py`:
+    one at a time.
+
 ## 2026-12-12 — Claude (Opus 5.5), lane 1 worker on the second host — #178 a settings-refusal test's child reaches the suite's own database
 - **Done:**
   - PR #189 (closes #178), branch `178-settings-refusal-children-database`. Test code and its harness
@@ -141,21 +174,3 @@ Template:
 - **Next:**
   - `oidc.py` and `tests/test_sign_in_changes.py` are shared with #153, #158, #177 and #190: one at a time.
   - Open PRs take `main` in with a merge commit; the counts row will conflict (`main` holds 1258).
-
-## 2026-12-11 — Claude (Opus 5.5), lane 1 worker on the second host — #170 the suite refuses a database it did not choose
-- **Done:**
-  - PR #173 (closes #170), head `f00a06c`, branch `170-suite-refuses-other-database`. Test code and its harness only: nothing under `backend/app/` or `backend/alembic/` changed.
-  - **Merged:** `f6f4906` on 2026-12-11, on the owner's word, at `f00a06c`.
-  - `backend/tests/conftest.py` ends the session (`pytest.exit`, status 4, a fixed sentence) before it creates, migrates or empties anything unless the database is the one it chose: the chosen name against the configured one as Postgres reads a name (63 bytes); no query option on either URL; the engine's, the sessions' and Alembic's URLs against the chosen URL; and each connection asked `pg_catalog.current_database()`, before the migration, on every connection Alembic opens, and in cleanup on the session the deletes use.
-  - `tests/test_suite_database.py` (27 tests, each a nested session against a seeded throwaway stand-in, asserting its final state); 16 `guard170-` mutation cases; the harness holds 1249.
-- **Decisions:**
-  - Four review passes: the Codex connector's P2 at `ee8e5a7`; briefed round 1 GO with four P3s, folded in on the owner's word with a fifth the orchestrator found (a `?database=` query option); round 2 NO-GO (connection arguments under the chosen URL); round 3 NO-GO (a `search_path` shadow of `current_database()`). Rounds 1 to 3 were GPT-6 Sol with Daybreak Blue, after GPT-6.1 Sol refused round 1.
-  - The owner chose no round 4: the orchestrator checked the one-name fix `2b56acd` itself (the diff, the file at 27 passed, `guard170-identity-unqualified` RED) and replayed both later merges of `main`.
-  - Where the guard stops, stated in the PR's Deliberate calls: it does not hold a test that replaces the cleanup's tables with foreign tables, a custom pool class, or another server holding a database of the same name.
-- **State:**
-  - CI green at `f00a06c`. The dev database was checked read-only after every round and is as the 2026-12-10 incident left it.
-  - No migration. The second host's lane databases, stand-ins and `db` container are the worker's to remove; its worktree for this branch can go once it reports.
-- **Waiting on the owner:** nothing from this issue.
-- **Next:**
-  - #178 (the settings-refusal test's `migrate` row) depended on this and is launchable; #176 (the first-claim e2e helper and a 63-byte configured name) is its frontend sibling.
-  - `.agents/review-brief.md`'s line on scratch tests under `backend/tests/` stays: the guard is the backstop, not the procedure.
