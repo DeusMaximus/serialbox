@@ -42,6 +42,37 @@ Template:
 
 ---
 
+## 2026-12-12 — Claude (Opus 5.5), lane 1 worker on the second host — #178 a settings-refusal test's child reaches the suite's own database
+- **Done:**
+  - PR #189 (closes #178), branch `178-settings-refusal-children-database`. Test code and its harness
+    only: nothing under `backend/app/` or `backend/alembic/` changed.
+    **Merged:** `530a253`, at head `4a54885`, on the owner's word.
+  - `tests/test_settings_errors.py`: one `_child_env` gives every child of the `migrate`, recovery and
+    api rows, and of the api's start, `POSTGRES_DB` set to the chosen database's name. Each child's
+    environment is asserted before it runs. Two new tests hold every row (69) and the literal list of
+    the four rows that blank `DATABASE_URL`.
+  - `tests/child_database.py` (new helper) reads an environment as the child does, names as Postgres
+    reads them; `tests/test_child_database.py` has 24 tests for it. The `alembic` and recovery
+    subprocess tests in `test_database_url.py`, `test_outside_logging.py` and `test_suite_database.py`
+    assert it too.
+  - 9 `child178-` mutation cases; the harness holds 1292 on `main` after this merge.
+- **Decisions:**
+  - The chosen test database's name, not a nonexistent one. Every row gets `POSTGRES_DB`.
+  - The helper answers "configured" wherever the child would read something the test cannot see.
+  - The acceptance mutant was shown by hand against a stand-in role and database (table in the PR body).
+- **State:**
+  - Codex: P2 at `932238c` fixed in `5961927`; second pass clean. Two merges of `main` after it, each
+    replayed by the orchestrator (harness cases unaltered; the counts row the only other hand-resolved
+    text). CI green at `4a54885`. The orchestrator re-ran the new tests and one mutant at `1ad1d22`.
+  - Full suite on the second host at `932238c`: 5739 passed, 1 xfailed, 1 failed: the argparse-template
+    test in `test_sign_in_changes.py`, untouched here, on that host's Python 3.12.3. Filed as #192.
+  - No migration. The second host's lane databases, stand-in and role are dropped and its `db`
+    container stopped.
+- **Waiting on the owner:** nothing from this lane. #190 awaits a decision on its recovery path.
+- **Next:**
+  - Both lanes and the second host are free. Before M1: #184 (decided, ready), #158, #169, #154, and
+    #190 once decided. #153, #158, #177, #190 and #192 share `test_sign_in_changes.py`: one at a time.
+
 ## 2026-12-12 — Claude (Opus 5.5), lane 1 worker — #176 the first-claim e2e helper never drops the configured database
 - **Done:**
   - PR #191 (closes #176), branch `176-first-claim-helper-database-name`.
@@ -128,22 +159,3 @@ Template:
 - **Next:**
   - #178 (the settings-refusal test's `migrate` row) depended on this and is launchable; #176 (the first-claim e2e helper and a 63-byte configured name) is its frontend sibling.
   - `.agents/review-brief.md`'s line on scratch tests under `backend/tests/` stays: the guard is the backstop, not the procedure.
-
-## 2026-12-11 — Claude (Opus 5.5), lane 1 worker — #160 rebind-oidc naming no principal refuses where nobody is bound
-- **Done:**
-  - PR #180 (closes #160), head `b801567`, branch `160-rebind-nobody-bound-refuses`.
-  - **Merged:** `283178e` on 2026-12-11, on the owner's word, at `b801567`. Briefed round 1 (GPT-6.1 Sol) was GO at `dc1c83e` with one P3; the head after it is a merge of `main` at `fb0b28c`, replayed by the orchestrator (the counts row was the one hand edit). The orchestrator ran `nobody160-grants-purged-before-the-refusal` at the head (RED). Worktree and branches removed.
-  - `oidc.recovery_rebind_oidc`: when no principal is named, the bound principals are read under the write gate. If none is bound, it raises `RecoveryError(NOBODY_BOUND)` before any write. No code change in `recovery.py`; no rule text changed.
-  - 17 new test runs in `tests/test_sign_in_changes.py`; 6 `nobody160-*` mutation cases; the harness holds 1233.
-- **Decisions:**
-  - The refusal writes no security event, following #121.
-  - `NOBODY_BOUND` is decided before #121's role and other-administrator checks.
-  - The checks that allowed for no target stay in place, since #121's and #159's mutation cases match that code by exact text.
-- **State:**
-  - CI green at `b801567`; suite 5619 passed, 1 xfailed.
-  - No migration. Lane database dropped; the dev database was not touched.
-  - #180's harness block sits before #149's block, not at the end of the file.
-- **Waiting on the owner:** nothing from this issue.
-- **Next:**
-  - #187, filed from round 1's P3 with the owner's decision in it: `rebind-oidc --principal` naming an administrator with no binding refuses and writes nothing. It shares `oidc.py` and `tests/test_sign_in_changes.py` with #153, #158 and #177.
-  - PR #173 (#170) and PR #186 (#185, which on the owner's word now also closes #181, #182 and #183) each take `main` in with a merge commit before they merge.
