@@ -3750,6 +3750,113 @@ async def test_a_hop_only_nginx_reads_is_kept_as_nginxs_address_in_the_bundle(ch
     assert nginx != _TRUSTED_PEER
 
 
+#: What the bundled API keeps when the bundled header is not nginx's address (rule 22): a
+#: request that reaches it from a Compose-network peer without the web image, the flag still
+#: on. An absent or empty header falls through to the API's own walk, which reads a trusted
+#: peer's chain and stops at once at an untrusted one; a header that is no address keeps the
+#: raw peer and walks nothing. (id, the header's value or None, the peer trusted, the client.)
+BUNDLED_FALLTHROUGH = [
+    ("absent-trusted-peer", None, True, "198.51.100.8"),
+    ("empty-trusted-peer", "", True, "198.51.100.8"),
+    ("unreadable-trusted-peer", "not-an-address", True, "172.20.0.4"),
+    ("absent-untrusted-peer", None, False, "172.20.0.4"),
+    ("empty-untrusted-peer", "", False, "172.20.0.4"),
+    ("unreadable-untrusted-peer", "not-an-address", False, "172.20.0.4"),
+]
+
+
+@pytest.mark.parametrize(
+    ("header", "peer_trusted", "expected"),
+    [row[1:] for row in BUNDLED_FALLTHROUGH],
+    ids=[row[0] for row in BUNDLED_FALLTHROUGH],
+)
+async def test_the_bundled_api_walks_the_chain_only_when_the_header_is_absent_or_empty(
+    header, peer_trusted, expected
+):
+    captured = {}
+
+    async def inner(scope, receive, send):
+        captured["address"] = scope["state"][CLIENT_ADDRESS_KEY]
+
+    async def send(message):
+        pass
+
+    headers = [(b"x-forwarded-for", b"198.51.100.8, 192.0.2.1"), (b"host", b"localhost")]
+    if header is not None:
+        headers.append((BUNDLED_CLIENT_HEADER.encode(), header.encode("latin-1")))
+    trusted = "127.0.0.1,192.0.2.0/24" + (",172.20.0.4" if peer_trusted else "")
+    scope = {"type": "http", "method": "GET", "path": "/", "client": _WEB_PEER, "headers": headers}
+    policy = IngressPolicy.from_settings(
+        make_settings(trusted_proxies=trusted, serialbox_bundled_ingress=True)
+    )
+    await ForwardedClientMiddleware(inner, policy)(scope, None, send)
+    assert captured["address"] == expected
+
+
+#: The #185 tab limits in the bundled stack (rule 22): what the web image's nginx handed
+#: upstream for a chain whose value starts or ends with a tab, captured by a recorder behind
+#: its `/api/` location, in the image built from this PR's head (nginx 1.27.5), the same under
+#: `127.0.0.1` and `127.0.0.1,192.0.2.0/24` trusted. nginx stopped at the trusted address in
+#: each and wrote it into `X-Serialbox-Client-Address`; the tab travels on inside
+#: `X-Forwarded-For` alone. Literals; the records are in the PR body. (id, the
+#: `X-Forwarded-For` value nginx sent on, the bundled header's value.)
+BUNDLED_TAB_CAPTURES = [
+    ("lead-alone", " \t192.0.2.1, 127.0.0.1", "127.0.0.1"),
+    ("lead-leftmost", " \t198.51.100.8, 192.0.2.1, 192.0.2.1", "192.0.2.1"),
+    ("trail", " 198.51.100.8, 192.0.2.1\t, 127.0.0.1", "127.0.0.1"),
+]
+
+
+class _WebTransport(_Transport):
+    """A connection from the web container, as the bundled API's socket sees one."""
+
+    def get_extra_info(self, name, default=None):
+        return {"peername": _WEB_PEER, "sockname": ("172.20.0.5", 8000)}.get(name, default)
+
+
+@pytest.mark.parametrize("http", ["httptools", "h11"])
+@pytest.mark.parametrize(("trusted", "column"), GRAMMAR_TRUST_ROWS[:2])
+@pytest.mark.parametrize(
+    ("forwarded", "nginx"),
+    [row[1:] for row in BUNDLED_TAB_CAPTURES],
+    ids=[row[0] for row in BUNDLED_TAB_CAPTURES],
+)
+async def test_the_bundled_api_keeps_nginxs_address_whatever_its_parser_does_to_a_tab(
+    forwarded, nginx, trusted, column, http
+):
+    """The request nginx sent on, as captured, read by each of uvicorn's parsers into the
+    middleware with the flag on: the address kept is the one nginx wrote, under httptools,
+    which the shipped command runs, and under h11, which removes a trailing tab too."""
+    captured = {}
+
+    async def inner(scope, receive, send):
+        captured["address"] = scope["state"][CLIENT_ADDRESS_KEY]
+        await send({"type": "http.response.start", "status": 204, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    policy = IngressPolicy.from_settings(
+        make_settings(trusted_proxies=trusted, serialbox_bundled_ingress=True)
+    )
+    app = ForwardedClientMiddleware(inner, policy)
+    config = uvicorn.Config(
+        app=app, http=http, lifespan="off", proxy_headers=False, log_config=None
+    )
+    config.load()
+    protocol = config.http_protocol_class(config=config, server_state=ServerState(), app_state={})
+    transport = _WebTransport()
+    protocol.connection_made(transport)
+    protocol.data_received(
+        (
+            "GET /health HTTP/1.1\r\nHost: localhost\r\n"
+            f"X-Forwarded-For:{forwarded}\r\nX-Forwarded-Proto: http\r\n"
+            f"X-Serialbox-Client-Address: {nginx}\r\nConnection: close\r\n\r\n"
+        ).encode("latin-1")
+    )
+    await asyncio.wait_for(transport.closed.wait(), 5)
+    assert transport.written.startswith(b"HTTP/1.1 204 ")
+    assert captured["address"] == nginx
+
+
 # --- #110: a host setting is judged whole, by the API and by the script alike ---------
 
 #: A credential of the kind a password manager makes, where a host entry's parts go.

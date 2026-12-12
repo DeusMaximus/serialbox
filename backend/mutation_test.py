@@ -9317,6 +9317,9 @@ _STORED184 = _T117 + "test_a_hop_only_nginx_reads_is_kept_as_the_walks_trusted_a
 _K184 = "only_nginx or nginx_only or limit_ends"
 _BUNDLED184 = _T117 + "test_the_bundled_api_keys_a_hop_only_nginx_reads_on_nginxs_address"
 _BUNDLEKEPT184 = _T117 + "test_a_hop_only_nginx_reads_is_kept_as_nginxs_address_in_the_bundle"
+_FALLTHROUGH184 = (
+    _T117 + "test_the_bundled_api_walks_the_chain_only_when_the_header_is_absent_or_empty"
+)
 _READ184 = "    ip = _parse_ip(value)\n"
 CASES += [
     # An octet's leading zeros dropped, as nginx's `ngx_inet_addr` reads them.
@@ -9384,8 +9387,9 @@ CASES += [
             f"{_STORED184}[184-colon-after-rightmost]",
         ),
     ),
-    # The bundled header ignored: the bundled API walks the chain itself and keeps the trusted
-    # address, where rule 22 says it keeps the address nginx read.
+    # The bundled header ignored: the bundled API falls back to its own resolver, whose answer
+    # (the untrusted web container's socket peer in the named rows) is not the address nginx
+    # read, which rule 22 says it keeps.
     (
         "map184-bundled-header-ignored",
         _INGRESS117,
@@ -9396,6 +9400,25 @@ CASES += [
             f"{_BUNDLED184}[loopback-184-padded-octet-rightmost]",
             f"{_BUNDLEKEPT184}[184-colon-after-rightmost]",
         ),
+    ),
+    # A bundled header that is no address walked past, to the API's own walk: rule 22 says it
+    # keeps the raw peer.
+    (
+        "map184-unreadable-header-walked",
+        _INGRESS117,
+        "                return peer\n",
+        "                pass\n",
+        "walks_the_chain_only_when",
+        (f"{_FALLTHROUGH184}[unreadable-trusted-peer]",),
+    ),
+    # An empty bundled header believed, so it never falls through to the walk.
+    (
+        "map184-empty-header-believed",
+        _INGRESS117,
+        "        if bundled:\n",
+        "        if bundled is not None:\n",
+        "walks_the_chain_only_when",
+        (f"{_FALLTHROUGH184}[empty-trusted-peer]",),
     ),
 ]
 
