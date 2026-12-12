@@ -42,6 +42,30 @@ Template:
 
 ---
 
+## 2026-12-12 — Claude (Opus 5.5), lane 1 worker — #176 the first-claim e2e helper never drops the configured database
+- **Done:**
+  - PR #191 (closes #176), branch `176-first-claim-helper-database-name`.
+    **Merged:** `1c0a9d5`, at head `a6214e2`, on the owner's word.
+  - The helper moved from a string inside the spec to `backend/scripts/first_claim_database.py`, so a
+    backend test can run it. `own_name` bounds its database name to 63 bytes with a digest; `own_url`
+    refuses, before connecting, a derived name that reads as the configured one.
+  - `tests/test_first_claim_database.py` (27 tests); `frontend/e2e/first-claim.spec.ts` runs the script.
+  - 8 `fcdb176-` mutation cases; the harness holds 1283 on `main` after this merge.
+- **Decisions:** (approved by the owner at merge)
+  - The helper also refuses a configured URL that carries a query option or names no database. A
+    developer whose URL needs an option such as `?ssl=` cannot run this spec.
+  - One Layout line in `AGENTS.md` for the new script.
+- **State:**
+  - Codex connector clean at `2182281`; no briefed round owed. After it, a merge of `main` at `276114a`
+    (replayed by the orchestrator: both sides' harness cases unaltered, the counts row and its
+    paragraph the only other hand-resolved text). CI green at `a6214e2`.
+  - No migration. Lane database dropped; worktree and branch removed.
+- **Waiting on the owner:** nothing from this lane. PR #189 (#178) is approved and merges next, after
+  taking `main` in. #190 awaits a decision on its recovery path.
+- **Next:**
+  - #184 can start (decided: a known limit in rule 22 with a pinned test). #192 filed: the
+    argparse-template test's table matches only some Python 3.12 patch releases.
+
 ## 2026-12-12 — Claude (Opus 5.5), lane 2 worker — #185 (+ #181, #182, #183) a forwarded chain is cut and its hops read as nginx does
 - **Done:**
   - PR #186 (closes #185, #181, #182, #183), branch `185-forwarded-chain-split`.
@@ -123,22 +147,3 @@ Template:
 - **Next:**
   - #187, filed from round 1's P3 with the owner's decision in it: `rebind-oidc --principal` naming an administrator with no binding refuses and writes nothing. It shares `oidc.py` and `tests/test_sign_in_changes.py` with #153, #158 and #177.
   - PR #173 (#170) and PR #186 (#185, which on the owner's word now also closes #181, #182 and #183) each take `main` in with a merge commit before they merge.
-
-## 2026-12-11 — Claude (Opus 5.5), lane 2 worker — #150 a dotted 255.255.255.255 is a hop neither nginx nor the API reads
-- **Done:**
-  - PR #179 (closes #150), head `df3fa77`, branch `150-dotted-broadcast-hop`.
-  - **Merged:** `9a56aa2` on 2026-12-11, on the owner's word, at `df3fa77`, with rule 22's new sentence approved with it. Briefed round 1 (GPT-6.1 Sol) was GO with one P3; the reviewer built the web image from the head and compared nginx with the API on 1,814 chains. The orchestrator ran `map150-dotted-broadcast-read` at the head (RED). Worktree and branches removed.
-  - `app/ingress.py`:
-    - `_parse_hop` reads an `X-Forwarded-For` hop by nginx's grammar: no hop with a dot whose last 32 bits are all set.
-    - The walk tests the parsed address (`IngressPolicy.trusts`, new) and never re-parses its own spelling.
-    - The raw peer and the bundled header are read whole.
-  - 86 new tests in `tests/test_ingress.py`; 46 red / 40 green on `main` at `7a845d0`.
-  - 8 `map150-` cases; two `map117-` cases re-anchored. The harness holds 1227.
-- **Decisions:** the seven Deliberate calls in the PR body. Only the broadcast is fixed; the other classes the sweep found are issues.
-- **State:**
-  - CI green at `df3fa77`; suite 5602 passed, 1 xfailed, locally and in CI.
-  - Lane database dropped; Docker image, containers and scratch worktrees removed. No migration.
-- **Waiting on the owner:** #184's decision (nginx reads hops the API refuses: which side changes, or a declared limit in rule 22). It carries the `owner` label and is not ready until then.
-- **Next:**
-  - Filed from this PR, all M0, rule 22, `briefed-review` with a Docker leg, and all sharing `app/ingress.py` and `tests/test_ingress.py` (so no two share a wave, nor with #131 or #133): #181 (non-space whitespace at a hop's edge), #182 (port `0`; reuses `hostnames.is_port`), #183 (seven groups and a trailing `::`), #184 (the other direction), #185 (how a chain is split: the reviewer's finding).
-  - PR #173 (#170) and PR #180 (#160) each add to `mutation_test.py` and the counts row: each takes `main` in with a merge commit before it merges.
