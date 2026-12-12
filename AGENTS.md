@@ -467,10 +467,24 @@ mechanism.
     is tested as its IPv4 address, against the IPv4 networks alone, and the client is
     spelled as nginx spells it (#117). A dotted `255.255.255.255`, bare or as an IPv6
     address's last 32 bits, is a hop neither reads, and the walk tests the address it
-    parsed, never its own spelling of it (#150). A port in any setting means one number
-    to every reader: one to five digits as written, leading zeros counted, valued 1 to
-    65535 (`hostnames.is_port`), judged as each reader parses it, in the API and the web
-    image's startup script alike (#127). (brief → *Homelab integrations*.)
+    parsed, never its own spelling of it (#150). Both cut a chain into hops alike (#185): a
+    comma or a space ends a hop, the separators at a line's end are dropped after each cut,
+    a line's first character is never one, an empty line is one hop that is no address,
+    and each header line is cut on its own, the last first. They read three spellings of a
+    hop alike too: one with whitespace of any kind at an edge is no address (#181), a port
+    is digits of any length, valued 1 to 65535, as nginx reads a hop's (#182), and seven
+    IPv6 groups with a trailing `::`, bare or in brackets, are no address, where a `::`
+    standing for one group elsewhere is (#183). The raw peer and the bundled header are
+    addresses the socket or nginx already holds and keep the wider trim. **A known limit,
+    not an exception:** a tab at the very start of an `X-Forwarded-For` value is removed by
+    the server's HTTP parser (httptools and h11 alike) before the API reads it, and nginx
+    keeps it, so the two readers can differ on such a value, and the API cannot tell (#185).
+    Under `--http h11`, which the shipped command never selects, a tab at the very end of
+    the value is removed too, so the API reads a hop nginx does not; httptools keeps it, and
+    the two agree (#185). A port in any setting means one number to every reader: one to
+    five digits as written, leading zeros counted, valued 1 to 65535 (`hostnames.is_port`),
+    judged as each reader parses it, in the API and the web image's startup script alike
+    (#127). (brief → *Homelab integrations*.)
     *Prevents:* anything that can reach the container logging in by setting a
     header.
 23. **Placeholder domains only**, in code, docs, tests, fixtures, commits, issues
@@ -734,6 +748,7 @@ backend/
                        #   002 adds two forms, a role, the form keys and the tag settings;
                        #   003 lets the reference currency be nobody's until the first claim
   scripts/render_ingress.py  # writes the nginx template's generated regions
+  scripts/first_claim_database.py  # the first-claim e2e spec's own database (#176)
   ingress_matrix.py    # T2: the ingress matrix against a running packaged stack
   deployment_gate.py   # the release gate's deployment harness (.agents/deployment-gate/)
   mutation_test.py     # the mutation harness (cases arrive with each rule)

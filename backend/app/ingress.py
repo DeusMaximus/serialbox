@@ -35,7 +35,8 @@ A hop of `X-Forwarded-For` is read by nginx's grammar where the two differed (#1
 dotted `255.255.255.255`, bare or as an IPv6 address's last 32 bits, is no address to
 nginx, and so to the walk (`_parse_hop`). The walk tests the address it parsed, never its
 own spelling of it, and the raw peer and the bundled header, which no one typed, are
-read whole.
+read whole. The chain is cut into hops as nginx cuts it (#185): at a comma or a space,
+each header line on its own and the last line first (`_hops`).
 
 The helpers mirror FastMCP 3.4.5's `server/http.py` normalisation on purpose
 rather than importing its private functions: the parity that matters is
@@ -46,7 +47,7 @@ library refactor must not silently change what REST accepts.
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
@@ -208,7 +209,9 @@ def _parse_ip(value: str) -> IPv4Address | IPv6Address:
 
     A scope id is local interface metadata, not a forwarded IP address. Validate
     the whole bracket/port spelling before removing it, so ignored suffixes cannot
-    turn arbitrary forwarded text into verified audit attribution.
+    turn arbitrary forwarded text into verified audit attribution. A port is read as
+    nginx's `ngx_parse_addr_port` reads a hop's (#182): ASCII digits, as many as are
+    written, valued 1 to 65535 (`_is_hop_port`).
     """
     value = value.strip()
     if "%" in value:
@@ -222,11 +225,21 @@ def _parse_ip(value: str) -> IPv4Address | IPv6Address:
             port = tail[1:]
     elif value.count(":") == 1:
         value, port = value.rsplit(":", 1)
-    if port is not None and (
-        not port or len(port) > 5 or not port.isascii() or not port.isdecimal() or int(port) > 65535
-    ):
+    if port is not None and not _is_hop_port(port):
         raise ValueError("Malformed forwarded address port")
     return ip_address(value)
+
+
+def _is_hop_port(port: str) -> bool:
+    """A hop's port as nginx reads it: `ngx_atoi` counts no digits and refuses only a value
+    past what it can hold, and `ngx_parse_addr_port` a value of 0 or past 65535. So
+    leading zeros are any number, unlike a setting's port (`hostnames.is_port`, #127),
+    which is one number to readers that count digits. The zeros are dropped before the
+    value is read, so a long run of them never meets `int()`'s digit limit."""
+    if not port or not port.isascii() or not port.isdecimal():
+        return False
+    digits = port.lstrip("0")
+    return 0 < len(digits) <= 5 and int(digits) <= 65535
 
 
 #: A dotted quad's 32 bits all set. nginx's `ngx_inet_addr` answers a dotted quad with its
@@ -235,18 +248,69 @@ def _parse_ip(value: str) -> IPv4Address | IPv6Address:
 #: (`ngx_parse_addr`) and as an IPv6 address's tail (`ngx_inet6_addr`), wherever the tail
 #: stands. Hex is read digit by digit: `::ffff:ffff:ffff` is an address to both.
 _DOTTED_ALL_ONES = 0xFFFFFFFF
+#: The colons in seven groups and a trailing `::`: six between the groups, and the gap's two.
+#: An address that ends in `::` and has eight is the one nginx refuses (#183); Python reads
+#: no address with more.
+_SEVEN_GROUPS_AND_A_GAP = 8
 
 
 def _parse_hop(value: str) -> IPv4Address | IPv6Address:
     """A hop of `X-Forwarded-For`, read as nginx's realip module reads it: what `_parse_ip`
-    reads, less a dotted `255.255.255.255`. A dot can only stand in a dotted quad, which is
-    the address's last 32 bits, so a hop with a dot whose last 32 bits are all set is one.
-    The raw peer and the bundled header are spellings of an address nginx already holds,
-    never this grammar's input."""
+    reads, less three spellings nginx cannot read.
+
+    - A hop with whitespace at an edge (#181). nginx cuts a chain at spaces and commas
+      alone and trims nothing else, so a tab, a no-break space or any other character
+      `str.strip()` removes leaves the hop unreadable to it. `_parse_ip`'s trim is kept
+      for the raw peer and the bundled header, which are an address nginx or the socket
+      already holds and never carry one.
+    - A dotted `255.255.255.255` (#150). A dot can only stand in a dotted quad, which is
+      the address's last 32 bits, so a hop with a dot whose last 32 bits are all set is one.
+    - Seven groups and a trailing `::` (#183): `ngx_inet6_addr` refuses a `::` that stands
+      for one group at the end, bare or in brackets. A `::` standing for one group at the
+      start or in the middle, and with a dotted tail, is an address to both.
+
+    nginx also reads some spellings this refuses (padded octets, stray colons, a bracketed
+    IPv4 address: #184). The raw peer and the bundled header are spellings of an address
+    nginx already holds, never this grammar's input."""
+    if value != value.strip():
+        raise ValueError("nginx trims no hop")
     ip = _parse_ip(value)
     if "." in value and int(ip) & _DOTTED_ALL_ONES == _DOTTED_ALL_ONES:
         raise ValueError("nginx reads no dotted 255.255.255.255")
+    address = value.partition("]")[0]
+    if address.endswith("::") and address.count(":") == _SEVEN_GROUPS_AND_A_GAP:
+        raise ValueError("nginx reads no :: for one group at the end")
     return ip
+
+
+#: What separates two pieces of an `X-Forwarded-For` line to nginx: a comma or a space.
+_HOP_SEPARATORS = frozenset(" ,")
+
+
+def _hops(line: str) -> Iterator[str]:
+    """One `X-Forwarded-For` line's pieces, right to left, cut as nginx's realip module
+    cuts them (`ngx_http_get_forwarded_addr_internal`, #185). Commas and spaces at the
+    line's end are dropped; a piece runs back to the nearest comma or space; that one
+    separator is dropped, and what is left before it is read again the same way. The
+    line's first character is never a separator: nginx's scan stops short of it, so a
+    leading comma is part of the leftmost piece, which then reads as no address. An
+    empty line is one piece that is no address. A header's other lines are cut on their
+    own, never joined to this one."""
+    end = len(line)
+    if end == 0:
+        yield line
+        return
+    while True:
+        while end > 1 and line[end - 1] in _HOP_SEPARATORS:
+            end -= 1
+        start = end - 1
+        while start > 0 and line[start] not in _HOP_SEPARATORS:
+            start -= 1
+        if start == 0:
+            yield line[:end]
+            return
+        yield line[start + 1 : end]
+        end = start
 
 
 def _parse_address(value: str) -> str:
@@ -368,20 +432,21 @@ class IngressPolicy:
         tested = tested_address(ip)
         return any(tested in network for network in self.trusted_proxies)
 
-    def resolve_client_address(self, peer: str | None, forwarded_for: str) -> str | None:
+    def resolve_client_address(self, peer: str | None, *forwarded_for: str) -> str | None:
         """The client behind a chain of trusted proxies: walk X-Forwarded-For
         from the right, past every trusted hop, and stop at the first address
-        that is not one. A malformed hop (including an empty one) stops the walk
-        at the last verified address. An untrusted peer's header is never read. The
-        peer and each hop are tested as `tested_address` reads them, and the client is
-        spelled as nginx spells it (#117). A hop is read by `_parse_hop`, and the address
-        it parsed is the one tested: the spelling is the answer, never input read again
-        (#150)."""
+        that is not one. A piece that is no address stops the walk at the last
+        verified address. An untrusted peer's header is never read. Each header line is
+        one argument, in the order received, and the chain is cut into pieces as nginx
+        cuts it (`_hops`, #185). The peer and each hop are tested as `tested_address`
+        reads them, and the client is spelled as nginx spells it (#117). A hop is read
+        by `_parse_hop`, and the address it parsed is the one tested: the spelling is
+        the answer, never input read again (#150)."""
         if not self.is_trusted_proxy(peer):
             return _spelled_peer(peer)
-        chain = forwarded_for.split(",")
+        chain = (hop for line in reversed(forwarded_for) for hop in _hops(line))
         resolved = _spelled_peer(peer)
-        for hop in reversed(chain):
+        for hop in chain:
             try:
                 ip = _parse_hop(hop)
             except ValueError:
@@ -412,12 +477,12 @@ def client_address_from_scope(scope: Scope, policy: IngressPolicy) -> str | None
                 # The bundled proxy always emits an address. A malformed value
                 # from a direct compose-network peer is not trusted as data.
                 return peer
-    forwarded = ", ".join(
+    lines = [
         value.decode("latin1")
         for name, value in scope.get("headers", [])
         if name == b"x-forwarded-for"
-    )
-    return policy.resolve_client_address(peer, forwarded)
+    ]
+    return policy.resolve_client_address(peer, *lines)
 
 
 def current_client_address() -> str | None:

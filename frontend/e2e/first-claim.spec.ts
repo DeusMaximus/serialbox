@@ -11,12 +11,13 @@
  * Nothing in the product makes the token readable for it.
  *
  * It shares nothing with the rest of the suite. It has its own database (the
- * suite's, named with `_first_claim` after it, dropped and created empty, then
- * migrated), its own API process and its own Vite server, each on a port the
- * system hands out. The instance every other spec uses is never touched, so the
- * spec runs in a project of its own with no dependency either way, in any order
- * against `setup`, and the same on a second run against a database an earlier
- * run claimed. The database is dropped again when the spec ends.
+ * suite's, named with `_first_claim` after it within the 63 bytes Postgres
+ * reads of a name, dropped and created empty, then migrated), its own API
+ * process and its own Vite server, each on a port the system hands out. The
+ * instance every other spec uses is never touched, so the spec runs in a
+ * project of its own with no dependency either way, in any order against
+ * `setup`, and the same on a second run against a database an earlier run
+ * claimed. The database is dropped again when the spec ends.
  */
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import net from "node:net";
@@ -40,57 +41,26 @@ const PASSWORD = "e2e-first-claim-password";
 const CURRENCY = ADMIN_REFERENCE_CURRENCY.toUpperCase() === "NZD" ? "CHF" : "NZD";
 
 /**
- * The spec's own database, through the backend's own settings: the database the
- * API would use (`DATABASE_URL`, or the one the `POSTGRES_*` values assemble),
- * with `_first_claim` after its name.
+ * The spec's own database, through the backend's own settings
+ * (`backend/scripts/first_claim_database.py`): the database the API would use
+ * (`DATABASE_URL`, or the one the `POSTGRES_*` values assemble), with
+ * `_first_claim` after its name, or, when that would not fit in the 63 bytes of
+ * a name Postgres reads, the name cut to leave room for `_first_claim_` and a
+ * digest of it (#176).
  *
  * - `create` drops it if it is there and creates it empty, then prints its URL;
  * - `read` prints the tenant's stored reference currency and every
  *   administrator's sign-in name, as JSON;
  * - `drop` drops it.
  *
- * Run in the backend's environment (`uv run`), so the URL is never assembled
- * twice and no Postgres client joins the frontend's dependencies.
+ * Every action refuses, before it connects to anything, when the name would
+ * reach the configured database as Postgres reads one, and when the configured
+ * URL names no database or carries a query option. Run in the backend's
+ * environment (`uv run`), so the URL is never assembled twice and no Postgres
+ * client joins the frontend's dependencies.
  */
-const DATABASE_SCRIPT = `
-import asyncio, json, sys
-from sqlalchemy import NullPool, text
-from sqlalchemy.engine import make_url
-from sqlalchemy.ext.asyncio import create_async_engine
-from app.config import get_settings
-
-base = make_url(get_settings().database_url)
-own = base.set(database=base.database + "_first_claim")
-
-async def main(action):
-    if action in ("create", "drop"):
-        quoted = '"' + own.database.replace('"', '""') + '"'
-        engine = create_async_engine(
-            base.set(database="postgres"), isolation_level="AUTOCOMMIT", poolclass=NullPool
-        )
-        async with engine.connect() as conn:
-            await conn.exec_driver_sql("DROP DATABASE IF EXISTS " + quoted + " WITH (FORCE)")
-            if action == "create":
-                await conn.exec_driver_sql("CREATE DATABASE " + quoted)
-        await engine.dispose()
-        if action == "create":
-            print(own.render_as_string(hide_password=False))
-        return
-    engine = create_async_engine(own, poolclass=NullPool)
-    async with engine.connect() as conn:
-        currencies = (await conn.execute(text("SELECT reference_currency FROM tenant_settings"))).scalars().all()
-        administrators = (await conn.execute(text(
-            "SELECT p.login_name FROM principal p JOIN membership m ON m.principal_id = p.id "
-            "WHERE m.role = 'administrator' ORDER BY p.login_name"
-        ))).scalars().all()
-    await engine.dispose()
-    print(json.dumps({"reference_currencies": list(currencies), "administrators": list(administrators)}))
-
-asyncio.run(main(sys.argv[1]))
-`;
-
 function database(action: "create" | "read" | "drop"): string {
-  return execFileSync("uv", ["run", "python", "-c", DATABASE_SCRIPT, action], {
+  return execFileSync("uv", ["run", "python", "scripts/first_claim_database.py", action], {
     cwd: BACKEND,
     encoding: "utf8",
     // Its error output only in the error a failure throws.
