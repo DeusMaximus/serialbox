@@ -97,6 +97,7 @@ EXTRA_TARGETS: list[pathlib.Path] = [
     ROOT.parent / "release.env.example",
     ROOT.parent / "docker-compose.yml",
     ROOT / "mutation_test.py",
+    ROOT / "scripts/first_claim_database.py",
 ]
 
 
@@ -9198,6 +9199,102 @@ CASES += [
             f"{_READ181}[loopback-183-bare-::2:3:4:5:6:7:8-alone]",
             f"{_KEYED181}[everything-183-bracketed-::2:3:4:5:6:7:8-middle]",
         ),
+    ),
+]
+
+# --- #176: the first-claim e2e spec's own database is never the configured one. The
+# helper the spec runs (`scripts/first_claim_database.py`) names it with `_first_claim`
+# after the configured name when that fits in the 63 bytes Postgres reads of a name, and
+# otherwise cuts the configured name to leave room for `_first_claim_` and a digest of it
+# as Postgres reads it; every action refuses, before it connects, a configured URL that
+# names no database or carries a query option, and a name that reads as the configured
+# database's. Held by `tests/test_first_claim_database.py`: the name's rows, Postgres asked
+# how it reads each, the helper run as the spec runs it against a throwaway stand-in for
+# the configured database, and the refusal in process with a derivation that collides.
+_FCDB176 = ROOT / "scripts/first_claim_database.py"
+_T176 = "tests/test_first_claim_database.py::"
+_LONG176 = _T176 + "test_a_configured_name_of_63_bytes_keeps_its_database_and_the_spec_gets_its_own"
+_CUT176 = _T176 + "test_a_name_too_long_for_first_claim_is_cut_and_ends_with_a_digest"
+_READ176 = _T176 + "test_postgres_keeps_every_name_whole_and_reads_it_apart_from_the_configured"
+_STEER176 = _T176 + "test_a_configured_url_that_could_steer_elsewhere_is_refused_before_anything"
+_REFUSED176 = (
+    _T176 + "test_a_spec_database_that_reads_as_the_configured_is_refused_before_connecting"
+)
+_K176 = "first_claim_database"
+CASES += [
+    # The derivation before #176: `_first_claim` after any name. The refusal still holds,
+    # so the spec is refused where it was given the configured database.
+    (
+        "fcdb176-name-unbounded",
+        _FCDB176,
+        "    if len(appended.encode()) <= NAME_BYTES:\n",
+        "    if True:\n",
+        _K176,
+        (f"{_CUT176}[63_bytes]", _READ176, f"{_LONG176}[63_bytes]"),
+    ),
+    # The configured name left whole before the digest: Postgres cuts the digest away.
+    (
+        "fcdb176-head-uncut",
+        _FCDB176,
+        '    head = read.encode()[: NAME_BYTES - len(tail)].decode(errors="ignore")\n',
+        "    head = read\n",
+        _K176,
+        (f"{_CUT176}[52_bytes]", _READ176, f"{_LONG176}[past_63_bytes]"),
+    ),
+    # A character the cut splits kept as a replacement character, three bytes long.
+    (
+        "fcdb176-cut-splits-a-character",
+        _FCDB176,
+        '    head = read.encode()[: NAME_BYTES - len(tail)].decode(errors="ignore")\n',
+        '    head = read.encode()[: NAME_BYTES - len(tail)].decode(errors="replace")\n',
+        _K176,
+        (_READ176,),
+    ),
+    # The digest of the name as spelled: one database, two names for the spec's.
+    (
+        "fcdb176-digest-of-the-spelling",
+        _FCDB176,
+        "hashlib.sha256(read.encode())",
+        "hashlib.sha256(configured.encode())",
+        _K176,
+        (f"{_CUT176}[70_bytes]",),
+    ),
+    # No refusal of a name that reads as the configured database's.
+    (
+        "fcdb176-refusal-gone",
+        _FCDB176,
+        "    if as_postgres_reads(own.database) == as_postgres_reads(configured.database):\n",
+        "    if False:\n",
+        _K176,
+        (f"{_REFUSED176}[appended_past_63_bytes-create]", f"{_REFUSED176}[the_same_name-read]"),
+    ),
+    # The names compared as spelled, not as Postgres reads them.
+    (
+        "fcdb176-refusal-compares-text",
+        _FCDB176,
+        '    return name.encode()[:NAME_BYTES].decode(errors="ignore")\n',
+        "    return name\n",
+        _K176,
+        (f"{_REFUSED176}[appended_past_63_bytes-drop]", _READ176),
+    ),
+    # No refusal of a URL that names no database or carries a query option.
+    (
+        "fcdb176-url-unchecked",
+        _FCDB176,
+        "    if configured.query or not configured.database:\n",
+        "    if False:\n",
+        _K176,
+        (f"{_STEER176}[query_option-create]", f"{_STEER176}[no_database-drop]"),
+    ),
+    # A query option let through: the spec's database is made on its path, migrated and
+    # claimed through its query.
+    (
+        "fcdb176-query-unchecked",
+        _FCDB176,
+        "    if configured.query or not configured.database:\n",
+        "    if not configured.database:\n",
+        _K176,
+        (f"{_STEER176}[query_option-create]", f"{_STEER176}[query_option-read]"),
     ),
 ]
 

@@ -748,6 +748,7 @@ backend/
                        #   002 adds two forms, a role, the form keys and the tag settings;
                        #   003 lets the reference currency be nobody's until the first claim
   scripts/render_ingress.py  # writes the nginx template's generated regions
+  scripts/first_claim_database.py  # the first-claim e2e spec's own database (#176)
   ingress_matrix.py    # T2: the ingress matrix against a running packaged stack
   deployment_gate.py   # the release gate's deployment harness (.agents/deployment-gate/)
   mutation_test.py     # the mutation harness (cases arrive with each rule)
