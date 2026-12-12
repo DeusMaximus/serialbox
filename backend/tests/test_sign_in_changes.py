@@ -1036,10 +1036,10 @@ NOT_AN_ADMINISTRATOR = (
     "role (`list-principals` shows each role)"
 )
 ANOTHER_ADMINISTRATOR_UNBOUND = (
-    "another administrator already holds no OIDC binding, and the one setup token "
-    "cannot say which of two it is for: finish that claim first (sign in at the "
-    "provider with the setup token the API prints at its start), then run this again "
-    "(`list-principals` shows which administrators are bound)"
+    "another administrator already holds no OIDC binding, so rebind-oidc changed "
+    "nothing: a claim binds an administrator only while exactly one holds no binding, "
+    "and rebind-oidc cannot choose between two that hold none (`list-principals` shows "
+    "which administrators are bound)"
 )
 #: What a reported success tells the operator to do next, by the instance's mode.
 RESET_NEXT = {
@@ -1393,6 +1393,78 @@ async def test_the_claim_after_a_rebind_counts_every_tenants_unbound_administrat
         assert await _claim_as(fake, live, AFTER_SUB) == CallbackError.IDENTITY_REFUSED
     async with get_sessionmaker()() as session:
         assert len(await oidc.unbound_administrators(session)) == 2
+
+
+#: (label, the administrators beside the subject left unbound, whether the subject is
+#: bound, the flags, the refusal, what the claim at the provider answers next). #190: the
+#: states #121's other-administrator refusal speaks in, and the one beside them where
+#: nobody is bound and #160's refusal speaks first, each named and with no target.
+ANOTHER_UNBOUND_STATES = [
+    ("one-waiting-named", 1, True, ("principal",), "another", None),
+    ("one-waiting-no-target", 1, True, (), "another", None),
+    ("two-waiting-named", 2, True, ("principal",), "another", "refused"),
+    ("two-waiting-no-target", 2, True, (), "another", "refused"),
+    ("both-unbound-named", 1, False, ("principal",), "another", "refused"),
+    ("both-unbound-no-target", 1, False, (), "nobody", "refused"),
+]
+
+
+@pytest.mark.parametrize(
+    ("label", "waiting", "bound", "flags", "refusal", "claim"),
+    [pytest.param(*row, id=row[0]) for row in ANOTHER_UNBOUND_STATES],
+)
+async def test_a_rebind_beside_an_unbound_administrator_names_no_step_that_refuses(
+    monkeypatch, label, waiting, bound, flags, refusal, claim
+):
+    """#190: in oidc mode, beside another administrator that holds no binding, the
+    refusal names no step to take, writes nothing, and what it says of the claim is what
+    the claim then does. The subject is in the default tenant and each administrator left
+    unbound beside it in a second tenant, as the claim counts every tenant's. With one
+    left unbound beside a bound subject, the setup token's claim binds that one and leaves
+    the subject's binding alone. With two that hold none, the subject among them or not,
+    the claim refuses and both stay unbound: what #121's sentence sent the operator to do
+    before #190 refuses there, as PR #188's reviewer measured. Where nobody is bound and
+    no principal is named, #160's sentence speaks, and it names no step either."""
+    fake = _provider()
+    second = await _a_claimed_tenant()
+    subject_id = await _principal(
+        role="administrator",
+        login_name=SUBJECT,
+        oidc=(fake.issuer, BEFORE_SUB) if bound else None,
+        mode="oidc",
+    )
+    others = [
+        await _principal(
+            role="administrator", tenant_id=second, login_name=f"waiting-{n}", mode="oidc"
+        )
+        for n in range(waiting)
+    ]
+    argv = ["rebind-oidc"] + (["--principal", str(subject_id)] if "principal" in flags else [])
+    _in_mode(monkeypatch, "oidc", fake)
+    before = await _what_any_recovery_writes()
+    code, out, err = await asyncio.to_thread(_command, argv)
+    sentence = ANOTHER_ADMINISTRATOR_UNBOUND if refusal == "another" else NOBODY_BOUND
+    assert (code, out, err) == (1, "", sentence + "\n")
+    assert "setup token" not in err and "sign in" not in err and "run this again" not in err
+    assert await _what_any_recovery_writes() == before
+
+    async with _oidc_start(fake) as (live, _):
+        assert _printed_a_setup_token(live)
+        answered = await _claim_as(fake, live, AFTER_SUB)
+    subject = await _principal_row(subject_id)
+    assert subject.oidc_subject == (BEFORE_SUB if bound else None)
+    if claim is None:
+        assert answered is None
+        assert [(await _principal_row(other)).oidc_subject for other in others] == [AFTER_SUB]
+    else:
+        assert answered == CallbackError.IDENTITY_REFUSED
+        assert [(await _principal_row(other)).oidc_subject for other in others] == [None] * len(
+            others
+        )
+    async with get_sessionmaker()() as session:
+        assert len(await oidc.unbound_administrators(session)) == (
+            0 if claim is None else waiting + (0 if bound else 1)
+        )
 
 
 @pytest.mark.parametrize("mode", ["local", "oidc"])

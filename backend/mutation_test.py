@@ -9895,6 +9895,29 @@ CASES += [
     ),
 ]
 
+# --- #190: beside another administrator left unbound, rebind-oidc's refusal names no step
+# that refuses. One case: #121's sentence back, which sent the operator to the setup
+# token's claim, the step that refuses with two administrators unbound. Held by #190's
+# states, where the claim is then driven, and by #121's refusal rows. #121's and #187's
+# cases anchor on the refusal's `raise`, which #190 leaves as it was.
+_T190 = _SIC + "test_a_rebind_beside_an_unbound_administrator_names_no_step_that_refuses"
+CASES += [
+    (
+        "step190-121s-sentence-back",
+        _OIDC,
+        '    "another administrator already holds no OIDC binding, so rebind-oidc changed "\n'
+        '    "nothing: a claim binds an administrator only while exactly one holds no binding, "\n'
+        '    "and rebind-oidc cannot choose between two that hold none (`list-principals` shows "\n'
+        '    "which administrators are bound)"\n',
+        '    "another administrator already holds no OIDC binding, and the one setup token "\n'
+        '    "cannot say which of two it is for: finish that claim first (sign in at the "\n'
+        '    "provider with the setup token the API prints at its start), then run this again "\n'
+        '    "(`list-principals` shows which administrators are bound)"\n',
+        "sign_in_changes and (names_no_step_that_refuses or refuses_a_principal)",
+        (f"{_T190}[asyncio-two-waiting-named]", f"{_T190}[asyncio-both-unbound-named]"),
+    ),
+]
+
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.
 TEST_FILES = ["tests"]
