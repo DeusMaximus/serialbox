@@ -42,6 +42,22 @@ Template:
 
 ---
 
+## 2026-12-13 — Claude (Opus 5.5), lane 1 worker on the second host — #154 AUDIT_RETENTION_DAYS refuses a count the clock cannot count back
+- **Done:**
+  - PR #196 (closes #154), head `00306cb` (work commits `7aea3aa` and `a60a0c1`; `main` at `83dd1bd` merged in, the counts row hand-resolved), branch `154-audit-retention-days-bound`. Files: `backend/app/config.py`, `backend/tests/test_settings_errors.py`, `backend/mutation_test.py`, the counts row.
+  - **Merged:** `e552ee3` on 2026-12-13, on the owner's word, at `00306cb`.
+  - `_validate_audit_retention_days` keeps the floor and refuses on `OverflowError` from `datetime.now(UTC) - timedelta(days=value)`, translated `from None`. One sentence (`_RETENTION_REFUSAL`) covers the floor and the bound and quotes nothing.
+  - Tests: two `STARTUP_REFUSALS` rows (800000, 1500000000), so #149's api-start matrix drives them; two `WHOLE_PROCESS` rows (migrate, recovery, api); two `TRANSLATIONS` rows; a pinned-clock bound test in 3 states; a today's-clock test that runs a real pass at the bound; controls at 180 and 3650. 28 new tests; the file has 771.
+  - 6 `ret154-` mutation cases, all RED. The harness holds 1335.
+- **Decisions:**
+  - The bound is the calendar's on the day of the start, as #119 chose for `prune-audit --older-than-days`, not a fixed number. Approved at merge.
+  - Briefed round 1 (GPT-6.1 Sol): GO at `00306cb`, one P3: the comment's "the clock only moves on" is false for a clock corrected backward (a count accepted at the edge with the clock a year ahead fails the pass once the clock is put back). Filed on the owner's word as #201, with the shared predicate both the author and the reviewer proposed (the calendar check is written in `app/config.py` and in `recovery._days`).
+  - One mutant survives and is in #201: `datetime.now(UTC)` written as a naive `datetime.now()` passes the pinned tests.
+- **State:** CI green at `00306cb`; the Codex connector found nothing at `a60a0c1`. Negative control on `b947cfe`: 23 red / 748 green, reproduced by the reviewer. No migration. The second host was asked to remove the lane's worktree and branch; confirm from its thread before the next lane there.
+- **Waiting on the owner:** nothing from this issue. #198 still needs its decision (refuse an unencrypted `mcp_oauth_state` value, or declare it).
+- **Next:** #201 shares `recovery.py` and `test_sign_in_changes.py` with #153, #177 and #190, and `config.py` with the settings-grammar issues: one at a time.
+- **In flight (orchestrator's note):** PR #200 (#190, lane 1) is GO at `4c37b99` (GPT-6.1 Sol, one pre-existing P3 filed as #202: the setup-token banner and `oidcBindIntro` promise a binding that is refused with several unbound administrators) and the owner has said to merge it; it is taking `main` in for the counts row (1336) first. Lane 2 and the second host are free. M0's open issues after #200: the settings-grammar group (#128–#133, #163–#166), #153, #174, #175, #177, #197, #201.
+
 ## 2026-12-13 — Claude (Opus 5.5), lane 2 worker — #169 a state row the MCP OAuth proxy cannot read is a protocol answer, never a 500
 - **Done:**
   - PR #194 (closes #169), head `0f8d658` (work commits to `013e14b`, the round 1 fix `7d7f49b`; `main` merged in at `b947cfe` and `bd000c9`), branch `169-mcp-oauth-state-unparseable-row`.
@@ -161,28 +177,4 @@ Template:
 - **Next:**
   - Both lanes and the second host are free. Before M1: #184 (decided, ready), #158, #169, #154, and
     #190 once decided. #153, #158, #177, #190 and #192 share `test_sign_in_changes.py`: one at a time.
-
-## 2026-12-12 — Claude (Opus 5.5), lane 1 worker — #176 the first-claim e2e helper never drops the configured database
-- **Done:**
-  - PR #191 (closes #176), branch `176-first-claim-helper-database-name`.
-    **Merged:** `1c0a9d5`, at head `a6214e2`, on the owner's word.
-  - The helper moved from a string inside the spec to `backend/scripts/first_claim_database.py`, so a
-    backend test can run it. `own_name` bounds its database name to 63 bytes with a digest; `own_url`
-    refuses, before connecting, a derived name that reads as the configured one.
-  - `tests/test_first_claim_database.py` (27 tests); `frontend/e2e/first-claim.spec.ts` runs the script.
-  - 8 `fcdb176-` mutation cases; the harness holds 1283 on `main` after this merge.
-- **Decisions:** (approved by the owner at merge)
-  - The helper also refuses a configured URL that carries a query option or names no database. A
-    developer whose URL needs an option such as `?ssl=` cannot run this spec.
-  - One Layout line in `AGENTS.md` for the new script.
-- **State:**
-  - Codex connector clean at `2182281`; no briefed round owed. After it, a merge of `main` at `276114a`
-    (replayed by the orchestrator: both sides' harness cases unaltered, the counts row and its
-    paragraph the only other hand-resolved text). CI green at `a6214e2`.
-  - No migration. Lane database dropped; worktree and branch removed.
-- **Waiting on the owner:** nothing from this lane. PR #189 (#178) is approved and merges next, after
-  taking `main` in. #190 awaits a decision on its recovery path.
-- **Next:**
-  - #184 can start (decided: a known limit in rule 22 with a pinned test). #192 filed: the
-    argparse-template test's table matches only some Python 3.12 patch releases.
 
