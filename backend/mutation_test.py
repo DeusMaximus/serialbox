@@ -9304,6 +9304,84 @@ CASES += [
     ),
 ]
 
+# --- #184: hops nginx reads and the API refuses, a limit rule 22 declares. The owner decided
+# neither reader changes, so each case reads one of the shapes as nginx does: a padded octet,
+# an empty one, an IPv4 address in brackets, a stray colon before the first group and after
+# the last. Held by the #184 rows of `tests/test_ingress.py`, which pin the API's answer, the
+# trusted address the walk stopped at, through the policy, the middleware and the app.
+_ONLY184 = _T117 + "test_a_hop_only_nginx_reads_resolves_to_the_trusted_address"
+_KEYED184 = _T117 + "test_the_rate_limit_address_for_a_hop_only_nginx_reads_is_the_trusted_address"
+_STORED184 = _T117 + "test_a_hop_only_nginx_reads_is_kept_as_the_trusted_address"
+_K184 = "only_nginx or nginx_only or limit_ends"
+_READ184 = "    ip = _parse_ip(value)\n"
+CASES += [
+    # An octet's leading zeros dropped, as nginx's `ngx_inet_addr` reads them.
+    (
+        "map184-padded-octet-read",
+        _INGRESS117,
+        _READ184,
+        '    ip = _parse_ip(__import__("re").sub(r"(?<![0-9a-fA-F])0+(?=[0-9])", "", value))\n',
+        _K184,
+        (
+            f"{_ONLY184}[loopback-184-padded-octet-rightmost]",
+            f"{_KEYED184}[everything-184-tail-padded-mapped-alone]",
+            f"{_STORED184}[184-padded-octet-rightmost]",
+        ),
+    ),
+    # An empty last octet read as 0.
+    (
+        "map184-empty-octet-read",
+        _INGRESS117,
+        _READ184,
+        '    ip = _parse_ip(value + "0" if value.endswith(".") else value)\n',
+        _K184,
+        (
+            f"{_ONLY184}[loopback-184-empty-last-octet-rightmost]",
+            f"{_KEYED184}[documentation-184-tail-empty-alone]",
+            f"{_STORED184}[184-empty-last-octet-rightmost]",
+        ),
+    ),
+    # Brackets read around an IPv4 address.
+    (
+        "map184-bracketed-v4-read",
+        _INGRESS117,
+        '        if not closed or ":" not in value or (tail and not tail.startswith(":")):\n',
+        '        if not closed or (tail and not tail.startswith(":")):\n',
+        _K184,
+        (
+            f"{_ONLY184}[loopback-184-bracketed-v4-port-rightmost]",
+            f"{_KEYED184}[everything-184-bracketed-v4-middle]",
+            f"{_STORED184}[184-bracketed-v4-port-rightmost]",
+        ),
+    ),
+    # A colon before the first group dropped, as `ngx_inet6_addr` drops it.
+    (
+        "map184-colon-before-dropped",
+        _INGRESS117,
+        _READ184,
+        '    ip = _parse_ip(value[1:] if value[:1] == ":" and value[1:2] != ":" else value)\n',
+        _K184,
+        (
+            f"{_ONLY184}[loopback-184-colon-before-rightmost]",
+            f"{_KEYED184}[documentation-184-tail-colon-before-middle]",
+            f"{_STORED184}[184-colon-before-rightmost]",
+        ),
+    ),
+    # A colon after the last group read as a zero group.
+    (
+        "map184-colon-after-read",
+        _INGRESS117,
+        _READ184,
+        '    ip = _parse_ip(value + "0" if value[-1:] == ":" != value[-2:-1] else value)\n',
+        _K184,
+        (
+            f"{_ONLY184}[loopback-184-colon-after-rightmost]",
+            f"{_KEYED184}[everything-184-colon-after-gap-alone]",
+            f"{_STORED184}[184-colon-after-rightmost]",
+        ),
+    ),
+]
+
 # --- #176: the first-claim e2e spec's own database is never the configured one. The
 # helper the spec runs (`scripts/first_claim_database.py`) names it with `_first_claim`
 # after the configured name when that fits in the 63 bytes Postgres reads of a name, and

@@ -481,10 +481,24 @@ mechanism.
     keeps it, so the two readers can differ on such a value, and the API cannot tell (#185).
     Under `--http h11`, which the shipped command never selects, a tab at the very end of
     the value is removed too, so the API reads a hop nginx does not; httptools keeps it, and
-    the two agree (#185). A port in any setting means one number to every reader: one to
-    five digits as written, leading zeros counted, valued 1 to 65535 (`hostnames.is_port`),
-    judged as each reader parses it, in the API and the web image's startup script alike
-    (#127). (brief → *Homelab integrations*.)
+    the two agree (#185). **A second known limit, the owner's decision (#184):** nginx reads
+    three spellings of a hop the API refuses, so nginx walks on past such a hop, or stops at
+    it, where the API stops at the trusted address before it. They are an octet padded with
+    zeros or left empty, in an IPv4 address or an IPv6 address's dotted tail (`0192.0.2.1`,
+    `192.0.2.`, `192..2.1`, `::ffff:0192.0.2.1`); a stray colon before an IPv6 address's
+    first group or after its last (`:2001:db8::1`, `2001:db8::1:`), though never before a
+    `::` or after a dotted tail, which neither reads; and an IPv4 address in brackets
+    (`[192.0.2.1]`, `[192.0.2.1]:80`). Neither reader changes. Reading them would copy into
+    the API an open-ended list of nginx's spellings, which no proxy writes, and keeping nginx
+    from them would need a second copy of the hop grammar in nginx, applied after its real-ip
+    module has chosen the client. The walk meets such a hop only behind trusted proxies, one
+    of which wrote it or passed it on, and the API's answer is the conservative one: a
+    trusted address, never one the client chose. For such a request, nginx's rate-limit key
+    and access line name the address nginx read, and the API's sign-in failure ladder, MCP
+    quota and `security_event` rows name the trusted address. A port in any setting means
+    one number to every reader: one to five digits as written, leading zeros counted, valued
+    1 to 65535 (`hostnames.is_port`), judged as each reader parses it, in the API and the web
+    image's startup script alike (#127). (brief → *Homelab integrations*.)
     *Prevents:* anything that can reach the container logging in by setting a
     header.
 23. **Placeholder domains only**, in code, docs, tests, fixtures, commits, issues
