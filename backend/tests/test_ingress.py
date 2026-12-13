@@ -4316,7 +4316,9 @@ def test_every_origin_the_shared_corpus_accepts_is_matched():
         "https://x.home.arpa:00080",
         "https://[fd00::10]:00080",
     }
-    assert sum(_decided_whole(origin) for _, origin, _ in accepted) > 10
+    # Ten: #227 refuses `base-no-break-space` as an ALLOWED_ORIGINS entry too, which
+    # `split_csv`'s trim of any whitespace had accepted.
+    assert sum(_decided_whole(origin) for _, origin, _ in accepted) >= 10
     assert _ports_misread(accepted) == []
 
 
