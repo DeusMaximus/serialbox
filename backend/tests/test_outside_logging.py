@@ -1121,9 +1121,11 @@ def _end_a_runner(ending: str, root: Path) -> Ended:
             time.sleep(0.1)
             after = _alive(groups)
     finally:
-        for group, processes in _alive(groups).items():
-            if processes:
-                with contextlib.suppress(ProcessLookupError):
+        for group in groups:
+            # A group whose last process ended since it was read: gone, or, on macOS,
+            # EPERM while what is left waits to be reaped.
+            if _alive([group])[group]:
+                with contextlib.suppress(ProcessLookupError, PermissionError):
                     os.killpg(group, signal.SIGKILL)
         if runner is not None:
             if runner.poll() is None:
