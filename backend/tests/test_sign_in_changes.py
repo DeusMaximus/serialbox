@@ -82,7 +82,7 @@ from key_value.aio._utils import time_to_live as kv_time_to_live
 from sqlalchemy import select
 from sqlalchemy import text as sa_text
 
-from app import error_codes
+from app import config, error_codes
 from app.auth import administrator, credentials, recovery
 from app.auth.mcp_oauth_state import (
     CODE_COLLECTION,
@@ -2663,11 +2663,12 @@ def test_the_parser_writes_nothing_of_any_message_argparse_hands_it():
 # #119's rows drive every value the parser refuses; these drive the values it accepts.
 # Each is read on a pinned clock and carried through `_prune_audit` to the database: only
 # the rows strictly before the cutoff go, the row at the cutoff and the later ones stay,
-# the prune's own row records the cutoff, and the report names the count. The clock is
-# `recovery`'s, pinned in three states (#154's), so the calendar's bound is a number the
-# test writes out, never one it hopes for.
+# the prune's own row records the cutoff, and the report names the count. The clocks are
+# `app.config`'s, which `_days`'s predicate reads (#201), and `recovery`'s, which
+# `_prune_audit` counts back from, pinned together in three states (#154's), so the
+# calendar's bound is a number the test writes out, never one it hopes for.
 
-#: (label, the instant `recovery`'s clock is pinned to, the most days the calendar goes
+#: (label, the instant both clocks are pinned to, the most days the calendar goes
 #: back from it), the days written out as `date.toordinal() - 1` gives them. The first and
 #: the last microsecond of a day go back as far, to the calendar's first day; a year on
 #: goes a year further.
@@ -2693,14 +2694,16 @@ BEFORE, AT_CUTOFF, AFTER, AT_NOW = "test.before", "test.at_cutoff", "test.after"
 
 
 def _pin_recovery_clock(monkeypatch, instant: datetime) -> None:
-    """`app.auth.recovery`'s clock reads `instant`: `_days` judges the count by it and
-    `_prune_audit` counts back from it."""
+    """The command's two clocks read `instant`: `app.config`'s, by which `_days` judges
+    the count (`counts_back_from_now`, #201), and `app.auth.recovery`'s, from which
+    `_prune_audit` counts back. Each is read, so neither pin is idle."""
 
     class Pinned(datetime):
         @classmethod
         def now(cls, tz=None):
             return instant if tz is None else instant.astimezone(tz)
 
+    monkeypatch.setattr(config, "datetime", Pinned)
     monkeypatch.setattr(recovery, "datetime", Pinned)
 
 

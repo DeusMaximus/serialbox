@@ -70,7 +70,7 @@ import sys
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from app.config import get_settings
+from app.config import counts_back_from_now, get_settings
 from app.db import get_sessionmaker
 from app.exceptions import InvalidInputError
 from app.services import audit as audit_service
@@ -291,19 +291,16 @@ def _principal_id(raw: str) -> uuid.UUID:
 
 
 def _days(raw: str) -> int:
-    """`--older-than-days`'s value: a whole number of days, at least 1, that the clock
-    can count back from now. `int`'s refusal quotes the text, and `timedelta`'s the
-    number, so both are the server's sentences here (#119)."""
+    """`--older-than-days`'s value: a whole number of days that the clock can count back
+    from now, judged by the predicate `AUDIT_RETENTION_DAYS` is judged by (#201). The
+    grammar is `int`'s, and `int`'s refusal quotes the text, so each refusal is the
+    server's sentence here (#119)."""
     try:
         days = int(raw)
     except ValueError:
         raise argparse.ArgumentTypeError(NOT_DAYS) from None
-    if days < 1:
+    if not counts_back_from_now(days):
         raise argparse.ArgumentTypeError(DAYS_OUT_OF_RANGE)
-    try:
-        datetime.now(UTC) - timedelta(days=days)
-    except OverflowError:
-        raise argparse.ArgumentTypeError(DAYS_OUT_OF_RANGE) from None
     return days
 
 
