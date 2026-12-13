@@ -401,7 +401,14 @@ mechanism.
     thread (`threading.excepthook`, which names the thread), and one Python ignores
     (`sys.unraisablehook`: a finaliser's, a generator's or an async generator's closed
     without a caller, at exit too, a weak reference's or an `atexit` callback's) is a
-    record on `serialbox.process` and keeps its frames and type. The object an exception
+    record on `serialbox.process` and keeps its frames and type. So is one that ends a
+    process `multiprocessing` started (#175): uvicorn imports the app in one under
+    `--reload` and `--workers N`, which the shipped command passes neither of but runs as
+    the first when `.env` sets `UVICORN_RELOAD`, and that process's bootstrap prints what
+    ended it with `traceback.print_exc()`, whose call from there, and from nowhere else, is
+    the hook's. Each child writes the record the one process writes, the refusal of the
+    settings below included, each time it starts: uvicorn's parent restarts a child that
+    ends this way (`--workers`) or waits for a change (`--reload`). The object an exception
     was ignored in is named by its type and its code's name, never its repr, and the
     sentence is CPython's only when registered. A warning (`warnings.showwarning`, and
     `logging.captureWarnings`' record) keeps where it was raised and its category, never
@@ -414,7 +421,9 @@ mechanism.
     `app.main`'s first statement installs the record factory and the hooks (uvicorn's
     command-line errors, its records that the app could not be loaded, and an import that
     fails while `app.log_hygiene` loads, which imports libraries and no other module of the
-    app's; these hold the operator's configuration and no request), and what native code
+    app's; these hold the operator's configuration and no request), what a spawned child
+    writes before then, and what its parent, which never imports the app, writes at all
+    (uvicorn's own records, #175), and what native code
     writes to the stream itself (`faulthandler`, a fatal interpreter error, an extension's
     own output), is not held. An import inside `app.main` that fails is not in it, whether a
     library's settings refusing the operator's environment or one of the app's own modules:

@@ -69,6 +69,12 @@ What the process writes outside the logging module is held the same way (#79), b
   and an entry's position, and pydantic's input is hidden (`hide_input_in_errors`). Any
   other `ValidationError` (a library's settings refusing the operator's environment, a
   model's anywhere else) keeps its frames and type, never its message.
+- **An exception that ends a process `multiprocessing` started** (#175): uvicorn imports
+  the app in one under `--reload` and `--workers N`, and the process's bootstrap prints
+  what ended it with `traceback.print_exc()`, never through `sys.excepthook`. That one
+  call (`_child_ended`, known by its caller's code) is the uncaught-exception hook's, so
+  the child writes the record the shipped command writes, a refusal of its settings
+  included; every other caller of `traceback.print_exc` gets the interpreter's own.
 - **A warning** (`warnings.showwarning`) is a record on `py.warnings` with its place and
   category, never its words; any other record there (`logging.captureWarnings`' own)
   keeps its code location.
@@ -77,6 +83,7 @@ What the process writes outside the logging module is held the same way (#79), b
 """
 
 import logging
+import multiprocessing.process
 import sys
 import threading
 import traceback
@@ -662,6 +669,24 @@ def _uncaught(exc_type: Any, exc_value: Any, tb: Any, _failed=_failed) -> None:
         _failed()
 
 
+#: The code that runs a process `multiprocessing` started (`BaseProcess._bootstrap`). An
+#: exception that ends the process reaches its bare `except`, which writes `Process <name>:`
+#: and then calls `traceback.print_exc()`, message and all, never `sys.excepthook` (#175).
+_BOOTSTRAP = multiprocessing.process.BaseProcess._bootstrap.__code__
+
+
+def _child_ended(limit=None, file=None, chain=True, _print_exc=traceback.print_exc) -> None:
+    """`traceback.print_exc`. Called by `multiprocessing`'s bootstrap, the exception it
+    prints is one nothing caught in that process, which uvicorn's `--reload` and `--workers
+    N` import the app in: it goes to the uncaught-exception hook (`_uncaught`), so it keeps
+    its frames and type, and a refusal of the api's settings is its own text, in one record
+    (#149). Any other caller is handed to the interpreter's own, as it asked."""
+    if sys._getframe(1).f_code is not _BOOTSTRAP:
+        return _print_exc(limit=limit, file=file, chain=chain)
+    exc = sys.exception()
+    _uncaught(type(exc), exc, exc.__traceback__ if exc is not None else None)
+
+
 def _thread_died(hook_args: Any, _failed=_failed) -> None:
     """`threading.excepthook`: an exception that ended a thread. A thread's name is the
     code's (`Thread(name=…)`, or the default with its target's name); `SystemExit` ends
@@ -744,11 +769,11 @@ _process_hooks_installed = False
 
 def _install_process_hooks() -> None:
     """Hold what the process writes outside the logging module: an uncaught exception
-    in the main thread or a thread, an unraisable exception, a warning, a handler's
-    failure. Installed once per process, by the api process only (`app.main`, before it
-    imports anything else, #84; `create_app` again): the `migrate` service and the
-    recovery CLI keep the interpreter's own. A hook something installs later (pytest's,
-    in the suite) is left in charge."""
+    in the main thread, a thread or a process `multiprocessing` started, an unraisable
+    exception, a warning, a handler's failure. Installed once per process, by the api
+    process only (`app.main`, before it imports anything else, #84; `create_app` again):
+    the `migrate` service and the recovery CLI keep the interpreter's own. A hook
+    something installs later (pytest's, in the suite) is left in charge."""
     global _process_hooks_installed
     if _process_hooks_installed:
         return
@@ -756,6 +781,7 @@ def _install_process_hooks() -> None:
     sys.excepthook = _uncaught
     threading.excepthook = _thread_died
     sys.unraisablehook = _unraisable
+    traceback.print_exc = _child_ended
     warnings.showwarning = _show_warning
     logging.Handler.handleError = _handle_error
 
