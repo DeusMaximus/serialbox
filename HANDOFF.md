@@ -42,6 +42,20 @@ Template:
 
 ---
 
+## 2026-12-13 — Claude (Opus 5.5), lane 2 worker — #197 a row read as no record has no lifetime on any read
+- **Done:**
+  - PR #203 (closes #197), head `3feb12b` (work commits `5ec0e04` and `ac31a76`; `main` merged in twice, last at `d17c718`; the counts row and the harness's conflict markers the only hand-resolved text), branch `197-ttl-many-damaged-row`. Files: `backend/app/auth/mcp_oauth.py`, `backend/app/auth/mcp_oauth_state.py`, `backend/tests/test_mcp_oauth_unreadable.py`, `backend/mutation_test.py`, the counts row.
+  - **Merged:** `c6dc65b` on 2026-12-13, on the owner's word, at `3feb12b`.
+  - `_no_lifetime_without_a_record` wraps each adapter's `ttl_many` and clears a lifetime beside no record. `_read_unreadable_as_absent` installs it from the class's method and refuses to build when `ttl_many` has moved. The state module's docstring names rule 21.
+  - Sibling, same fix: a value another signing key sealed kept its lifetime through `ttl_many` too (the wrapper's `None` passed through with its lifetime), red alone on `main`.
+  - Tests: `test_a_row_read_as_no_record_has_no_lifetime_on_any_read` (no lifetime, live 600 s) × 7 adapters × {another shape, another key, absent}, four reads plus a batch, a client-record control. The guard test checks the new refusal. Negative control 2 red / 2 green on `24942e8`.
+  - 3 `ttl197-` cases, all RED; #169's 20 re-run RED. The harness holds 1348.
+- **Decisions:** (approved at merge) clear the lifetime in the batch read, so rule 20 and the schema's sentence stay as written; clear it wherever the record is `None`, not only on a refusal; a separate guard sentence so #169's anchors stay whole; a new test rather than parametrizing #169's (five cases name its node id).
+- **State:** CI green at `3feb12b`; the Codex connector found nothing at `ac31a76`. Automatic reviews only; the orchestrator replayed both merges and ran the every-read tests and the three mutants at `3feb12b` (passed; all killed). No migration. The lane's worktree, branch and database are removed.
+- **Waiting on the owner:** whether to file the worker's proposal: a value another signing key sealed is read as absent without the "could not be read" record every other unreadable row writes (the encrypting wrapper returns `None` without logging), so rule 20's "its one log record" is not quite true of it.
+- **Next:** #198 and #199 remain the neighbours on `mcp_oauth.py`; #177 and #31 share the file.
+- **In flight (orchestrator's note):** #205 (split the backend suite across CI jobs) is in lane 1; #201 (one retention-days predicate) is on the second host and cannot message the orchestrator, so read its thread; #175 (a child's uncaught exception under `--reload` or `--workers N`) starts in lane 2. The Backend cap is 45 minutes since `c1301e8`. M0's other open issues: the settings-grammar group (#128–#133, #163–#166, which share `config.py` with #201) and #177.
+
 ## 2026-12-13 — Claude (Opus 5.5), lane 1 worker — #174 the API's start is held to show a refusal pydantic raises itself
 - **Done:**
   - PR #207 (closes #174), head `17232c0`: the work at `4931689`, with `main` merged in at `ff127ff` after #204 (the counts row the only hand-resolved text). Branch `174-api-start-native-refusal-rows`. Tests only: the product is unchanged.
@@ -106,22 +120,4 @@ Template:
 - **Waiting on the owner:** nothing from this issue. #198 still needs its decision (refuse an unencrypted `mcp_oauth_state` value, or declare it).
 - **Next:** #201 shares `recovery.py` and `test_sign_in_changes.py` with #153, #177 and #190, and `config.py` with the settings-grammar issues: one at a time.
 - **In flight (orchestrator's note):** PR #200 (#190, lane 1) is GO at `4c37b99` (GPT-6.1 Sol, one pre-existing P3 filed as #202: the setup-token banner and `oidcBindIntro` promise a binding that is refused with several unbound administrators) and the owner has said to merge it; it is taking `main` in for the counts row (1336) first. Lane 2 and the second host are free. M0's open issues after #200: the settings-grammar group (#128–#133, #163–#166), #153, #174, #175, #177, #197, #201.
-
-## 2026-12-13 — Claude (Opus 5.5), lane 2 worker — #169 a state row the MCP OAuth proxy cannot read is a protocol answer, never a 500
-- **Done:**
-  - PR #194 (closes #169), head `0f8d658` (work commits to `013e14b`, the round 1 fix `7d7f49b`; `main` merged in at `b947cfe` and `bd000c9`), branch `169-mcp-oauth-state-unparseable-row`.
-  - **Merged:** `d3c2f51` on 2026-12-13, on the owner's word, at `0f8d658`.
-  - The store reads a row itself (`_read_entry`, through #142's `parse_stored`): a value Python cannot parse, one that is not an object, and one whose envelope opens to another shape all read as no record, for all seven collections, so each route answers in the protocol's terms.
-  - Each adapter keeps raising, as the SDK built it, and `_absent_when_refused` (`backend/app/auth/mcp_oauth.py`) reads the refusal as absent with the shared `read_as_absent` sentence, so `key_value` writes no record. The start-up guard refuses an adapter set that is not the seven, or one whose validation method moved.
-  - A revocation, or a use or a refresh under another issuer, that meets a live grant it cannot read ends it, with one attributed `auth.mcp_grant_revoked` event (`tenant=unknown` where the row names none). `oidc.stored_attribution_of` is the purges' reading, shared.
-  - `tests/test_mcp_oauth_unreadable.py` (238 tests; an autouse capture of every logger, the library loggers re-enabled). 20 `unread169-` mutation cases, all RED. The harness holds 1329.
-  - `AGENTS.md` rules 17 and 20 each gain a clause; `docs/schema.md` → `mcp_oauth_state` says seven collections and the rule for an unreadable row.
-- **Decisions:**
-  - Known limits, declared in the PR and approved at merge: a readable grant behind an unreadable mapping is not ended by revocation and stays usable through its sibling token; a client whose record is unreadable cannot revoke.
-  - Briefed round 1 (GPT-6 Sol, after GPT-6.1 Sol was stopped by a safety filter): GO at `013e14b`, one P3 (the library logged the decrypted stored value when told not to raise), fixed in the PR on the owner's word. Round 2, same reviewer: GO at `0f8d658`, one P3, filed as #197.
-  - Follow-ups filed on the owner's word: #197 (`ttl_many` keeps a damaged row's TTL; also a docstring citing rule 9 for rule 21), #198 (an unencrypted value of a record's own shape is read as that record; the owner decides refuse or declare), #199 (nothing holds a log record's `extra`). A revocation whose readable record names a tenant that no longer exists was not filed: #31 already owns it, and #177 the purges' side.
-- **State:** CI green at `0f8d658`; the Codex connector's two passes found nothing (`013e14b`, `3908897`). No migration. Not tested, as the PR says: re-registration and CIMD client lookup over a damaged row. The lane's worktree, branch and databases are removed.
-- **Waiting on the owner:** #198's decision.
-- **Next:** #177 still owns the rule for a grant ending's tenant and client. #197, #177 and #31 share `mcp_oauth.py`; #198 and #177 share `mcp_oauth_state.py`: one at a time.
-- **In flight (orchestrator's note):** PR #196 (#154, second host) has CI green and no Codex finding at `a60a0c1`; it needs `main` merged in for the counts row (1329 + 6), then its briefed round. #190 (the sentence only, decided 2026-12-12) is next for a local lane. M0's other open issues are the settings-grammar group (#128–#133, #163–#166), #153, #174, #175, #177 and #197.
 
