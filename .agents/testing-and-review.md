@@ -588,6 +588,46 @@ docs-only PR is mergeable with no suite run. A path filter on the workflow would
 leave the required checks pending forever instead; that is why the classifier is a
 job. If **Changes** fails, it is red and every other job runs anyway.
 
+**A cancelled run satisfies nothing** (#214, measured on PR #224). When a run is
+cancelled, every job it hasn't finished ends **cancelled**, including a job that never
+started and one whose `if` turned false because of the cancellation. A cancelled check
+doesn't satisfy the ruleset, so the pull request is `BLOCKED`. Skipped, which does
+satisfy it, is what a job gets only when its `if` is false in a run nobody cancelled:
+Changes' verdict. So the `!cancelled()` in the gathering jobs' `if` never turns a
+cancelled run into a passing **Backend** or **Integration**, and nothing in `ci.yml`
+was changed for it. Measured at `412a564`, run 49088561017:
+
+| Cancelled | Changes | Frontend | Backend | Integration | PR |
+| --- | --- | --- | --- | --- | --- |
+| attempt 1, by hand, with Changes and Frontend green and every part and the leg running | success | success | cancelled | cancelled | `BLOCKED` |
+| attempt 2, by hand, while Changes ran | cancelled | cancelled | cancelled | cancelled | `BLOCKED` |
+
+In attempt 1 the parts and the leg ended cancelled, and Backend and Integration then
+ended cancelled without running a step. The rest of the gathering jobs' contract is
+shown by these runs, all at `main`'s gathering jobs:
+
+- a failed part leaves Backend red (49059343138, #205), and so does a part stopped at
+  its time limit (49059345727, #205);
+- a failed leg leaves Integration red (49088883844), and so does a leg stopped at its
+  time limit (49088886385), each a dispatch on a scratch branch that #214 deleted;
+- a change Changes runs no suite for leaves Backend and Integration skipped, and the
+  run passes (49088297842, the docs-only hand-off push `c805768`), and the pull request
+  is `CLEAN` (49089642918, #224 at `0940204`).
+
+Not measured: a cancel in the moment between the last part or leg finishing and its
+gathering job starting, which these runs never hit. A run cancelled by a newer push is
+the same cancellation, on a head the pull request no longer has. What a cancelled run
+leaves on the runner's machine is #222's.
+
+**A cancelled release gate is never promoted.** A cancelled run concludes `cancelled`
+as a whole, whichever jobs had finished (both attempts above did, read from the API's
+run record), and so does a run in which a job stopped at its time limit (49088886385),
+and `promote_release.py` promotes only a `release-candidate.yml` run whose
+conclusion is `success` at its first attempt. A candidate cancelled at any point can't
+be promoted, and neither can a re-run of one: the release gate starts again from a new
+candidate run. That is read from the code and measured on a CI run, not on a candidate:
+running `release-candidate.yml` writes to a registry and needs the owner's word.
+
 `backend/tests/test_ci_changes.py` holds the rules:
 
 - **`PINNED`**: one path per rule, with the jobs it must run. It's the policy written
