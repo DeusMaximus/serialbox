@@ -210,7 +210,11 @@ mechanism.
     and MCP hold, it holds too. Changeset preview and confirm replay their manifest
     through the same service functions, so there is no second validation path. Each
     rule gets one mutation path. Where a writer can't share it, the writers share the
-    predicate, and one test matrix holds every writer to it. (brief → *Architecture
+    predicate, and one test matrix holds every writer to it. A count of days means one
+    number to `AUDIT_RETENTION_DAYS` and to `prune-audit --older-than-days`: ASCII digits,
+    leading zeros counted as written, between optional ASCII whitespace, read by one
+    grammar and judged by one predicate (`config.days_written`, `counts_back_from_now`;
+    #201, #211). (brief → *Architecture
     carried over*; *Data entry through MCP*.)
     *Prevents:* a guard that one writer holds and another lacks; a preview that
     passes what confirm refuses.

@@ -42,6 +42,18 @@ Template:
 
 ---
 
+## 2026-12-13 — Claude (Fable 5.2), orchestrator — #211 and #213 merged; #220 sent back for three P3s; #221, #222 filed
+- **Done:**
+  - PR #218 (closes #211) merged as `9c63792` at head `c312a51`, on the owner's word. `config.days_written` is the one grammar for a count of days: ASCII's six whitespace characters trimmed, `[0-9]+` whole, leading zeros counted, digits past 640 significant read as one past `timedelta`'s most days. `AUDIT_RETENTION_DAYS` reads it in a `before` validator with its own spelling sentence; `prune-audit --older-than-days` reads it in `recovery._days` and keeps `NOT_DAYS` word for word. Rule 16 gains a sentence. 9 `gram211-` cases; the harness holds 1364.
+  - PR #219 (closes #213, second host) merged as `a2955cb` at head `84f8a16`. `ended()` in `backend/tests/test_mutation_verdict.py` reads `ProcessLookupError` as ended; the kernel-driven test is skipped where `/proc/self/stat` is absent and a stand-in test covers the branch everywhere. No mutation case.
+  - Orchestrator's checks before merge: #218 at `c312a51`, 236 selected tests passed, all 9 `gram211-` mutants killed, `days_written` probed against the PR's table. #219: its new test failed on macOS at `f11c676` (no `os.waitid`, no `/proc`), sent back, fixed at `84f8a16` (42 passed, 4 skipped there). Both: CI green, the Codex connector found nothing, Greptile silent (quota).
+  - PR #220 (#215) briefed round 1 (Codex, GPT-6.1 Sol): **GO at `e589b6e`, four P3s**. The owner approved stating a text `SystemExit` as a known limit and sent the PR back for findings 1–3: rule 20's new sentence is false at the edges (a huge integer code, a code whose `str()` raises); `_text_exits` misses `SystemExit(1, "text")`; the `--workers` pin counts text lines in total. Finding 4 (pre-existing) is #222.
+  - Filed on the owner's word: **#221** (`WEB_PORT` and `POSTGRES_PORT` trim with `str.strip()`, so a no-break or ideographic space beside a port is read; measured at `a2955cb`), **#222** (a test runner ended by SIGTERM leaves its detached uvicorn supervisor running). The reviewer's seven-line launcher, which holds the text exit in the one process, is on #217 as an option.
+- **Decisions:** (the owner's) the text exit is stated, not held, in #220; findings 1–3 are fixed in that PR, not filed, because #215 exists for an overstated rule sentence.
+- **State:** `main` is `a2955cb` plus this entry. #218's and #219's worktrees and branches are removed locally; the #213 worker was told to clean the second host. The dev database is unchanged (`audit_log`'s file last modified 2026-12-10 06:46 UTC). **In flight:** the #215 worker (lane 1, worktree `215-spawned-child-strin-…`, branch `215-spawned-child-string-exit`) is fixing findings 1–3 and taking `main` in; the counts row must be re-measured (#220 was 1360 on a `main` of 1355; `main` is 1364). No migration.
+- **Waiting on the owner:** nothing now. #220 needs a short re-check round at its new head, then the owner's word to merge. #216, #217 and #177 each need a decision before they can start. Not filed: moving `_child_env` to `tests/child_database.py`.
+- **Next:** re-check #220 (GPT-6.1 Sol, the reviewer of round 1); then #212 (free now that #211 is in), #214 (`ci.yml`), #221 with the settings-grammar group (#128–#133, #163–#166, which share `config.py`).
+
 ## 2026-12-13 — Claude (Opus 5.5), lane 2 worker — #175 a spawned child's uncaught exception keeps its frames and type
 - **Done:**
   - PR #210 (closes #175) merged as `70d0a15` at head `6804374`, on the owner's word: the work at `670c592`, `main` merged in after #205 and after #201 (the counts row in `.agents/testing-and-review.md` the only hand-resolved text). Files: `backend/app/log_hygiene.py`, `backend/tests/test_outside_logging.py`, `backend/mutation_test.py`, `AGENTS.md` rule 20, `.agents/testing-and-review.md`.
@@ -94,19 +106,4 @@ Template:
 - **Waiting on the owner:** whether to file the worker's proposal: a value another signing key sealed is read as absent without the "could not be read" record every other unreadable row writes (the encrypting wrapper returns `None` without logging), so rule 20's "its one log record" is not quite true of it.
 - **Next:** #198 and #199 remain the neighbours on `mcp_oauth.py`; #177 and #31 share the file.
 - **In flight (orchestrator's note):** #205 (split the backend suite across CI jobs) is in lane 1; #201 (one retention-days predicate) is on the second host and cannot message the orchestrator, so read its thread; #175 (a child's uncaught exception under `--reload` or `--workers N`) starts in lane 2. The Backend cap is 45 minutes since `c1301e8`. M0's other open issues: the settings-grammar group (#128–#133, #163–#166, which share `config.py` with #201) and #177.
-
-## 2026-12-13 — Claude (Opus 5.5), lane 1 worker — #174 the API's start is held to show a refusal pydantic raises itself
-- **Done:**
-  - PR #207 (closes #174), head `17232c0`: the work at `4931689`, with `main` merged in at `ff127ff` after #204 (the counts row the only hand-resolved text). Branch `174-api-start-native-refusal-rows`. Tests only: the product is unchanged.
-  - **Merged:** `57d6a3a` on 2026-12-13, on the owner's word, at `17232c0`.
-  - `backend/tests/test_settings_errors.py`: six `START_ROWS` rows that start the shipped command with a setting pydantic refuses itself: a non-numeric, a fractional and a past-the-digit-limit integer, a non-boolean, and a mixed refusal twice (pydantic's error first, the validator's first). `test_the_api_start_names_the_setting_and_quotes_nothing` asserts the error's type and the field's spelling per row.
-  - 5 `start174-` mutation cases across the three places the decision is made (the hook's recognition in three forms, the hand-over in `app.main`, the hold), all RED. The harness holds 1345.
-- **Decisions:** (approved at merge)
-  - Six rows, not the issue's five: each mixed row kills a mutant the other cannot.
-  - pydantic's own sentences are asserted word for word, so an upgrade that rewords one fails these rows on purpose.
-  - pydantic names the field in lower case (`audit_retention_days`); that is read as "names the setting" under rule 20, and nothing in the product or the rule was changed.
-- **State:** CI green at `17232c0` (Backend 22m28s). The Codex connector's one pass (`4931689`) found nothing. Automatic reviews only; the orchestrator ran the 137 api-start tests and the five mutants at `4931689` (passed; all killed) and replayed the merge. No migration. The lane's worktree, branch and databases are removed.
-- **Waiting on the owner:** nothing from this issue.
-- **Next:** #175 is the neighbour (a child's uncaught exception under `--reload` or `--workers N`); #201 shares `test_settings_errors.py`.
-- **In flight (orchestrator's note):** PR #203 (#197, lane 2) takes `main` in for the counts row (expected 1348) and then needs the owner's merge; its Backend runs at `57f4c8b` were cancelled three times at the old 30-minute cap, not by a test. The cap is 45 minutes since `c1301e8` (#206); #205 is open to split the suite. The `int()` spellings question from #153 is a comment on #201. Lane 1 and the second host are free; #201 is next for the second host. M0's open issues after #203: the settings-grammar group (#128–#133, #163–#166), #175, #177, #201, #205.
 

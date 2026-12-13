@@ -7537,23 +7537,26 @@ CASES += [
         _rows119("prune-audit-days-not-a-number", "prune-audit-days-joined"),
     ),
     # --- the conversions
+    # #211 re-anchored it on the raise `days_written` leaves, with no `int()` to chain;
+    # past `int()`'s digits is now the range's, so a spelling `int()` read is the second.
     (
         "parse119-days-sentence-quoted",
         _RECOVERY119,
-        "        raise argparse.ArgumentTypeError(NOT_DAYS) from None\n",
-        '        raise argparse.ArgumentTypeError(f"{NOT_DAYS}: {raw!r}") from None\n',
+        "        raise argparse.ArgumentTypeError(NOT_DAYS)\n",
+        '        raise argparse.ArgumentTypeError(f"{NOT_DAYS}: {raw!r}")\n',
         "sign_in_changes and parser and days",
-        _rows119("prune-audit-days-not-a-number", "prune-audit-days-past-int-digits"),
+        _rows119("prune-audit-days-not-a-number", "prune-audit-days-plus"),
     ),
     # `main`'s floor gone: the command prunes everything up to now. The floor is the
-    # predicate `_days` shares with AUDIT_RETENTION_DAYS (#201).
+    # predicate `_days` shares with AUDIT_RETENTION_DAYS (#201). A negative count is no
+    # spelling since #211, so zero written with leading zeros is the second row.
     (
         "parse119-days-floor-gone",
         _CONFIG61,
         _FLOOR201,
         "",
         "sign_in_changes and parser and days",
-        _rows119("prune-audit-days-zero", "prune-audit-days-negative"),
+        _rows119("prune-audit-days-zero", "prune-audit-days-zeros"),
     ),
     # Past what the clock can count back: `timedelta`'s refusal, which quotes the number.
     # The calendar's check is the predicate's (#201).
@@ -8946,7 +8949,9 @@ CASES += [
 # wrong type alone, and beside a validator's refusal in either order. Each case shows the
 # refusal only when its errors are the validators' (`value_error`), in each of the three
 # places that decide it: the hook's recognition, the hand-over at the start, and the hold.
-# Before #174 every row was a validator's, and each of these passed the whole file.
+# Before #174 every row was a validator's, and each of these passed the whole file. #211
+# made AUDIT_RETENTION_DAYS's three rows the retention rules' and gave the cases a count
+# and a fraction written as SERIALBOX_BUNDLED_INGRESS in their place.
 _N174 = _T149 + "names_the_setting_and_quotes_nothing"
 _W174 = _T149 + "writes_the_refusal_migrate_prints"
 _K174 = "api_start"
@@ -8961,8 +8966,8 @@ CASES += [
         " and all(e['type'] == 'value_error' for e in exc_value.errors()):\n",
         _K174,
         (
-            f"{_N174}[native-audit-retention-not-a-number]",
-            f"{_N174}[native-audit-retention-past-the-digit-limit]",
+            f"{_N174}[native-bundled-ingress-a-count]",
+            f"{_N174}[native-bundled-ingress-fractional]",
             f"{_N174}[native-bundled-ingress-not-a-boolean]",
             f"{_N174}[native-mixed-validator-first]",
             f"{_W174}[native-mixed-validator-first]",
@@ -8980,7 +8985,7 @@ CASES += [
         (
             f"{_N174}[native-mixed-native-first]",
             f"{_W174}[native-mixed-native-first]",
-            f"{_N174}[native-audit-retention-fractional]",
+            f"{_N174}[native-bundled-ingress-fractional]",
         ),
     ),
     # Any error a validator's: both mixed rows are shown, the rows of pydantic's alone
@@ -8993,7 +8998,7 @@ CASES += [
         " and any(e['type'] == 'value_error' for e in exc_value.errors()):\n",
         _K174,
         (
-            f"{_N174}[native-audit-retention-not-a-number]",
+            f"{_N174}[native-bundled-ingress-a-count]",
             f"{_W174}[native-bundled-ingress-not-a-boolean]",
         ),
     ),
@@ -9005,7 +9010,7 @@ CASES += [
         "    if all(e['type'] == 'value_error' for e in refused.errors()):\n"
         "        hold_settings_refusal(refused)\n    raise\n",
         _K174,
-        (f"{_N174}[native-mixed-validator-first]", f"{_W174}[native-audit-retention-fractional]"),
+        (f"{_N174}[native-mixed-validator-first]", f"{_W174}[native-bundled-ingress-fractional]"),
     ),
     # The hold keeps only such a refusal.
     (
@@ -10383,6 +10388,116 @@ CASES += [
             f"{_SAME201}[midnight-west-the-bound]",
             f"{_SAME201}[last-microsecond-east-a-day-past]",
         ),
+    ),
+]
+
+# --- #211: a count of days is ASCII digits, in AUDIT_RETENTION_DAYS and `prune-audit
+# --older-than-days` alike, read by `config.days_written`. Held by one table of spellings
+# that drives both entry points (and the rows of #119's matrix the operator runs), and by
+# the test of a count handed over as a number: each place the grammar is asked going back
+# to a reader of its own (pydantic's conversion, `int()`), and the grammar's own parts
+# (the whitespace it trims, the digits it reads, the whole text matched, leading zeros
+# counted, a count past what `timedelta` holds read without `int()`), and a bool read as
+# a count.
+_SPELL211 = f"{_T154}test_both_entry_points_read_a_count_in_one_grammar"
+_HANDED211 = f"{_T154}test_a_count_handed_over_as_a_number_is_judged_by_the_range"
+_K211 = "test_settings_errors and (one_grammar or handed_over)"
+_READ211 = "        days = days_written(value) if isinstance(value, str) else None\n"
+CASES += [
+    # The setting's validator asks no grammar: pydantic converts the text itself.
+    (
+        "gram211-setting-not-asked",
+        _CONFIG61,
+        '    @field_validator("audit_retention_days", mode="before")\n',
+        "",
+        _K211,
+        (f"{_SPELL211}[plus]", f"{_SPELL211}[point-zero]", f"{_SPELL211}[past-int-digits]"),
+    ),
+    # The setting's validator reads with `int()`, the flag's reader before #211.
+    (
+        "gram211-setting-asks-int",
+        _CONFIG61,
+        _READ211,
+        "        days = int(value) if isinstance(value, str) else None\n",
+        _K211,
+        (f"{_SPELL211}[fullwidth]", f"{_SPELL211}[underscore]"),
+    ),
+    # `_days` reads with `int()`, as it did before #211.
+    (
+        "gram211-flag-asks-int",
+        _RECOVERY119,
+        "    days = days_written(raw)\n",
+        "    days = int(raw)\n",
+        f"{_K211} or (sign_in_changes and parser and days)",
+        (
+            f"{_SPELL211}[fullwidth]",
+            f"{_SPELL211}[zeros-past-int-digits]",
+            *_rows119("prune-audit-days-plus"),
+        ),
+    ),
+    # Unicode's whitespace trimmed, as `str.strip()` and `int()` trim it.
+    (
+        "gram211-unicode-whitespace",
+        _CONFIG61,
+        "    digits = text.strip(_ASCII_SPACE)\n",
+        "    digits = text.strip()\n",
+        f"{_K211} or (sign_in_changes and parser and days)",
+        (
+            f"{_SPELL211}[no-break-space-before]",
+            f"{_SPELL211}[ideographic-space]",
+            *_rows119("prune-audit-days-no-break-space"),
+        ),
+    ),
+    # Any script's decimal digits read, as `int()` reads them.
+    (
+        "gram211-any-digits",
+        _CONFIG61,
+        '_DAY_DIGITS = re.compile(r"[0-9]+")\n',
+        '_DAY_DIGITS = re.compile(r"\\d+")\n',
+        f"{_K211} or (sign_in_changes and parser and days)",
+        (
+            f"{_SPELL211}[fullwidth]",
+            f"{_SPELL211}[arabic-indic]",
+            *_rows119("prune-audit-days-fullwidth"),
+        ),
+    ),
+    # The digits matched at the start of the text only: what follows them is read too.
+    (
+        "gram211-prefix-matched",
+        _CONFIG61,
+        "    if not _DAY_DIGITS.fullmatch(digits):\n",
+        "    if not _DAY_DIGITS.match(digits):\n",
+        _K211,
+        (f"{_SPELL211}[point-zero]", f"{_SPELL211}[a-unit]"),
+    ),
+    # Leading zeros counted as significant: zeros past `timedelta`'s digits are read as a
+    # count past what it holds.
+    (
+        "gram211-zeros-significant",
+        _CONFIG61,
+        '    significant = digits.lstrip("0") or "0"\n',
+        "    significant = digits\n",
+        _K211,
+        (f"{_SPELL211}[zeros-past-int-digits]",),
+    ),
+    # A count past what `timedelta` holds converted by `int()`, which refuses one past
+    # its own limit in its own words.
+    (
+        "gram211-long-count-to-int",
+        _CONFIG61,
+        "    if len(significant) > _MOST_DAY_DIGITS:\n",
+        "    if False:\n",
+        _K211,
+        (f"{_SPELL211}[past-int-digits]",),
+    ),
+    # A bool read as the count it is to Python.
+    (
+        "gram211-bool-a-count",
+        _CONFIG61,
+        "    if value is None or (isinstance(value, int) and not isinstance(value, bool)):\n",
+        "    if value is None or isinstance(value, int):\n",
+        _K211,
+        (f"{_HANDED211}[a-bool]",),
     ),
 ]
 

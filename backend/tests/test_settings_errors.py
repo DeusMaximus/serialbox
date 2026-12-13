@@ -41,6 +41,8 @@ from tests.child_database import CHOSEN, reaches_the_configured
 DB_PASSWORD = "pw-4e1b-9c77-db"
 CLIENT_SECRET = "cs-8d20-a5f3-oidc"
 SIGNING_KEY = "5f3a" * 16
+#: A credential, placed in each part of a value that can carry one.
+WORD = "pw-61c0-a9e4-secret"
 
 #: Every secret a refusal could echo, set the way `.env` sets it. DATABASE_URL is
 #: blanked so the assembled URL, which carries the password, is in play.
@@ -148,6 +150,14 @@ STARTUP_REFUSALS = {
     # every retention pass failed on, with the API up.
     "audit-retention-past-the-calendar": {"AUDIT_RETENTION_DAYS": "800000"},
     "audit-retention-past-timedelta": {"AUDIT_RETENTION_DAYS": "1500000000"},
+    # #211: a count is ASCII digits, read before pydantic's own integer parsing, which
+    # refused the word, the fraction and the digits past `int()`'s limit in its own words
+    # (#174's rows before #211) and read a sign as written. Past the limit is a count the
+    # grammar reads and the range refuses.
+    "audit-retention-spelling": {"AUDIT_RETENTION_DAYS": "+3650"},
+    "audit-retention-not-a-number": {"AUDIT_RETENTION_DAYS": WORD},
+    "audit-retention-fractional": {"AUDIT_RETENTION_DAYS": "61049.4096"},
+    "audit-retention-past-int-digits": {"AUDIT_RETENTION_DAYS": "9" * 4301},
     "database-url": {"DATABASE_URL": "postgresql+asyncpg://u:pw@db:notaport/x"},
     "trusted-proxies": {"TRUSTED_PROXIES": "proxy"},
     "trusted-proxies-broadcast": {"TRUSTED_PROXIES": "255.255.255.255/32"},
@@ -281,9 +291,6 @@ def test_the_file_check_reads_a_whole_path_token():
     assert _files_named("see config/.env and docs/x.md") == {"config/.env", "docs/x.md"}
     assert _files_named("a *.domain wildcard, 127.0.0.1, <PUBLIC_BASE_URL>/mcp") == set()
 
-
-#: A credential, placed in each part of a value that can carry one.
-WORD = "pw-61c0-a9e4-secret"
 
 #: (label, settings that make it refuse). Each setting a refusal reads, with the
 #: credential in its userinfo (a user and a password, a password alone, a user alone),
@@ -461,7 +468,12 @@ BOUNDARY = [
         {"POSTGRES_PORT": "0" * 4301 + "80"},
         "POSTGRES_PORT is a port number from 1 to 65535",
     ),
-    ("audit-retention-4301-digits", {"AUDIT_RETENTION_DAYS": "9" * 4301}, "exceeded maximum size"),
+    # The retention rule's own since #211, where pydantic's conversion spoke before.
+    (
+        "audit-retention-4301-digits",
+        {"AUDIT_RETENTION_DAYS": "9" * 4301},
+        "AUDIT_RETENTION_DAYS must be a whole number of days, at least 1",
+    ),
 ]
 
 
@@ -477,7 +489,7 @@ def test_a_number_past_the_parser_limit_is_refused_by_the_rule(monkeypatch, labe
 VALUE_ERRORS = list(STARTUP_REFUSALS.items()) + [
     (label, overrides)
     for label, overrides, rule in BOUNDARY
-    if "WEB_PORT" in overrides or "POSTGRES_PORT" in overrides
+    if {"WEB_PORT", "POSTGRES_PORT", "AUDIT_RETENTION_DAYS"} & set(overrides)
 ]
 
 
@@ -853,49 +865,39 @@ START_CREDENTIALS = (
 #: of the fields). Each as (settings, every error the record holds, in order, as
 #: (the field as pydantic names it, the line under it, the type), stretches of the value
 #: that must be nowhere). pydantic names the field in lower case and says its own
-#: sentence, never `Value error, `. A non-numeric count and a flag that is no boolean are
-#: the placeholder credential, as a key pasted onto the wrong line would be; a count past
-#: `int()`'s digit limit is pydantic's `int_parsing_size` (one digit fewer reaches the
-#: retention rule, #154).
-_INT_PARSING = "Input should be a valid integer, unable to parse string as an integer"
+#: sentence, never `Value error, `. A flag that is no boolean is the placeholder
+#: credential, as a key pasted onto the wrong line would be. Since #211 the one setting
+#: pydantic converts itself is SERIALBOX_BUNDLED_INGRESS: AUDIT_RETENTION_DAYS's word, its
+#: fraction and its digits past `int()`'s limit, the three rows #174 drove here, are the
+#: retention rules' (`STARTUP_REFUSALS`), and a count and a fraction stand in for them.
 _BOOL_PARSING = "Input should be a valid boolean, unable to interpret input"
 NATIVE_ROWS = {
-    "audit-retention-not-a-number": (
-        {"AUDIT_RETENTION_DAYS": WORD},
-        (("audit_retention_days", _INT_PARSING, "int_parsing"),),
-        (),
+    "bundled-ingress-a-count": (
+        {"SERIALBOX_BUNDLED_INGRESS": "3650"},
+        (("serialbox_bundled_ingress", _BOOL_PARSING, "bool_parsing"),),
+        ("3650",),
     ),
-    "audit-retention-fractional": (
-        {"AUDIT_RETENTION_DAYS": "61049.4096"},
-        (("audit_retention_days", _INT_PARSING, "int_parsing"),),
+    "bundled-ingress-fractional": (
+        {"SERIALBOX_BUNDLED_INGRESS": "61049.4096"},
+        (("serialbox_bundled_ingress", _BOOL_PARSING, "bool_parsing"),),
         ("61049", ".4096"),
-    ),
-    "audit-retention-past-the-digit-limit": (
-        {"AUDIT_RETENTION_DAYS": "9" * 4301},
-        (
-            (
-                "audit_retention_days",
-                "Unable to parse input string as an integer, exceeded maximum size",
-                "int_parsing_size",
-            ),
-        ),
-        _PARSER_WORDS,
     ),
     "bundled-ingress-not-a-boolean": (
         {"SERIALBOX_BUNDLED_INGRESS": WORD},
         (("serialbox_bundled_ingress", _BOOL_PARSING, "bool_parsing"),),
         (),
     ),
-    # A validator's refusal first: TRUSTED_PROXIES is read before AUDIT_RETENTION_DAYS.
+    # A validator's refusal first: TRUSTED_PROXIES is read before SERIALBOX_BUNDLED_INGRESS
+    # (AUDIT_RETENTION_DAYS until #211, whose word is now a validator's).
     "mixed-validator-first": (
-        {"TRUSTED_PROXIES": f"u:{WORD}@10.0.0.1", "AUDIT_RETENTION_DAYS": WORD},
+        {"TRUSTED_PROXIES": f"u:{WORD}@10.0.0.1", "SERIALBOX_BUNDLED_INGRESS": WORD},
         (
             (
                 "trusted_proxies",
                 "Value error, TRUSTED_PROXIES entry 1 is not an IP address or a CIDR range",
                 "value_error",
             ),
-            ("audit_retention_days", _INT_PARSING, "int_parsing"),
+            ("serialbox_bundled_ingress", _BOOL_PARSING, "bool_parsing"),
         ),
         ("10.0.0.1",),
     ),
@@ -1602,10 +1604,10 @@ async def test_a_real_retention_period_is_accepted_and_prunes(monkeypatch, days)
 #
 # `AUDIT_RETENTION_DAYS` and `prune-audit --older-than-days` each held the calendar's
 # bound with a copy of its own. Both now ask `config.counts_back_from_now`, and each keeps
-# its own grammar and its own sentence. One table of counts, on a pinned clock in three
-# states, drives both: each accepts and refuses the same counts. The clock is pinned with
-# a local zone whose date is not UTC's, so a predicate that read the local wall time
-# (`datetime.now()`) would move the bound a day.
+# its own sentence (and, until #211, its own grammar). One table of counts, on a pinned
+# clock in three states, drives both: each accepts and refuses the same counts. The clock
+# is pinned with a local zone whose date is not UTC's, so a predicate that read the local
+# wall time (`datetime.now()`) would move the bound a day.
 
 #: `prune-audit`'s sentence for a count out of range, written out.
 FLAG_RULE = (
@@ -1628,9 +1630,10 @@ ONE_RULE_CLOCKS = [
 def _one_rule_counts(bound: int) -> list[tuple[str, int, bool]]:
     """(row, a count, whether both entry points accept it), on a clock whose bound is
     `bound`: the floor, ordinary periods, the bound and either side of it, and the two
-    overflows (`datetime`'s, then `timedelta`'s at its most days and past a C int)."""
+    overflows (`datetime`'s, then `timedelta`'s at its most days and past a C int). A
+    negative count was a row until #211: its sign is no ASCII digit, so neither entry point
+    reads it as a count, and `SPELLINGS` below drives it."""
     return [
-        ("negative", -1, False),
         ("zero", 0, False),
         ("one", 1, True),
         ("the-default", 180, True),
@@ -1774,3 +1777,149 @@ async def test_a_clock_moved_back_fails_the_pass_and_writes_nothing_of_the_count
         "test.kept",
         audit.AUDIT_PRUNED,
     ]
+
+
+# --- #211: a count of days is ASCII digits, in the setting and the command alike ---------
+#
+# Each entry point read a count in a grammar of its own: pydantic's integer parsing for
+# `AUDIT_RETENTION_DAYS` (which reads `30.0` and refuses other scripts' digits) and
+# `int()` for `prune-audit --older-than-days` (which reads other scripts' digits and
+# refuses `30.0`), and both read a sign, an underscore and Unicode's whitespace. Both now
+# read the one grammar `config.days_written` holds: ASCII digits, leading zeros counted as
+# written, between optional ASCII whitespace. One table of spellings drives both; each
+# reads the same count or refuses in its own sentence, and quotes nothing of the text.
+
+#: The setting's sentence for a text that is no count, written out.
+SPELLING_RULE = "AUDIT_RETENTION_DAYS must be a whole number of days in the digits 0 to 9"
+#: The flag's, `#119`'s, written out.
+FLAG_SPELLING = "argument --older-than-days: not a whole number of days"
+#: What a row expects of both: a count, or a refusal of its spelling or of its range.
+SPELLING, RANGE = "spelling", "range"
+#: ASCII's six whitespace characters, written out: what the grammar trims, and no more.
+ASCII_SIX = " \t\n\x0b\x0c\r"
+
+#: (row, the text, what both entry points make of it). The `.env` reader and Compose
+#: trim an unquoted value before either reads it (measured: python-dotenv and `docker
+#: compose config` alike), so whitespace around the digits reaches the setting quoted, or
+#: from the process's environment, and the flag quoted on the shell's command line.
+SPELLINGS = [
+    ("digits", "30", 30),
+    ("one", "1", 1),
+    ("leading-zeros", "0030", 30),
+    ("zeros-past-int-digits", "0" * 5000 + "30", 30),
+    ("ascii-space-around", " 30\t", 30),
+    ("each-ascii-space-around", ASCII_SIX + "30" + ASCII_SIX[::-1], 30),
+    ("a-trailing-newline", "30\n", 30),
+    ("plus", "+30", SPELLING),
+    ("minus", "-30", SPELLING),
+    ("minus-zero", "-0", SPELLING),
+    ("underscore", "3_0", SPELLING),
+    ("fullwidth", "３０", SPELLING),
+    ("arabic-indic", "٣٠", SPELLING),
+    ("devanagari", "३०", SPELLING),
+    ("mixed-scripts", "3０", SPELLING),
+    ("point-zero", "30.0", SPELLING),
+    ("one-point-zero", "1.0", SPELLING),
+    ("fraction", "30.5", SPELLING),
+    ("exponent", "3e1", SPELLING),
+    ("hex", "0x1e", SPELLING),
+    ("boolean", "true", SPELLING),
+    ("a-word", WORD, SPELLING),
+    ("a-unit", "30 days", SPELLING),
+    ("inner-space", "3 0", SPELLING),
+    ("empty", "", SPELLING),
+    ("a-space-alone", " ", SPELLING),
+    ("each-ascii-space-alone", ASCII_SIX, SPELLING),
+    ("no-break-space-before", " 30", SPELLING),
+    ("no-break-space-after", "30 ", SPELLING),
+    ("em-space", " 30", SPELLING),
+    ("ideographic-space", "　30", SPELLING),
+    ("next-line", "\x8530", SPELLING),
+    ("file-separator", "\x1c30", SPELLING),
+    ("zero", "0", RANGE),
+    ("zeros", "000", RANGE),
+    ("past-the-calendar", "800000", RANGE),
+    ("past-timedelta", "1500000000", RANGE),
+    ("past-int-digits", "9" * 4301, RANGE),
+]
+
+
+def _quoted(text: str, said: str) -> bool:
+    """Whether `said` holds anything of `text` long enough to be told from a word of the
+    sentence's own: the text, and the text trimmed, of two characters or more."""
+    return any(len(t) > 1 and t in said for t in (text, text.strip(ASCII_SIX), text.strip()))
+
+
+def _the_setting_reads(monkeypatch, text: str):
+    """What `Settings` makes of `text` as AUDIT_RETENTION_DAYS: the count, or the sentence
+    that refused it with its type and the field it names, after checking the refusal
+    quotes nothing of the text."""
+    with monkeypatch.context() as patch:
+        patch.setenv("AUDIT_RETENTION_DAYS", text)
+        try:
+            return Settings(_env_file=None).audit_retention_days
+        except ValidationError as refused:
+            said = FOOTER.sub("", str(refused))
+            assert not _quoted(text, said), said
+            assert "input_value" not in said
+            (error,) = refused.errors(include_input=False)
+            return (error["type"], error["loc"], str(error.get("ctx", {}).get("error")))
+
+
+def _the_flag_reads(text: str):
+    """What `prune-audit --older-than-days=<text>` makes of it, parsed as the command
+    parses it: the count, or the exit status and the sentence after the parser's prefix,
+    after checking that standard error quotes nothing of the text."""
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        try:
+            parsed = recovery.build_parser().parse_args(
+                ["prune-audit", f"--older-than-days={text}"]
+            )
+        except SystemExit as stopped:
+            said = err.getvalue()
+            assert not _quoted(text, said), said
+            return (stopped.code, said.rpartition(" prune-audit: error: ")[2])
+    assert err.getvalue() == ""
+    return parsed.older_than_days
+
+
+def _expected(outcome):
+    """The setting's and the flag's answer to a row, each in its own sentence."""
+    if outcome == SPELLING:
+        return (
+            ("value_error", ("audit_retention_days",), SPELLING_RULE),
+            (2, FLAG_SPELLING + "\n"),
+        )
+    if outcome == RANGE:
+        return (("value_error", ("audit_retention_days",), RETENTION_RULE), (2, FLAG_RULE + "\n"))
+    return (outcome, outcome)
+
+
+@pytest.mark.parametrize(("text", "outcome"), [pytest.param(t, o, id=r) for r, t, o in SPELLINGS])
+def test_both_entry_points_read_a_count_in_one_grammar(monkeypatch, text, outcome):
+    """The setting and the flag each read the count the table reads, or refuse it, a
+    spelling in each one's spelling sentence and a count out of range in each one's range
+    sentence, by the setting's validator and the parser's `type=` conversion."""
+    assert (_the_setting_reads(monkeypatch, text), _the_flag_reads(text)) == _expected(outcome)
+
+
+@pytest.mark.parametrize(
+    ("value", "outcome"),
+    [
+        pytest.param(30, 30, id="an-int"),
+        pytest.param(0, RANGE, id="an-int-zero"),
+        pytest.param(True, SPELLING, id="a-bool"),
+        pytest.param(30.0, SPELLING, id="a-float"),
+        pytest.param(b"30", SPELLING, id="bytes"),
+    ],
+)
+def test_a_count_handed_over_as_a_number_is_judged_by_the_range(value, outcome):
+    """A count `Settings` is handed as a number, not text, is no spelling: an int is judged
+    by the range rule alone, and anything else, a bool among them, is no count."""
+    try:
+        read = Settings(_env_file=None, audit_retention_days=value).audit_retention_days
+    except ValidationError as refused:
+        (error,) = refused.errors(include_input=False)
+        read = (error["type"], error["loc"], str(error["ctx"]["error"]))
+    assert read == _expected(outcome)[0]

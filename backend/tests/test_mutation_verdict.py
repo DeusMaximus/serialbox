@@ -46,6 +46,7 @@ a harness that leaves a process running fails its test and leaves nothing behind
 """
 
 import contextlib
+import errno
 import functools
 import os
 import signal
@@ -532,7 +533,12 @@ def ended(pid):
     """Whether the process has ended: it is gone, or it is a zombie, which has ended and
     is only waiting to be reaped. Under a PID 1 that never reaps an orphan (a container's
     shell, say) a stopped run's processes stay zombies, and `kill(pid, 0)` still finds
-    them."""
+    them.
+
+    The process can go between the two looks, and the file says so in one of two ways:
+    reaped before it is opened, it is not there; reaped after it is opened and before it
+    is read, Linux answers the read with ESRCH, which Python raises as
+    `ProcessLookupError` (#213)."""
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -540,6 +546,8 @@ def ended(pid):
     try:
         # Linux: the state is the field after the command's closing parenthesis.
         return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z"
+    except ProcessLookupError:
+        return True  # reaped while its file was read
     except FileNotFoundError:
         if Path("/proc/self/stat").exists():
             return True  # gone between the two looks
@@ -557,6 +565,78 @@ def gone(pid, wait=5.0):
             return True
         time.sleep(0.05)
     return False
+
+
+#: Linux's process files, which `ended` reads where they exist and the kernel-driven test
+#: below is about. macOS has none, and `ended` asks `ps` there.
+PROCFS = Path("/proc/self/stat").exists()
+
+
+@pytest.mark.skipif(not PROCFS, reason="what Linux's /proc answers: no /proc/<pid>/stat here")
+@pytest.mark.parametrize("state", ["running", "zombie"])
+@pytest.mark.parametrize("reaped", [True, False], ids=["reaped-mid-read", "not-reaped"])
+def test_a_process_reaped_while_its_stat_file_is_read_has_ended(monkeypatch, state, reaped):
+    # `ended` reads the stat file with pathlib, which opens it and then reads it. Here
+    # the test reaps the process between the two, as whatever adopted a stopped run's
+    # orphan can while `gone` looks (#213), and the kernel answers the read. The process
+    # is running or a zombie when the file is opened, and one left unreaped is the
+    # control.
+    script = "pass" if state == "zombie" else "import time; time.sleep(60)"
+    child = subprocess.Popen([sys.executable, "-c", script])
+    try:
+        if state == "zombie":
+            # Waited for until it exits, and left unreaped.
+            os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
+        stat = Path(f"/proc/{child.pid}/stat")
+        read_text, answers = Path.read_text, []
+
+        def read_while_reaped(self, *args, **kwargs):
+            if self != stat:
+                return read_text(self, *args, **kwargs)
+            with self.open() as file:
+                if reaped:
+                    child.kill()
+                    child.wait()
+                try:
+                    answers.append(file.read())
+                except OSError as error:
+                    answers.append(type(error))
+                    raise
+                return answers[-1]
+
+        monkeypatch.setattr(Path, "read_text", read_while_reaped)
+        assert ended(child.pid) is (reaped or state == "zombie")
+        if reaped:
+            # The read was the kernel's, and it said the process was gone.
+            assert answers == [ProcessLookupError]
+        else:
+            assert len(answers) == 1 and isinstance(answers[0], str), answers
+    finally:
+        child.kill()
+        child.wait()
+
+
+def test_a_read_that_answers_esrch_is_a_process_that_has_ended(monkeypatch):
+    # A stand-in, run on every platform: the read of the stat file raises what the test
+    # above has Linux raise, ESRCH, for a process `kill(pid, 0)` still finds. It holds
+    # `ended`'s answer to that error where there is no /proc to make the kernel say it.
+    # That the kernel does say it is the test above's to show, on Linux.
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        stat, read_text, reads = Path(f"/proc/{child.pid}/stat"), Path.read_text, []
+
+        def esrch(self, *args, **kwargs):
+            if self != stat:
+                return read_text(self, *args, **kwargs)
+            reads.append(self)
+            raise ProcessLookupError(errno.ESRCH, os.strerror(errno.ESRCH))
+
+        monkeypatch.setattr(Path, "read_text", esrch)
+        assert ended(child.pid) is True
+        assert reads == [stat]
+    finally:
+        child.kill()
+        child.wait()
 
 
 def test_a_mutant_that_never_ends_is_stopped_whole_and_is_a_kill_for_a_case_expecting_it(probe):
