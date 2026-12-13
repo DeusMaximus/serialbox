@@ -8095,8 +8095,8 @@ CASES += [
     (
         "port127-postgres-port-unchecked",
         _CONFIG61,
-        'return _port_number(str(value).strip() if value is not None else "", _POSTGRES_PORT_RULE)',
-        "return value",
+        "        return _port_number(text, _POSTGRES_PORT_RULE)\n",
+        "        return value\n",
         _K_PAST127,
         (f"{_PAST127}[postgres_port-name-000080]",),
     ),
@@ -10651,6 +10651,55 @@ CASES += [
         "    before = datetime.now() - timedelta(days=older_than_days)\n",
         "sign_in_changes and utc_clock",
         (f"{_CMD212}[asyncio-one-midnight-west]", f"{_CMD212}[asyncio-one-last-microsecond-east]"),
+    ),
+]
+
+# --- #221: WEB_PORT and POSTGRES_PORT trim ASCII's six whitespace characters, the set
+# `config._ASCII_SPACE` names, and nothing else. Held by one table of spellings driven
+# through both settings: each validator trimming `str.strip()`'s set again, and WEB_PORT
+# reading Unicode space alone as blank.
+_PORT221 = f"{_T61}test_a_port_setting_trims_ascii_whitespace_alone"
+_K221 = "test_settings_errors and port_setting"
+CASES += [
+    (
+        "ascii221-web-port-unicode-trim",
+        _CONFIG61,
+        "        # it there as a port, so the API refuses it too, in the port's sentence.\n"
+        '        text = str(value).strip(_ASCII_SPACE) if value is not None else ""\n',
+        "        # it there as a port, so the API refuses it too, in the port's sentence.\n"
+        '        text = str(value).strip() if value is not None else ""\n',
+        _K221,
+        (
+            f"{_PORT221}[no-break-space-before-web_port]",
+            f"{_PORT221}[ideographic-space-after-web_port]",
+            f"{_PORT221}[file-separator-before-web_port]",
+        ),
+    ),
+    (
+        "ascii221-postgres-port-unicode-trim",
+        _CONFIG61,
+        "        # whitespace alone, as every setting is (#221).\n"
+        '        text = str(value).strip(_ASCII_SPACE) if value is not None else ""\n',
+        "        # whitespace alone, as every setting is (#221).\n"
+        '        text = str(value).strip() if value is not None else ""\n',
+        _K221,
+        (
+            f"{_PORT221}[no-break-space-before-postgres_port]",
+            f"{_PORT221}[ideographic-space-after-postgres_port]",
+            f"{_PORT221}[file-separator-before-postgres_port]",
+        ),
+    ),
+    # Unicode space alone read as WEB_PORT's blank, Compose's default.
+    (
+        "ascii221-web-port-unicode-blank",
+        _CONFIG61,
+        "        if not text:\n            return DEFAULT_WEB_PORT\n",
+        "        if not text.strip():\n            return DEFAULT_WEB_PORT\n",
+        _K221,
+        (
+            f"{_PORT221}[no-break-space-alone-web_port]",
+            f"{_PORT221}[next-line-alone-web_port]",
+        ),
     ),
 ]
 
