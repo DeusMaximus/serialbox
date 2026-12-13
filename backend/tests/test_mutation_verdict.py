@@ -46,6 +46,7 @@ a harness that leaves a process running fails its test and leaves nothing behind
 """
 
 import contextlib
+import errno
 import functools
 import os
 import signal
@@ -566,6 +567,12 @@ def gone(pid, wait=5.0):
     return False
 
 
+#: Linux's process files, which `ended` reads where they exist and the kernel-driven test
+#: below is about. macOS has none, and `ended` asks `ps` there.
+PROCFS = Path("/proc/self/stat").exists()
+
+
+@pytest.mark.skipif(not PROCFS, reason="what Linux's /proc answers: no /proc/<pid>/stat here")
 @pytest.mark.parametrize("state", ["running", "zombie"])
 @pytest.mark.parametrize("reaped", [True, False], ids=["reaped-mid-read", "not-reaped"])
 def test_a_process_reaped_while_its_stat_file_is_read_has_ended(monkeypatch, state, reaped):
@@ -604,6 +611,29 @@ def test_a_process_reaped_while_its_stat_file_is_read_has_ended(monkeypatch, sta
             assert answers == [ProcessLookupError]
         else:
             assert len(answers) == 1 and isinstance(answers[0], str), answers
+    finally:
+        child.kill()
+        child.wait()
+
+
+def test_a_read_that_answers_esrch_is_a_process_that_has_ended(monkeypatch):
+    # A stand-in, run on every platform: the read of the stat file raises what the test
+    # above has Linux raise, ESRCH, for a process `kill(pid, 0)` still finds. It holds
+    # `ended`'s answer to that error where there is no /proc to make the kernel say it.
+    # That the kernel does say it is the test above's to show, on Linux.
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        stat, read_text, reads = Path(f"/proc/{child.pid}/stat"), Path.read_text, []
+
+        def esrch(self, *args, **kwargs):
+            if self != stat:
+                return read_text(self, *args, **kwargs)
+            reads.append(self)
+            raise ProcessLookupError(errno.ESRCH, os.strerror(errno.ESRCH))
+
+        monkeypatch.setattr(Path, "read_text", esrch)
+        assert ended(child.pid) is True
+        assert reads == [stat]
     finally:
         child.kill()
         child.wait()
