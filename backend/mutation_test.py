@@ -10356,6 +10356,65 @@ CASES += [
     ),
 ]
 
+# --- #222: a supervisor the spawned-child rows start outlives a runner that ends without
+# unwinding Python. Held by the drives in `tests/test_outside_logging.py`, each a real
+# pytest over a probe that starts a supervisor of each shape and stalls their children,
+# ended by SIGTERM, by SIGINT while `_at_once`'s threads wait, and by this harness's own
+# limit, and by the stop test: no lifeline, the lifeline's kill reaching the supervisor
+# alone and not its children, the keeper ending at the stop's SIGTERM before the
+# supervisor has stopped, threads a ^C waits for, and a supervisor in the runner's session.
+_ENDS222 = _OUTSIDE + "test_a_runner_s_supervisors_go_with_it_however_it_ends"
+_EACH222 = (f"{_ENDS222}[SIGTERM]", f"{_ENDS222}[SIGINT]", f"{_ENDS222}[limit]")
+_K222 = "go_with_it or stop_ends"
+CASES += [
+    # #222's defect: nothing ends the supervisor when the runner goes without a `finally`.
+    (
+        "orphan222-no-lifeline",
+        _OUTSIDE_FILE,
+        '    "threading.Thread(target=lifeline, daemon=True).start()\\n"\n',
+        "",
+        _K222,
+        _EACH222,
+    ),
+    # The lifeline kills the supervisor alone: its children live on in the group.
+    (
+        "orphan222-supervisor-alone",
+        _OUTSIDE_FILE,
+        '    "    os.killpg(os.getpid(), signal.SIGKILL)\\n"\n',
+        '    "    server.kill()\\n"\n',
+        _K222,
+        _EACH222,
+    ),
+    # The keeper ends at the stop's SIGTERM, so the runner's wait ends with the supervisor
+    # still stopping.
+    (
+        "orphan222-keeper-ends-at-sigterm",
+        _OUTSIDE_FILE,
+        '    "signal.signal(signal.SIGTERM, lambda *_: None)\\n"\n',
+        "",
+        _K222,
+        (_OUTSIDE + "test_the_runner_s_stop_ends_once_the_supervisor_has_stopped",),
+    ),
+    # Threads a ^C's exit waits for, as a thread pool's are, for as long as a row waits.
+    (
+        "orphan222-threads-joined",
+        _OUTSIDE_FILE,
+        "    threads = [threading.Thread(target=call, args=item, daemon=True) for item in",
+        "    threads = [threading.Thread(target=call, args=item, daemon=False) for item in",
+        _K222,
+        (f"{_ENDS222}[SIGINT]",),
+    ),
+    # The supervisor in the runner's own session: no group of its own to end it by.
+    (
+        "orphan222-runner-s-session",
+        _OUTSIDE_FILE,
+        "        stderr=stderr,\n        start_new_session=True,\n    )\n    try:\n",
+        "        stderr=stderr,\n    )\n    try:\n",
+        _K222,
+        _EACH222,
+    ),
+]
+
 # --- #153: what an accepted `prune-audit --older-than-days` becomes. Held by the
 # accepted values on `recovery`'s pinned clock, each parsed and each carried through
 # `_prune_audit` to the database, and by the calendar's bound on each state of the clock:
