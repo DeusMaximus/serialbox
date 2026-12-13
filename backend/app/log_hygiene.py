@@ -79,11 +79,12 @@ What the process writes outside the logging module is held the same way (#79), b
   as it ends it (#215): the interpreter ends the one process with it, and a child's
   bootstrap handles it before the branch that calls `print_exc`, each before any hook.
   They read the ordinary codes alike: one that is text is written as that text, with the
-  status 1, and an integer, or None for 0, writes nothing and is the status as Linux and
-  macOS keep it, its low eight bits. Two codes are known to part them: an integer too
-  large for a status is 255 in both, and the child alone also writes an exception Python
-  ignores (`_unraisable`); a code whose `str()` raises is a bare line break in the one
-  process and, in a child, an exception nothing caught (`_uncaught`), with the status 1 in both.
+  status 1, and None and the integers pinned write nothing, None as the status 0 and an
+  integer as its low eight bits, as Linux and macOS keep a status. Two codes are known to
+  part them: `2**100`, too large for a status, is 255 in both, and the child alone also
+  writes an exception Python ignores (`_unraisable`); a code whose `str()` raises is a bare
+  line break in the one process and, in a child, an exception nothing caught (`_uncaught`),
+  with the status 1 in both. No other integer too large for a status is pinned or claimed.
   What either reader writes of a code that is neither an integer nor None is a known limit
   (rule 20), and no server path raises such an exit.
 - **A warning** (`warnings.showwarning`) is a record on `py.warnings` with its place and

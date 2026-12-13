@@ -422,13 +422,14 @@ mechanism.
     ends the one process or a child (`SystemExit`) is no uncaught exception as it ends it
     (#215): the interpreter ends the one process with it, and a child's bootstrap handles it
     before the branch that calls `print_exc`, each before any hook. They read the ordinary
-    codes alike: one that is text is written as that text, with the status 1, and an
-    integer, or `None` for 0, writes nothing and is the status as Linux and macOS keep it,
-    its low eight bits (`-2` is 254, `256` is 0). Two codes are known to part them: an
-    integer too large for a status is 255 in both, and the child alone also writes an
-    exception Python ignores, held as above; a code whose `str()` raises is a bare line break
-    in the one process and, in a child, an exception nothing caught, held as above, with the
-    status 1 in both. No library writes with `print` or to a standard stream in a path the
+    codes alike: one that is text is written as that text, with the status 1, and `None`
+    and the integers pinned write nothing, `None` as the status 0 and an integer as its low
+    eight bits, as Linux and macOS keep a status (`3` is 3, `-2` is 254, `256` is 0). Two
+    codes are known to part them: `2**100`, too large for a status, is 255 in both, and the
+    child alone also writes an exception Python ignores, held as above; a code whose `str()`
+    raises is a bare line break in the one process and, in a child, an exception nothing
+    caught, held as above, with the status 1 in both. No other integer too large for a
+    status is pinned, and none is claimed. No library writes with `print` or to a standard stream in a path the
     server runs: the ones that can do so only in command-line entry points and debug helpers the server
     never calls. **A known limit, not an exception:** what the process writes before
     `app.main`'s first statement installs the record factory and the hooks (uvicorn's

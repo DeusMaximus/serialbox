@@ -10311,7 +10311,16 @@ CASES += [
         _K215,
         (_OUTSIDE + "test_the_exit_scan_sees_a_text_exit",),
     ),
-    # The child's exception Python ignores, as an integer too large for a status leaves one,
+    # The scan reading a keyword's value as an argument, so `SystemExit(code=1)` passes it.
+    (
+        "exit215-scan-keyword-read",
+        _OUTSIDE_FILE,
+        "        if node.keywords:\n            lines.append(node.lineno)\n            continue\n",
+        "",
+        _K215,
+        (_OUTSIDE + "test_the_exit_scan_sees_a_text_exit",),
+    ),
+    # The child's exception Python ignores, as `2**100` leaves one,
     # written by the interpreter's own hook, message and all.
     (
         "exit215-large-integer-unheld",

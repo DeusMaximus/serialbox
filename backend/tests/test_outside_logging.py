@@ -938,11 +938,13 @@ def test_any_other_caller_of_print_exc_gets_the_interpreter_s_own(capsys):
 #: one process's standard error holds, and the child's, where it differs, as the first and
 #: last lines of the held record it writes. The interpreter in the one process and the
 #: bootstrap in a child read the ordinary codes alike: text is written as that text, with
-#: the status 1; an integer, or None for 0, writes nothing and is the status as Linux and
-#: macOS keep it, its low eight bits (#215). Two codes are known to part them: an integer
-#: too large for a status is 255 in both, and the child alone also writes an exception
-#: Python ignored; a code whose `str()` raises is a bare line break in the one process, and
-#: in the child an uncaught exception, held. Both of the child's are held records: frames and types.
+#: the status 1; None and the integers below write nothing, None as the status 0 and an
+#: integer as its low eight bits, as Linux and macOS keep a status (#215). Two codes are
+#: known to part them: `2**100`, too large for a status, is 255 in both, and the child
+#: alone also writes an exception Python ignored; a code whose `str()` raises is a bare line
+#: break in the one process, and in the child an uncaught exception, held. Both of the
+#: child's are held records: frames and types. No other integer too large for a status is
+#: a row, and rule 20 claims none.
 EXITS: dict[str, tuple[str, int, str, tuple[str, str] | None]] = {
     "text": ("TEXT", 1, EXIT_TEXT + "\n", None),
     "integer": ("3", 3, "", None),
@@ -1047,9 +1049,10 @@ _EXIT_CALLS = {"SystemExit", "exit", "quit"}
 
 def _text_exits(source: str) -> list[int]:
     """The lines of `source` that end a process with a code that may be neither an integer
-    nor None. Only no argument, or exactly one that is an integer or a None literal, passes:
-    two arguments are a tuple, which both readers write as text (`SystemExit(1, "…")`), and
-    a starred, a keyword-unpacked or a computed argument cannot be read here."""
+    nor None. Only no argument, or exactly one positional that is an integer or a None
+    literal, passes: two arguments are a tuple, which both readers write as text
+    (`SystemExit(1, "…")`), a starred or a computed argument cannot be read here, and any
+    keyword is refused, whatever its value, so no spelling of a code is read past."""
     lines = []
     for node in ast.walk(ast.parse(source)):
         if not isinstance(node, ast.Call):
@@ -1064,7 +1067,10 @@ def _text_exits(source: str) -> list[int]:
         )
         if not (named or sys_exit):
             continue
-        given = [*node.args, *(keyword.value for keyword in node.keywords)]
+        if node.keywords:
+            lines.append(node.lineno)
+            continue
+        given = node.args
         if not given:
             continue
         only = given[0]
@@ -1089,6 +1095,9 @@ def _text_exits(source: str) -> list[int]:
         "raise SystemExit(None, row)\n",
         "import sys\nsys.exit(*codes)\n",
         "exit(**options)\n",
+        "raise SystemExit(code=1)\n",
+        "import sys\nsys.exit(status=None)\n",
+        "exit(code=0)\n",
     ],
 )
 def test_the_exit_scan_sees_a_text_exit(source):
