@@ -4836,8 +4836,8 @@ _ECHO_SITES61 = [
     (
         "oidc-issuer-not-a-url",
         _CONFIG61,
-        '"OIDC_ISSUER must be an absolute http:// or https:// URL")',
-        'f"OIDC_ISSUER must be an absolute http:// or https:// URL, not {value}")',
+        'refusal = "OIDC_ISSUER must be an absolute http:// or https:// URL"\n',
+        'refusal = f"OIDC_ISSUER must be an absolute http:// or https:// URL, not {value}"\n',
         (f"{_NOTHING61}[oidc-issuer-not-a-url]",),
     ),
     (
@@ -4878,15 +4878,15 @@ _ECHO_SITES61 = [
     (
         "redirect-uris",
         _CONFIG61,
-        'f"{where} is not an http(s) URI pattern")',
-        'f"{where} is not an http(s) URI pattern: {entry}")',
+        'refusal = f"{where} is not an http(s) URI pattern"\n',
+        'refusal = f"{where} is not an http(s) URI pattern: {entry}"\n',
         (f"{_NOTHING61}[redirect-uris]", f"{_QUOTES61}[redirect-uris-userinfo]"),
     ),
     (
         "origins-not-an-origin",
         _CONFIG61,
-        'f"{where} is not an origin — scheme://host[:port]")',
-        'f"{where} is not an origin — scheme://host[:port], not {entry}")',
+        'refusal = f"{where} is not an origin — scheme://host[:port]"\n',
+        'refusal = f"{where} is not an origin — scheme://host[:port], not {entry}"\n',
         (f"{_NOTHING61}[allowed-origins-not-an-origin]",),
     ),
     (
@@ -6766,7 +6766,8 @@ _HOST_CASES110 = [
         "api-hosts-any-whitespace-trimmed",
         _CONFIG61,
         "    return trusted_proxy_entries(value)\n",
-        "    return split_csv(value)\n",
+        # `str.strip()`'s set, as `split_csv` trimmed before #227 made it ASCII's six.
+        '    return [e.strip() for e in value.split(",") if e.strip()]\n',
         "hosts-no-break-space",
     ),
     # -- the script's grammar
@@ -10699,6 +10700,105 @@ CASES += [
         (
             f"{_PORT221}[no-break-space-alone-web_port]",
             f"{_PORT221}[next-line-alone-web_port]",
+        ),
+    ),
+]
+
+# #227: AUTH_MODE, OIDC_ISSUER, MCP_OAUTH_SIGNING_KEY and `split_csv` (ALLOWED_ORIGINS and
+# MCP_OAUTH_ALLOWED_REDIRECT_URIS, judged and read through it) trim ASCII's six, and the
+# three URL settings refuse any other space at an edge in their own sentence. A case for
+# each trim put back to `str.strip()`'s set, and for each edge check removed.
+_TRIM227 = f"{_T61}test_five_settings_trim_ascii_whitespace_alone"
+_K227 = "test_settings_errors and (five_settings or trimmed_setting or accepted_list_entry)"
+CASES += [
+    (
+        "ascii227-split-csv-unicode-trim",
+        _CONFIG61,
+        '    texts = (text.strip(_ASCII_SPACE) for text in value.split(","))\n',
+        '    texts = (text.strip() for text in value.split(","))\n',
+        _K227,
+        (
+            f"{_TRIM227}[no-break-space-after-origin]",
+            f"{_TRIM227}[ideographic-space-before-origin-second]",
+            f"{_TRIM227}[no-break-space-after-pattern]",
+            f"{_TRIM227}[file-separator-after-pattern-second]",
+        ),
+    ),
+    (
+        "ascii227-auth-mode-unicode-trim",
+        _CONFIG61,
+        "        mode = value.strip(_ASCII_SPACE).lower()\n",
+        "        mode = value.strip().lower()\n",
+        _K227,
+        (
+            f"{_TRIM227}[no-break-space-before-mode-local]",
+            f"{_TRIM227}[next-line-after-mode-oidc]",
+        ),
+    ),
+    (
+        "ascii227-oidc-issuer-unicode-trim",
+        _CONFIG61,
+        "        value = value.strip(_ASCII_SPACE)\n"
+        "        if not value:\n            return value\n",
+        "        value = value.strip()\n        if not value:\n            return value\n",
+        _K227,
+        (
+            f"{_TRIM227}[no-break-space-before-issuer]",
+            f"{_TRIM227}[em-space-after-issuer-path]",
+        ),
+    ),
+    (
+        "ascii227-signing-key-unicode-trim",
+        _CONFIG61,
+        "        value = value.strip(_ASCII_SPACE).lower()\n",
+        "        value = value.strip().lower()\n",
+        _K227,
+        (
+            f"{_TRIM227}[no-break-space-before-key]",
+            f"{_TRIM227}[unit-separator-after-key-upper]",
+        ),
+    ),
+    (
+        "ascii227-oidc-issuer-edge-unchecked",
+        _CONFIG61,
+        "        if _space_at_an_edge(value):\n            raise ValueError(refusal)\n",
+        "",
+        _K227,
+        (
+            f"{_TRIM227}[no-break-space-after-issuer]",
+            f"{_TRIM227}[line-separator-after-issuer-path]",
+        ),
+    ),
+    (
+        "ascii227-redirect-edge-unchecked",
+        _CONFIG61,
+        "            # Any space but ASCII's at an edge is refused, not dropped (#227).\n"
+        "            if _space_at_an_edge(entry):\n"
+        "                raise ValueError(refusal)\n"
+        "            parsed = _url(entry, where)\n"
+        '            if parsed.scheme not in ("http", "https") or not parsed.netloc:\n',
+        "            parsed = _url(entry, where)\n"
+        '            if parsed.scheme not in ("http", "https") or not parsed.netloc:\n',
+        _K227,
+        (
+            f"{_TRIM227}[no-break-space-after-pattern]",
+            f"{_TRIM227}[ideographic-space-after-pattern-second]",
+        ),
+    ),
+    (
+        "ascii227-origins-edge-unchecked",
+        _CONFIG61,
+        "            # Any space but ASCII's at an edge is refused, not dropped (#227).\n"
+        "            if _space_at_an_edge(entry):\n"
+        "                raise ValueError(refusal)\n"
+        "            parsed = _url(entry, where)\n"
+        "            authority = _origin_authority(entry)\n",
+        "            parsed = _url(entry, where)\n"
+        "            authority = _origin_authority(entry)\n",
+        _K227,
+        (
+            f"{_TRIM227}[no-break-space-after-origin]",
+            f"{_TRIM227}[em-space-after-origin-second]",
         ),
     ),
 ]

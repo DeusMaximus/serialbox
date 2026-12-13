@@ -37,18 +37,34 @@ MCP_OAUTH_PLAIN_HTTP_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1"
 DEFAULT_WEB_PORT = 8080
 
 
-def split_csv(value: str) -> list[str]:
-    """A comma-separated setting as its non-empty, stripped entries."""
-    return [entry.strip() for entry in value.split(",") if entry.strip()]
-
-
 #: The whitespace a TRUSTED_PROXIES entry is trimmed of: ASCII's six, which the web
 #: image's startup script names byte by byte whatever its locale (#111). `str.strip()`
 #: would also take a no-break space or a separator control, which the script cannot
 #: see as whitespace, and the two would judge and number the entries apart. Every
-#: setting that trims its text trims this set: a count of days (#211) and WEB_PORT and
-#: POSTGRES_PORT (#221) among them.
+#: setting that trims its text trims this set: a count of days (#211), WEB_PORT and
+#: POSTGRES_PORT (#221), and AUTH_MODE, OIDC_ISSUER, MCP_OAUTH_SIGNING_KEY and every
+#: list `split_csv` reads (#227) among them.
 _ASCII_SPACE = " \t\n\r\x0b\x0c"
+
+
+def split_csv(value: str) -> list[str]:
+    """A comma-separated setting as its non-empty entries, each trimmed of ASCII's six
+    whitespace characters (`_ASCII_SPACE`) and nothing else (#227). An entry that is empty
+    once trimmed is skipped and not counted. ALLOWED_ORIGINS' and
+    MCP_OAUTH_ALLOWED_REDIRECT_URIS' validators judge the entries this returns and every
+    reader of the two uses them, so what was judged is what is matched; an entry with
+    any other space at an edge is refused (`_space_at_an_edge`)."""
+    texts = (text.strip(_ASCII_SPACE) for text in value.split(","))
+    return [text for text in texts if text]
+
+
+def _space_at_an_edge(text: str) -> bool:
+    """Whether `text`, already trimmed of ASCII's six, still begins or ends with a
+    character `str.strip()` removes: a no-break space, Unicode's spaces, NEL or a
+    `\\x1c`–`\\x1f` separator (#227). A setting refuses such a text in its own sentence
+    rather than read it as the text without it, as no other setting does."""
+    return text != text.strip()
+
 
 #: A TRUSTED_PROXIES entry's spelling (#111): an address in the characters addresses
 #: are written in, then optionally `/` and a prefix length in decimal with no leading
@@ -499,7 +515,9 @@ class Settings(BaseSettings):
     @field_validator("auth_mode")
     @classmethod
     def _validate_auth_mode(cls, value: str) -> str:
-        mode = value.strip().lower()
+        # ASCII's whitespace alone, as every setting is trimmed (#227): any other space
+        # leaves a text that is no mode.
+        mode = value.strip(_ASCII_SPACE).lower()
         if mode not in AUTH_MODES:
             raise ValueError(f"AUTH_MODE must be one of {', '.join(AUTH_MODES)}")
         return mode
@@ -507,12 +525,17 @@ class Settings(BaseSettings):
     @field_validator("oidc_issuer")
     @classmethod
     def _validate_oidc_issuer(cls, value: str) -> str:
-        value = value.strip()
+        # ASCII's whitespace alone, as every setting is trimmed (#227). Any other space
+        # at an edge is refused, not dropped: alone it is no blank.
+        value = value.strip(_ASCII_SPACE)
         if not value:
             return value
+        refusal = "OIDC_ISSUER must be an absolute http:// or https:// URL"
+        if _space_at_an_edge(value):
+            raise ValueError(refusal)
         parsed = _url(value, "OIDC_ISSUER")
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-            raise ValueError("OIDC_ISSUER must be an absolute http:// or https:// URL")
+            raise ValueError(refusal)
         # An issuer is scheme, host, port and path (OpenID Connect Discovery §4.3), and
         # a path may hold an `@` (RFC 3986 §3.3). Credentials in the authority would be
         # fetched with and printed in the setup line (#61). A password with an unencoded
@@ -531,7 +554,9 @@ class Settings(BaseSettings):
     @field_validator("mcp_oauth_signing_key")
     @classmethod
     def _validate_mcp_oauth_signing_key(cls, value: str) -> str:
-        value = value.strip().lower()
+        # ASCII's whitespace alone, as every setting is trimmed (#227): any other space
+        # leaves a text that is no key, and a pasted stray character is never dropped.
+        value = value.strip(_ASCII_SPACE).lower()
         if not value:
             return ""
         if not re.fullmatch(r"[0-9a-f]{64}", value):
@@ -546,9 +571,13 @@ class Settings(BaseSettings):
     def _validate_mcp_oauth_allowed_redirect_uris(cls, value: str) -> str:
         for n, entry in enumerate(split_csv(value), start=1):
             where = f"MCP_OAUTH_ALLOWED_REDIRECT_URIS entry {n}"
+            refusal = f"{where} is not an http(s) URI pattern"
+            # Any space but ASCII's at an edge is refused, not dropped (#227).
+            if _space_at_an_edge(entry):
+                raise ValueError(refusal)
             parsed = _url(entry, where)
             if parsed.scheme not in ("http", "https") or not parsed.netloc:
-                raise ValueError(f"{where} is not an http(s) URI pattern")
+                raise ValueError(refusal)
             # Any `@` in the authority is credentials, as in ALLOWED_ORIGINS (#110). The
             # pattern is never sent anywhere, but it is the operator's configuration, and
             # a password in it is a password kept in the open.
@@ -598,10 +627,14 @@ class Settings(BaseSettings):
     def _validate_allowed_origins(cls, value: str) -> str:
         for n, entry in enumerate(split_csv(value), start=1):
             where = f"ALLOWED_ORIGINS entry {n}"
+            refusal = f"{where} is not an origin — scheme://host[:port]"
+            # Any space but ASCII's at an edge is refused, not dropped (#227).
+            if _space_at_an_edge(entry):
+                raise ValueError(refusal)
             parsed = _url(entry, where)
             authority = _origin_authority(entry)
             if parsed.scheme not in ("http", "https") or not parsed.hostname or authority is None:
-                raise ValueError(f"{where} is not an origin — scheme://host[:port]")
+                raise ValueError(refusal)
             # Any `@` in the authority: `parsed.username` missed a password alone (#61).
             if parsed.path.strip("/") or parsed.query or parsed.fragment or "@" in parsed.netloc:
                 raise ValueError(

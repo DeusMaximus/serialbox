@@ -34,6 +34,7 @@ from app import config
 from app.auth import recovery
 from app.config import Settings
 from app.db import get_sessionmaker
+from app.ingress import IngressPolicy
 from app.models import SecurityEvent
 from app.services import audit
 from tests.child_database import CHOSEN, reaches_the_configured
@@ -181,6 +182,11 @@ STARTUP_REFUSALS = {
     "postgres-port": {"POSTGRES_PORT": "000080"},
     "redirect-uris-port": {"MCP_OAUTH_ALLOWED_REDIRECT_URIS": "http://localhost:000080/cb"},
     "database-url-port": {"DATABASE_URL": "postgresql+asyncpg://u:pw@db:000080/x"},
+    # #227: a space but ASCII's at an edge is refused in the setting's sentence, before
+    # the URL is parsed.
+    "oidc-issuer-space": {"OIDC_ISSUER": "https://id.example.com\u00a0"},
+    "redirect-uris-space": {"MCP_OAUTH_ALLOWED_REDIRECT_URIS": "https://cb.example/*\u3000"},
+    "allowed-origins-space": {"ALLOWED_ORIGINS": "\u00a0https://app.example"},
 }
 
 #: A file named in prose: the whole path token around a configuration file's suffix,
@@ -2147,3 +2153,296 @@ def test_a_port_setting_in_dot_env_is_read_as_the_validator_sees_it(
         read = (error["type"], error["loc"], str(error.get("ctx", {}).get("error")))
     outcome = web if field == "web_port" else postgres
     assert read == _port_expected(field, outcome)
+
+
+# --- #227: five more settings trim ASCII's six ----------------------------------------
+# AUTH_MODE, OIDC_ISSUER and MCP_OAUTH_SIGNING_KEY trimmed with `str.strip()`, and
+# `split_csv`, which ALLOWED_ORIGINS and MCP_OAUTH_ALLOWED_REDIRECT_URIS are judged and
+# read through, trimmed each entry with it. A no-break space beside a mode, an issuer, a
+# key or an entry was read as the text without it, where the same character beside a port
+# (#221) or a count of days (#211) is refused. Each now trims `config._ASCII_SPACE` and
+# refuses any other space at an edge in its own sentence, a list by the entry's position.
+# #221's 42 spellings are driven through each, with its port replaced by a value the
+# setting reads, in two states of each: the two modes; an issuer with no path and one with
+# a path; a key in either case; and a list's entry alone and after an entry it reads.
+
+#: Each sentence, written out: `{n}` is the entry's position.
+MODE_RULE = "AUTH_MODE must be one of local, oidc"
+ISSUER_RULE = "OIDC_ISSUER must be an absolute http:// or https:// URL"
+KEY_RULE = (
+    "MCP_OAUTH_SIGNING_KEY must be 32 random bytes as 64 hex characters (`openssl rand -hex 32`)"
+)
+ORIGIN_RULE = "ALLOWED_ORIGINS entry {n} is not an origin — scheme://host[:port]"
+PATTERN_RULE = "MCP_OAUTH_ALLOWED_REDIRECT_URIS entry {n} is not an http(s) URI pattern"
+
+#: The settings OIDC mode needs beside AUTH_MODE, for the `oidc` state.
+OIDC_AROUND = {
+    "OIDC_ISSUER": "https://id.example.com",
+    "OIDC_CLIENT_ID": "serialbox",
+    "OIDC_CLIENT_SECRET": CLIENT_SECRET,
+    "MCP_OAUTH_SIGNING_KEY": SIGNING_KEY,
+    "PUBLIC_BASE_URL": "https://serialbox.example.com",
+}
+
+#: A list entry the second-entry state puts first, which each list reads.
+FIRST_ORIGIN = "https://first.example"
+FIRST_PATTERN = "http://localhost:*"
+
+#: (state, the setting's variable, the text before the spelled value, the value the
+#: spellings are written around, what the setting reads it as, the settings around it,
+#: its sentence). A list reads as the entries its readers use (`_read_as`).
+TRIM_STATES = [
+    ("mode-local", "AUTH_MODE", "", "local", "local", {}, MODE_RULE),
+    ("mode-oidc", "AUTH_MODE", "", "oidc", "oidc", OIDC_AROUND, MODE_RULE),
+    ("issuer", "OIDC_ISSUER", "", "https://id.example.com", None, {}, ISSUER_RULE),
+    ("issuer-path", "OIDC_ISSUER", "", "https://id.example.com/realms/x", None, {}, ISSUER_RULE),
+    ("key", "MCP_OAUTH_SIGNING_KEY", "", SIGNING_KEY, SIGNING_KEY, {}, KEY_RULE),
+    ("key-upper", "MCP_OAUTH_SIGNING_KEY", "", SIGNING_KEY.upper(), SIGNING_KEY, {}, KEY_RULE),
+    ("origin", "ALLOWED_ORIGINS", "", "https://alias.example.com", None, {}, ORIGIN_RULE),
+    (
+        "origin-second",
+        "ALLOWED_ORIGINS",
+        FIRST_ORIGIN + ",",
+        "https://alias.example.com",
+        None,
+        {},
+        ORIGIN_RULE,
+    ),
+    (
+        "pattern",
+        "MCP_OAUTH_ALLOWED_REDIRECT_URIS",
+        "",
+        "https://cb.example/*",
+        None,
+        {},
+        PATTERN_RULE,
+    ),
+    (
+        "pattern-second",
+        "MCP_OAUTH_ALLOWED_REDIRECT_URIS",
+        FIRST_PATTERN + ",",
+        "https://cb.example/*",
+        None,
+        {},
+        PATTERN_RULE,
+    ),
+]
+
+#: Each variable's field.
+TRIM_FIELDS = {
+    "AUTH_MODE": "auth_mode",
+    "OIDC_ISSUER": "oidc_issuer",
+    "MCP_OAUTH_SIGNING_KEY": "mcp_oauth_signing_key",
+    "ALLOWED_ORIGINS": "allowed_origins",
+    "MCP_OAUTH_ALLOWED_REDIRECT_URIS": "mcp_oauth_allowed_redirect_uris",
+}
+#: What the setting reads when the spelled value is blank: AUTH_MODE refuses it, the issuer
+#: and the key are unset, and a list has no entry but the first.
+BLANK = "blank"
+#: #221's rows that write the port, by name: every other row is a blank.
+_WRITES_THE_PORT = {row for row, text, _, _ in PORT_SPELLINGS if "8080" in text}
+
+
+def _spelled(row: str, text: str, value: str) -> str:
+    """#221's spelling `row` written around `value` in place of its port: the port
+    replaced, an inner space put after the value's second character as `80 80` puts it
+    after the port's, and a blank left as it is."""
+    if row == "inner-space":
+        return value[:2] + " " + value[2:]
+    return text.replace("8080", value)
+
+
+#: (row, state, the text, what the setting makes of it: the value it reads, BLANK, or
+#: REFUSED). #221's table, with its outcome for WEB_PORT: a row it reads as 8080 is read
+#: here, and a row it refuses is refused. Its blanks (empty, ASCII's whitespace alone) are
+#: BLANK, and a Unicode space alone is refused, as #221 refuses it.
+TRIM_SPELLINGS = [
+    (
+        row,
+        state,
+        _spelled(row, text, value),
+        REFUSED if web == REFUSED else (value if row in _WRITES_THE_PORT else BLANK),
+    )
+    for row, text, web, _ in PORT_SPELLINGS
+    for state, _, _, value, _, _, _ in TRIM_STATES
+]
+_TRIM_STATE = {row[0]: row for row in TRIM_STATES}
+
+
+def _read_as(settings: Settings, variable: str):
+    """What a setting holds as its readers use it: a list as the entries the ingress
+    (ALLOWED_ORIGINS, handed to FastMCP too) or the MCP OAuth proxy (the patterns) is
+    built from, and any other as its field."""
+    if variable == "ALLOWED_ORIGINS":
+        return list(IngressPolicy.from_settings(settings).allowed_origins)
+    if variable == "MCP_OAUTH_ALLOWED_REDIRECT_URIS":
+        return settings.mcp_oauth_allowed_redirect_uri_patterns or []
+    return getattr(settings, TRIM_FIELDS[variable])
+
+
+def _the_setting_trims(monkeypatch, variable: str, text: str, around: dict[str, str]):
+    """What `Settings` makes of `text` in the environment as `variable`, with `around`
+    set beside it: what its readers use, or the refusal's type, field and sentence, after
+    checking that the refusal is that one error, and that what it says beside its own
+    sentence quotes nothing of the text and no input."""
+    with monkeypatch.context() as patch:
+        for key in TRIM_FIELDS:
+            patch.delenv(key, raising=False)
+        for key, value in {**around, variable: text}.items():
+            patch.setenv(key, value)
+        try:
+            return _read_as(Settings(_env_file=None), variable)
+        except ValidationError as refused:
+            (error,) = refused.errors(include_input=False)
+            sentence = str(error.get("ctx", {}).get("error"))
+            said = FOOTER.sub("", str(refused)).replace(sentence, "")
+            assert not _quoted(text, said), said
+            assert "input_value" not in said
+            return (error["type"], error["loc"], sentence)
+
+
+def _trim_expected(state: str, outcome):
+    """A row's outcome in `state` as `_the_setting_trims` reports it."""
+    _, variable, before, _, reads, _, rule = _TRIM_STATE[state]
+    field = TRIM_FIELDS[variable]
+    first = before.rstrip(",")
+    if outcome == REFUSED or (outcome == BLANK and variable == "AUTH_MODE"):
+        return ("value_error", (field,), rule.format(n=2 if before else 1))
+    if variable in ("ALLOWED_ORIGINS", "MCP_OAUTH_ALLOWED_REDIRECT_URIS"):
+        entries = [first] if first else []
+        return entries if outcome == BLANK else [*entries, outcome]
+    if outcome == BLANK:
+        return ""
+    return reads or outcome
+
+
+@pytest.mark.parametrize(
+    ("state", "text", "outcome"),
+    [pytest.param(st, t, o, id=f"{r}-{st}") for r, st, t, o in TRIM_SPELLINGS],
+)
+def test_five_settings_trim_ascii_whitespace_alone(monkeypatch, state, text, outcome):
+    """Each of the five reads its value between ASCII's whitespace, and refuses any other
+    space beside it, or alone, in its own sentence by its own validator: a list entry by
+    its position, after an entry it reads as well as alone."""
+    _, variable, before, _, _, around, _ = _TRIM_STATE[state]
+    read = _the_setting_trims(monkeypatch, variable, before + text, around)
+    assert read == _trim_expected(state, outcome)
+
+
+@pytest.mark.parametrize("variable", list(TRIM_FIELDS))
+def test_an_absent_trimmed_setting_is_its_default(monkeypatch, variable):
+    for key in TRIM_FIELDS:
+        monkeypatch.delenv(key, raising=False)
+    defaults = {"AUTH_MODE": "local", "ALLOWED_ORIGINS": [], "MCP_OAUTH_ALLOWED_REDIRECT_URIS": []}
+    assert _read_as(Settings(_env_file=None), variable) == defaults.get(variable, "")
+
+
+#: A callback under each accepted pattern, as a client registers it to be matched.
+CALLBACK_SENT = {
+    "http://localhost:*": "http://localhost:3000/cb",
+    "https://cb.example/*": "https://cb.example/cb",
+}
+
+
+@pytest.mark.parametrize(
+    ("state", "text"),
+    [
+        pytest.param(st, t, id=f"{r}-{st}")
+        for r, st, t, o in TRIM_SPELLINGS
+        if st.startswith(("origin", "pattern")) and o not in (REFUSED, BLANK)
+    ],
+)
+def test_an_accepted_list_entry_is_what_is_matched(monkeypatch, state, text):
+    """Every entry an accepted ALLOWED_ORIGINS or MCP_OAUTH_ALLOWED_REDIRECT_URIS holds is
+    the text the validator judged, trimmed of ASCII's whitespace and nothing else, and it
+    admits what it names: the browser's origin by the ingress's guard, a callback by
+    FastMCP's own matcher."""
+    from fastmcp.server.auth.redirect_validation import matches_allowed_pattern
+
+    _, variable, before, value, _, around, _ = _TRIM_STATE[state]
+    with monkeypatch.context() as patch:
+        for key in TRIM_FIELDS:
+            patch.delenv(key, raising=False)
+        patch.setenv(variable, before + text)
+        settings = Settings(_env_file=None)
+    judged = config.split_csv(getattr(settings, TRIM_FIELDS[variable]))
+    assert judged == [*([before.rstrip(",")] if before else []), value]
+    assert _read_as(settings, variable) == judged
+    for entry in judged:
+        if variable == "ALLOWED_ORIGINS":
+            policy = IngressPolicy.from_settings(settings)
+            assert policy.origin_allowed(entry, "http", "serialbox.invalid")
+        else:
+            assert matches_allowed_pattern(CALLBACK_SENT[entry], entry)
+
+
+#: (row, the variable, the `.env` line's value as written, what the setting makes of it:
+#: the value it reads, or the entry its refusal names). The `.env` reader trims an unquoted
+#: value of `str.strip()`'s set before the validator sees it, as Compose's own reader
+#: trims Go's (measured: python-dotenv and `docker compose config`), so a Unicode space
+#: reaches a validator at the value's edges only quoted; inside a list it reaches the
+#: validator unquoted too, beside the entry it pads.
+TRIM_ENV_LINES = [
+    *(
+        row
+        for variable, value, reads in (
+            ("AUTH_MODE", "local", "local"),
+            ("OIDC_ISSUER", "https://id.example.com", "https://id.example.com"),
+            ("MCP_OAUTH_SIGNING_KEY", SIGNING_KEY, SIGNING_KEY),
+            ("ALLOWED_ORIGINS", "https://alias.example.com", ["https://alias.example.com"]),
+            ("MCP_OAUTH_ALLOWED_REDIRECT_URIS", "https://cb.example/*", ["https://cb.example/*"]),
+        )
+        for row in (
+            ("unquoted-no-break-space-before", variable, "\u00a0" + value, reads),
+            ("quoted-no-break-space-before", variable, f'"\u00a0{value}"', 1),
+            ("quoted-ideographic-space-after", variable, f'"{value}\u3000"', 1),
+            ("quoted-ascii-space-around", variable, f'" {value}\t"', reads),
+        )
+    ),
+    (
+        "unquoted-no-break-space-in-the-list",
+        "ALLOWED_ORIGINS",
+        FIRST_ORIGIN + ",\u00a0https://alias.example.com",
+        2,
+    ),
+    (
+        "unquoted-no-break-space-in-the-list",
+        "MCP_OAUTH_ALLOWED_REDIRECT_URIS",
+        # Inside the line, where the reader's trim of its ends does not reach.
+        FIRST_PATTERN + ",https://cb.example/*\u00a0,https://third.example/*",
+        2,
+    ),
+]
+_TRIM_RULES = {
+    "AUTH_MODE": MODE_RULE,
+    "OIDC_ISSUER": ISSUER_RULE,
+    "MCP_OAUTH_SIGNING_KEY": KEY_RULE,
+    "ALLOWED_ORIGINS": ORIGIN_RULE,
+    "MCP_OAUTH_ALLOWED_REDIRECT_URIS": PATTERN_RULE,
+}
+
+
+@pytest.mark.parametrize(
+    ("variable", "line", "outcome"),
+    [pytest.param(v, line, o, id=f"{r}-{v.lower()}") for r, v, line, o in TRIM_ENV_LINES],
+)
+def test_a_trimmed_setting_in_dot_env_is_read_as_the_validator_sees_it(
+    monkeypatch, tmp_path, variable, line, outcome
+):
+    """One of the five in `.env`: unquoted, the reader's own trim leaves the validator the
+    value; quoted, or inside a list, the validator sees the text whole and trims ASCII's
+    six."""
+    for key in TRIM_FIELDS:
+        monkeypatch.delenv(key, raising=False)
+        monkeypatch.delenv(key.lower(), raising=False)
+    env_file = tmp_path / ".env"
+    env_file.write_text(f"{variable}={line}\n", encoding="utf-8")
+    try:
+        read = _read_as(Settings(_env_file=env_file), variable)
+    except ValidationError as refused:
+        assert "input_value" not in FOOTER.sub("", str(refused))
+        (error,) = refused.errors(include_input=False)
+        read = (error["type"], error["loc"], str(error.get("ctx", {}).get("error")))
+    if isinstance(outcome, int):
+        outcome = ("value_error", (TRIM_FIELDS[variable],), _TRIM_RULES[variable].format(n=outcome))
+    assert read == outcome
