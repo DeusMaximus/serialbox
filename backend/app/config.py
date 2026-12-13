@@ -45,7 +45,9 @@ def split_csv(value: str) -> list[str]:
 #: The whitespace a TRUSTED_PROXIES entry is trimmed of: ASCII's six, which the web
 #: image's startup script names byte by byte whatever its locale (#111). `str.strip()`
 #: would also take a no-break space or a separator control, which the script cannot
-#: see as whitespace, and the two would judge and number the entries apart.
+#: see as whitespace, and the two would judge and number the entries apart. Every
+#: setting that trims its text trims this set: a count of days (#211) and WEB_PORT and
+#: POSTGRES_PORT (#221) among them.
 _ASCII_SPACE = " \t\n\r\x0b\x0c"
 
 #: A TRUSTED_PROXIES entry's spelling (#111): an address in the characters addresses
@@ -476,8 +478,11 @@ class Settings(BaseSettings):
     @classmethod
     def _validate_web_port(cls, value: object) -> int:
         # Compose reads `WEB_PORT=` (blank) as unset and publishes its default,
-        # so the API does too rather than refusing a line Compose accepts.
-        text = str(value).strip() if value is not None else ""
+        # so the API does too rather than refusing a line Compose accepts. Blank is
+        # ASCII's whitespace alone (#221): a value of Unicode space reaches the API
+        # only where `.env` quotes it or the environment holds it, and Compose refuses
+        # it there as a port, so the API refuses it too, in the port's sentence.
+        text = str(value).strip(_ASCII_SPACE) if value is not None else ""
         if not text:
             return DEFAULT_WEB_PORT
         return _port_number(text, _WEB_PORT_RULE)
@@ -486,8 +491,10 @@ class Settings(BaseSettings):
     @classmethod
     def _validate_postgres_port(cls, value: object) -> int:
         # A port as every other setting spells one (#127): pydantic's own conversion
-        # read any count of leading zeros and any number at all.
-        return _port_number(str(value).strip() if value is not None else "", _POSTGRES_PORT_RULE)
+        # read any count of leading zeros and any number at all. Trimmed of ASCII's
+        # whitespace alone, as every setting is (#221).
+        text = str(value).strip(_ASCII_SPACE) if value is not None else ""
+        return _port_number(text, _POSTGRES_PORT_RULE)
 
     @field_validator("auth_mode")
     @classmethod
