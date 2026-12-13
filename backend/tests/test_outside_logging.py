@@ -1140,7 +1140,8 @@ def _end_a_runner(ending: str, root: Path) -> Ended:
 
 @pytest.fixture(scope="module")
 def ended_runners(tmp_path_factory) -> dict[str, Ended]:
-    """Each ending, once, all at a time: each runner is a session of its own."""
+    """Each ending, once, all at a time: each runner has a directory of its own, and each
+    supervisor a group of its own."""
     return _at_once(
         {
             ending: functools.partial(_end_a_runner, ending, tmp_path_factory.mktemp(ending))
