@@ -89,7 +89,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5]
     runs-on: ubuntu-latest
     # The whole suite took 19 to 28 minutes in one job by 2026-12-13 and was cancelled
     # at its 30-minute cap with no test failing; the cap was raised to 45 as a stopgap

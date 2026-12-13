@@ -28,7 +28,7 @@ a large jump either way is worth a look.
 
 | What | Command | Notes |
 | --- | --- | --- |
-| Backend (~3,700) | `uv run pytest` | Creates `<POSTGRES_DB>_test` (or the database `TEST_DATABASE_URL` names), runs `alembic downgrade base` + `upgrade head` at session start, truncates the auth tables and drops every tenant but the default between tests. Needs the dev `db` container up. The MCP OAuth suites are most of the run time. |
+| Backend (~9,950) | `uv run pytest` | Creates `<POSTGRES_DB>_test` (or the database `TEST_DATABASE_URL` names), runs `alembic downgrade base` + `upgrade head` at session start, truncates the auth tables and drops every tenant but the default between tests. Needs the dev `db` container up. CI runs it in parts (`ci_parts.py`, see CI); one part alone is `uv run pytest $(python3 ci_parts.py files 2)`, and `python3 ci_parts.py check` says whether every test file is in exactly one. A new test file goes into a part in the same diff. |
 | Lint + format | `uv run ruff check --fix . && uv run ruff format .` | Before every commit. CI checks both. |
 | Ingress template | `uv run python scripts/render_ingress.py --check` | The suite holds it too (`test_ingress_generation.py`); run the script without `--check` after a registry change. |
 | Frontend unit (~325) | `npm test` (in `frontend/`) | vitest, including the i18n catalogue checks against the shared error-code fixture, and the browser's sign-in name, password, token-name and reference-currency checks against their shared fixtures. |
@@ -522,8 +522,21 @@ Two rules hold from the first case:
 - **Changes** — runs `backend/ci_changes.py`, which classifies the change and decides
   which of the other three run. Its job summary lists each changed path, the rule it
   matched and the jobs it asked for.
-- **Backend** — `uv sync --frozen`, `ruff check`, `ruff format --check`, `pytest`
-  against a `postgres:16` service container.
+- **Backend** — the suite in parallel parts. Each **Backend part** matrix job (`Backend
+  part (1)` …) has a `postgres:16` service container of its own, since the suite
+  migrates and truncates its database; checks with `python3 ci_parts.py check` that
+  every file pytest collects from `tests/` is in exactly one part and that the matrix
+  has one job per declared part, in order, before installing anything; runs `uv sync
+  --frozen`, then `ruff check` and `ruff format --check` in part 1 only, then `pytest`
+  over its part's files, and uploads its JUnit XML (`backend-part-N-junit`, 14 days).
+  The parts are whole test files, written out in `PARTS` in `backend/ci_parts.py`: a
+  new test file fails every part until it is assigned. The required **Backend** check
+  is a separate small job that passes only if every part succeeded, a failed or a
+  cancelled one included, and is skipped, under its own name, exactly when the parts
+  are; it is built the way Integration is, for the same reason. To rebalance, download
+  one run's reports (`gh run download <run> -p 'backend-part-*'`) and run
+  `python3 ci_parts.py times --propose 5 backend-part-*/*.xml`; changing the number of
+  parts changes the matrix in `ci.yml` and `PARTS` together. ‹TIMES›
 - **Frontend** — `npm ci`, lint, vitest, the translation coverage report into the job
   summary, the build.
 - **Integration** — the e2e suite against a freshly migrated database, the
