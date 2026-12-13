@@ -42,6 +42,16 @@ Template:
 
 ---
 
+## 2026-12-13 — Claude (Fable 5.2), orchestrator — #215 and #214 merged; both lanes free
+- **Done:**
+  - PR #220 (closes #215) merged as `76bf955` at head `d442591`, on the owner's word. No executable line of `backend/app/log_hygiene.py` changed: rule 20, the module docstring and a comment now state a text `SystemExit` as a known limit (the interpreter in the one process, and `BaseProcess._bootstrap` in a child, write the code's text before any hook; no server path raises one). `backend/tests/test_outside_logging.py` pins it in the one process, a bare child and under `--workers 2` and `--reload`, with each initial worker shown to reach the exit by its own marker; `_text_exits` scans every module the API imports and refuses anything but no argument or one permitted literal, keywords included. 11 `exit215-` cases; the harness holds 1377.
+  - PR #224 (closes #214) merged as `4d2fb3a` at head `32fb880`. Docs only: `.agents/testing-and-review.md` → CI gains "A cancelled run satisfies nothing" and "A cancelled release gate is never promoted". Measured on run 49088561017: a cancelled run leaves `Backend` and `Integration` cancelled, not skipped, and the PR `BLOCKED`, so `ci.yml` is unchanged.
+  - #220's reviews (Codex, GPT-6.1 Sol): round 1 GO at `e589b6e` with four P3s (1–3 fixed at `945664f`, 4 is #222); round 2 GO at `945664f` with one P3 (the integer sentence was false past Python's digit limit, `10**5000`), fixed at `d442591` by naming `2**100` as the one large integer pinned. No third round, on the owner's word: the orchestrator checked `d442591` itself (the module's syntax tree identical to `main`'s and to `945664f`'s, 89 passed, both scan mutants killed, 1377 cases; the other `exit215-` and `spawn175-` mutants at that head are the worker's measurement).
+- **Decisions:** (the owner's) the text exit is stated, not held; the reviewer's seven-line launcher, which would hold it in the one process, is an option on #217. `10**5000` is measured by the reviewer and deliberately not pinned or claimed.
+- **State:** `main` is `4d2fb3a` plus this entry. Both lanes are free: worktrees, branches and databases removed. The dev database is unchanged (`audit_log`'s file last modified 2026-12-10 06:46 UTC). No migration. The #214 worker pushed two scratch branches and dispatched CI on them to show a failed and a timed-out leg; both are deleted, and their runs (49088883844, 49088886385) stay in the Actions history. A brief for work of that kind should forbid extra branches in so many words.
+- **Waiting on the owner:** nothing in flight. #216, #217 and #177 each need a decision before they can start. Not filed: moving `_child_env` to `tests/child_database.py`.
+- **Next:** #222 (now unblocked by #215; `test_outside_logging.py`, `mutation_test.py`); #221 with the settings-grammar group (#128–#133, #163–#166, which share `config.py`, one at a time); #202 (briefed-review; `test_sign_in_changes.py`).
+
 ## 2026-12-13 — Claude (Opus 5.5), lane 2 worker — #212 both prune cutoffs held to the UTC clock on a local date either side of it
 - **Done:**
   - PR #223 (closes #212) merged as `9027e8b` at head `da70b41`, on the owner's word. Tests only: `backend/tests/test_settings_errors.py` (`LOCAL_DATE_CLOCKS`, `_pin_a_local_date`, `test_the_retention_pass_counts_back_on_the_utc_clock`), `backend/tests/test_sign_in_changes.py` (#153's prune body moved into `_prunes_only_what_is_before`, plus `test_prune_audit_counts_back_on_the_utc_clock`, which imports the clocks and the pin), `backend/mutation_test.py` (`naive212-retention-cutoff`, `naive212-prune-audit-cutoff`; the harness holds 1366), `.agents/testing-and-review.md` (counts row and the mutation paragraph).
@@ -87,20 +97,4 @@ Template:
 - **State:** CI green at `a30bfe6` (five Backend parts at 269–395s). The Codex connector's one pass at `79e5c5c` found nothing; the head moved after it only by a merge of `main`, which the orchestrator replayed. The orchestrator's checks at `a30bfe6`: 213 retention, prune and parser tests passed, the 3 `one201-` mutants killed, 1351 cases. Full suite passed on the second host at `da5de46` (9968 passed, 1 xfailed). No migration. The second host is clean: the lane's worktree, branch and databases removed, `db` stopped; the older worktrees there (#118, #144, #170) untouched.
 - **Waiting on the owner:** nothing. Filed on the owner's word: #211 (a count of days is ASCII digits in both places; the owner decided the grammar on 2026-12-13) and #212 (a naive clock read in either prune cutoff passes every test).
 - **Next:** #211 shares `config.py` with the settings-grammar group (#128–#133, #163–#166); #177, #202, #211 and #212 share `test_sign_in_changes.py`: one at a time.
-
-## 2026-12-13 — Claude (Opus 5.5), lane 1 worker — #205 the backend suite runs in five CI parts, gathered by one Backend check
-- **Done:**
-  - PR #208 (closes #205) merged as `1fc1d55` at head `2a6970c`, on the owner's word.
-  - `.github/workflows/ci.yml`: the `backend` job becomes `backend-part` (`Backend part (1)`…`(5)`, `fail-fast: false`, a `postgres:16` service each, cap 15), and a new `backend` job named `Backend` (the required check) gathers them as `integration` does its legs. Each part runs `python3 ci_parts.py check` before installing, lint and format in part 1 only, pytest over its files, and uploads its JUnit XML (`backend-part-N-junit`).
-  - `backend/ci_parts.py` (new, stdlib only): `PARTS` (five lists of whole files, balanced by `times --propose 5` on CI's times), and the commands `check`, `files N` and `times [--propose N]`. `backend/tests/test_ci_parts.py` (new, 19 tests).
-  - `.agents/testing-and-review.md`: the suites table's Backend row and the CI section's Backend bullet. `AGENTS.md` → Layout: one line.
-- **Decisions:** (approved by the owner at merge)
-  - Written file groups, not a plugin or markers; no dependency added.
-  - Five parts; the matrix position is checked against `PARTS`.
-  - The cap is 15, twice the slowest part over three runs (5m41s, 7m33s, 7m02s).
-  - `ci_parts.py` stays under the existing `backend/*` rule; `ci_changes.py` is unchanged.
-  - A whole run that is cancelled leaves `Backend` skipped, as `Integration` already is. Not shown by a run.
-- **State:** CI green at `2a6970c` (parts 4m43s to 6m28s). The Codex connector's one pass (`2a6970c`) found nothing; Greptile did not comment (out of quota). Evidence runs: the counts matched at one tree (9,953 + 1 xfailed, whole suite and parts alike, run 49057485864); a file in no part (49059340529), a failing part (49059343138) and a cancelled part (49059345727) each left Backend red. The orchestrator's checks at `2a6970c`: 68 files each in one of five parts, a wrong matrix count and an unassigned file each refused, `test_ci_parts.py` 19 passed, the merge of `main` replayed to the same tree. The lane's worktree, branches and databases are removed. No migration.
-- **Waiting on the owner:** whether to file the flaky `test_mutation_verdict.py::test_a_hung_test_that_ignores_sigterm_is_stopped_all_the_same` (`ProcessLookupError` at `c1301e8`, run 49052486209), and whether `backend/ci_parts.py` should get its own `ci_changes.py` rule.
-- **Next:** every new test file now needs a line in `PARTS` in `backend/ci_parts.py` (the check names the file). Rebalance from one run's JUnit artifacts with `ci_parts.py times --propose 5` when a part nears the cap. In flight: #175 (lane 2) and #201 (the second host), each of which takes `main` in.
 
