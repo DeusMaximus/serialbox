@@ -91,6 +91,14 @@ _RETENTION_REFUSAL = (
     "AUDIT_RETENTION_DAYS must be a whole number of days, at least 1, "
     "and no more days than the calendar goes back"
 )
+#: AUDIT_RETENTION_DAYS's spelling (#211): a text `days_written` cannot read.
+_RETENTION_SPELLING = "AUDIT_RETENTION_DAYS must be a whole number of days in the digits 0 to 9"
+
+#: A count of days as it is written (#211): the ASCII decimal digits and nothing else.
+_DAY_DIGITS = re.compile(r"[0-9]+")
+#: The most digits a count of days can have, leading zeros aside, and still be one
+#: `timedelta` holds: any longer is past every bound `counts_back_from_now` accepts.
+_MOST_DAY_DIGITS = len(str(timedelta.max.days))
 _MAPPED_REFUSAL = (
     "TRUSTED_PROXIES entry {n} is an IPv4-mapped IPv6 network, which trusts no proxy: "
     "write the IPv4 network it maps"
@@ -101,9 +109,10 @@ def counts_back_from_now(days: int) -> bool:
     """Whether `days` is a count of days the clock can count back from now: at least 1,
     and no more days than the calendar goes back from today in UTC, the clock every
     prune counts back on (`prune_retained`, `prune-audit`). The one predicate both
-    `AUDIT_RETENTION_DAYS` and `prune-audit --older-than-days` judge a count by (#201):
-    each keeps its own grammar and its own sentence. `timedelta`'s refusal quotes the
-    number and `datetime`'s says what it could not reach, so neither leaves here."""
+    `AUDIT_RETENTION_DAYS` and `prune-audit --older-than-days` judge a count by (#201),
+    once `days_written` has read it (#211): each keeps its own sentence. `timedelta`'s
+    refusal quotes the number and `datetime`'s says what it could not reach, so neither
+    leaves here."""
     if days < 1:
         return False
     try:
@@ -111,6 +120,27 @@ def counts_back_from_now(days: int) -> bool:
     except OverflowError:
         return False
     return True
+
+
+def days_written(text: str) -> int | None:
+    """The count of days `text` writes, or None when it writes none: ASCII decimal digits
+    alone, leading zeros counted as written, between optional ASCII whitespace (the six
+    `_ASCII_SPACE` names). The one grammar `AUDIT_RETENTION_DAYS` and `prune-audit
+    --older-than-days` read a count in (#211), each refusing in its own sentence, before
+    either judges it by `counts_back_from_now`. `int()` would also read a sign, an
+    underscore, any script's digits and Unicode's whitespace, and pydantic `30.0`.
+
+    The digits are converted here, never by `int()` on the text: a count longer than any
+    `timedelta` holds, leading zeros aside, is read as the first count past what it holds,
+    which the predicate refuses as it refuses any such count, so `int()` never reads a
+    length past its own limit and never says what it could not read."""
+    digits = text.strip(_ASCII_SPACE)
+    if not _DAY_DIGITS.fullmatch(digits):
+        return None
+    significant = digits.lstrip("0") or "0"
+    if len(significant) > _MOST_DAY_DIGITS:
+        return timedelta.max.days + 1
+    return int(significant)
 
 
 def trusted_proxy_entries(value: str) -> list[str]:
@@ -326,7 +356,8 @@ class Settings(BaseSettings):
     # Audit rows older than this many days are pruned automatically, once at
     # start and daily after (upstream #221 item 3). Unset: kept until the host-side
     # `prune-audit` command runs — the pre-#221 behaviour. At least 1, and no more days
-    # than the calendar goes back on the day of the start (#154).
+    # than the calendar goes back on the day of the start (#154), written in ASCII digits
+    # (#211).
     audit_retention_days: int | None = None
     # Internal compose contract: the API port is unpublished and the bundled
     # nginx overwrites X-Serialbox-Client-Address with the client address it
@@ -603,6 +634,20 @@ class Settings(BaseSettings):
         if port and not is_port(port):
             raise ValueError(f"DATABASE_URL has a port that is not a {PORT_RULE}")
         return value
+
+    @field_validator("audit_retention_days", mode="before")
+    @classmethod
+    def _read_audit_retention_days(cls, value: object) -> int | None:
+        # A count of days as `prune-audit --older-than-days` reads one (#211), read here,
+        # before pydantic's own integer parsing, which reads `+30`, `3_0`, `30.0` and
+        # Unicode's whitespace. A count handed over as a number (an int, never a bool) is
+        # no spelling, and is judged by the rule below like any other.
+        if value is None or (isinstance(value, int) and not isinstance(value, bool)):
+            return value
+        days = days_written(value) if isinstance(value, str) else None
+        if days is None:
+            raise ValueError(_RETENTION_SPELLING)
+        return days
 
     @field_validator("audit_retention_days")
     @classmethod
