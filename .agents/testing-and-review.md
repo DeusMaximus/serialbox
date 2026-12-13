@@ -611,7 +611,8 @@ shown by these runs, all at `main`'s gathering jobs:
 - a failed leg leaves Integration red (49088883844), and so does a leg stopped at its
   time limit (49088886385), each a dispatch on a scratch branch that #214 deleted;
 - a change Changes runs no suite for leaves Backend and Integration skipped, and the
-  run passes (49088297842, the docs-only hand-off push `c805768`; and #224's own head).
+  run passes (49088297842, the docs-only hand-off push `c805768`), and the pull request
+  is `CLEAN` (49089642918, #224 at `0940204`).
 
 Not measured: a cancel in the moment between the last part or leg finishing and its
 gathering job starting, which these runs never hit. A run cancelled by a newer push is
