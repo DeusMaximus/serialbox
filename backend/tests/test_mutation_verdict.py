@@ -38,9 +38,11 @@ red (the target file holds `original` unmutated):
 - `test_hangs`, which never ends on a mutant holding `hang`: it ignores SIGTERM, as a
   test that hangs can, starts a child of its own, as a test that starts a server does
   (the child inherits the ignored SIGTERM), writes both process ids to `pids`, and
-  waits for as long as the run that started it lives. A harness that never stops it
-  leaves nothing behind once the run of these tests is itself stopped, and the child
-  ends on its own after a minute;
+  waits for as long as the process that started it lives, and a minute at most. A
+  harness that never stops it leaves nothing behind once the run of these tests is
+  itself stopped, and the child ends on its own after a minute too. The minute is for
+  a mutant of the run's keeper (#229), which stays the test's parent: one that never
+  kills the run would otherwise leave the two waiting on each other for ever;
 - `test_leaves`, which passes, and on a mutant holding `leave` first starts a child that
   outlives it, writing both process ids to `pids` (#93);
 - `test_skips`, always skipped, `test_xfails`, always an expected failure, and
@@ -119,8 +121,8 @@ def test_hangs():
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     (TARGET.parent / "pids").write_text(f"{os.getpid()} {child.pid}")
-    started_by = os.getppid()
-    while os.getppid() == started_by:
+    started_by, deadline = os.getppid(), time.monotonic() + 60
+    while os.getppid() == started_by and time.monotonic() < deadline:
         time.sleep(0.01)
 
 

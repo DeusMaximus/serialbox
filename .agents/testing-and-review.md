@@ -483,8 +483,9 @@ ended is killed the same way, so a process a test left behind does not go on usi
 test database while the next run starts (#93). **A test never starts a process in a
 session or a process group of its own** (`start_new_session`, `process_group`, `setsid`,
 `setpgid`): the kill reaches the run's one group, and such a process outlives it (#93;
-the runs, keepers and guards `tests/test_mutation_verdict.py` starts are the harness's own,
-which stops them, and the harness it drives is in the test's own group). The
+the runs, keepers and guards `tests/test_mutation_verdict.py` starts are the harness's own:
+each ends when the test process holding its pipe goes, and the harness it drives is in the
+test's own group). The
 one exception is `_supervised` in `tests/test_outside_logging.py` (#222): uvicorn's
 `--workers` and `--reload` parents never end on their own, so the spawned-child rows stop
 each one's group whole, and its keeper, the group's leader, ends that group when the
