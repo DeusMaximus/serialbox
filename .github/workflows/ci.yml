@@ -84,9 +84,12 @@ jobs:
     # at 15; the flood tests were shrunk (a handful of Argon2 checks, not dozens).
     # On 2026-09-17 it was 13m36s on main and a frontend-only PR (upstream #263) was
     # cancelled at 19m49s, 87% through, on a slower shared runner — the cap was
-    # measuring the runner, not the suite. 30 is headroom against that variance,
-    # not a licence.
-    timeout-minutes: 30
+    # measuring the runner, not the suite. 30 was headroom against that variance,
+    # not a licence. By 2026-12-13 the suite had grown into it: 19 to 28 minutes over
+    # twelve runs, and cancelled at 30 twice with no test failing (`main` at `e552ee3`,
+    # PR #203). 45 is the same headroom again until the suite is split across jobs
+    # (#205), which brings the cap back down.
+    timeout-minutes: 45
     env:
       TEST_DATABASE_URL: postgresql+asyncpg://serialbox:serialbox@127.0.0.1:5432/serialbox_test
     services:
