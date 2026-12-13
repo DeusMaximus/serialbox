@@ -21,6 +21,12 @@ Every run has a limit, and a run that reaches it is stopped whole, its child
 processes with it (#87). A case may set its own limit, and say that it expects its
 mutant never to end: only then is a run the limit stopped a kill.
 
+However the harness ends while a mutant is applied, the file ends as it was and nothing
+of the run in progress is left (#229): a signal it stops by is handled, so each `finally`
+runs before it ends by that signal, and a kill no handler sees leaves the run to its
+keeper and the file to its guard, each holding a pipe only the harness held. A real
+harness, the module's own entry point, is driven over a probe case and ended each way.
+
 The probe's tests, in the order pytest runs them, and the mutant that turns each
 red (the target file holds `original` unmutated):
 
@@ -38,7 +44,12 @@ red (the target file holds `original` unmutated):
 - `test_leaves`, which passes, and on a mutant holding `leave` first starts a child that
   outlives it, writing both process ids to `pids` (#93);
 - `test_skips`, always skipped, `test_xfails`, always an expected failure, and
-  `test_xpasses`, expected to fail and always passing (#115).
+  `test_xpasses`, expected to fail and always passing (#115);
+- `test_stalls`, which on a mutant holding `stall` starts a child, writes the id of the
+  process that started pytest to `run` and both process ids to `pids`, and then waits a
+  minute, whatever becomes of the harness or of the run's keeper (#229);
+- `test_reports`, which passes, and on a mutant holding `report` writes its own process
+  id, its parent's, its group's and its session's to `report` (#229).
 
 The probe's pytest is the run's own process, so the first id in `pids` is the process
 `run()` starts and waits for. Whatever `pids` names is killed when a probe test ends, so
@@ -52,9 +63,11 @@ import os
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 
@@ -130,6 +143,22 @@ def test_xfails():
 @pytest.mark.xfail(reason="the probe's expected failure, which passes")
 def test_xpasses():
     pass
+
+
+def test_stalls():
+    if "stall" not in mutant():
+        return
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    (TARGET.parent / "run").write_text(str(os.getppid()))
+    (TARGET.parent / "pids").write_text(f"{os.getpid()} {child.pid}")
+    time.sleep(60)
+
+
+def test_reports():
+    if "report" not in mutant():
+        return
+    ids = (os.getpid(), os.getppid(), os.getpgrp(), os.getsid(0))
+    (TARGET.parent / "report").write_text(" ".join(map(str, ids)))
 """
 
 A = "tests/test_probe.py::test_a"
@@ -142,6 +171,8 @@ LEAVES = "tests/test_probe.py::test_leaves"
 SKIPS = "tests/test_probe.py::test_skips"
 XFAILS = "tests/test_probe.py::test_xfails"
 XPASSES = "tests/test_probe.py::test_xpasses"
+STALLS = "tests/test_probe.py::test_stalls"
+REPORTS = "tests/test_probe.py::test_reports"
 
 #: The limit a probe case sets: far above a probe run that ends, which takes well
 #: under a second, and short enough to wait for.
@@ -806,3 +837,224 @@ def test_the_named_tests_run_alone_with_the_case_s_limit(tmp_path):
     verdict = mutation_test.judge(case, runner)
     assert verdict.name == "RED", verdict.report
     assert limits == [LIMIT, LIMIT, LIMIT]
+
+
+# --- #229: the harness however it is stopped ------------------------------------------
+# A `finally` runs only when Python unwinds. SIGTERM and SIGHUP, unhandled, end a process
+# without unwinding it, and SIGKILL always does, so the harness's own restore and its stop
+# of the run in progress never ran for them: the mutant stayed in the file and the run
+# went on. These drive a real harness, the module's own entry point, over a probe case
+# whose mutant's run stalls, and end it each way while the mutant is applied.
+
+BACKEND = Path(__file__).resolve().parents[1]
+
+#: The harness, as `uv run python mutation_test.py` starts it, over one case against a
+#: probe: the lines under the module's `if __name__ == "__main__":`, run in its namespace
+#: with `run` pointed at the probe and the tree taken as clean. The case's mutant stalls
+#: its run (`test_stalls`), and the case names the test given. Each signal the harness
+#: stops by is given the disposition a harness started from a terminal has, whatever
+#: this suite was started with.
+DRIVER = """
+import functools, signal, sys, textwrap
+from pathlib import Path
+
+import mutation_test
+
+root, named = Path(sys.argv[1]), sys.argv[2]
+signal.signal(signal.SIGINT, signal.default_int_handler)
+signal.signal(signal.SIGTERM, signal.SIG_DFL)
+signal.signal(signal.SIGHUP, signal.SIG_DFL)
+mutation_test.run = functools.partial(
+    mutation_test.run,
+    cwd=root,
+    pytest=[sys.executable, "-m", "pytest", "-p", "no:cacheprovider", f"--rootdir={root}"],
+)
+mutation_test.tree_is_clean = lambda: True
+limit = mutation_test.Limit(120)
+mutation_test.CASES = [
+    ("stall-case", root / "target.txt", "original", "stall", "stalls", (named,), limit)
+]
+sys.argv = ["mutation_test.py"]
+entry = Path(mutation_test.__file__).read_text().rsplit('if __name__ == "__main__":\\n', 1)[1]
+exec(textwrap.dedent(entry), vars(mutation_test))
+"""
+
+#: How the harness is ended while its mutant's run stalls: each signal it stops by
+#: unwinding (^C, a `kill`, a hangup), and SIGKILL, which no handler sees.
+HARNESS_ENDINGS = ["SIGTERM", "SIGINT", "SIGHUP", "SIGKILL"]
+
+
+class HarnessEnd(NamedTuple):
+    #: The target as the signal was sent: the mutant, or the drive proves nothing.
+    mutated: bytes
+    #: The harness's status, as its parent reads it, or that it had not ended.
+    status: int | str
+    #: The target as the harness ended, read with no grace.
+    at_exit: bytes
+    #: The target once it reads as the original, or 10 seconds on.
+    after: bytes
+    #: The run's processes (its keeper, pytest and the child the test started) that had
+    #: not ended 10 seconds on.
+    left: list[int]
+    #: What the harness wrote to its standard output and its standard error.
+    out: str
+    err: str
+
+
+def _stop_the_harness(probe, ending: str) -> HarnessEnd:
+    """A harness over the probe's stalling case, ended by `ending` once its mutant's run
+    is up. The harness is in this test's own group, never a session of its own, so a
+    kill of this run reaches it (#93). It goes when this ends, if nothing else ended it;
+    what the probe's test started goes with the probe."""
+    root = probe.root
+    out, err = root / "harness.out", root / "harness.err"
+    with out.open("w") as stdout, err.open("w") as stderr:
+        harness = subprocess.Popen(
+            [sys.executable, "-c", DRIVER, str(root), STALLS],
+            cwd=BACKEND,
+            stdout=stdout,
+            stderr=stderr,
+        )
+    try:
+        pids, deadline = root / "pids", time.monotonic() + 60
+        while not (pids.exists() and len(pids.read_text().split()) == 2):
+            assert harness.poll() is None, (out.read_text(), err.read_text())
+            assert time.monotonic() < deadline, "the mutant's run never stalled"
+            time.sleep(0.05)
+        run = [int((root / "run").read_text()), *probe.pids()]
+        mutated = probe.target.read_bytes()
+        harness.send_signal(getattr(signal, ending))
+        try:
+            status = harness.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            status = "still running 20 seconds later"
+        at_exit = probe.target.read_bytes()
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and (
+            probe.target.read_bytes() != b"original" or not all(map(ended, run))
+        ):
+            time.sleep(0.05)
+        left = [pid for pid in run if not ended(pid)]
+        return HarnessEnd(
+            mutated, status, at_exit, probe.target.read_bytes(), left, *map(_read, (out, err))
+        )
+    finally:
+        if harness.poll() is None:
+            harness.kill()
+            harness.wait()
+
+
+def _read(path: Path) -> str:
+    return path.read_text()
+
+
+@pytest.mark.parametrize("ending", HARNESS_ENDINGS)
+def test_a_harness_however_it_is_stopped_restores_its_mutant_and_stops_its_run(probe, ending):
+    """However the harness ends while a mutant is applied, the file ends byte for byte as
+    it was and no process of the run in progress is left (#229). A signal it stops by
+    unwinding is handled before it ends: the run is stopped and the file restored as for
+    any other end of a case, it says so, and it ends by that signal. SIGKILL runs nothing
+    of the harness's: the run's keeper and the file's guard, each holding a pipe the
+    harness alone held, see it go."""
+    end = _stop_the_harness(probe, ending)
+    assert end.mutated == b"stall", end
+    assert end.after == b"original", end
+    assert end.left == [], end
+    assert end.status == -getattr(signal, ending), end
+    if ending != "SIGKILL":
+        assert end.at_exit == b"original", end
+        assert end.out == f"\nstopped by {ending}: the run in progress stopped, its file restored\n"
+        assert end.err == "", end
+
+
+def test_a_run_is_a_group_of_its_own_in_a_session_its_keeper_leads(probe):
+    """The process `run()` starts is the run's keeper, the leader of a session of its own,
+    outside the group it kills; the run is pytest, a group of its own in that session
+    (#229). The keeper's session keeps a terminal's ^C and hangup, which reach the
+    harness's group, from it."""
+    probe.target.write_text("report")
+    outcome = probe._run("reports", (REPORTS,), limit=LIMIT)
+    assert (outcome.code, outcome.stopped) == (0, False), outcome
+    test, parent, group, session = map(int, (probe.root / "report").read_text().split())
+    assert parent != os.getpid(), "pytest is run()'s own child: there is no keeper"
+    assert group == test, "pytest is not a group of its own"
+    assert session == parent, "the keeper does not lead pytest's session"
+
+
+def test_a_guard_holds_until_it_is_released_and_then_writes_the_backup_back(tmp_path):
+    """The guard leaves the mutant alone while the harness holds its pipe, and once the
+    pipe is closed writes the backup back, byte for byte, removes it, and has ended when
+    `release` returns (#229). It is in a session of its own, so that no signal sent to
+    the harness's group reaches it."""
+    original = b"original\r\nbytes \x00\xff"
+    target, backup = tmp_path / "target.txt", tmp_path / "backup"
+    target.write_bytes(original)
+    backup.write_bytes(original)
+    guard = mutation_test.start_guard(target, str(backup))
+    try:
+        assert os.getsid(guard.pid) == guard.pid
+        target.write_text("mutant")
+        time.sleep(0.2)
+        assert guard.poll() is None
+        assert target.read_text() == "mutant"
+    finally:
+        mutation_test.release(guard)
+    assert guard.returncode == 0
+    assert target.read_bytes() == original
+    assert not backup.exists()
+
+
+def test_judge_holds_a_guard_from_before_its_mutant_until_after_its_restore(tmp_path, monkeypatch):
+    """The unmutated selection runs with no guard; the mutant's run with one up; and once
+    `judge` returns the guard has ended, the file is the original and its backup is gone
+    (#229)."""
+    target = tmp_path / "target.txt"
+    target.write_text("original")
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    guards, seen = [], []
+    start = mutation_test.start_guard
+
+    def recorded(path, backup):
+        guards.append(start(path, backup))
+        return guards[-1]
+
+    monkeypatch.setattr(mutation_test, "start_guard", recorded)
+    answers = [PASS, Outcome(1, "1 failed in 0.10s", A)]
+
+    def runner(expr, paths=mutation_test.TEST_FILES, *, limit):
+        seen.append((target.read_text(), [guard.poll() for guard in guards]))
+        return answers.pop(0)
+
+    verdict = mutation_test.judge(("probe-case", target, "original", "mutant", "probe"), runner)
+    assert verdict.name == "RED", verdict.report
+    assert seen == [("original", []), ("mutant", [None])]
+    assert [guard.returncode for guard in guards] == [0]
+    assert target.read_text() == "original"
+    assert list(temp.iterdir()) == []
+
+
+def test_the_harness_s_handlers_hold_while_it_runs_and_leave_an_ignored_signal_ignored():
+    """While the harness runs, SIGINT, SIGTERM and SIGHUP raise `Stopped`, unless the
+    harness was started ignoring one (`nohup`, a background job), which stays ignored;
+    once it has run, each is handled as before (#229). Each handler is called here, never
+    sent: a signal this process does not handle would end the run."""
+    signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    before = {each: signal.getsignal(each) for each in signals}
+    try:
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        given = {each: signal.getsignal(each) for each in signals}
+        with mutation_test.stopping_on_signals():
+            assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
+            for each in (signal.SIGINT, signal.SIGTERM):
+                handler = signal.getsignal(each)
+                assert handler is not given[each], signal.Signals(each).name
+                with pytest.raises(mutation_test.Stopped) as stop:
+                    handler(each, None)
+                assert stop.value.signum == each
+        assert {each: signal.getsignal(each) for each in signals} == given
+    finally:
+        for each, handler in before.items():
+            signal.signal(each, handler)

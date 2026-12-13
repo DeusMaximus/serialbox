@@ -59,7 +59,14 @@ finding, for any other. A case that expects a hang runs the tests it names alone
 unmutated and mutated, since a stopped run cannot say which test hung (#87).
 
 Restores from a backup in a `finally`, and refuses to start unless the tree is
-clean, so an interrupted run is obvious in `git status`.
+clean, so an interrupted run is obvious in `git status`. A `finally` runs only when
+Python unwinds, so neither the restore nor a run's stop rests on one alone (#229):
+SIGINT, SIGTERM and SIGHUP raise `Stopped` where they land, so that each `finally`
+runs before the harness ends by the same signal; and whatever ends the harness without
+unwinding it (SIGKILL, or a second signal mid-restore) closes two pipes only the
+harness holds. One is the standard input of `RUN_KEEPER`, which stops the run in
+progress, and the other that of `MUTANT_GUARD`, which writes the mutated file's
+backup back.
 """
 
 import argparse
@@ -75,7 +82,7 @@ import subprocess
 import sys
 import tempfile
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import NamedTuple
 
 ROOT = pathlib.Path(__file__).resolve().parent
@@ -3906,9 +3913,8 @@ CASES += [
     (
         "mut78-each-options-unused",
         _HARNESS,
-        '            [*pytest, *paths, "-k", expr, *options, *(EVERY_OPTIONS if every else ())],\n'
-        "            cwd=cwd,",
-        '            [*pytest, *paths, "-k", expr, *options],\n            cwd=cwd,',
+        "*options, *(EVERY_OPTIONS if every else ())),\n            ],",
+        "*options),\n            ],",
         _UNSELECTED_K,
         _RAN_AS_ANY,
     ),
@@ -4332,24 +4338,24 @@ CASES += [
         _STOPPED_WHOLE,
         _HARNESS_HANG,
     ),
-    # The run not a session of its own: the stop finds no group, and the wait for the
-    # run that never ends goes on.
+    # The run not a group of its own: the stop finds no group, and the wait for the run
+    # that never ends goes on. Re-anchored by #229 on the keeper, which starts the run.
     (
         "mut87-no-session",
         _HARNESS,
-        "            text=True,\n            start_new_session=True,\n",
-        "            text=True,\n",
+        'stdin=subprocess.DEVNULL, process_group=0)\\n"\n',
+        'stdin=subprocess.DEVNULL)\\n"\n',
         _VERDICT,
         _STOPPED_WHOLE,
         _HARNESS_HANG,
     ),
-    # Only the run's first process stopped: what it started lives on.
+    # Only the run's first process stopped: what it started lives on. Re-anchored by #229
+    # on the keeper's stop.
     (
         "mut87-first-process-only",
         _HARNESS,
-        "            with contextlib.suppress(ProcessLookupError):\n"
-        "                os.killpg(proc.pid, signal.SIGKILL)\n",
-        "            proc.kill()\n",
+        '    "        os.killpg(run.pid, signal.SIGKILL)\\n"\n',
+        '    "        run.kill()\\n"\n',
         _VERDICT,
         _STOPPED_WHOLE,
     ),
@@ -4428,16 +4434,13 @@ CASES += [
 # its own and goes red, and its `-k` selects it alone, since the file's other tests that
 # stop a run would wait for ever on its mutant.
 CASES += [
-    # The session killed only after a stopped run: a child a passing test left behind
-    # lives on.
+    # The group killed only after a stopped run: a child a passing test left behind lives
+    # on. Re-anchored by #229 on the keeper's stop once the run has ended.
     (
         "mut87-kill-only-when-stopped",
         _HARNESS,
-        "            with contextlib.suppress(ProcessLookupError):\n"
-        "                os.killpg(proc.pid, signal.SIGKILL)\n",
-        "            with contextlib.suppress(ProcessLookupError):\n"
-        "                if stopped:\n"
-        "                    os.killpg(proc.pid, signal.SIGKILL)\n",
+        '    "code = run.wait()\\n"\n    "stop()\\n"\n',
+        '    "code = run.wait()\\n"\n',
         _VERDICT,
         (f"{_LIMIT_TESTS}test_a_child_a_passing_test_leaves_behind_is_gone_when_the_run_returns",),
     ),
@@ -4454,8 +4457,8 @@ CASES += [
     (
         "mut87-no-wait-after-the-kill",
         _HARNESS,
-        "signal.SIGKILL)\n            proc.wait()\n        if stopped:",
-        "signal.SIGKILL)\n        if stopped:",
+        "            proc.stdin.close()\n            proc.wait()\n        if stopped:",
+        "            proc.stdin.close()\n        if stopped:",
         _VERDICT,
         (f"{_LIMIT_TESTS}test_a_stopped_run_has_been_waited_for_when_run_returns",),
     ),
@@ -4463,8 +4466,8 @@ CASES += [
     (
         "mut87-sigterm",
         _HARNESS,
-        "                os.killpg(proc.pid, signal.SIGKILL)\n            proc.wait()",
-        "                os.killpg(proc.pid, signal.SIGTERM)\n            proc.wait()",
+        '    "        os.killpg(run.pid, signal.SIGKILL)\\n"\n',
+        '    "        os.killpg(run.pid, signal.SIGTERM)\\n"\n',
         "ignores_sigterm",
         (f"{_LIMIT_TESTS}test_a_hung_test_that_ignores_sigterm_is_stopped_all_the_same",),
     ),
@@ -4476,6 +4479,194 @@ CASES += [
         "    if False:\n        # Never a kill",
         _VERDICT,
         (f"{_LIMIT_TESTS}test_an_unmutated_selection_that_never_ends_is_never_a_kill",),
+    ),
+]
+
+# --- #229: the harness ended by a signal, or by SIGKILL, while a mutant is applied. Held
+# by the drives in tests/test_mutation_verdict.py, each a real harness, the module's own
+# entry point, over a probe case whose mutant's run stalls, ended by SIGTERM, SIGINT,
+# SIGHUP and SIGKILL; by the run's report of its group and session; by the guard driven
+# alone and under `judge`; and by the handlers' own test. Each anchor spans a line break,
+# as #78's do.
+_STOP229 = (
+    f"{_VERDICT_TESTS}test_a_harness_however_it_is_stopped_restores_its_mutant_and_stops_its_run"
+)
+_K229 = "however_it_is_stopped"
+_UNWOUND229 = (f"{_STOP229}[SIGTERM]", f"{_STOP229}[SIGINT]", f"{_STOP229}[SIGHUP]")
+_GUARD229 = (
+    f"{_VERDICT_TESTS}test_a_guard_holds_until_it_is_released_and_then_writes_the_backup_back"
+)
+_JUDGE229 = (
+    f"{_VERDICT_TESTS}test_judge_holds_a_guard_from_before_its_mutant_until_after_its_restore"
+)
+_HANDLERS229 = (
+    f"{_VERDICT_TESTS}"
+    "test_the_harness_s_handlers_hold_while_it_runs_and_leave_an_ignored_signal_ignored"
+)
+_STOPPING229 = "STOPPING = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)\n"
+CASES += [
+    # #229's defect, on each side: the entry point that never handles a signal…
+    (
+        "term229-entry-unwrapped",
+        _HARNESS,
+        'if __name__ == "__main__":\n    sys.exit(stoppable(main))',
+        'if __name__ == "__main__":\n    sys.exit(main())',
+        _K229,
+        _UNWOUND229,
+    ),
+    (
+        "term229-unhandled",
+        _HARNESS,
+        "        with stopping_on_signals():\n            return entry()",
+        "        with contextlib.nullcontext():\n            return entry()",
+        _K229,
+        _UNWOUND229,
+    ),
+    # …each signal it stops by left to its default…
+    (
+        "term229-sigint-unhandled",
+        _HARNESS,
+        _STOPPING229,
+        "STOPPING = (signal.SIGTERM, signal.SIGHUP)\n",
+        f"{_K229} or handlers_hold",
+        (f"{_STOP229}[SIGINT]", _HANDLERS229),
+    ),
+    (
+        "term229-sigterm-unhandled",
+        _HARNESS,
+        _STOPPING229,
+        "STOPPING = (signal.SIGINT, signal.SIGHUP)\n",
+        f"{_K229} or handlers_hold",
+        (f"{_STOP229}[SIGTERM]", _HANDLERS229),
+    ),
+    (
+        "term229-sighup-unhandled",
+        _HARNESS,
+        _STOPPING229,
+        "STOPPING = (signal.SIGINT, signal.SIGTERM)\n",
+        _K229,
+        (f"{_STOP229}[SIGHUP]",),
+    ),
+    # …a signal the harness was started ignoring handled, and the handlers left behind…
+    (
+        "term229-ignored-overridden",
+        _HARNESS,
+        "        if handler is not signal.SIG_IGN:\n            signal.signal(each, _stop)",
+        "        if True:\n            signal.signal(each, _stop)",
+        "handlers_hold",
+        (_HANDLERS229,),
+    ),
+    (
+        "term229-handlers-left",
+        _HARNESS,
+        "    finally:\n        for each, handler in before.items():\n"
+        "            signal.signal(each, handler)\n",
+        "    finally:\n        pass\n",
+        "handlers_hold",
+        (_HANDLERS229,),
+    ),
+    # …the harness's end not the signal's, and SIGINT's default left as Python's handler,
+    # which raises again as the harness ends.
+    (
+        "term229-no-redelivery",
+        _HARNESS,
+        "        os.kill(os.getpid(), stop.signum)\n        return 128 + stop.signum",
+        "        return 128 + stop.signum",
+        _K229,
+        _UNWOUND229,
+    ),
+    (
+        "term229-default-kept",
+        _HARNESS,
+        "        signal.signal(stop.signum, signal.SIG_DFL)\n        os.kill(",
+        "        os.kill(",
+        _K229,
+        (f"{_STOP229}[SIGINT]",),
+    ),
+    # The guard: restoring nothing, ending before the harness does, in the harness's
+    # session, keeping the backup, not waited for, and never released by `judge`.
+    (
+        "term229-guard-restores-nothing",
+        _HARNESS,
+        '    "    file.write(original)\\n"\n',
+        '    "    pass\\n"\n',
+        f"{_K229} or guard_holds",
+        (f"{_STOP229}[SIGKILL]", _GUARD229),
+    ),
+    (
+        "term229-guard-ends-at-once",
+        _HARNESS,
+        '    "while os.read(0, 512):\\n"\n    "    pass\\n"\n    "with open(backup',
+        '    "with open(backup',
+        f"{_K229} or guard_holds",
+        (f"{_STOP229}[SIGKILL]", _GUARD229),
+    ),
+    (
+        "term229-guard-in-harness-session",
+        _HARNESS,
+        "        start_new_session=True,\n    )\n\n\ndef release",
+        "    )\n\n\ndef release",
+        "guard_holds",
+        (_GUARD229,),
+    ),
+    (
+        "term229-backup-kept",
+        _HARNESS,
+        '    "os.remove(backup)\\n"\n',
+        "",
+        "guard_holds or holds_a_guard",
+        (_GUARD229, _JUDGE229),
+    ),
+    (
+        "term229-guard-unawaited",
+        _HARNESS,
+        "    guard.stdin.close()\n    guard.wait()\n",
+        "    guard.stdin.close()\n",
+        "guard_holds or holds_a_guard",
+        (_GUARD229, _JUDGE229),
+    ),
+    (
+        "term229-judge-unreleased",
+        _HARNESS,
+        "        finally:\n            release(guard)\n",
+        "        finally:\n            pass\n",
+        "holds_a_guard",
+        (_JUDGE229,),
+    ),
+    # The run's keeper: no lifeline, so neither a harness that goes nor its own stop ends
+    # the run; in the harness's session; its status not the run's when a signal ended the
+    # run, or never the run's.
+    (
+        "term229-no-lifeline",
+        _HARNESS,
+        '    "threading.Thread(target=lifeline, daemon=True).start()\\n"\n',
+        "",
+        _K229,
+        (f"{_STOP229}[SIGTERM]", f"{_STOP229}[SIGKILL]"),
+    ),
+    (
+        "term229-keeper-in-harness-session",
+        _HARNESS,
+        "            text=True,\n            start_new_session=True,\n",
+        "            text=True,\n",
+        "session_its_keeper",
+        (f"{_VERDICT_TESTS}test_a_run_is_a_group_of_its_own_in_a_session_its_keeper_leads",),
+    ),
+    (
+        "term229-keeper-status-unmirrored",
+        _HARNESS,
+        '    "    os.kill(os.getpid(), -code)\\n"\n',
+        "",
+        "waited_for_when_run_returns",
+        (f"{_LIMIT_TESTS}test_a_stopped_run_has_been_waited_for_when_run_returns",),
+    ),
+    (
+        "term229-keeper-exit-zero",
+        _HARNESS,
+        '    "sys.exit(code if code >= 0 else 128 - code)\\n"\n',
+        '    "sys.exit(0)\\n"\n',
+        "goes_red_first",
+        (f"{_VERDICT_TESTS}test_a_named_test_that_goes_red_first_reads_red_and_is_not_run_again",),
     ),
 ]
 
@@ -10955,6 +11146,112 @@ RAN_WORDS = ("FAILED", "PASSED", "SKIPPED", "XFAIL", "XPASS", "ERROR")
 #: The command each selection runs under, from `ROOT`.
 PYTEST = ["uv", "run", "pytest"]
 
+#: What each run is started under (#229): the leader of a session of its own, which
+#: starts the run in a process group of its own inside it and ends with the run's status.
+#: Its standard input is the read end of a pipe whose write end the harness alone holds,
+#: so the kernel closes it when the harness closes it or goes, however it goes: an exit,
+#: a `Stopped`, or SIGKILL, which runs no `finally`. Then the keeper sends the run's group
+#: SIGKILL, which a test cannot catch or ignore as it can SIGTERM. It sends it again once
+#: the run has ended, in case a test left a process behind (#93), and reaps the run
+#: itself, so the run's own process is gone when the keeper's status is read. The keeper
+#: is outside the group it kills, which is what lets it reap. Its own session keeps a
+#: terminal's ^C and hangup, which reach the foreground group, from ending it before it
+#: has stopped the run. A process a test started in a session or group of its own still
+#: outlives the run (#93).
+RUN_KEEPER = (
+    "import contextlib, os, signal, subprocess, sys, threading\n"
+    "run = subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL, process_group=0)\n"
+    "def stop():\n"
+    "    with contextlib.suppress(ProcessLookupError):\n"
+    "        os.killpg(run.pid, signal.SIGKILL)\n"
+    "def lifeline():\n"
+    "    while os.read(0, 512):\n"
+    "        pass\n"
+    "    stop()\n"
+    "threading.Thread(target=lifeline, daemon=True).start()\n"
+    "code = run.wait()\n"
+    "stop()\n"
+    "if code < 0:\n"
+    "    with contextlib.suppress(OSError):\n"
+    "        signal.signal(-code, signal.SIG_DFL)\n"
+    "    os.kill(os.getpid(), -code)\n"
+    "sys.exit(code if code >= 0 else 128 - code)\n"
+)
+
+#: What holds a mutated file while its mutant is applied (#229): a process in a session of
+#: its own, so that no signal sent to the harness's group reaches it, whose standard input
+#: is the read end of a pipe whose write end the harness alone holds. When the harness
+#: closes it, after its own restore, or goes, however it goes, the guard writes the file's
+#: backup back, byte for byte, and removes the backup. A guard ended with the harness, by a
+#: signal sent to it or by the machine going down, restores nothing: the next start finds
+#: the tree dirty and refuses (`main`).
+MUTANT_GUARD = (
+    "import os, sys\n"
+    "path, backup = sys.argv[1:]\n"
+    "while os.read(0, 512):\n"
+    "    pass\n"
+    "with open(backup, 'rb') as file:\n"
+    "    original = file.read()\n"
+    "with open(path, 'wb') as file:\n"
+    "    file.write(original)\n"
+    "os.remove(backup)\n"
+)
+
+#: The signals that stop the harness by unwinding it (#229): ^C, a `kill` or a CI
+#: cancellation's SIGTERM, and the hangup of a terminal or a session that closes. Each is
+#: raised as `Stopped` where it lands, so the run's stop and the file's restore run as for
+#: any other end of a case; the harness then ends by the same signal. One the harness was
+#: started ignoring (`nohup`, a shell's background job) stays ignored.
+STOPPING = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+
+class Stopped(BaseException):
+    """One of `STOPPING`, raised where it landed (#229). A `BaseException`, as
+    `KeyboardInterrupt` is, so that no `except Exception` keeps the harness going."""
+
+    def __init__(self, signum: int):
+        super().__init__(signum)
+        self.signum = signum
+
+
+def _stop(signum: int, _frame: object) -> None:
+    raise Stopped(signum)
+
+
+@contextlib.contextmanager
+def stopping_on_signals() -> Iterator[None]:
+    """Each of `STOPPING` the process does not ignore raised as `Stopped` until the block
+    ends, and then handled as it was before."""
+    before = {each: signal.getsignal(each) for each in STOPPING}
+    for each, handler in before.items():
+        if handler is not signal.SIG_IGN:
+            signal.signal(each, _stop)
+    try:
+        yield
+    finally:
+        for each, handler in before.items():
+            signal.signal(each, handler)
+
+
+def start_guard(path: pathlib.Path, backup: str) -> subprocess.Popen:
+    """`MUTANT_GUARD` over `path`, holding `backup`, until `release` is given it or the
+    harness goes."""
+    return subprocess.Popen(
+        [sys.executable, "-I", "-c", MUTANT_GUARD, os.fspath(path.absolute()), backup],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
+
+def release(guard: subprocess.Popen) -> None:
+    """The guard's pipe closed, and the guard waited for: the file is its backup's bytes
+    and the backup is gone when this returns."""
+    guard.stdin.close()
+    guard.wait()
+
+
 #: The separator pytest writes above the short test summary.
 SHORT_SUMMARY = "short test summary info"
 
@@ -11044,16 +11341,20 @@ def run(
     `cwd` and `pytest` are for the harness's own tests, which run it against a
     probe.
 
-    The run is a session of its own, so a run that reaches its limit is stopped
-    whole: `uv`, the pytest it starts, and whatever a test started, none of which
-    may go on using the test database once the next run has begun (#87). Its
-    output goes to a file, not a pipe, which a process left holding it could keep
-    open."""
+    The run is a process group of its own under `RUN_KEEPER`, so a run that reaches
+    its limit is stopped whole: `uv`, the pytest it starts, and whatever a test
+    started, none of which may go on using the test database once the next run has
+    begun (#87). The keeper is the process started and waited for here. Its output
+    goes to a file, not a pipe, which a process left holding it could keep open."""
     options = [option for option in PYTEST_OPTIONS if not (every and option == "-x")]
     with tempfile.TemporaryFile("w+") as out:
         proc = subprocess.Popen(
-            [*pytest, *paths, "-k", expr, *options, *(EVERY_OPTIONS if every else ())],
+            [
+                *(sys.executable, "-I", "-c", RUN_KEEPER),
+                *(*pytest, *paths, "-k", expr, *options, *(EVERY_OPTIONS if every else ())),
+            ],
             cwd=cwd,
+            stdin=subprocess.PIPE,
             stdout=out,
             stderr=subprocess.DEVNULL,
             text=True,
@@ -11065,11 +11366,11 @@ def run(
         except subprocess.TimeoutExpired:
             stopped = True
         finally:
-            # The whole session goes before the harness moves on: on the limit, on
-            # anything else that ends the wait (^C), and after a run that ended, in
-            # case a test left a process behind.
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGKILL)
+            # The whole group goes before the harness moves on: on the limit, on
+            # anything else that ends the wait (a `Stopped`), and after a run that
+            # ended, in case a test left a process behind. The keeper sends it when
+            # its standard input closes, and reaps the run before it ends.
+            proc.stdin.close()
             proc.wait()
         if stopped:
             return Outcome(proc.returncode, f"stopped at the limit of {limit:g}s", None, True)
@@ -11141,9 +11442,13 @@ def judge(case: Case, runner: Callable[..., Outcome] | None = None) -> Verdict:
         return Verdict(
             "SICK", f"SICK  {label}\n        -> unmutated selection did not pass: {base.summary}"
         )
-    backup = tempfile.mktemp()
+    handle, backup = tempfile.mkstemp(prefix="mutation-backup-")
+    os.close(handle)
     shutil.copy(path, backup)
     rerun = None
+    # The guard is up before the mutant is written and goes after the restore: a harness
+    # that goes in between, however it goes, leaves the file to the guard (#229).
+    guard = start_guard(path, backup)
     try:
         path.write_text(original.replace(old, new))
         outcome = runner(expr, paths, limit=limit.seconds)
@@ -11162,7 +11467,10 @@ def judge(case: Case, runner: Callable[..., Outcome] | None = None) -> Verdict:
         ):
             rerun = runner(expr, expected, limit=limit.seconds)
     finally:
-        shutil.copy(backup, path)
+        try:
+            shutil.copy(backup, path)
+        finally:
+            release(guard)
     return _verdict(label, expr, expected, outcome, rerun, limit, each)
 
 
@@ -11295,7 +11603,8 @@ def main() -> int:
     if not tree_is_clean():
         print("app/, tests/, alembic/ or one of EXTRA_TARGETS has uncommitted changes —")
         print("commit first, so that a restore that doesn't happen is visible rather")
-        print("than mixed in with your edits.")
+        print("than mixed in with your edits. A run ended with its guard, as by a machine")
+        print("going down, leaves its mutant there: `git diff` before anything else.")
         return 2
 
     failures = []
@@ -11326,5 +11635,21 @@ def main() -> int:
     return 0
 
 
+def stoppable(entry: Callable[[], int]) -> int:
+    """`entry()`'s status, with each of `STOPPING` raised as `Stopped` while it runs.
+    One that stops it has run each `finally` on its way here: the run in progress is
+    stopped and its file restored. Then the harness ends by that signal, as it would
+    have unhandled, and its parent reads the signal in its status (#229)."""
+    try:
+        with stopping_on_signals():
+            return entry()
+    except Stopped as stop:
+        name = signal.Signals(stop.signum).name
+        print(f"\nstopped by {name}: the run in progress stopped, its file restored", flush=True)
+        signal.signal(stop.signum, signal.SIG_DFL)
+        os.kill(os.getpid(), stop.signum)
+        return 128 + stop.signum
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(stoppable(main))
