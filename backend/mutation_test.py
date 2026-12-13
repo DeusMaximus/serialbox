@@ -10099,6 +10099,46 @@ CASES += [
     ),
 ]
 
+# --- #197: a row an adapter of the MCP OAuth proxy reads as no record has no lifetime on
+# any read, the batch read of records and their lifetimes included, as its single read has
+# none. Held by the lifetime matrix in `tests/test_mcp_oauth_unreadable.py` (a record of
+# another shape and a value another signing key sealed, with no lifetime and a live one,
+# on every adapter, beside a client record that reads) and by the guard over the adapters:
+# the batch read left as the library built it, every lifetime cleared, a readable record's
+# included, and an adapter whose batch read moved left unheld.
+_LIFETIME197 = _T169 + "test_a_row_read_as_no_record_has_no_lifetime_on_any_read"
+_K197 = _K169 + " and (no_lifetime or every_collection)"
+CASES += [
+    # #197's defect: `ttl_many` keeps the row's lifetime beside the record it read as absent.
+    (
+        "ttl197-batch-left-as-built",
+        _PROXY169,
+        "            adapter.ttl_many = _no_lifetime_without_a_record(batch.__get__(adapter))"
+        "  # type: ignore[method-assign]\n",
+        "",
+        _K197,
+        (f"{_LIFETIME197}[asyncio-a_live_lifetime]", _ADAPTERS169 + "[asyncio]"),
+    ),
+    # Every lifetime cleared, so a record that reads loses its own.
+    (
+        "ttl197-every-lifetime-cleared",
+        _PROXY169,
+        "            (record, lifetime if record is not None else None)\n",
+        "            (record, None)\n",
+        _K197,
+        (f"{_LIFETIME197}[asyncio-no_lifetime]", f"{_LIFETIME197}[asyncio-a_live_lifetime]"),
+    ),
+    # An adapter whose batch read moved is held all the same.
+    (
+        "ttl197-batch-unchecked",
+        _PROXY169,
+        "            if not callable(batch):\n",
+        "            if False:\n",
+        "every_collection",
+        (_ADAPTERS169 + "[asyncio]",),
+    ),
+]
+
 # --- #153: what an accepted `prune-audit --older-than-days` becomes. Held by the
 # accepted values on `recovery`'s pinned clock, each parsed and each carried through
 # `_prune_audit` to the database, and by the calendar's bound on each state of the clock:

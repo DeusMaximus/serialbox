@@ -35,6 +35,7 @@ import re
 import uuid
 
 import pytest
+from cryptography.fernet import Fernet
 from joserfc import jwk, jwt
 from sqlalchemy import text
 
@@ -913,6 +914,7 @@ async def test_every_collection_the_proxy_reads_reads_a_record_of_another_shape_
         # and its own validation is the proxy's, which reads the refusal as absent.
         assert all(a._raise_on_validation_error is True for a in adapters)
         assert all("_validate_model" in vars(a) for a in adapters)
+        assert all("ttl_many" in vars(a) for a in adapters)
         # Held again, as built: the control for the three refusals below.
         SerialboxOAuthProxy._read_unreadable_as_absent(proxy)
         switch = proxy._jti_mapping_store.__dict__.pop("_raise_on_validation_error")
@@ -922,6 +924,10 @@ async def test_every_collection_the_proxy_reads_reads_a_record_of_another_shape_
         with monkeypatch.context() as patched:
             patched.setattr(type(proxy._jti_mapping_store), "_validate_model", None)
             with pytest.raises(RuntimeError, match="validation switch"):
+                SerialboxOAuthProxy._read_unreadable_as_absent(proxy)
+        with monkeypatch.context() as patched:
+            patched.setattr(type(proxy._jti_mapping_store), "ttl_many", None)
+            with pytest.raises(RuntimeError, match="batch read"):
                 SerialboxOAuthProxy._read_unreadable_as_absent(proxy)
         proxy._consent_csrf_store._default_collection = "mcp-another-collection"
         with pytest.raises(RuntimeError, match="moved a collection"):
@@ -978,6 +984,89 @@ async def test_every_read_an_adapter_makes_reads_a_record_of_another_shape_as_ab
         await records.put(key=registered, value=record)
         assert await records.get(key=registered) == record
         _nothing_kept()
+
+
+#: A damaged row's lifetime (#197): none, and one still running, which the store reads back
+#: beside the value and a read of no record does not answer.
+LIFETIMES = {"no_lifetime": None, "a_live_lifetime": 600}
+#: An unlinked client record's lifetime, as written at registration: a day.
+A_DAY = 24 * 60 * 60
+
+
+def _sealed_under_another_key(plain: object) -> dict:
+    """An envelope of the wrapper's shape sealing `plain` under another key, as a row an
+    earlier signing key wrote: the proxy's wrapper cannot open it."""
+    other = Fernet(Fernet.generate_key())
+    return {
+        ENCRYPTED: base64.b64encode(other.encrypt(json.dumps(plain).encode())).decode(),
+        "__encryption_version__": _sealer().encryption_version,
+    }
+
+
+@pytest.mark.parametrize("lifetime", list(LIFETIMES.values()), ids=list(LIFETIMES))
+async def test_a_row_read_as_no_record_has_no_lifetime_on_any_read(lifetime):
+    """A row an adapter reads as no record answers as a row that is not there on every
+    read, the batch read of records and their lifetimes included (#197): `ttl_many` kept
+    the row's lifetime beside the record it read as absent, where `ttl` answered
+    `(None, None)`. Each of the seven adapters, over a record of another shape (which the
+    adapter refuses) and a value another signing key sealed (which the wrapper cannot
+    open), each with no lifetime and with one still running, read alone and in one batch
+    beside a key no row holds; and a client record that reads keeps its lifetime in a
+    batch beside such a row."""
+    fake = FakeIdp()
+    async with oauth_app(fake) as (live, client):
+        proxy = getattr(live.state, MCP_OAUTH_ATTR).proxy
+        adapters = [
+            value
+            for value in vars(proxy).values()
+            if type(value).__name__ in {"PydanticAdapter", "ClientRecords"}
+        ]
+        adapters.append(proxy._upstream_token_store._inner)
+        assert {a._default_collection for a in adapters} == EVERY_COLLECTION
+        assert len(adapters) == len(EVERY_COLLECTION)
+        store = proxy._client_storage.key_value
+        for adapter in adapters:
+            collection = adapter._default_collection
+            shape, other_key, absent = (
+                f"{name}-{collection}" for name in ("another-shape", "another-key", "absent")
+            )
+            await proxy._client_storage.put(
+                key=shape, value=NO_RECORD, collection=collection, ttl=lifetime
+            )
+            await store.put(
+                key=other_key,
+                value=_sealed_under_another_key(NO_RECORD),
+                collection=collection,
+                ttl=lifetime,
+            )
+            # The store holds both rows, each with the lifetime written: what the reads
+            # below must not answer beside no record.
+            held = await store.ttl_many(keys=[shape, other_key, absent], collection=collection)
+            assert [value is not None for value, _ in held] == [True, True, False]
+            if lifetime is None:
+                assert [ttl for _, ttl in held] == [None, None, None]
+            else:
+                assert [0 < ttl <= lifetime for _, ttl in held[:2]] == [True, True]
+            for key in (shape, other_key, absent):
+                assert await adapter.get(key=key) is None
+                assert await adapter.get_many(keys=[key]) == [None]
+                assert await adapter.ttl(key=key) == (None, None)
+                assert await adapter.ttl_many(keys=[key]) == [(None, None)]
+            assert await adapter.ttl_many(keys=[shape, absent, other_key]) == [(None, None)] * 3
+
+        registered = (await register(client)).json()["client_id"]
+        records = proxy._client_store
+        record = await records.get(key=registered)
+        assert record is not None
+        shape, other_key = f"another-shape-{CLIENTS}", f"another-key-{CLIENTS}"
+        read = await records.ttl_many(keys=[shape, registered, other_key])
+        assert [entry for entry, _ in read] == [None, record, None]
+        assert read[0][1] is None and read[2][1] is None
+        assert 0 < read[1][1] <= A_DAY
+        assert await records.ttl(key=registered) == (record, pytest.approx(read[1][1], abs=5))
+        _nothing_kept()
+        (kept,) = _KEPT
+        assert [r for r in kept.records if r.name.startswith("key_value")] == []
 
 
 class _Capture(logging.Handler):

@@ -1,6 +1,6 @@
 """The MCP OAuth proxy's state table — what both of its writers agree on (upstream #214).
 
-`mcp_oauth_state` (Alembic-owned; never portable, rule 9) is one key-value
+`mcp_oauth_state` (Alembic-owned; never portable, rule 21) is one key-value
 table holding FastMCP's seven collections. Two writers reach it: the proxy in
 `app/auth/mcp_oauth.py`, on every OAuth transition, and the host-side
 `recovery rebind-oidc` (`app/services/oidc.py`), which purges the grants of an
