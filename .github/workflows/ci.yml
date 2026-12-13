@@ -75,21 +75,26 @@ jobs:
               python3 backend/ci_changes.py --all "$EVENT" ;;
           esac
 
-  backend:
-    name: Backend
+  # The suite runs in parts, one job each, so its wall time is its slowest part's
+  # (#205). Which files each part runs is declared once, in backend/ci_parts.py; the
+  # matrix below is only how many parts there are, and every part refuses to run
+  # unless the two agree and every test file is in exactly one part. Each part has a
+  # Postgres service of its own: the suite migrates and truncates its database. As
+  # with the Integration legs, the parts are not the required check: the Backend job
+  # after them is, and a part's name carries the matrix.
+  backend-part:
+    name: Backend part
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.backend == 'true') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     runs-on: ubuntu-latest
-    # The suite was 13m46s at the M6 head and the upstream #221 round-1 head was cancelled
-    # at 15; the flood tests were shrunk (a handful of Argon2 checks, not dozens).
-    # On 2026-09-17 it was 13m36s on main and a frontend-only PR (upstream #263) was
-    # cancelled at 19m49s, 87% through, on a slower shared runner — the cap was
-    # measuring the runner, not the suite. 30 was headroom against that variance,
-    # not a licence. By 2026-12-13 the suite had grown into it: 19 to 28 minutes over
-    # twelve runs, and cancelled at 30 twice with no test failing (`main` at `e552ee3`,
-    # PR #203). 45 is the same headroom again until the suite is split across jobs
-    # (#205), which brings the cap back down.
-    timeout-minutes: 45
+    # The whole suite took 19 to 28 minutes in one job by 2026-12-13 and was cancelled
+    # at its 30-minute cap with no test failing; the cap was raised to 45 as a stopgap
+    # (#206) until this split.
+    timeout-minutes: 30
     env:
       TEST_DATABASE_URL: postgresql+asyncpg://serialbox:serialbox@127.0.0.1:5432/serialbox_test
     services:
@@ -115,6 +120,15 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Before anything is installed: a test file in no part, or in two, and a matrix
+      # that disagrees with the declaration, fail every part.
+      - name: Check every test file is in exactly one part
+        env:
+          PART: ${{ matrix.part }}
+          INDEX: ${{ strategy.job-index }}
+          TOTAL: ${{ strategy.job-total }}
+        run: python3 ci_parts.py check --total "$TOTAL" --part "$PART" --index "$INDEX"
+
       - name: Install Python and uv
         uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
@@ -126,14 +140,50 @@ jobs:
       - name: Install locked dependencies
         run: uv sync --frozen
 
+      # Once, not once a part: the whole backend tree either way.
       - name: Lint
+        if: matrix.part == 1
         run: uv run ruff check .
 
       - name: Check formatting
+        if: matrix.part == 1
         run: uv run ruff format --check .
 
+      # The files come from a step of their own first: an argument list that failed to
+      # build, or came out empty, would otherwise run pytest over the whole suite.
       - name: Test
-        run: uv run pytest
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          files="$(python3 ci_parts.py files "$PART")"
+          test -n "$files"
+          # shellcheck disable=SC2086 # one path a line, none with a space
+          uv run pytest --junitxml="$RUNNER_TEMP/backend-part-$PART.xml" $files
+
+      # Each file's time, for the next rebalance (`ci_parts.py times --propose`).
+      - name: Upload the part's test times
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: backend-part-${{ matrix.part }}-junit
+          path: ${{ runner.temp }}/backend-part-${{ matrix.part }}.xml
+          retention-days: 14
+          if-no-files-found: warn
+
+  # The required Backend check. Skipped (which passes) exactly when every part was
+  # skipped; otherwise it runs and fails unless every part succeeded.
+  backend:
+    name: Backend
+    needs: [changes, backend-part]
+    if: ${{ !cancelled() && needs.backend-part.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every Backend part succeeded
+        env:
+          RESULT: ${{ needs.backend-part.result }}
+        run: |
+          test "$RESULT" = success || { echo "Backend part: $RESULT"; exit 1; }
 
   frontend:
     name: Frontend
