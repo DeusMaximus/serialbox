@@ -7426,6 +7426,15 @@ CASES += [
 # typed or read as another's, each `type=` conversion's own refusal reached, the
 # fallbacks quoting, abbreviations back on, and the commands' parsers left as argparse's.
 _RECOVERY119 = ROOT / "app/auth/recovery.py"
+#: The predicate `prune-audit --older-than-days` and AUDIT_RETENTION_DAYS share (#201):
+#: its floor and its calendar's check, which #119's and #154's cases anchor on.
+_FLOOR201 = "    if days < 1:\n        return False\n"
+_CHECK201 = (
+    "    try:\n"
+    "        datetime.now(UTC) - timedelta(days=days)\n"
+    "    except OverflowError:\n"
+    "        return False\n"
+)
 _T119 = _SIC + "test_the_parser_refuses_in_the_servers_sentences"
 _W119 = _SIC + "test_the_parser_writes_nothing_of_any_message_argparse_hands_it"
 
@@ -7536,23 +7545,22 @@ CASES += [
         "sign_in_changes and parser and days",
         _rows119("prune-audit-days-not-a-number", "prune-audit-days-past-int-digits"),
     ),
-    # `main`'s floor gone: the command prunes everything up to now.
+    # `main`'s floor gone: the command prunes everything up to now. The floor is the
+    # predicate `_days` shares with AUDIT_RETENTION_DAYS (#201).
     (
         "parse119-days-floor-gone",
-        _RECOVERY119,
-        "    if days < 1:\n        raise argparse.ArgumentTypeError(DAYS_OUT_OF_RANGE)\n",
+        _CONFIG61,
+        _FLOOR201,
         "",
         "sign_in_changes and parser and days",
         _rows119("prune-audit-days-zero", "prune-audit-days-negative"),
     ),
     # Past what the clock can count back: `timedelta`'s refusal, which quotes the number.
+    # The calendar's check is the predicate's (#201).
     (
         "parse119-days-calendar-gone",
-        _RECOVERY119,
-        "    try:\n"
-        "        datetime.now(UTC) - timedelta(days=days)\n"
-        "    except OverflowError:\n"
-        "        raise argparse.ArgumentTypeError(DAYS_OUT_OF_RANGE) from None\n",
+        _CONFIG61,
+        _CHECK201,
         "",
         "sign_in_changes and parser and days",
         _rows119("prune-audit-days-past-the-calendar", "prune-audit-days-past-timedelta"),
@@ -10005,7 +10013,8 @@ CASES += [
 # translation's own row: the calendar's check gone, the bound fixed at one day's, the
 # check left uncaught, `timedelta`'s refusal chained, the sentence quoting the number, and
 # the floor gone. The api's start is held by the same rows (#149's tests) and is left out
-# of the `-k`, whose module fixture starts every row.
+# of the `-k`, whose module fixture starts every row. #201 moved the floor and the
+# calendar's check into the predicate `_days` shares, and re-anchored these on it.
 _T154 = "tests/test_settings_errors.py::"
 _DAY154 = f"{_T154}test_the_retention_bound_is_the_calendars_on_the_day"
 _PASS154 = f"{_T154}test_the_bound_is_where_the_retention_pass_stops_running"
@@ -10017,18 +10026,12 @@ _K154 = (
     " or quotes_nothing_of_the_value or translation)"
 )
 _KPROCESS154 = f"{_K154[:-1]} or (no_process and audit))"
-_CHECK154 = (
-    "        try:\n"
-    "            datetime.now(UTC) - timedelta(days=value)\n"
-    "        except OverflowError:\n"
-    "            raise ValueError(_RETENTION_REFUSAL) from None\n"
-)
 CASES += [
     # #154's defect: no count past the floor refused, so every pass fails on it.
     (
         "ret154-calendar-gone",
         _CONFIG61,
-        _CHECK154,
+        _CHECK201,
         "",
         _K154,
         (
@@ -10043,8 +10046,8 @@ CASES += [
     (
         "ret154-bound-fixed",
         _CONFIG61,
-        "            datetime.now(UTC) - timedelta(days=value)\n",
-        "            datetime(2026, 12, 13, tzinfo=UTC) - timedelta(days=value)\n",
+        "        datetime.now(UTC) - timedelta(days=days)\n",
+        "        datetime(2026, 12, 13, tzinfo=UTC) - timedelta(days=days)\n",
         _K154,
         (f"{_DAY154}[a-year-on]",),
     ),
@@ -10053,8 +10056,8 @@ CASES += [
     (
         "ret154-overflow-uncaught",
         _CONFIG61,
-        _CHECK154,
-        "        datetime.now(UTC) - timedelta(days=value)\n",
+        _CHECK201,
+        "    datetime.now(UTC) - timedelta(days=days)\n",
         _KPROCESS154,
         (
             f"{_DAY154}[midnight]",
@@ -10062,8 +10065,9 @@ CASES += [
             f"{_PROCESS154}[audit-retention-past-the-calendar-recovery]",
         ),
     ),
-    # The translation chained to `timedelta`'s refusal, which a traceback prints. Through
-    # `Settings` it is equivalent: a `ValidationError` prints no cause (#61).
+    # The refusal no longer suppressing a context: where it is raised inside an `except`,
+    # a traceback prints the native refusal it was raised from. Through `Settings` it is
+    # equivalent: a `ValidationError` prints no cause (#61).
     (
         "ret154-translation-chained",
         _CONFIG61,
@@ -10092,7 +10096,7 @@ CASES += [
     (
         "ret154-floor-gone",
         _CONFIG61,
-        "        if value < 1:\n            raise ValueError(_RETENTION_REFUSAL)\n",
+        _FLOOR201,
         "",
         _K154,
         (f"{_NOTHING154}[audit-retention]",),
@@ -10148,6 +10152,55 @@ CASES += [
         '    print(f"Deleted {deleted} audit event(s) older than 180 days.")\n',
         _K153,
         (f"{_DB153}[asyncio-one-midnight]", f"{_BOUND153}[asyncio-last-microsecond]"),
+    ),
+]
+
+# --- #201: AUDIT_RETENTION_DAYS and `prune-audit --older-than-days` judge a count by one
+# predicate, `counts_back_from_now`. Held by one table of counts on a clock pinned in three
+# states, with a local zone whose date is not UTC's, which drives both entry points, and by
+# each entry point's own tests: the setting's validator, and `_days`, each going back to a
+# check of its own (the floor alone), and the predicate reading the local wall time.
+_SAME201 = f"{_T154}test_both_entry_points_accept_and_refuse_the_same_counts"
+_K201 = "test_settings_errors and same_counts"
+CASES += [
+    (
+        "one201-setting-own-check",
+        _CONFIG61,
+        "        if not counts_back_from_now(value):\n",
+        "        if value < 1:\n",
+        "test_settings_errors and (same_counts or calendars_on_the_day)",
+        (
+            f"{_SAME201}[midnight-west-a-day-past]",
+            f"{_SAME201}[a-year-on-past-timedelta]",
+            f"{_DAY154}[a-year-on]",
+        ),
+    ),
+    (
+        "one201-flag-own-check",
+        _RECOVERY119,
+        "    if not counts_back_from_now(days):\n",
+        "    if days < 1:\n",
+        f"({_K201}) or ({_K153}) or (sign_in_changes and parser and days)",
+        (
+            f"{_SAME201}[midnight-west-a-day-past]",
+            f"{_SAME201}[a-year-on-past-timedelta]",
+            f"{_BOUND153}[asyncio-midnight]",
+            *_rows119("prune-audit-days-past-the-calendar"),
+        ),
+    ),
+    # The naive read: the local wall time, whose date can be a day either side of UTC's,
+    # the clock every prune counts back on. #154's and #153's pins return one instant for
+    # any zone, so only #201's local zone sees it.
+    (
+        "one201-naive-clock",
+        _CONFIG61,
+        "        datetime.now(UTC) - timedelta(days=days)\n",
+        "        datetime.now() - timedelta(days=days)\n",
+        _K201,
+        (
+            f"{_SAME201}[midnight-west-the-bound]",
+            f"{_SAME201}[last-microsecond-east-a-day-past]",
+        ),
     ),
 ]
 
