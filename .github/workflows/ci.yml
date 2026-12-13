@@ -175,6 +175,7 @@ jobs:
 
   # The required Backend check. Skipped (which passes) exactly when every part was
   # skipped; otherwise it runs and fails unless every part succeeded.
+  # What a cancelled run leaves of it: .agents/testing-and-review.md → CI (#214).
   backend:
     name: Backend
     needs: [changes, backend-part]
@@ -693,6 +694,7 @@ jobs:
 
   # The required Integration check. Skipped (which passes) exactly when every leg was
   # skipped; otherwise it runs and fails unless every leg succeeded.
+  # What a cancelled run leaves of it: .agents/testing-and-review.md → CI (#214).
   integration:
     name: Integration
     needs: [changes, integration-leg]
