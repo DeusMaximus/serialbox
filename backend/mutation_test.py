@@ -10139,6 +10139,63 @@ CASES += [
     ),
 ]
 
+# --- #175: an exception that ends a process `multiprocessing` started, as uvicorn's
+# `--reload` and `--workers N` import the app in one. Held by the spawned-child rows in
+# `tests/test_outside_logging.py` (both shapes as real subprocesses, with a library's
+# settings refusal and the api's own) and by the install probe and the other-caller test:
+# the hold uninstalled, the bootstrap's call handed to the interpreter's own, every caller
+# held, and the hold writing past the settings hook.
+_SPAWN175 = _OUTSIDE + "test_a_spawned_child_s_uncaught_exception_keeps_frames_and_type"
+_REFUSAL175 = _OUTSIDE + "test_a_spawned_child_s_settings_refusal_is_its_own_text_in_one_record"
+_K175 = "spawned or print_exc or installed_by_the_app"
+CASES += [
+    # #175's defect: the bootstrap prints the exception that ended the child, message and all.
+    (
+        "spawn175-hold-uninstalled",
+        _HYGIENE,
+        "    traceback.print_exc = _child_ended\n",
+        "",
+        _K175,
+        (
+            f"{_SPAWN175}[workers]",
+            f"{_SPAWN175}[reload]",
+            _OUTSIDE + "test_the_hooks_are_installed_by_the_app_alone",
+        ),
+    ),
+    # Installed, and the bootstrap's own call handed to the interpreter's `print_exc`.
+    (
+        "spawn175-bootstrap-unheld",
+        _HYGIENE,
+        "    if sys._getframe(1).f_code is not _BOOTSTRAP:\n",
+        "    if True:\n",
+        _K175,
+        (
+            f"{_SPAWN175}[workers]",
+            f"{_SPAWN175}[reload]",
+            _OUTSIDE + "test_a_spawned_child_is_held_once_it_imports_the_app[app]",
+        ),
+    ),
+    # Every caller held: a library printing the exception it handles is told the process stops.
+    (
+        "spawn175-every-caller-held",
+        _HYGIENE,
+        "    if sys._getframe(1).f_code is not _BOOTSTRAP:\n",
+        "    if False:\n",
+        _K175,
+        (_OUTSIDE + "test_any_other_caller_of_print_exc_gets_the_interpreter_s_own",),
+    ),
+    # Held past the settings hook: the child's refusal of the api's settings keeps no words.
+    (
+        "spawn175-past-the-settings-hook",
+        _HYGIENE,
+        "    _uncaught(type(exc), exc, exc.__traceback__ if exc is not None else None)\n",
+        "    _report(UNCAUGHT, (), type(exc), exc,"
+        " exc.__traceback__ if exc is not None else None)\n",
+        _K175,
+        (f"{_REFUSAL175}[workers]", f"{_REFUSAL175}[reload]"),
+    ),
+]
+
 # --- #153: what an accepted `prune-audit --older-than-days` becomes. Held by the
 # accepted values on `recovery`'s pinned clock, each parsed and each carried through
 # `_prune_audit` to the database, and by the calendar's bound on each state of the clock:

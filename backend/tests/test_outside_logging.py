@@ -2,7 +2,7 @@
 other loggers" and its known limit; #79).
 
 #69 made every record the logging module writes keep only server-owned text. The
-interpreter writes to stderr through five more channels, each of which prints an
+interpreter writes to stderr through six more channels, each of which prints an
 exception's message or a warning's words as they are:
 
 - `sys.excepthook`: an exception nothing caught in the main thread;
@@ -12,7 +12,10 @@ exception's message or a warning's words as they are:
   `atexit` callback), with the object's repr;
 - `warnings.showwarning`: a warning's words and its source line;
 - `logging.Handler.handleError`: a handler that failed, with the record's message and
-  arguments.
+  arguments;
+- `traceback.print_exc`, called by `multiprocessing`'s bootstrap: an exception that ended
+  a process it started, as uvicorn's `--reload` and `--workers N` import the app in one
+  (#175).
 
 `install_log_hygiene` (run by `app.main` before it imports anything else, #84, and again
 by `create_app`) holds each one: its exception keeps frames and type, never a message,
@@ -31,12 +34,15 @@ from __future__ import annotations
 import ast
 import logging
 import os
+import re
+import signal
 import socket
 import subprocess
 import sys
 import threading
 import time
 import types
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -44,6 +50,7 @@ import pytest
 from app import log_hygiene
 from app.log_hygiene import PrivateLogRecords
 from tests.child_database import reaches_the_configured
+from tests.test_settings_errors import _child_env
 
 #: The caller's text in every row: a value nothing the server keeps may hold.
 PLACEHOLDER = "placeholder-credential-value"
@@ -375,13 +382,14 @@ def test_the_hooks_are_installed_by_the_app_alone():
     """Importing what `migrate` and the recovery CLI import leaves the interpreter's
     hooks in place; building the app installs the server's."""
     probe = (
-        "import logging, sys, threading, warnings\n"
+        "import logging, sys, threading, traceback, warnings\n"
         "def hooks():\n"
         "    return (sys.excepthook is sys.__excepthook__,\n"
         "            threading.excepthook is threading.__excepthook__,\n"
         "            sys.unraisablehook is sys.__unraisablehook__,\n"
         "            warnings.showwarning is warnings._showwarning_orig,\n"
-        "            logging.Handler.handleError.__module__ == 'logging')\n"
+        "            logging.Handler.handleError.__module__ == 'logging',\n"
+        "            traceback.print_exc.__module__ == 'traceback')\n"
         "import app.auth.recovery, app.config, app.log_hygiene, app.models\n"
         "print(hooks())\n"
         "import app.main\n"
@@ -396,8 +404,8 @@ def test_the_hooks_are_installed_by_the_app_alone():
         env={**os.environ, "AUTH_MODE": "local"},
     )
     assert result.stdout.splitlines() == [
-        "(True, True, True, True, True)",
-        "(False, False, False, False, False)",
+        "(True, True, True, True, True, True)",
+        "(False, False, False, False, False, False)",
     ], result.stderr
 
 
@@ -612,18 +620,18 @@ def test_a_hook_installed_later_stays_in_charge():
     """The hooks go in once per process: a hook something installs after the app is
     built (pytest's, in the suite) is still in place after the app is built again."""
     probe = (
-        "import logging, sys, threading, warnings\n"
+        "import logging, sys, threading, traceback, warnings\n"
         "import app.main\n"
         "from app.log_hygiene import install_log_hygiene\n"
         "def later(*args):\n"
         "    pass\n"
         "sys.excepthook = threading.excepthook = sys.unraisablehook = later\n"
-        "warnings.showwarning = logging.Handler.handleError = later\n"
+        "warnings.showwarning = logging.Handler.handleError = traceback.print_exc = later\n"
         "install_log_hygiene()\n"
         "app.main.create_app()\n"
         "print((sys.excepthook is later, threading.excepthook is later,\n"
         "       sys.unraisablehook is later, warnings.showwarning is later,\n"
-        "       logging.Handler.handleError is later))\n"
+        "       logging.Handler.handleError is later, traceback.print_exc is later))\n"
     )
     result = subprocess.run(
         [sys.executable, "-c", probe],
@@ -633,7 +641,195 @@ def test_a_hook_installed_later_stays_in_charge():
         cwd=BACKEND,
         env={**os.environ, "AUTH_MODE": "local"},
     )
-    assert result.stdout.splitlines() == ["(True, True, True, True, True)"], result.stderr
+    assert result.stdout.splitlines() == ["(True, True, True, True, True, True)"], result.stderr
+
+
+# --- an exception that ends a process `multiprocessing` started (#175) ------------------
+
+#: uvicorn's command line in the two shapes that import the app in a process
+#: `multiprocessing` starts, and how many children each starts at once. Neither is the
+#: shipped command, which runs one worker in its own process; `UVICORN_RELOAD` in `.env`
+#: turns it into the second. The reloader watches a directory of the row's own, so nothing
+#: the suite writes restarts it.
+SPAWNED: dict[str, tuple[tuple[str, ...], int]] = {
+    "workers": (("--workers", "2"), 2),
+    "reload": (("--reload", "--reload-dir", "{watched}"), 1),
+}
+
+#: The setting each row refuses. FastMCP's settings, built when `app.main` imports the
+#: library, quote the value; the api's own quote nothing, and their refusal is the one
+#: uncaught exception that keeps its words (#149).
+SPAWNED_REFUSALS: dict[str, dict[str, str]] = {
+    "library settings": {"FASTMCP_LOG_LEVEL": PLACEHOLDER},
+    "api settings": {"TRUSTED_PROXIES": PLACEHOLDER},
+}
+
+#: The api's refusal of `SPAWNED_REFUSALS`' row, as the shipped command writes it: the
+#: server's sentence, then the refusal's own text.
+SPAWNED_SETTINGS_RECORD = (
+    "The settings were refused; the process stops\n"
+    "1 validation error for Settings\n"
+    "trusted_proxies\n"
+    "  Value error, TRUSTED_PROXIES entry 1 is not an IP address or a CIDR range"
+    " [type=value_error]\n"
+)
+
+#: The last line of what a child writes as it ends: the type with no message, held; the
+#: footer pydantic ends an error with, in the api's refusal and in any text unheld.
+_CHILD_END = re.compile(
+    r"^(?:\S+ValidationError: <omitted>|    For further information visit \S+)$", re.M
+)
+
+
+def _spawned(shape: str, overrides: dict[str, str], tmp: Path) -> tuple[str, str]:
+    """Both streams of uvicorn in `shape`, read once every child it starts at once has
+    written what it ends with, or after 90 seconds. Then its process group is stopped: the
+    parent never exits on its own, since it restarts a child that dies (`--workers`) or
+    waits for a change (`--reload`)."""
+    flags, children = SPAWNED[shape]
+    watched = tmp / "watched"
+    watched.mkdir()
+    env = {**os.environ, **_child_env({"AUTH_MODE": "local", **overrides})}
+    # The child fails before it connects; were it to serve, it reaches the suite's own.
+    assert not reaches_the_configured(env)
+    command = [
+        sys.executable,
+        "-m",
+        "uvicorn",
+        "app.main:app",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "0",
+        "--no-proxy-headers",
+        *(flag.format(watched=watched) for flag in flags),
+    ]
+    out, err = tmp / "stdout", tmp / "stderr"
+    with out.open("ab") as stdout, err.open("ab") as stderr:  # appended: two children write
+        process = subprocess.Popen(
+            command, cwd=BACKEND, env=env, stdout=stdout, stderr=stderr, start_new_session=True
+        )
+    try:
+        deadline = time.monotonic() + 90
+        while (
+            len(_CHILD_END.findall(err.read_text())) < children
+            and process.poll() is None
+            and time.monotonic() < deadline
+        ):
+            time.sleep(0.2)
+    finally:
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGTERM)
+        try:
+            process.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+    return out.read_text(), err.read_text()
+
+
+@pytest.fixture(scope="module")
+def spawned_runs(tmp_path_factory) -> dict[tuple[str, str], tuple[str, str]]:
+    """Every shape with every refusal, run once, all at a time: each is its own process
+    group, and each costs a few seconds, most of it the child's import."""
+    rows = [(shape, refusal) for shape in SPAWNED for refusal in SPAWNED_REFUSALS]
+    with ThreadPoolExecutor(max_workers=len(rows)) as pool:
+        runs = {
+            row: pool.submit(
+                _spawned, row[0], SPAWNED_REFUSALS[row[1]], tmp_path_factory.mktemp(row[0])
+            )
+            for row in rows
+        }
+    return {row: run.result() for row, run in runs.items()}
+
+
+@pytest.mark.parametrize("shape", list(SPAWNED))
+def test_a_spawned_child_s_uncaught_exception_keeps_frames_and_type(spawned_runs, shape):
+    """Under `--workers 2` and `--reload` the app is imported in a child `multiprocessing`
+    started, whose bootstrap prints what ended it with `traceback.print_exc()`. Held, each
+    child writes the record the shipped command writes, whole: the frames down through
+    `app.main` and the type, and nothing of the message, in either stream. pydantic writes
+    the refused value in capitals, so the check ignores case."""
+    out, err = spawned_runs[shape, "library settings"]
+    _flags, children = SPAWNED[shape]
+    assert PLACEHOLDER not in (out + err).lower(), err
+    records = err.count("Uncaught exception; the process stops\n")
+    assert records >= children, err
+    assert err.count("Process SpawnProcess-") >= children, err
+    # Each record is one write, so it is there whole or not at all.
+    assert err.count("\npydantic_core._pydantic_core.ValidationError: <omitted>\n") == records
+    assert f'{BACKEND / "app" / "main.py"}", line ' in err, err
+    assert "validation error" not in err and "For further information" not in err, err
+    assert out == ""
+
+
+@pytest.mark.parametrize("shape", list(SPAWNED))
+def test_a_spawned_child_s_settings_refusal_is_its_own_text_in_one_record(spawned_runs, shape):
+    """The api's own refusal, in a spawned child, is the one record the shipped command
+    writes, once for each child each time it starts, and nothing else of the exception."""
+    out, err = spawned_runs[shape, "api settings"]
+    _flags, children = SPAWNED[shape]
+    records = err.count(SPAWNED_SETTINGS_RECORD)
+    assert records >= children, err
+    assert err.count("The settings were refused") == records, err
+    assert err.count("Process SpawnProcess-") >= children, err
+    assert "Traceback" not in err and "Uncaught exception" not in err, err
+    assert "<omitted>" not in err and PLACEHOLDER not in (out + err).lower(), err
+    assert out == ""
+
+
+#: A process `multiprocessing` starts that imports one module and nothing else: the
+#: bootstrap's channel without uvicorn. `{module}` is the module.
+SPAWN_IMPORT = (
+    "import importlib, multiprocessing\n"
+    "child = multiprocessing.get_context('spawn').Process(\n"
+    "    target=importlib.import_module, args=({module!r},))\n"
+    "child.start()\n"
+    "child.join()\n"
+    "print(child.exitcode)\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("module", "held"), [("app.main", True), ("fastmcp", False)], ids=["app", "control"]
+)
+def test_a_spawned_child_is_held_once_it_imports_the_app(module, held):
+    """The control: a child that imports the library alone fails with the caller's text,
+    printed by the bootstrap, so the rows above reach a channel with a message to withhold.
+    A child that imports the app installs the hold first and keeps no message."""
+    env = {**os.environ, **_child_env({"AUTH_MODE": "local", "FASTMCP_LOG_LEVEL": PLACEHOLDER})}
+    assert not reaches_the_configured(env)
+    result = subprocess.run(
+        [sys.executable, "-c", SPAWN_IMPORT.format(module=module)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        cwd=BACKEND,
+        env=env,
+    )
+    assert result.stdout == "1\n", result.stderr  # the child ended with the exception
+    assert result.stderr.startswith("Process SpawnProcess-1:\n"), result.stderr
+    if held:
+        assert result.stderr.startswith(
+            "Process SpawnProcess-1:\nUncaught exception; the process stops\n"
+        ), result.stderr
+        assert PLACEHOLDER not in result.stderr.lower(), result.stderr
+    else:
+        assert "Uncaught exception" not in result.stderr, result.stderr
+        assert PLACEHOLDER in result.stderr.lower(), result.stderr
+
+
+def test_any_other_caller_of_print_exc_gets_the_interpreter_s_own(capsys):
+    """Only the bootstrap's call is the hook's: a library that prints the exception it
+    is handling, as it asked, is not told the process stops."""
+    try:
+        raise RuntimeError("row failed: " + PLACEHOLDER)
+    except RuntimeError:
+        log_hygiene._child_ended()
+    err = capsys.readouterr().err
+    assert err.startswith("Traceback (most recent call last):\n"), err
+    assert err.endswith(f"RuntimeError: row failed: {PLACEHOLDER}\n"), err
+    assert "Uncaught exception" not in err, err
 
 
 #: A real uvicorn whose route, sent the caller's text, ends a thread with it, warns with
