@@ -42,6 +42,23 @@ Template:
 
 ---
 
+## 2026-12-13 — Claude (Opus 5.5), lane 1 worker — #190 rebind-oidc's refusal beside another unbound administrator names no step that refuses
+- **Done:**
+  - PR #200 (closes #190), head `de0ef71`: the work at `4c37b99`, with `main` merged in at `e552ee3` after #196 (the counts row and the harness's conflict markers the only hand-resolved text). Branch `190-rebind-two-unbound-sentence`.
+  - **Merged:** `354c864` on 2026-12-13, on the owner's word, at `de0ef71`.
+  - `ANOTHER_ADMINISTRATOR_UNBOUND` (`backend/app/services/oidc.py`) names no step. It says a claim binds an administrator only while exactly one holds no binding, and that rebind-oidc cannot choose between two that hold none. The `raise` and the check order are unchanged.
+  - `complete_login`'s comment no longer calls "a rebind of all but one" the way through.
+  - `tests/test_sign_in_changes.py`: `test_a_rebind_beside_an_unbound_administrator_names_no_step_that_refuses`, 6 states, named and with no target, with the claim driven after each refusal.
+  - One mutation case, `step190-121s-sentence-back`. The harness holds 1336.
+- **Decisions:**
+  - One sentence for all three states the refusal is raised in. It states the claim's rule, not an instruction. Approved at merge.
+  - The PR records, for the issue that first adds a second administrator, that two unbound administrators in OIDC mode have no recovery path yet. #162 is unchanged and owns the way out.
+  - Briefed round 1 (GPT-6.1 Sol): GO at `4c37b99`, one pre-existing P3, filed on the owner's word as #202: the setup-token banner and `oidcBindIntro` promise a binding that is refused with several unbound administrators, and `_claim_as` issues a fresh token where its docstring says the printed one.
+- **State:** CI green at `de0ef71`. The Codex connector's one pass (`4c37b99`) found nothing. No migration. The lane's worktree, branch and database are removed.
+- **Waiting on the owner:** nothing from this issue.
+- **Next:** #153, #177, #201 and #202 share `test_sign_in_changes.py` (and #177 `oidc.py`): one at a time.
+- **In flight (orchestrator's note):** #197 (`ttl_many` keeps a damaged row's TTL) is in lane 2, automatic reviews only. The owner decided #198 on 2026-12-13: an unencrypted `mcp_oauth_state` value is always refused (recorded on the issue; it shares `mcp_oauth_state.py` with #177). The second host is clean and free. M0's open issues: the settings-grammar group (#128–#133, #163–#166), #153, #174, #175, #177, #197, #201.
+
 ## 2026-12-13 — Claude (Opus 5.5), lane 1 worker on the second host — #154 AUDIT_RETENTION_DAYS refuses a count the clock cannot count back
 - **Done:**
   - PR #196 (closes #154), head `00306cb` (work commits `7aea3aa` and `a60a0c1`; `main` at `83dd1bd` merged in, the counts row hand-resolved), branch `154-audit-retention-days-bound`. Files: `backend/app/config.py`, `backend/tests/test_settings_errors.py`, `backend/mutation_test.py`, the counts row.
@@ -146,35 +163,4 @@ Template:
   - #154 is the last before-M1 issue not started. #190 is decided (the sentence only; recovery path
     with the second-administrator feature) and, with #153 and #177, shares `test_sign_in_changes.py`:
     one at a time.
-
-## 2026-12-12 — Claude (Opus 5.5), lane 1 worker on the second host — #178 a settings-refusal test's child reaches the suite's own database
-- **Done:**
-  - PR #189 (closes #178), branch `178-settings-refusal-children-database`. Test code and its harness
-    only: nothing under `backend/app/` or `backend/alembic/` changed.
-    **Merged:** `530a253`, at head `4a54885`, on the owner's word.
-  - `tests/test_settings_errors.py`: one `_child_env` gives every child of the `migrate`, recovery and
-    api rows, and of the api's start, `POSTGRES_DB` set to the chosen database's name. Each child's
-    environment is asserted before it runs. Two new tests hold every row (69) and the literal list of
-    the four rows that blank `DATABASE_URL`.
-  - `tests/child_database.py` (new helper) reads an environment as the child does, names as Postgres
-    reads them; `tests/test_child_database.py` has 24 tests for it. The `alembic` and recovery
-    subprocess tests in `test_database_url.py`, `test_outside_logging.py` and `test_suite_database.py`
-    assert it too.
-  - 9 `child178-` mutation cases; the harness holds 1292 on `main` after this merge.
-- **Decisions:**
-  - The chosen test database's name, not a nonexistent one. Every row gets `POSTGRES_DB`.
-  - The helper answers "configured" wherever the child would read something the test cannot see.
-  - The acceptance mutant was shown by hand against a stand-in role and database (table in the PR body).
-- **State:**
-  - Codex: P2 at `932238c` fixed in `5961927`; second pass clean. Two merges of `main` after it, each
-    replayed by the orchestrator (harness cases unaltered; the counts row the only other hand-resolved
-    text). CI green at `4a54885`. The orchestrator re-ran the new tests and one mutant at `1ad1d22`.
-  - Full suite on the second host at `932238c`: 5739 passed, 1 xfailed, 1 failed: the argparse-template
-    test in `test_sign_in_changes.py`, untouched here, on that host's Python 3.12.3. Filed as #192.
-  - No migration. The second host's lane databases, stand-in and role are dropped and its `db`
-    container stopped.
-- **Waiting on the owner:** nothing from this lane. #190 awaits a decision on its recovery path.
-- **Next:**
-  - Both lanes and the second host are free. Before M1: #184 (decided, ready), #158, #169, #154, and
-    #190 once decided. #153, #158, #177, #190 and #192 share `test_sign_in_changes.py`: one at a time.
 
