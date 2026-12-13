@@ -8933,6 +8933,85 @@ CASES += [
     ),
 ]
 
+# --- #174: the api's start shows a refusal pydantic raises itself, held by the
+# `native-` rows of `START_ROWS` in `tests/test_settings_errors.py`: a setting of the
+# wrong type alone, and beside a validator's refusal in either order. Each case shows the
+# refusal only when its errors are the validators' (`value_error`), in each of the three
+# places that decide it: the hook's recognition, the hand-over at the start, and the hold.
+# Before #174 every row was a validator's, and each of these passed the whole file.
+_N174 = _T149 + "names_the_setting_and_quotes_nothing"
+_W174 = _T149 + "writes_the_refusal_migrate_prints"
+_K174 = "api_start"
+_RECOGNISED174 = "        if exc_value is not None and exc_value is _settings_refusal:\n"
+CASES += [
+    # Every error a validator's: a mistyped number, alone or beside a rule, is masked.
+    (
+        "start174-only-value-errors",
+        _HYGIENE,
+        _RECOGNISED174,
+        "        if exc_value is not None and exc_value is _settings_refusal"
+        " and all(e['type'] == 'value_error' for e in exc_value.errors()):\n",
+        _K174,
+        (
+            f"{_N174}[native-audit-retention-not-a-number]",
+            f"{_N174}[native-audit-retention-past-the-digit-limit]",
+            f"{_N174}[native-bundled-ingress-not-a-boolean]",
+            f"{_N174}[native-mixed-validator-first]",
+            f"{_W174}[native-mixed-validator-first]",
+        ),
+    ),
+    # The first error a validator's: the row with pydantic's first is masked, and the one
+    # with a validator's first is not, so only `native-mixed-native-first` of the mixed.
+    (
+        "start174-first-a-value-error",
+        _HYGIENE,
+        _RECOGNISED174,
+        "        if exc_value is not None and exc_value is _settings_refusal"
+        " and exc_value.errors()[0]['type'] == 'value_error':\n",
+        _K174,
+        (
+            f"{_N174}[native-mixed-native-first]",
+            f"{_W174}[native-mixed-native-first]",
+            f"{_N174}[native-audit-retention-fractional]",
+        ),
+    ),
+    # Any error a validator's: both mixed rows are shown, the rows of pydantic's alone
+    # are masked.
+    (
+        "start174-any-a-value-error",
+        _HYGIENE,
+        _RECOGNISED174,
+        "        if exc_value is not None and exc_value is _settings_refusal"
+        " and any(e['type'] == 'value_error' for e in exc_value.errors()):\n",
+        _K174,
+        (
+            f"{_N174}[native-audit-retention-not-a-number]",
+            f"{_W174}[native-bundled-ingress-not-a-boolean]",
+        ),
+    ),
+    # The start hands over only a refusal that is every error a validator's.
+    (
+        "start174-handed-only-value-errors",
+        ROOT / "app/main.py",
+        "    hold_settings_refusal(refused)\n    raise\n",
+        "    if all(e['type'] == 'value_error' for e in refused.errors()):\n"
+        "        hold_settings_refusal(refused)\n    raise\n",
+        _K174,
+        (f"{_N174}[native-mixed-validator-first]", f"{_W174}[native-audit-retention-fractional]"),
+    ),
+    # The hold keeps only such a refusal.
+    (
+        "start174-held-only-value-errors",
+        _HYGIENE,
+        "    if isinstance(refused, ValidationError):\n        _settings_refusal = refused\n",
+        "    if isinstance(refused, ValidationError) and all(\n"
+        "        e['type'] == 'value_error' for e in refused.errors()\n"
+        "    ):\n        _settings_refusal = refused\n",
+        _K174,
+        (f"{_N174}[native-mixed-validator-first]", f"{_N174}[native-mixed-native-first]"),
+    ),
+]
+
 
 # --- #150: a dotted 255.255.255.255 is no hop to nginx, and so none to the API. Held by the
 # rows in tests/test_ingress.py whose expected clients are nginx's, measured in the built
