@@ -42,6 +42,29 @@ Template:
 
 ---
 
+## 2026-12-13 — Claude (Opus 5.5), lane 2 worker — #175 a spawned child's uncaught exception keeps its frames and type
+- **Done:**
+  - PR #210 (closes #175) merged as `70d0a15` at head `6804374`, on the owner's word: the work at `670c592`, `main` merged in after #205 and after #201 (the counts row in `.agents/testing-and-review.md` the only hand-resolved text). Files: `backend/app/log_hygiene.py`, `backend/tests/test_outside_logging.py`, `backend/mutation_test.py`, `AGENTS.md` rule 20, `.agents/testing-and-review.md`.
+  - `_child_ended` replaces `traceback.print_exc` among the process hooks. Called from `multiprocessing`'s bootstrap (recognised by `BaseProcess._bootstrap.__code__`), it hands the exception to `_uncaught`, so a child under `--reload` or `--workers N` writes the shipped command's record, #149's settings record included. Any other caller gets the interpreter's own.
+  - Sweep: the shipped image runs as a reloader when `.env` sets `UVICORN_RELOAD`, measured in images built from `29032fe` and from the branch. The explicit `--workers 1` beats `UVICORN_WORKERS` and `WEB_CONCURRENCY`. The Playwright `webServer`, the first-claim spec and `AGENTS.md`'s command pass no `--workers`.
+  - Tests: 57 in the file (was 50): uvicorn under `--workers 2` and `--reload` as real subprocesses, with FastMCP's settings and the api's own refused; a bare spawn pair (held and control); another caller of `print_exc`. Negative control on `29032fe`: 7 red / 50 green. In CI they cost about 12 s of Backend part 3.
+  - 4 `spawn175-` cases. The harness holds 1355.
+- **Decisions:** (approved by the owner at merge) hold rather than declare, since `UVICORN_RELOAD` reaches the shipped image; recognise only the bootstrap's call; install in every api process; leave uvicorn's restart loop alone; rule 20's sentence names `UVICORN_RELOAD` and extends the known limit to what a child writes before `app.main` and what its parent writes.
+- **State:** Briefed round 1 (Codex, GPT-6.1 Sol): GO at `3d80a60`, one P3 (a string-valued `SystemExit` in a spawned child is printed by the bootstrap and never reaches the hook: #215); 57 passed three times, the negative control confirmed, 45 mutants killed (`spawn175-`, `start149-`, `start174-`, `log79-`, `log84-`). The head then moved to `6804374` by a merge of `main` alone: the orchestrator compared the PR's diff against `main` with the reviewed one, identical in the four code and rule files, the counts row the only other change. CI green at `6804374`; the Codex connector's one pass (`3d80a60`) found nothing; Greptile silent (quota). The lane's worktree, branch and database are removed. No migration.
+- **Waiting on the owner:** nothing. Filed on the owner's word: #215 (the P3), #216 (`--workers N` restarts a refused start for ever; the owner decides the remedy), #217 (the shipped command reads every `UVICORN_*` option it does not pass, which bears on rule 20's `--factory` and rule 22's `--http h11` limits; the owner decides). Not filed: moving `_child_env` from `tests/test_settings_errors.py` to `tests/child_database.py`, which `test_outside_logging.py` now imports across files.
+- **Next:** #199 is the neighbour on `log_hygiene.py`; #215 builds on this hold.
+
+## 2026-12-13 — Claude (Opus 5.5), lane 1 worker on the second host — #201 both retention-day counts are judged by one predicate
+- **Done:**
+  - PR #209 (closes #201) merged as `1cd740b` at head `a30bfe6`, on the owner's word (work at `da5de46`; `main` merged in after #203, the counts row hand-resolved, and after #205, clean).
+  - `config.counts_back_from_now(days)`: at least 1, and `datetime.now(UTC) - timedelta(days)` doesn't overflow. `_validate_audit_retention_days` and `recovery._days` both call it; each keeps its own grammar and sentence. The comment above `_RETENTION_REFUSAL` states the no-backward-clock assumption and its limit.
+  - `tests/test_settings_errors.py`: 33-row table (3 clocks with local zones whose date isn't UTC's × 11 counts) driving both entry points, with `recovery`'s clock poisoned; plus the limit test (accepted a year ahead, clock moved back, the pass fails and logs no count, then prunes once the clock is forward again). #153's `_pin_recovery_clock` now pins `app.config` as well.
+  - 3 `one201-` mutation cases; #119's floor and calendar cases and #154's six re-anchored on the predicate. The harness held 1351.
+- **Decisions:** (approved by the owner at merge) the floor lives in the predicate; it judges on UTC; the setting keeps `from None` so #154's translation rows pass unchanged; #153's helper pins both clocks.
+- **State:** CI green at `a30bfe6` (five Backend parts at 269–395s). The Codex connector's one pass at `79e5c5c` found nothing; the head moved after it only by a merge of `main`, which the orchestrator replayed. The orchestrator's checks at `a30bfe6`: 213 retention, prune and parser tests passed, the 3 `one201-` mutants killed, 1351 cases. Full suite passed on the second host at `da5de46` (9968 passed, 1 xfailed). No migration. The second host is clean: the lane's worktree, branch and databases removed, `db` stopped; the older worktrees there (#118, #144, #170) untouched.
+- **Waiting on the owner:** nothing. Filed on the owner's word: #211 (a count of days is ASCII digits in both places; the owner decided the grammar on 2026-12-13) and #212 (a naive clock read in either prune cutoff passes every test).
+- **Next:** #211 shares `config.py` with the settings-grammar group (#128–#133, #163–#166); #177, #202, #211 and #212 share `test_sign_in_changes.py`: one at a time.
+
 ## 2026-12-13 — Claude (Opus 5.5), lane 1 worker — #205 the backend suite runs in five CI parts, gathered by one Backend check
 - **Done:**
   - PR #208 (closes #205) merged as `1fc1d55` at head `2a6970c`, on the owner's word.
@@ -86,38 +109,4 @@ Template:
 - **Waiting on the owner:** nothing from this issue.
 - **Next:** #175 is the neighbour (a child's uncaught exception under `--reload` or `--workers N`); #201 shares `test_settings_errors.py`.
 - **In flight (orchestrator's note):** PR #203 (#197, lane 2) takes `main` in for the counts row (expected 1348) and then needs the owner's merge; its Backend runs at `57f4c8b` were cancelled three times at the old 30-minute cap, not by a test. The cap is 45 minutes since `c1301e8` (#206); #205 is open to split the suite. The `int()` spellings question from #153 is a comment on #201. Lane 1 and the second host are free; #201 is next for the second host. M0's open issues after #203: the settings-grammar group (#128–#133, #163–#166), #175, #177, #201, #205.
-
-## 2026-12-13 — Claude (Opus 5.5), lane 1 worker on the second host — #153 an accepted prune-audit --older-than-days is held as the count written
-- **Done:**
-  - PR #204 (closes #153), head `f3e4a7c`, branch `153-prune-audit-accepted-days`, cut from `181d0a2`. Tests only: `_days`, `_prune_audit` and `audit.prune_events` unchanged.
-  - **Merged:** `36a3117` on 2026-12-13, on the owner's word, at `f3e4a7c`.
-  - Confirmed first: on `main`, `_days`'s `return days` → `return 180` passes all 1140 tests of `test_sign_in_changes.py`, `test_recovery_stdin.py`, `test_audit.py` and `test_settings_errors.py`.
-  - `tests/test_sign_in_changes.py`: a #153 block, 45 tests. `recovery.datetime` pinned in #154's three clock states. Accepted values (omitted → 180, 1, 180, 3650, joined, `0030`, ` 30\t`) parsed, and carried through `main` → `_prune_audit` to `security_event`: only the row strictly before the cutoff goes, the prune row records `deleted=1 before=<cutoff>`, and the report names the count. The calendar's bound per clock prunes back to day one; one day more is refused with nothing written. Two refused rows join #119's `PARSER_ROWS` (empty, whitespace).
-  - 4 `prune153-` mutation cases (constant, default, cutoff not carried, report names the default), all RED. The harness holds 1340.
-- **Decisions:** (approved at merge)
-  - Two more mutation cases than the issue's letter asks for.
-  - In-process `_command` runs, because the clock can be pinned only in-process.
-  - The naive-clock mutant is equivalent under the pin; it stays #201's.
-  - asyncpg writes `datetime(1,1,1,UTC)` as `-infinity` and reads it back as naive `datetime.min`: measured, recorded, not changed.
-- **State:** CI green at `f3e4a7c`. The Codex connector's one pass (`f3e4a7c`) found nothing. Automatic reviews only; the orchestrator ran the 66 prune-related tests and the four mutants on the main machine at `f3e4a7c` (passed; all killed). No migration. The second host was asked to remove the lane's worktree and branch; confirm from its thread before the next lane there.
-- **Waiting on the owner:** whether to file the `int()` spellings question (`--older-than-days` reads `+30`, `3_0` and non-ASCII digits as 30; `AUDIT_RETENTION_DAYS` has its own grammar), perhaps as a comment on #201.
-- **Next:** #177, #201 and #202 share `test_sign_in_changes.py`: one at a time.
-- **In flight (orchestrator's note):** PR #207 (#174, lane 1): CI green and no Codex finding at `4931689`, the orchestrator's checks passed, taking `main` in for the counts row, then the owner's merge. PR #203 (#197, lane 2): no Codex finding; its Backend job was cancelled at CI's 30-minute cap, not by a test, and it also takes `main` in. PR #206 raises that cap to 45 minutes on the owner's word (merge when green); #205 is filed to split the backend suite across jobs. M0's open issues after these: the settings-grammar group (#128–#133, #163–#166), #175, #177, #201, #205.
-
-## 2026-12-13 — Claude (Opus 5.5), lane 1 worker — #190 rebind-oidc's refusal beside another unbound administrator names no step that refuses
-- **Done:**
-  - PR #200 (closes #190), head `de0ef71`: the work at `4c37b99`, with `main` merged in at `e552ee3` after #196 (the counts row and the harness's conflict markers the only hand-resolved text). Branch `190-rebind-two-unbound-sentence`.
-  - **Merged:** `354c864` on 2026-12-13, on the owner's word, at `de0ef71`.
-  - `ANOTHER_ADMINISTRATOR_UNBOUND` (`backend/app/services/oidc.py`) names no step. It says a claim binds an administrator only while exactly one holds no binding, and that rebind-oidc cannot choose between two that hold none. The `raise` and the check order are unchanged.
-  - `complete_login`'s comment no longer calls "a rebind of all but one" the way through.
-  - `tests/test_sign_in_changes.py`: `test_a_rebind_beside_an_unbound_administrator_names_no_step_that_refuses`, 6 states, named and with no target, with the claim driven after each refusal.
-  - One mutation case, `step190-121s-sentence-back`. The harness holds 1336.
-- **Decisions:**
-  - One sentence for all three states the refusal is raised in. It states the claim's rule, not an instruction. Approved at merge.
-  - The PR records, for the issue that first adds a second administrator, that two unbound administrators in OIDC mode have no recovery path yet. #162 is unchanged and owns the way out.
-  - Briefed round 1 (GPT-6.1 Sol): GO at `4c37b99`, one pre-existing P3, filed on the owner's word as #202: the setup-token banner and `oidcBindIntro` promise a binding that is refused with several unbound administrators, and `_claim_as` issues a fresh token where its docstring says the printed one.
-- **State:** CI green at `de0ef71`. The Codex connector's one pass (`4c37b99`) found nothing. No migration. The lane's worktree, branch and database are removed.
-- **Waiting on the owner:** nothing from this issue.
-- **Next:** #153, #177, #201 and #202 share `test_sign_in_changes.py` (and #177 `oidc.py`): one at a time.
-- **In flight (orchestrator's note):** #197 (`ttl_many` keeps a damaged row's TTL) is in lane 2, automatic reviews only. The owner decided #198 on 2026-12-13: an unencrypted `mcp_oauth_state` value is always refused (recorded on the issue; it shares `mcp_oauth_state.py` with #177). The second host is clean and free. M0's open issues: the settings-grammar group (#128–#133, #163–#166), #153, #174, #175, #177, #197, #201.
 
