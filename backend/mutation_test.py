@@ -10099,6 +10099,58 @@ CASES += [
     ),
 ]
 
+# --- #153: what an accepted `prune-audit --older-than-days` becomes. Held by the
+# accepted values on `recovery`'s pinned clock, each parsed and each carried through
+# `_prune_audit` to the database, and by the calendar's bound on each state of the clock:
+# `_days` returning a constant (the mutant #151's review made), the default changed, the
+# cutoff counted from another count than the one parsed, and the report naming another.
+_T153 = _SIC + "test_an_accepted_older_than_days_is_the_count_written"
+_DB153 = _SIC + "test_an_accepted_older_than_days_prunes_only_what_is_before_its_cutoff"
+_BOUND153 = _SIC + "test_older_than_days_at_the_calendars_bound_prunes_and_the_next_day_is_refused"
+_K153 = "sign_in_changes and older_than_days"
+CASES += [
+    # Every accepted count prunes by 180 days, whatever the operator asked for.
+    (
+        "prune153-days-constant",
+        _RECOVERY119,
+        "    return days\n",
+        "    return 180\n",
+        _K153,
+        (
+            f"{_T153}[one-midnight]",
+            f"{_DB153}[asyncio-one-midnight]",
+            f"{_BOUND153}[asyncio-midnight]",
+        ),
+    ),
+    # The flag left off prunes by another period than the 180 days its help names.
+    (
+        "prune153-default-changed",
+        _RECOVERY119,
+        "        default=180,\n",
+        "        default=90,\n",
+        _K153,
+        (f"{_T153}[omitted-midnight]", f"{_DB153}[asyncio-omitted-midnight]"),
+    ),
+    # The count parsed, and not carried: the prune counts back the default from now.
+    (
+        "prune153-cutoff-not-carried",
+        _RECOVERY119,
+        "    before = datetime.now(UTC) - timedelta(days=older_than_days)\n",
+        "    before = datetime.now(UTC) - timedelta(days=180)\n",
+        _K153,
+        (f"{_DB153}[asyncio-one-midnight]", f"{_BOUND153}[asyncio-a-year-on]"),
+    ),
+    # The report names another count than the one the prune counted back.
+    (
+        "prune153-report-names-the-default",
+        _RECOVERY119,
+        '    print(f"Deleted {deleted} audit event(s) older than {args.older_than_days} days.")\n',
+        '    print(f"Deleted {deleted} audit event(s) older than 180 days.")\n',
+        _K153,
+        (f"{_DB153}[asyncio-one-midnight]", f"{_BOUND153}[asyncio-last-microsecond]"),
+    ),
+]
+
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.
 TEST_FILES = ["tests"]
