@@ -10205,6 +10205,157 @@ CASES += [
     ),
 ]
 
+# --- #215: an exit that ends the one process or a child `multiprocessing` started, whose
+# text, when its code is neither an integer nor None, is a known limit of rule 20's. Held by
+# the pins in `tests/test_outside_logging.py` (uvicorn under `--workers 2` and `--reload`,
+# with each initial worker's own word that it reached the exit, and both shapes' exit
+# status and output for each code `EXITS` lists) and by the scan of the app's own exits.
+# Each mutant changes what the pins say is printed, or breaks the scan's premise: a child's
+# text exit held, every child exit rewritten, the one process's held at the import the rows
+# exit in, the hooks that hold the two codes the readers part at undone, an initial worker
+# that never reaches the exit, a text exit in a module the api imports, one with two
+# arguments, the scan reading only the first argument, and the recovery command, the one
+# module whose exits carry text, imported by the api.
+_OUTSIDE_FILE = ROOT / "tests/test_outside_logging.py"
+_TEXT215 = _OUTSIDE + "test_a_spawned_child_s_text_exit_is_printed_as_its_text"
+_STATUS215 = _OUTSIDE + "test_an_exit_s_status_and_what_each_shape_writes"
+_SCAN215 = _OUTSIDE + "test_no_module_the_api_imports_exits_with_text"
+_K215 = "text_exit or an_exit_s_status or exits_with_text or exit_scan"
+
+
+def _child_exit_held(held_when: str) -> str:
+    """A hold of a child's exit: the bootstrap's `finally` calls `_exit_function` with the
+    exit in hand, and a code rewritten there is the one its `except SystemExit` reads."""
+    return (
+        "    traceback.print_exc = _child_ended\n"
+        "    import multiprocessing.util as _util\n"
+        "    _exit_function = _util._exit_function\n"
+        "    def _held(*args, **kwargs):\n"
+        "        exc = sys.exception()\n"
+        f"        if isinstance(exc, SystemExit) and {held_when}:\n"
+        "            exc.code = 1\n"
+        "        return _exit_function(*args, **kwargs)\n"
+        "    _util._exit_function = _held\n"
+    )
+
+
+CASES += [
+    # A child's text exit held: the bootstrap writes nothing of it, as the pins say it does.
+    (
+        "exit215-child-held",
+        _HYGIENE,
+        "    traceback.print_exc = _child_ended\n",
+        _child_exit_held("not (exc.code is None or isinstance(exc.code, int))"),
+        _K215,
+        (f"{_TEXT215}[workers]", f"{_TEXT215}[reload]", f"{_STATUS215}[child-text]"),
+    ),
+    # Every child exit rewritten: an integer's status and None's are lost.
+    (
+        "exit215-every-child-exit",
+        _HYGIENE,
+        "    traceback.print_exc = _child_ended\n",
+        _child_exit_held("True"),
+        _K215,
+        (f"{_STATUS215}[child-integer]", f"{_STATUS215}[child-None]"),
+    ),
+    # The one process's text exit held where the rows exit, at `app.main`'s import of
+    # `app.mcp`: the interpreter writes nothing of it.
+    (
+        "exit215-one-process-held",
+        _MAIN,
+        "from app.mcp import freeze_declarations, mcp\n",
+        "try:\n"
+        "    from app.mcp import freeze_declarations, mcp\n"
+        "except SystemExit as exc:\n"
+        "    if exc.code is None or isinstance(exc.code, int):\n"
+        "        raise\n"
+        "    raise SystemExit(1) from None\n",
+        _K215,
+        (f"{_STATUS215}[one process-text]", f"{_STATUS215}[child-text]"),
+    ),
+    # A module the api imports ends a process with text: the known limit's premise is gone.
+    (
+        "exit215-app-exits-with-text",
+        _MAIN,
+        "install_log_hygiene()\n\nimport asyncio\n",
+        "install_log_hygiene()\n\nif __name__ == '__never__':\n"
+        "    raise SystemExit('stopped: ' + __name__)\n\nimport asyncio\n",
+        _K215,
+        (_SCAN215,),
+    ),
+    # The api imports the recovery command, whose exits carry text.
+    (
+        "exit215-api-imports-recovery",
+        _MAIN,
+        "from app.log_hygiene import hold_settings_refusal\n",
+        "from app.log_hygiene import hold_settings_refusal\nimport app.auth.recovery\n",
+        _K215,
+        (_SCAN215,),
+    ),
+    # An exit with two arguments, whose code is a tuple both readers write as text.
+    (
+        "exit215-app-exits-with-two-arguments",
+        _MAIN,
+        "install_log_hygiene()\n\nimport asyncio\n",
+        "install_log_hygiene()\n\nif __name__ == '__never__':\n"
+        "    raise SystemExit(1, 'stopped: ' + __name__)\n\nimport asyncio\n",
+        _K215,
+        (_SCAN215,),
+    ),
+    # The scan reading the first argument alone, so `SystemExit(1, "…")` passes it.
+    (
+        "exit215-scan-first-argument",
+        _OUTSIDE_FILE,
+        "            len(given) == 1\n            and isinstance(only, ast.Constant)\n",
+        "            isinstance(only, ast.Constant)\n",
+        _K215,
+        (_OUTSIDE + "test_the_exit_scan_sees_a_text_exit",),
+    ),
+    # The scan reading a keyword's value as an argument, so `SystemExit(code=1)` passes it.
+    (
+        "exit215-scan-keyword-read",
+        _OUTSIDE_FILE,
+        "        if node.keywords:\n            lines.append(node.lineno)\n            continue\n",
+        "",
+        _K215,
+        (_OUTSIDE + "test_the_exit_scan_sees_a_text_exit",),
+    ),
+    # The child's exception Python ignores, as `2**100` leaves one,
+    # written by the interpreter's own hook, message and all.
+    (
+        "exit215-large-integer-unheld",
+        _HYGIENE,
+        "    sys.unraisablehook = _unraisable\n",
+        "",
+        _K215,
+        (f"{_STATUS215}[child-too large]",),
+    ),
+    # The child's exception nothing caught, as a code whose `str()` raises leaves one,
+    # written by the interpreter's own hook, message and all.
+    (
+        "exit215-unprintable-unheld",
+        _HYGIENE,
+        "            _report(UNCAUGHT, (), exc_type, exc_value, tb)\n",
+        "            sys.__excepthook__(exc_type, exc_value, tb)\n",
+        _K215,
+        (f"{_STATUS215}[child-unprintable]",),
+    ),
+    # The second initial worker never reaches the exit, while the first and its restarts
+    # write the text: a count of text lines alone cannot tell.
+    (
+        "exit215-initial-worker-parked",
+        _OUTSIDE_FILE,
+        '    "        (REACHED / multiprocessing.current_process().name)'
+        '.write_text(str(held))\\n"\n',
+        "    \"        if multiprocessing.current_process().name == 'SpawnProcess-2':\\n\"\n"
+        "    \"            __import__('time').sleep(3600)\\n\"\n"
+        '    "        (REACHED / multiprocessing.current_process().name)'
+        '.write_text(str(held))\\n"\n',
+        _K215,
+        (f"{_TEXT215}[workers]",),
+    ),
+]
+
 # --- #153: what an accepted `prune-audit --older-than-days` becomes. Held by the
 # accepted values on `recovery`'s pinned clock, each parsed and each carried through
 # `_prune_audit` to the database, and by the calendar's bound on each state of the clock:

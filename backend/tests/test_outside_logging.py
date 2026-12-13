@@ -433,6 +433,64 @@ FAILING_MODULE = (
     "sys.meta_path.insert(0, Failing())\n"
 )
 
+#: A module of the app's whose import ends the process with an exit (`SystemExit`), as a
+#: line calling `sys.exit(code)` does: `{target}` is the module, `{code}` the exit's code
+#: as Python source, which may name `TEXT` and `Unprintable` (whose `str()` raises with
+#: `TEXT` in its message, from a line that does not spell it). Before it exits, the module
+#: writes a file named after the process (`SpawnProcess-1`, `MainProcess`) to `{reached}`,
+#: holding whether the hooks were in place: the proof, apart from what the process writes,
+#: that each process the row starts reached the exit. Written as a process's
+#: `sitecustomize`, it is in every process the row starts, a child `multiprocessing`
+#: spawns included (#215).
+EXITING_MODULE = (
+    "import importlib.abc, importlib.util, multiprocessing, pathlib, sys, traceback\n"
+    "TEXT = {text!r}\n"
+    "REACHED = pathlib.Path({reached!r})\n"
+    "class Unprintable:\n"
+    "    def __str__(self):\n"
+    "        return str(int(TEXT))\n"
+    "class Exiting(importlib.abc.MetaPathFinder, importlib.abc.Loader):\n"
+    "    def find_spec(self, name, path=None, target=None):\n"
+    "        return importlib.util.spec_from_loader(name, self) if name == {target!r} else None\n"
+    "    def create_module(self, spec):\n"
+    "        return None\n"
+    "    def exec_module(self, module):\n"
+    "        from app import log_hygiene\n"
+    "        held = sys.excepthook is log_hygiene._uncaught\n"
+    "        held = held and traceback.print_exc is log_hygiene._child_ended\n"
+    "        (REACHED / multiprocessing.current_process().name).write_text(str(held))\n"
+    "        raise SystemExit({code})\n"
+    "sys.meta_path.insert(0, Exiting())\n"
+)
+
+#: The text of the exit a row ends with: the caller's text, which a known limit prints.
+EXIT_TEXT = "exit with " + PLACEHOLDER
+
+#: The module whose import exits: the one `app.main` imports the reviewer's reproduction
+#: exited in, after the install (#215).
+EXITING_TARGET = "app.mcp"
+
+
+def _exiting_site(tmp: Path, code: str) -> tuple[dict[str, str], Path]:
+    """The environment that makes every process a row starts exit with `code` (Python
+    source) while `app.main` imports `EXITING_TARGET`: a `sitecustomize` of the row's own,
+    first on the path. And the directory each process that reached the exit writes to."""
+    site, reached = tmp / "site", tmp / "reached"
+    site.mkdir()
+    reached.mkdir()
+    (site / "sitecustomize.py").write_text(
+        EXITING_MODULE.format(
+            target=EXITING_TARGET, code=code, text=EXIT_TEXT, reached=str(reached)
+        )
+    )
+    return {"PYTHONPATH": str(site)}, reached
+
+
+def _reached(reached: Path) -> dict[str, str]:
+    """Each process that reached the exit, by name, and whether the hooks were in place."""
+    return {path.name: path.read_text() for path in reached.iterdir()}
+
+
 #: A row: what makes an import inside `app.main` fail (a prelude, the environment), the
 #: module whose import fails, and the type its record keeps. A library's settings read
 #: the operator's environment when `app.main` imports the library (FastMCP's is the one
@@ -675,20 +733,34 @@ SPAWNED_SETTINGS_RECORD = (
 )
 
 #: The last line of what a child writes as it ends: the type with no message, held; the
-#: footer pydantic ends an error with, in the api's refusal and in any text unheld.
+#: footer pydantic ends an error with, in the api's refusal and in any text unheld; an
+#: exit's text, which the bootstrap writes (#215).
 _CHILD_END = re.compile(
-    r"^(?:\S+ValidationError: <omitted>|    For further information visit \S+)$", re.M
+    r"^(?:\S+ValidationError: <omitted>|    For further information visit \S+|"
+    + re.escape(EXIT_TEXT)
+    + r")$",
+    re.M,
 )
 
 
-def _spawned(shape: str, overrides: dict[str, str], tmp: Path) -> tuple[str, str]:
+def _spawned(
+    shape: str, overrides: dict[str, str], tmp: Path, exit_code: str | None = None
+) -> tuple[str, str, dict[str, str]]:
     """Both streams of uvicorn in `shape`, read once every child it starts at once has
     written what it ends with, or after 90 seconds. Then its process group is stopped: the
     parent never exits on its own, since it restarts a child that dies (`--workers`) or
-    waits for a change (`--reload`)."""
+    waits for a change (`--reload`). With `exit_code` (Python source), each child exits
+    with it while `app.main` imports `EXITING_TARGET`, and the run also waits until each
+    child it starts at once (`SpawnProcess-1` to `-N`, a restart being a later number) has
+    said it reached the exit; what each said is the third value (#215)."""
     flags, children = SPAWNED[shape]
     watched = tmp / "watched"
     watched.mkdir()
+    initial = {f"SpawnProcess-{number}" for number in range(1, children + 1)}
+    reached = None
+    if exit_code is not None:
+        site, reached = _exiting_site(tmp, exit_code)
+        overrides = {**overrides, **site}
     env = {**os.environ, **_child_env({"AUTH_MODE": "local", **overrides})}
     # The child fails before it connects; were it to serve, it reaches the suite's own.
     assert not reaches_the_configured(env)
@@ -712,7 +784,10 @@ def _spawned(shape: str, overrides: dict[str, str], tmp: Path) -> tuple[str, str
     try:
         deadline = time.monotonic() + 90
         while (
-            len(_CHILD_END.findall(err.read_text())) < children
+            (
+                len(_CHILD_END.findall(err.read_text())) < children
+                or (reached is not None and not initial <= set(_reached(reached)))
+            )
             and process.poll() is None
             and time.monotonic() < deadline
         ):
@@ -725,20 +800,25 @@ def _spawned(shape: str, overrides: dict[str, str], tmp: Path) -> tuple[str, str
         except subprocess.TimeoutExpired:
             os.killpg(process.pid, signal.SIGKILL)
             process.wait()
-    return out.read_text(), err.read_text()
+    return out.read_text(), err.read_text(), _reached(reached) if reached else {}
 
 
 @pytest.fixture(scope="module")
-def spawned_runs(tmp_path_factory) -> dict[tuple[str, str], tuple[str, str]]:
+def spawned_runs(tmp_path_factory) -> dict[tuple[str, str], tuple[str, str, dict[str, str]]]:
     """Every shape with every refusal, run once, all at a time: each is its own process
-    group, and each costs a few seconds, most of it the child's import."""
-    rows = [(shape, refusal) for shape in SPAWNED for refusal in SPAWNED_REFUSALS]
+    group, and each costs a few seconds, most of it the child's import. A child of the
+    `text exit` rows refuses nothing and exits with `EXIT_TEXT` instead (#215)."""
+    rows = {
+        (shape, refusal): (overrides, None)
+        for shape in SPAWNED
+        for refusal, overrides in SPAWNED_REFUSALS.items()
+    } | {(shape, "text exit"): ({}, "TEXT") for shape in SPAWNED}
     with ThreadPoolExecutor(max_workers=len(rows)) as pool:
         runs = {
             row: pool.submit(
-                _spawned, row[0], SPAWNED_REFUSALS[row[1]], tmp_path_factory.mktemp(row[0])
+                _spawned, row[0], overrides, tmp_path_factory.mktemp(row[0]), exit_code
             )
-            for row in rows
+            for row, (overrides, exit_code) in rows.items()
         }
     return {row: run.result() for row, run in runs.items()}
 
@@ -750,7 +830,7 @@ def test_a_spawned_child_s_uncaught_exception_keeps_frames_and_type(spawned_runs
     child writes the record the shipped command writes, whole: the frames down through
     `app.main` and the type, and nothing of the message, in either stream. pydantic writes
     the refused value in capitals, so the check ignores case."""
-    out, err = spawned_runs[shape, "library settings"]
+    out, err, _reached = spawned_runs[shape, "library settings"]
     _flags, children = SPAWNED[shape]
     assert PLACEHOLDER not in (out + err).lower(), err
     records = err.count("Uncaught exception; the process stops\n")
@@ -767,7 +847,7 @@ def test_a_spawned_child_s_uncaught_exception_keeps_frames_and_type(spawned_runs
 def test_a_spawned_child_s_settings_refusal_is_its_own_text_in_one_record(spawned_runs, shape):
     """The api's own refusal, in a spawned child, is the one record the shipped command
     writes, once for each child each time it starts, and nothing else of the exception."""
-    out, err = spawned_runs[shape, "api settings"]
+    out, err, _reached = spawned_runs[shape, "api settings"]
     _flags, children = SPAWNED[shape]
     records = err.count(SPAWNED_SETTINGS_RECORD)
     assert records >= children, err
@@ -775,6 +855,26 @@ def test_a_spawned_child_s_settings_refusal_is_its_own_text_in_one_record(spawne
     assert err.count("Process SpawnProcess-") >= children, err
     assert "Traceback" not in err and "Uncaught exception" not in err, err
     assert "<omitted>" not in err and PLACEHOLDER not in (out + err).lower(), err
+    assert out == ""
+
+
+@pytest.mark.parametrize("shape", list(SPAWNED))
+def test_a_spawned_child_s_text_exit_is_printed_as_its_text(spawned_runs, shape):
+    """A known limit, pinned (#215): an exit that ends a child reaches neither the
+    bootstrap's call to `print_exc` nor any hook, since the bootstrap handles `SystemExit`
+    first, and a code that is text it writes as that text, on a line of its own, and nothing
+    else of the exit: no `Process` line, no record, no frames. Every other line is uvicorn's
+    parent's own, and stdout is empty. Each child the parent started at once said, apart
+    from what it wrote, that it reached the exit with the hooks in place, so no line here is
+    a restart's standing in for a child that never got there."""
+    out, err, reached = spawned_runs[shape, "text exit"]
+    _flags, children = SPAWNED[shape]
+    initial = {f"SpawnProcess-{number}": "True" for number in range(1, children + 1)}
+    assert {name: reached.get(name) for name in initial} == initial, reached
+    lines = err.splitlines()
+    assert lines.count(EXIT_TEXT) >= children, err
+    others = [line for line in lines if line != EXIT_TEXT]
+    assert [line for line in others if not line.startswith("INFO:     ")] == [], err
     assert out == ""
 
 
@@ -830,6 +930,215 @@ def test_any_other_caller_of_print_exc_gets_the_interpreter_s_own(capsys):
     assert err.startswith("Traceback (most recent call last):\n"), err
     assert err.endswith(f"RuntimeError: row failed: {PLACEHOLDER}\n"), err
     assert "Uncaught exception" not in err, err
+
+
+# --- an exit that ends the process (#215) ----------------------------------------------
+
+#: Each exit a row ends with: its code as Python source, the process's status, all that the
+#: one process's standard error holds, and the child's, where it differs, as the first and
+#: last lines of the held record it writes. The interpreter in the one process and the
+#: bootstrap in a child read the ordinary codes alike: text is written as that text, with
+#: the status 1; None and the integers below write nothing, None as the status 0 and an
+#: integer as its low eight bits, as Linux and macOS keep a status (#215). Two codes are
+#: known to part them: `2**100`, too large for a status, is 255 in both, and the child
+#: alone also writes an exception Python ignored; a code whose `str()` raises is a bare line
+#: break in the one process, and in the child an uncaught exception, held. Both of the
+#: child's are held records: frames and types. No other integer too large for a status is
+#: a row, and rule 20 claims none.
+EXITS: dict[str, tuple[str, int, str, tuple[str, str] | None]] = {
+    "text": ("TEXT", 1, EXIT_TEXT + "\n", None),
+    "integer": ("3", 3, "", None),
+    "None": ("None", 0, "", None),
+    "negative": ("-2", 254, "", None),
+    "past 255": ("256", 0, "", None),
+    "too large": (
+        "2**100",
+        255,
+        "",
+        ("Exception ignored in: builtins.module", "builtins.SystemError: <omitted>"),
+    ),
+    "unprintable": (
+        "Unprintable()",
+        1,
+        "\n",
+        ("Uncaught exception; the process stops", "builtins.UnboundLocalError: <omitted>"),
+    ),
+}
+
+#: The two shapes an exit ends: the shipped command's one process, and a child
+#: `multiprocessing` starts that imports the app, whose parent prints its exit status.
+#: Each process is named as it says it reached the exit.
+EXIT_SHAPES: dict[str, tuple[str, str]] = {
+    "one process": (UVICORN, "MainProcess"),
+    "child": (SPAWN_IMPORT.format(module="app.main"), "SpawnProcess-1"),
+}
+
+
+def _exited(
+    script: str, code: str, tmp: Path
+) -> tuple[subprocess.CompletedProcess[str], dict[str, str]]:
+    site, reached = _exiting_site(tmp, code)
+    env = {**os.environ, **_child_env({"AUTH_MODE": "local", **site})}
+    # The process exits before it connects; were it to serve, it reaches the suite's own.
+    assert not reaches_the_configured(env)
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        cwd=BACKEND,
+        env=env,
+    )
+    return result, _reached(reached)
+
+
+@pytest.fixture(scope="module")
+def exit_runs(
+    tmp_path_factory,
+) -> dict[tuple[str, str], tuple[subprocess.CompletedProcess[str], dict[str, str]]]:
+    """Every shape with every exit, run once, all at a time."""
+    rows = [(shape, code) for shape in EXIT_SHAPES for code in EXITS]
+    with ThreadPoolExecutor(max_workers=len(rows)) as pool:
+        runs = {
+            row: pool.submit(
+                _exited,
+                EXIT_SHAPES[row[0]][0],
+                EXITS[row[1]][0],
+                tmp_path_factory.mktemp("exit"),
+            )
+            for row in rows
+        }
+    return {row: run.result() for row, run in runs.items()}
+
+
+@pytest.mark.parametrize("code", list(EXITS))
+@pytest.mark.parametrize("shape", list(EXIT_SHAPES))
+def test_an_exit_s_status_and_what_each_shape_writes(exit_runs, shape, code):
+    """An exit raised once the hooks are in, while `app.main` imports `EXITING_TARGET`, is
+    no uncaught exception as it ends the process: no hook sees it, in either shape (#215).
+    The process said it reached the exit, with the hooks in place, apart from what it
+    wrote. Its status, and what its standard error holds, are `EXITS`' row: the known limit
+    rule 20 states for text, nothing for an integer or None, and for the two codes the
+    readers part at, the one process's text and the child's held record."""
+    result, reached = exit_runs[shape, code]
+    script, name = EXIT_SHAPES[shape]
+    _code, status, written, child_record = EXITS[code]
+    assert reached == {name: "True"}, result.stderr
+    if shape == "one process":
+        assert (result.returncode, result.stdout) == (status, ""), result.stderr
+    else:  # the parent ends as it should, and prints the child's status
+        assert (result.returncode, result.stdout) == (0, f"{status}\n"), result.stderr
+    if shape == "one process" or child_record is None:
+        assert result.stderr == written
+        return
+    first, last = child_record
+    lines = result.stderr.splitlines()
+    assert (lines[0], lines[-1]) == (first, last), result.stderr
+    assert "Traceback (most recent call last):" in lines, result.stderr
+    assert PLACEHOLDER not in result.stderr, result.stderr
+
+
+#: The one module of the app's whose exits carry text: the host-side recovery command,
+#: which prints its refusal whole and which the api never imports (rule 20).
+TEXT_EXITS_ALLOWED = {"app/auth/recovery.py"}
+
+#: What ends a process with a code: `SystemExit(…)`, `sys.exit(…)`, and the `exit` and
+#: `quit` builtins (or `sys.exit` imported under its name).
+_EXIT_CALLS = {"SystemExit", "exit", "quit"}
+
+
+def _text_exits(source: str) -> list[int]:
+    """The lines of `source` that end a process with a code that may be neither an integer
+    nor None. Only no argument, or exactly one positional that is an integer or a None
+    literal, passes: two arguments are a tuple, which both readers write as text
+    (`SystemExit(1, "…")`), a starred or a computed argument cannot be read here, and any
+    keyword is refused, whatever its value, so no spelling of a code is read past."""
+    lines = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        named = isinstance(func, ast.Name) and func.id in _EXIT_CALLS
+        sys_exit = (
+            isinstance(func, ast.Attribute)
+            and func.attr == "exit"
+            and isinstance(func.value, ast.Name)
+            and func.value.id == "sys"
+        )
+        if not (named or sys_exit):
+            continue
+        if node.keywords:
+            lines.append(node.lineno)
+            continue
+        given = node.args
+        if not given:
+            continue
+        only = given[0]
+        literal = (
+            len(given) == 1
+            and isinstance(only, ast.Constant)
+            and (only.value is None or type(only.value) is int)
+        )
+        if not literal:
+            lines.append(node.lineno)
+    return lines
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "raise SystemExit('stopped: ' + row)\n",
+        "import sys\nsys.exit(reason)\n",
+        "from sys import exit\nexit(f'{row}')\n",
+        "quit(code='text')\n",
+        "raise SystemExit(1, 'stopped: ' + row)\n",
+        "raise SystemExit(None, row)\n",
+        "import sys\nsys.exit(*codes)\n",
+        "exit(**options)\n",
+        "raise SystemExit(code=1)\n",
+        "import sys\nsys.exit(status=None)\n",
+        "exit(code=0)\n",
+    ],
+)
+def test_the_exit_scan_sees_a_text_exit(source):
+    assert _text_exits(source) == [source.count("\n")]
+
+
+@pytest.mark.parametrize(
+    "source", ["raise SystemExit\n", "raise SystemExit(2)\n", "sys.exit()\n", "sys.exit(None)\n"]
+)
+def test_the_exit_scan_passes_an_integer_or_none(source):
+    assert _text_exits(source) == []
+
+
+def test_no_module_the_api_imports_exits_with_text():
+    """What keeps the known limit's premise for the app's own code (#215): no module of
+    `app/` but the recovery command's ends a process with a code that may be text, and
+    the api never imports that one. A locked library's are in command-line paths the
+    server never runs, as rule 20 says."""
+    files = sorted(path.relative_to(BACKEND).as_posix() for path in (BACKEND / "app").rglob("*.py"))
+    assert "app/main.py" in files and set(TEXT_EXITS_ALLOWED) <= set(files)
+    found = {
+        name: lines
+        for name in files
+        if name not in TEXT_EXITS_ALLOWED and (lines := _text_exits((BACKEND / name).read_text()))
+    }
+    assert found == {}
+    env = {**os.environ, **_child_env({"AUTH_MODE": "local"})}
+    assert not reaches_the_configured(env)
+    result = subprocess.run(
+        [sys.executable, "-c", "import sys, app.main; print(sorted(sys.modules))"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        cwd=BACKEND,
+        env=env,
+    )
+    imported = ast.literal_eval(result.stdout)
+    assert "app.main" in imported, result.stderr
+    assert {path.removesuffix(".py").replace("/", ".") for path in TEXT_EXITS_ALLOWED}.isdisjoint(
+        imported
+    )
 
 
 #: A real uvicorn whose route, sent the caller's text, ends a thread with it, warns with

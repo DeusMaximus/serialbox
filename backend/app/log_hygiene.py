@@ -75,6 +75,18 @@ What the process writes outside the logging module is held the same way (#79), b
   call (`_child_ended`, known by its caller's code) is the uncaught-exception hook's, so
   the child writes the record the shipped command writes, a refusal of its settings
   included; every other caller of `traceback.print_exc` gets the interpreter's own.
+- **An exit** (`SystemExit`) that ends the one process or a child is no uncaught exception
+  as it ends it (#215): the interpreter ends the one process with it, and a child's
+  bootstrap handles it before the branch that calls `print_exc`, each before any hook.
+  They read the ordinary codes alike: one that is text is written as that text, with the
+  status 1, and None and the integers pinned write nothing, None as the status 0 and an
+  integer as its low eight bits, as Linux and macOS keep a status. Two codes are known to
+  part them: `2**100`, too large for a status, is 255 in both, and the child alone also
+  writes an exception Python ignores (`_unraisable`); a code whose `str()` raises is a bare
+  line break in the one process and, in a child, an exception nothing caught (`_uncaught`),
+  with the status 1 in both. No other integer too large for a status is pinned or claimed.
+  What either reader writes of a code that is neither an integer nor None is a known limit
+  (rule 20), and no server path raises such an exit.
 - **A warning** (`warnings.showwarning`) is a record on `py.warnings` with its place and
   category, never its words; any other record there (`logging.captureWarnings`' own)
   keeps its code location.
@@ -672,6 +684,9 @@ def _uncaught(exc_type: Any, exc_value: Any, tb: Any, _failed=_failed) -> None:
 #: The code that runs a process `multiprocessing` started (`BaseProcess._bootstrap`). An
 #: exception that ends the process reaches its bare `except`, which writes `Process <name>:`
 #: and then calls `traceback.print_exc()`, message and all, never `sys.excepthook` (#175).
+#: An exit (`SystemExit`) never reaches that branch: the bootstrap handles it first, and
+#: writes a code that is text as that text (#215, a known limit). A code whose `str()`
+#: raises leaves the bootstrap as an exception nothing caught, which `_uncaught` holds.
 _BOOTSTRAP = multiprocessing.process.BaseProcess._bootstrap.__code__
 
 

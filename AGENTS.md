@@ -418,16 +418,30 @@ mechanism.
     `logging.captureWarnings`' record) keeps where it was raised and its category, never
     its words. A handler that fails to write a record (`logging.Handler.handleError`)
     names the record's code location and keeps the failure's frames and type, never the
-    record's message or arguments. A hook that fails writes one fixed sentence. No
-    library writes with `print` or to a standard stream in a path the server runs: the
-    ones that can do so only in command-line entry points and debug helpers the server
+    record's message or arguments. A hook that fails writes one fixed sentence. An exit that
+    ends the one process or a child (`SystemExit`) is no uncaught exception as it ends it
+    (#215): the interpreter ends the one process with it, and a child's bootstrap handles it
+    before the branch that calls `print_exc`, each before any hook. They read the ordinary
+    codes alike: one that is text is written as that text, with the status 1, and `None`
+    and the integers pinned write nothing, `None` as the status 0 and an integer as its low
+    eight bits, as Linux and macOS keep a status (`3` is 3, `-2` is 254, `256` is 0). Two
+    codes are known to part them: `2**100`, too large for a status, is 255 in both, and the
+    child alone also writes an exception Python ignores, held as above; a code whose `str()`
+    raises is a bare line break in the one process and, in a child, an exception nothing
+    caught, held as above, with the status 1 in both. No other integer too large for a
+    status is pinned, and none is claimed. No library writes with `print` or to a standard stream in a path the
+    server runs: the ones that can do so only in command-line entry points and debug helpers the server
     never calls. **A known limit, not an exception:** what the process writes before
     `app.main`'s first statement installs the record factory and the hooks (uvicorn's
     command-line errors, its records that the app could not be loaded, and an import that
     fails while `app.log_hygiene` loads, which imports libraries and no other module of the
     app's; these hold the operator's configuration and no request), what a spawned child
     writes before then, and what its parent, which never imports the app, writes at all
-    (uvicorn's own records, #175), and what native code
+    (uvicorn's own records, #175), what the interpreter or the bootstrap writes of an exit's
+    code that is neither an integer nor `None` (its text, for `sys.exit("…")`, #215), which
+    no server path raises (the app's own are the
+    recovery command's, which the api never imports, and the locked libraries' are in
+    command-line paths the server never runs), and what native code
     writes to the stream itself (`faulthandler`, a fatal interpreter error, an extension's
     own output), is not held. An import inside `app.main` that fails is not in it, whether a
     library's settings refusing the operator's environment or one of the app's own modules:
