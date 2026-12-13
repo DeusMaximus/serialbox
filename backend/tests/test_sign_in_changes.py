@@ -2357,9 +2357,34 @@ PARSER_ROWS: list[tuple[str, list[str], str, str]] = [
         "prune-audit",
         NOT_DAYS,
     ),
+    # Digits past `int()`'s limit: a count the grammar reads and the range refuses
+    # (#211), where `int()`'s refusal was translated before.
     (
         "prune-audit-days-past-int-digits",
         ["prune-audit", "--older-than-days", "9" * 5000],
+        "prune-audit",
+        DAYS_OUT_OF_RANGE,
+    ),
+    # #211: a count is ASCII digits between ASCII whitespace, as AUDIT_RETENTION_DAYS's
+    # is; `int()` read each of these as 30. `tests/test_settings_errors.py` holds the
+    # grammar's whole table; these are the process the operator runs.
+    *[
+        (
+            f"prune-audit-days-{row}",
+            ["prune-audit", "--older-than-days", text],
+            "prune-audit",
+            NOT_DAYS,
+        )
+        for row, text in (
+            ("plus", "+30"),
+            ("underscore", "3_0"),
+            ("fullwidth", "\uff13\uff10"),
+            ("no-break-space", "\u00a030"),
+        )
+    ],
+    (
+        "prune-audit-days-point-zero",
+        ["prune-audit", "--older-than-days=30.0"],
         "prune-audit",
         NOT_DAYS,
     ),
@@ -2369,9 +2394,17 @@ PARSER_ROWS: list[tuple[str, list[str], str, str]] = [
         "prune-audit",
         DAYS_OUT_OF_RANGE,
     ),
+    # A sign is no ASCII digit (#211): the floor's refusal until then.
     (
         "prune-audit-days-negative",
         ["prune-audit", "--older-than-days", "-1"],
+        "prune-audit",
+        NOT_DAYS,
+    ),
+    # Zero as written with leading zeros is zero, and the floor refuses it (#211).
+    (
+        "prune-audit-days-zeros",
+        ["prune-audit", "--older-than-days", "000"],
         "prune-audit",
         DAYS_OUT_OF_RANGE,
     ),
