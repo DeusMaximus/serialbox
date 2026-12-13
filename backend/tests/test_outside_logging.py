@@ -1040,8 +1040,8 @@ def _alive(groups: list[int]) -> dict[int, list[int]]:
 
 
 class Ended(NamedTuple):
-    #: The runner's own group, then each group a process the runner started leads, as the
-    #: runner was ended, with the processes in each.
+    #: Each group a process the runner started leads, as the runner was ended, with the
+    #: processes in each.
     before: dict[int, list[int]]
     #: How the runner ended, as its parent read it (`ENDINGS`), or that it had not.
     ended: str
@@ -1054,9 +1054,10 @@ class Ended(NamedTuple):
 def _end_a_runner(ending: str, root: Path) -> Ended:
     """A runner of `RUNNER_PROBE`, ended by `ending` once every supervisor it started is
     up and every child each started at once has said it reached the stall. The runner is
-    a session of its own, as the harness's run is. Whatever is left, of the runner's group
-    or of a group it started, goes when this ends: a group is stopped only while it has a
-    process, so its id is still its own (#222)."""
+    in this run's own group, never a session of its own, so a kill of this run reaches it;
+    the harness's run is `run()`'s, which stops it. Whatever is left goes when this ends:
+    the runner, and each group it started, stopped only while it has a process, so its id
+    is still its own (#222)."""
     (root / "test_probe.py").write_text(RUNNER_PROBE.format(backend=str(BACKEND), root=str(root)))
     runner = thread = None
     outcome: dict[str, mutation_test.Outcome] = {}
@@ -1082,7 +1083,6 @@ def _end_a_runner(ending: str, root: Path) -> Ended:
                 cwd=root,
                 stdout=output,
                 stderr=subprocess.STDOUT,
-                start_new_session=True,
             )
     children = {
         shape: [root / shape / "reached" / f"SpawnProcess-{n}" for n in range(1, count + 1)]
@@ -1099,7 +1099,7 @@ def _end_a_runner(ending: str, root: Path) -> Ended:
         # No id, no group: never 0, which `killpg` reads as this process's own group.
         if written.isdigit() and int(written) > 1:
             pid = int(written)
-            groups = [pid] + [
+            groups = [
                 child
                 for child, parent, group, _state in _processes()
                 if parent == pid and child == group
@@ -1128,8 +1128,7 @@ def _end_a_runner(ending: str, root: Path) -> Ended:
                 with contextlib.suppress(ProcessLookupError, PermissionError):
                     os.killpg(group, signal.SIGKILL)
         if runner is not None:
-            if runner.poll() is None:
-                os.killpg(runner.pid, signal.SIGKILL)
+            runner.kill()
             runner.wait()
         if thread is not None:
             thread.join()
@@ -1155,17 +1154,16 @@ def ended_runners(tmp_path_factory) -> dict[str, Ended]:
 def test_a_runner_s_supervisors_go_with_it_however_it_ends(ended_runners, ending):
     """A runner ended while a supervisor of each shape is up, by SIGTERM, by an interrupt
     while `_at_once`'s threads wait, or by the mutation harness's limit, leaves no process
-    of any group it started, nor of its own (#222). Each supervisor was up as the runner
-    ended: a group of its own, led by a process the runner started, with the supervisor
-    and its children in it. The runner ended as `ENDINGS` has it: a runner that waits on
-    its threads after an interrupt is still running when it should have ended."""
+    of any group it started (#222). Each supervisor was up as the runner ended: a group of
+    its own, led by a process the runner started, with the supervisor and its children in
+    it. The runner ended as `ENDINGS` has it: a runner that waits on its threads after an
+    interrupt is still running when it should have ended."""
     before, ended, after, output = ended_runners[ending]
-    groups = list(before)
-    assert len(groups) == 1 + len(SPAWNED), (before, output)
+    assert len(before) == len(SPAWNED), (before, output)
     # The keeper, the supervisor and at least one child: what the group holds once up.
-    assert all(len(before[group]) >= 3 for group in groups[1:]), (before, output)
+    assert all(len(processes) >= 3 for processes in before.values()), (before, output)
     assert ended == ENDINGS[ending], output
-    assert after == {group: [] for group in groups}, (after, output)
+    assert after == {group: [] for group in before}, (after, output)
 
 
 #: A supervisor that takes a second to stop once it is asked, and says when it is up and
