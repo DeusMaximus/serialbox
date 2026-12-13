@@ -10558,6 +10558,34 @@ CASES += [
     ),
 ]
 
+# --- #212: both prune cutoffs count back on the UTC clock. Held by a clock pinned with a
+# local zone whose date is a day behind UTC's and one a day ahead, in each cutoff's own
+# module, with rows either side of the UTC cutoff and the prune's own row: each cutoff
+# reading the local wall time. #153's and #154's pins return one instant for any zone, so
+# no earlier test sees either; asyncpg reads the naive cutoff in the host's zone, so the
+# rows move by the pinned zone's offset less the host's, and the prune's own row records a
+# cutoff with no offset on any host.
+_PASS212 = f"{_T154}test_the_retention_pass_counts_back_on_the_utc_clock"
+_CMD212 = f"{_SIC}test_prune_audit_counts_back_on_the_utc_clock"
+CASES += [
+    (
+        "naive212-retention-cutoff",
+        _AUDIT,
+        "before=datetime.now(UTC) - timedelta(days=days))\n",
+        "before=datetime.now() - timedelta(days=days))\n",
+        "test_settings_errors and utc_clock",
+        (f"{_PASS212}[1-midnight-west]", f"{_PASS212}[1-last-microsecond-east]"),
+    ),
+    (
+        "naive212-prune-audit-cutoff",
+        _RECOVERY119,
+        "    before = datetime.now(UTC) - timedelta(days=older_than_days)\n",
+        "    before = datetime.now() - timedelta(days=older_than_days)\n",
+        "sign_in_changes and utc_clock",
+        (f"{_CMD212}[asyncio-one-midnight-west]", f"{_CMD212}[asyncio-one-last-microsecond-east]"),
+    ),
+]
+
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.
 TEST_FILES = ["tests"]
