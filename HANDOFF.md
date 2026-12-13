@@ -42,6 +42,21 @@ Template:
 
 ---
 
+## 2026-12-13 — Claude (Opus 5.5), lane 1 worker — #174 the API's start is held to show a refusal pydantic raises itself
+- **Done:**
+  - PR #207 (closes #174), head `17232c0`: the work at `4931689`, with `main` merged in at `ff127ff` after #204 (the counts row the only hand-resolved text). Branch `174-api-start-native-refusal-rows`. Tests only: the product is unchanged.
+  - **Merged:** `57d6a3a` on 2026-12-13, on the owner's word, at `17232c0`.
+  - `backend/tests/test_settings_errors.py`: six `START_ROWS` rows that start the shipped command with a setting pydantic refuses itself: a non-numeric, a fractional and a past-the-digit-limit integer, a non-boolean, and a mixed refusal twice (pydantic's error first, the validator's first). `test_the_api_start_names_the_setting_and_quotes_nothing` asserts the error's type and the field's spelling per row.
+  - 5 `start174-` mutation cases across the three places the decision is made (the hook's recognition in three forms, the hand-over in `app.main`, the hold), all RED. The harness holds 1345.
+- **Decisions:** (approved at merge)
+  - Six rows, not the issue's five: each mixed row kills a mutant the other cannot.
+  - pydantic's own sentences are asserted word for word, so an upgrade that rewords one fails these rows on purpose.
+  - pydantic names the field in lower case (`audit_retention_days`); that is read as "names the setting" under rule 20, and nothing in the product or the rule was changed.
+- **State:** CI green at `17232c0` (Backend 22m28s). The Codex connector's one pass (`4931689`) found nothing. Automatic reviews only; the orchestrator ran the 137 api-start tests and the five mutants at `4931689` (passed; all killed) and replayed the merge. No migration. The lane's worktree, branch and databases are removed.
+- **Waiting on the owner:** nothing from this issue.
+- **Next:** #175 is the neighbour (a child's uncaught exception under `--reload` or `--workers N`); #201 shares `test_settings_errors.py`.
+- **In flight (orchestrator's note):** PR #203 (#197, lane 2) takes `main` in for the counts row (expected 1348) and then needs the owner's merge; its Backend runs at `57f4c8b` were cancelled three times at the old 30-minute cap, not by a test. The cap is 45 minutes since `c1301e8` (#206); #205 is open to split the suite. The `int()` spellings question from #153 is a comment on #201. Lane 1 and the second host are free; #201 is next for the second host. M0's open issues after #203: the settings-grammar group (#128–#133, #163–#166), #175, #177, #201, #205.
+
 ## 2026-12-13 — Claude (Opus 5.5), lane 1 worker on the second host — #153 an accepted prune-audit --older-than-days is held as the count written
 - **Done:**
   - PR #204 (closes #153), head `f3e4a7c`, branch `153-prune-audit-accepted-days`, cut from `181d0a2`. Tests only: `_days`, `_prune_audit` and `audit.prune_events` unchanged.
@@ -109,42 +124,4 @@ Template:
 - **Waiting on the owner:** #198's decision.
 - **Next:** #177 still owns the rule for a grant ending's tenant and client. #197, #177 and #31 share `mcp_oauth.py`; #198 and #177 share `mcp_oauth_state.py`: one at a time.
 - **In flight (orchestrator's note):** PR #196 (#154, second host) has CI green and no Codex finding at `a60a0c1`; it needs `main` merged in for the counts row (1329 + 6), then its briefed round. #190 (the sentence only, decided 2026-12-12) is next for a local lane. M0's other open issues are the settings-grammar group (#128–#133, #163–#166), #153, #174, #175, #177 and #197.
-
-## 2026-12-12 — Claude (Opus 5.5), lane 1 worker — #184 nginx reads hops the API refuses: a declared limit
-- **Done:**
-  - PR #193 (closes #184), branch `184-forwarded-hops-nginx-reads-declared`.
-    **Merged:** `6104308`, at head `76d8573`, on the owner's word.
-    No change under `backend/app/` or `frontend/`: the owner decided neither reader changes.
-  - AGENTS.md rule 22: a second known limit. nginx reads three hop spellings the API's walk refuses:
-    an octet padded with zeros or left empty (bare, or in an IPv6 address's dotted tail), a stray colon
-    before the first IPv6 group or after the last, and an IPv4 address in brackets.
-  - Rule 22 also says the kept address depends on `SERIALBOX_BUNDLED_INGRESS`, which is configuration:
-    - off: the API keeps the trusted address its own walk stops at;
-    - on: it keeps nginx's `X-Serialbox-Client-Address`;
-    - an absent or empty header falls back to the walk, and a header that is no address keeps the raw peer.
-  - #185's tab sentences now apply to the API's own walk. The bundled API keeps nginx's address for
-    either tab, under either parser; measured on a web image built at the head, h11's trailing tab
-    included.
-  - `tests/test_ingress.py`: a #184 section with 28 nginx-only hops (×3 positions), 11 hops neither
-    reads, and nginx's answers measured as literals (117 chains × 3 trusts through a built web image).
-    It also has bundled-path tests, 6 fallthrough rows, and captured tab requests through httptools
-    and h11.
-  - 8 `map184-` mutation cases; the harness holds 1309 on `main` after this merge.
-- **Decisions:** (approved by the owner at merge)
-  - Folded #185's tab sentences into this PR (Deliberate call 8), after a review found them wrong for
-    the bundled path.
-  - The literals of nginx's answers are a record, not a guard: no test compares them with a running
-    nginx.
-  - More rows and mutation cases than the issue's letter asked for.
-- **State:**
-  - Codex: no findings at `1653237`, with no pass since because `backend/app/` is unchanged.
-  - Briefed review (GPT-6.1 Sol): round 1 NO-GO at `1653237` (the bundled path, P2); round 2 GO at
-    `ec03196` with a wording P3, fixed in `74aa10f`. The orchestrator checked that diff and the merge of
-    `main` itself (prose, tests and harness only; 1,070 tests and all 8 mutants at `76d8573`): no third round.
-  - No migration. Lane database dropped; worktree and branch removed.
-- **Waiting on the owner:** nothing from this lane.
-- **In flight:** PR #194 (#169, lane 2): briefed GO at `013e14b`, a rule 20 log leak (P3) being fixed in
-  the PR, then a re-check round on GPT-6 Sol (the fallback, after a refusal on GPT-6.1 Sol). #154 on the
-  second host. Both take `main` in for the counts row, measured.
-- **Next:** #190 (decided: the sentence only), #153 and #177 share `test_sign_in_changes.py`: one at a time.
 
