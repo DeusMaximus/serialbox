@@ -2349,6 +2349,14 @@ PARSER_ROWS: list[tuple[str, list[str], str, str]] = [
         "prune-audit",
         NOT_DAYS,
     ),
+    # Nothing written, and whitespace alone (#153): no count, so none is assumed.
+    ("prune-audit-days-empty", ["prune-audit", "--older-than-days="], "prune-audit", NOT_DAYS),
+    (
+        "prune-audit-days-whitespace",
+        ["prune-audit", "--older-than-days", " \t "],
+        "prune-audit",
+        NOT_DAYS,
+    ),
     (
         "prune-audit-days-past-int-digits",
         ["prune-audit", "--older-than-days", "9" * 5000],
@@ -2648,6 +2656,185 @@ def test_the_parser_writes_nothing_of_any_message_argparse_hands_it():
                 refusing.error(message)
             assert stopped.value.code == 2
             assert TYPED not in err.getvalue(), message
+
+
+# --- what an accepted `prune-audit --older-than-days` becomes (#153) -------------------
+#
+# #119's rows drive every value the parser refuses; these drive the values it accepts.
+# Each is read on a pinned clock and carried through `_prune_audit` to the database: only
+# the rows strictly before the cutoff go, the row at the cutoff and the later ones stay,
+# the prune's own row records the cutoff, and the report names the count. The clock is
+# `recovery`'s, pinned in three states (#154's), so the calendar's bound is a number the
+# test writes out, never one it hopes for.
+
+#: (label, the instant `recovery`'s clock is pinned to, the most days the calendar goes
+#: back from it), the days written out as `date.toordinal() - 1` gives them. The first and
+#: the last microsecond of a day go back as far, to the calendar's first day; a year on
+#: goes a year further.
+PRUNE_CLOCKS = [
+    ("midnight", datetime(2026, 12, 13, tzinfo=UTC), 739962),
+    ("last-microsecond", datetime(2026, 12, 13, 23, 59, 59, 999999, tzinfo=UTC), 739962),
+    ("a-year-on", datetime(2027, 12, 13, tzinfo=UTC), 740327),
+]
+#: (row, what follows `prune-audit` on the command line, the count it becomes), written
+#: out: the flag left off is the default, 180.
+ACCEPTED_DAYS = [
+    ("omitted", [], 180),
+    ("one", ["--older-than-days", "1"], 1),
+    ("the-default-written", ["--older-than-days", "180"], 180),
+    ("ten-years", ["--older-than-days", "3650"], 3650),
+    ("joined", ["--older-than-days=30"], 30),
+    ("leading-zeros", ["--older-than-days", "0030"], 30),
+    ("between-whitespace", ["--older-than-days", " 30\t"], 30),
+]
+#: The rows a prune is held against, by when each occurred: a microsecond before the
+#: cutoff, at it, a microsecond after it, and at the pinned instant.
+BEFORE, AT_CUTOFF, AFTER, AT_NOW = "test.before", "test.at_cutoff", "test.after", "test.now"
+
+
+def _pin_recovery_clock(monkeypatch, instant: datetime) -> None:
+    """`app.auth.recovery`'s clock reads `instant`: `_days` judges the count by it and
+    `_prune_audit` counts back from it."""
+
+    class Pinned(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return instant if tz is None else instant.astimezone(tz)
+
+    monkeypatch.setattr(recovery, "datetime", Pinned)
+
+
+def _prune_clocks():
+    return pytest.mark.parametrize(
+        ("instant", "bound"),
+        [pytest.param(instant, bound, id=label) for label, instant, bound in PRUNE_CLOCKS],
+    )
+
+
+def _accepted_days():
+    return pytest.mark.parametrize(
+        ("after_command", "days"),
+        [pytest.param(given, days, id=row) for row, given, days in ACCEPTED_DAYS],
+    )
+
+
+async def _seed_around(cutoff: datetime, instant: datetime) -> list[str]:
+    """A security event at each of `BEFORE`, `AT_CUTOFF`, `AFTER` and `AT_NOW`, but
+    `BEFORE` where the calendar has no microsecond before the cutoff: the event types
+    seeded, in the order they occurred."""
+    rows = [(AT_CUTOFF, cutoff), (AFTER, cutoff + timedelta(microseconds=1)), (AT_NOW, instant)]
+    with contextlib.suppress(OverflowError):
+        rows.insert(0, (BEFORE, cutoff - timedelta(microseconds=1)))
+    async with get_sessionmaker()() as session:
+        session.add_all(SecurityEvent(event_type=kind, occurred_at=at) for kind, at in rows)
+        await session.commit()
+    return [kind for kind, _ in rows]
+
+
+async def _security_events() -> list[tuple[str, datetime, str | None]]:
+    """Every security event: its type, when it occurred and its detail, oldest first,
+    the prune's own row last whatever its time. asyncpg writes the calendar's first
+    microsecond, `datetime(1, 1, 1, tzinfo=UTC)`, as Postgres's `-infinity` and reads
+    that back as a naive `datetime.min`: read here as the instant it was written."""
+    async with get_sessionmaker()() as session:
+        rows = (await session.execute(select(SecurityEvent))).scalars()
+        events = [
+            (
+                row.event_type,
+                row.occurred_at.replace(tzinfo=UTC)
+                if row.occurred_at == datetime.min
+                else row.occurred_at,
+                row.detail,
+            )
+            for row in rows
+        ]
+    return sorted(events, key=lambda e: (e[0] == audit.AUDIT_PRUNED, e[1]))
+
+
+def _days_parsed(after_command: list[str]) -> int:
+    return recovery.build_parser().parse_args(["prune-audit", *after_command]).older_than_days
+
+
+@_prune_clocks()
+@_accepted_days()
+def test_an_accepted_older_than_days_is_the_count_written(
+    monkeypatch, after_command, days, instant, bound
+):
+    """Each accepted value parses as the count it writes, on each state of the clock."""
+    _pin_recovery_clock(monkeypatch, instant)
+    assert _days_parsed(after_command) == days
+
+
+@_prune_clocks()
+@_accepted_days()
+async def test_an_accepted_older_than_days_prunes_only_what_is_before_its_cutoff(
+    monkeypatch, after_command, days, instant, bound
+):
+    """The command, run as the operator runs it, deletes the one row before the cutoff
+    `days` back from the pinned instant, keeps the row at the cutoff and the later ones,
+    records the cutoff in its own row and names the count in its report."""
+    _pin_recovery_clock(monkeypatch, instant)
+    cutoff = instant - timedelta(days=days)
+    assert await _seed_around(cutoff, instant) == [BEFORE, AT_CUTOFF, AFTER, AT_NOW]
+    code, out, err = await asyncio.to_thread(_command, ["prune-audit", *after_command])
+    assert (code, out, err) == (0, f"Deleted 1 audit event(s) older than {days} days.\n", "")
+    events = await _security_events()
+    assert [(kind, at) for kind, at, _ in events[:-1]] == [
+        (AT_CUTOFF, cutoff),
+        (AFTER, cutoff + timedelta(microseconds=1)),
+        (AT_NOW, instant),
+    ]
+    assert (events[-1][0], events[-1][2]) == (
+        audit.AUDIT_PRUNED,
+        f"deleted=1 before={cutoff.isoformat()}",
+    )
+
+
+#: The cutoff each clock's bound counts back to, written out, and how many seeded rows
+#: occurred before it: the calendar's first day, at the time of day the clock reads. A
+#: cutoff at the calendar's first microsecond has no microsecond before it.
+BOUND_CUTOFFS = {
+    "midnight": ("0001-01-01T00:00:00+00:00", 0),
+    "last-microsecond": ("0001-01-01T23:59:59.999999+00:00", 1),
+    "a-year-on": ("0001-01-01T00:00:00+00:00", 0),
+}
+
+
+@_prune_clocks()
+async def test_older_than_days_at_the_calendars_bound_prunes_and_the_next_day_is_refused(
+    monkeypatch, instant, bound
+):
+    """The most days the calendar goes back from the pinned instant parses as itself and
+    prunes back to the calendar's first day; one more is refused by `_days`'s bound, in
+    its sentence, before anything is read or written."""
+    _pin_recovery_clock(monkeypatch, instant)
+    monkeypatch.setenv("COLUMNS", "80")
+    (label,) = (label for label, at, _ in PRUNE_CLOCKS if at == instant)
+    assert _days_parsed(["--older-than-days", str(bound)]) == bound
+    written, before = BOUND_CUTOFFS[label]
+    cutoff = datetime.fromisoformat(written)
+    seeded = await _seed_around(cutoff, instant)
+    assert seeded == [BEFORE][:before] + [AT_CUTOFF, AFTER, AT_NOW]
+
+    refused = await asyncio.to_thread(_command, ["prune-audit", f"--older-than-days={bound + 1}"])
+    assert refused == (
+        2,
+        "",
+        f"{_usage('prune-audit')}{PROG} prune-audit: error: {DAYS_OUT_OF_RANGE}\n",
+    )
+    assert [kind for kind, _, _ in await _security_events()] == seeded
+
+    argv = ["prune-audit", "--older-than-days", str(bound)]
+    code, out, err = await asyncio.to_thread(_command, argv)
+    assert (code, out, err) == (
+        0,
+        f"Deleted {before} audit event(s) older than {bound} days.\n",
+        "",
+    )
+    events = await _security_events()
+    assert [kind for kind, _, _ in events] == [AT_CUTOFF, AFTER, AT_NOW, audit.AUDIT_PRUNED]
+    assert events[0][1] == cutoff
+    assert events[-1][2] == f"deleted={before} before={written}"
 
 
 # --- reset-password and a name typed otherwise than it is stored (#118) ----------------

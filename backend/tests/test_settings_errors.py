@@ -843,13 +843,76 @@ START_CREDENTIALS = (
     "auth-mode-userinfo",
 )
 
+#: #174: refusals pydantic raises itself, of a setting of the wrong type, alone and beside
+#: one of the validators' own, in either order (the record lists the errors in the order
+#: of the fields). Each as (settings, every error the record holds, in order, as
+#: (the field as pydantic names it, the line under it, the type), stretches of the value
+#: that must be nowhere). pydantic names the field in lower case and says its own
+#: sentence, never `Value error, `. A non-numeric count and a flag that is no boolean are
+#: the placeholder credential, as a key pasted onto the wrong line would be; a count past
+#: `int()`'s digit limit is pydantic's `int_parsing_size` (one digit fewer reaches the
+#: retention rule, #154).
+_INT_PARSING = "Input should be a valid integer, unable to parse string as an integer"
+_BOOL_PARSING = "Input should be a valid boolean, unable to interpret input"
+NATIVE_ROWS = {
+    "audit-retention-not-a-number": (
+        {"AUDIT_RETENTION_DAYS": WORD},
+        (("audit_retention_days", _INT_PARSING, "int_parsing"),),
+        (),
+    ),
+    "audit-retention-fractional": (
+        {"AUDIT_RETENTION_DAYS": "61049.4096"},
+        (("audit_retention_days", _INT_PARSING, "int_parsing"),),
+        ("61049", ".4096"),
+    ),
+    "audit-retention-past-the-digit-limit": (
+        {"AUDIT_RETENTION_DAYS": "9" * 4301},
+        (
+            (
+                "audit_retention_days",
+                "Unable to parse input string as an integer, exceeded maximum size",
+                "int_parsing_size",
+            ),
+        ),
+        _PARSER_WORDS,
+    ),
+    "bundled-ingress-not-a-boolean": (
+        {"SERIALBOX_BUNDLED_INGRESS": WORD},
+        (("serialbox_bundled_ingress", _BOOL_PARSING, "bool_parsing"),),
+        (),
+    ),
+    # A validator's refusal first: TRUSTED_PROXIES is read before AUDIT_RETENTION_DAYS.
+    "mixed-validator-first": (
+        {"TRUSTED_PROXIES": f"u:{WORD}@10.0.0.1", "AUDIT_RETENTION_DAYS": WORD},
+        (
+            (
+                "trusted_proxies",
+                "Value error, TRUSTED_PROXIES entry 1 is not an IP address or a CIDR range",
+                "value_error",
+            ),
+            ("audit_retention_days", _INT_PARSING, "int_parsing"),
+        ),
+        ("10.0.0.1",),
+    ),
+    # pydantic's first: SERIALBOX_BUNDLED_INGRESS is read before WEB_BIND.
+    "mixed-native-first": (
+        {"SERIALBOX_BUNDLED_INGRESS": WORD, "WEB_BIND": f"*.{WORD}.home.arpa"},
+        (
+            ("serialbox_bundled_ingress", _BOOL_PARSING, "bool_parsing"),
+            ("web_bind", "Value error, WEB_BIND may not be a wildcard", "value_error"),
+        ),
+        ("home.arpa",),
+    ),
+}
+
 #: Every row the api's start is driven with: each of `STARTUP_REFUSALS`, the issue's,
-#: and the credentials'. Literal rows, so nothing the code under test computes decides
-#: what is driven.
+#: the credentials' and pydantic's own. Literal rows, so nothing the code under test
+#: computes decides what is driven.
 START_ROWS = {
     **{f"refusal-{label}": overrides for label, overrides in STARTUP_REFUSALS.items()},
     **{f"issue-{label}": overrides for label, (overrides, _said) in ISSUE_ROWS.items()},
     **{f"credential-{label}": dict(CREDENTIALS)[label] for label in START_CREDENTIALS},
+    **{f"native-{label}": overrides for label, (overrides, _e, _a) in NATIVE_ROWS.items()},
 }
 
 
@@ -901,14 +964,35 @@ def test_the_api_start_writes_the_refusal_migrate_prints(monkeypatch, api_starts
 def test_the_api_start_names_the_setting_and_quotes_nothing(api_starts, label):
     """Read off literals alone: the refusal's sentence is there, it names a setting the
     row sets, and neither stream holds anything of the value, a secret the instance holds
-    or a placeholder credential."""
+    or a placeholder credential. A row of pydantic's own refusals (#174) names each field
+    as pydantic does, in lower case, with pydantic's sentence and type, every error of
+    the refusal in the one record; any other row is a validator's, `Value error, ` and
+    the setting's own name."""
     run = api_starts[label]
     overrides = START_ROWS[label]
     output = run.stdout + run.stderr
+    assert run.returncode == 1, run.stderr
+    assert run.stdout == ""
     assert run.stderr.startswith(REFUSED_AT_START), run.stderr
-    assert "Value error, " in run.stderr, run.stderr  # one of ours, not pydantic's own
     assert "<omitted>" not in output and "Uncaught exception" not in output
-    assert any(setting in run.stderr for setting in overrides), run.stderr
+    if label.startswith("native-"):
+        _settings, errors, absent = NATIVE_ROWS[label.removeprefix("native-")]
+        count = f"{len(errors)} validation error{'s' if len(errors) > 1 else ''} for Settings"
+        assert run.stderr.startswith(REFUSED_AT_START + count + "\n"), run.stderr
+        assert run.stderr.count(REFUSED_AT_START) == 1, run.stderr
+        assert run.stderr.count("[type=") == len(errors), run.stderr
+        at = 0
+        for field, said, kind in errors:  # each in turn, after the one before it
+            error = f"\n{field}\n  {said} [type={kind}]\n"
+            assert error in run.stderr[at:], (error, run.stderr)
+            at = run.stderr.index(error, at) + 1
+        if not any(kind == "value_error" for _f, _s, kind in errors):
+            assert "Value error" not in output, run.stderr  # pydantic spoke, not a validator
+        for stretch in absent:
+            assert stretch not in output, f"{label} quotes {stretch!r}"
+    else:
+        assert "Value error, " in run.stderr, run.stderr  # one of ours, not pydantic's own
+        assert any(setting in run.stderr for setting in overrides), run.stderr
     text = FOOTER.sub("", output)
     for value in overrides.values():
         stripped = value.strip()

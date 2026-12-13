@@ -8933,6 +8933,85 @@ CASES += [
     ),
 ]
 
+# --- #174: the api's start shows a refusal pydantic raises itself, held by the
+# `native-` rows of `START_ROWS` in `tests/test_settings_errors.py`: a setting of the
+# wrong type alone, and beside a validator's refusal in either order. Each case shows the
+# refusal only when its errors are the validators' (`value_error`), in each of the three
+# places that decide it: the hook's recognition, the hand-over at the start, and the hold.
+# Before #174 every row was a validator's, and each of these passed the whole file.
+_N174 = _T149 + "names_the_setting_and_quotes_nothing"
+_W174 = _T149 + "writes_the_refusal_migrate_prints"
+_K174 = "api_start"
+_RECOGNISED174 = "        if exc_value is not None and exc_value is _settings_refusal:\n"
+CASES += [
+    # Every error a validator's: a mistyped number, alone or beside a rule, is masked.
+    (
+        "start174-only-value-errors",
+        _HYGIENE,
+        _RECOGNISED174,
+        "        if exc_value is not None and exc_value is _settings_refusal"
+        " and all(e['type'] == 'value_error' for e in exc_value.errors()):\n",
+        _K174,
+        (
+            f"{_N174}[native-audit-retention-not-a-number]",
+            f"{_N174}[native-audit-retention-past-the-digit-limit]",
+            f"{_N174}[native-bundled-ingress-not-a-boolean]",
+            f"{_N174}[native-mixed-validator-first]",
+            f"{_W174}[native-mixed-validator-first]",
+        ),
+    ),
+    # The first error a validator's: the row with pydantic's first is masked, and the one
+    # with a validator's first is not, so only `native-mixed-native-first` of the mixed.
+    (
+        "start174-first-a-value-error",
+        _HYGIENE,
+        _RECOGNISED174,
+        "        if exc_value is not None and exc_value is _settings_refusal"
+        " and exc_value.errors()[0]['type'] == 'value_error':\n",
+        _K174,
+        (
+            f"{_N174}[native-mixed-native-first]",
+            f"{_W174}[native-mixed-native-first]",
+            f"{_N174}[native-audit-retention-fractional]",
+        ),
+    ),
+    # Any error a validator's: both mixed rows are shown, the rows of pydantic's alone
+    # are masked.
+    (
+        "start174-any-a-value-error",
+        _HYGIENE,
+        _RECOGNISED174,
+        "        if exc_value is not None and exc_value is _settings_refusal"
+        " and any(e['type'] == 'value_error' for e in exc_value.errors()):\n",
+        _K174,
+        (
+            f"{_N174}[native-audit-retention-not-a-number]",
+            f"{_W174}[native-bundled-ingress-not-a-boolean]",
+        ),
+    ),
+    # The start hands over only a refusal that is every error a validator's.
+    (
+        "start174-handed-only-value-errors",
+        ROOT / "app/main.py",
+        "    hold_settings_refusal(refused)\n    raise\n",
+        "    if all(e['type'] == 'value_error' for e in refused.errors()):\n"
+        "        hold_settings_refusal(refused)\n    raise\n",
+        _K174,
+        (f"{_N174}[native-mixed-validator-first]", f"{_W174}[native-audit-retention-fractional]"),
+    ),
+    # The hold keeps only such a refusal.
+    (
+        "start174-held-only-value-errors",
+        _HYGIENE,
+        "    if isinstance(refused, ValidationError):\n        _settings_refusal = refused\n",
+        "    if isinstance(refused, ValidationError) and all(\n"
+        "        e['type'] == 'value_error' for e in refused.errors()\n"
+        "    ):\n        _settings_refusal = refused\n",
+        _K174,
+        (f"{_N174}[native-mixed-validator-first]", f"{_N174}[native-mixed-native-first]"),
+    ),
+]
+
 
 # --- #150: a dotted 255.255.255.255 is no hop to nginx, and so none to the API. Held by the
 # rows in tests/test_ingress.py whose expected clients are nginx's, measured in the built
@@ -10057,6 +10136,58 @@ CASES += [
         "            if False:\n",
         "every_collection",
         (_ADAPTERS169 + "[asyncio]",),
+    ),
+]
+
+# --- #153: what an accepted `prune-audit --older-than-days` becomes. Held by the
+# accepted values on `recovery`'s pinned clock, each parsed and each carried through
+# `_prune_audit` to the database, and by the calendar's bound on each state of the clock:
+# `_days` returning a constant (the mutant #151's review made), the default changed, the
+# cutoff counted from another count than the one parsed, and the report naming another.
+_T153 = _SIC + "test_an_accepted_older_than_days_is_the_count_written"
+_DB153 = _SIC + "test_an_accepted_older_than_days_prunes_only_what_is_before_its_cutoff"
+_BOUND153 = _SIC + "test_older_than_days_at_the_calendars_bound_prunes_and_the_next_day_is_refused"
+_K153 = "sign_in_changes and older_than_days"
+CASES += [
+    # Every accepted count prunes by 180 days, whatever the operator asked for.
+    (
+        "prune153-days-constant",
+        _RECOVERY119,
+        "    return days\n",
+        "    return 180\n",
+        _K153,
+        (
+            f"{_T153}[one-midnight]",
+            f"{_DB153}[asyncio-one-midnight]",
+            f"{_BOUND153}[asyncio-midnight]",
+        ),
+    ),
+    # The flag left off prunes by another period than the 180 days its help names.
+    (
+        "prune153-default-changed",
+        _RECOVERY119,
+        "        default=180,\n",
+        "        default=90,\n",
+        _K153,
+        (f"{_T153}[omitted-midnight]", f"{_DB153}[asyncio-omitted-midnight]"),
+    ),
+    # The count parsed, and not carried: the prune counts back the default from now.
+    (
+        "prune153-cutoff-not-carried",
+        _RECOVERY119,
+        "    before = datetime.now(UTC) - timedelta(days=older_than_days)\n",
+        "    before = datetime.now(UTC) - timedelta(days=180)\n",
+        _K153,
+        (f"{_DB153}[asyncio-one-midnight]", f"{_BOUND153}[asyncio-a-year-on]"),
+    ),
+    # The report names another count than the one the prune counted back.
+    (
+        "prune153-report-names-the-default",
+        _RECOVERY119,
+        '    print(f"Deleted {deleted} audit event(s) older than {args.older_than_days} days.")\n',
+        '    print(f"Deleted {deleted} audit event(s) older than 180 days.")\n',
+        _K153,
+        (f"{_DB153}[asyncio-one-midnight]", f"{_BOUND153}[asyncio-last-microsecond]"),
     ),
 ]
 
