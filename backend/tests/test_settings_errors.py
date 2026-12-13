@@ -1999,3 +1999,151 @@ def test_a_count_handed_over_as_a_number_is_judged_by_the_range(value, outcome):
         (error,) = refused.errors(include_input=False)
         read = (error["type"], error["loc"], str(error["ctx"]["error"]))
     assert read == _expected(outcome)[0]
+
+
+# --- #221: WEB_PORT and POSTGRES_PORT trim ASCII's six --------------------------------
+# Both validators trimmed with `str.strip()`, whose set also holds the no-break space,
+# Unicode's spaces, NEL and the `\x1c`–`\x1f` separators, so a no-break space beside a
+# port was read where the same character beside a count of days or inside a list entry
+# is refused. Both now trim `config._ASCII_SPACE`, the set #211's grammar trims, and
+# hand the rest to `is_port` (#127), which refuses it in the setting's own sentence.
+# Blank and absent keep their meaning: WEB_PORT blank is Compose's default, POSTGRES_PORT
+# blank is refused, and absent is each field's default.
+
+#: Each setting's one refusal, written out.
+WEB_PORT_RULE = "WEB_PORT is a port number from 1 to 65535 in at most five digits"
+POSTGRES_PORT_RULE = "POSTGRES_PORT is a port number from 1 to 65535 in at most five digits"
+#: What a row expects of a setting: the port, or the setting's refusal.
+REFUSED = "refused"
+#: The characters `str.strip()` takes and ASCII's six do not, by name.
+UNICODE_SPACES = [
+    ("no-break-space", " "),
+    ("ideographic-space", "　"),
+    ("em-space", " "),
+    ("next-line", "\x85"),
+    ("file-separator", "\x1c"),
+    ("unit-separator", "\x1f"),
+    ("line-separator", " "),
+]
+#: ASCII's six, by name, in the order `ASCII_SIX` writes them.
+ASCII_NAMES = ["space", "tab", "newline", "vertical-tab", "form-feed", "carriage-return"]
+
+#: (row, the text, what WEB_PORT makes of it, what POSTGRES_PORT makes of it).
+PORT_SPELLINGS = [
+    ("digits", "8080", 8080, 8080),
+    ("ascii-space-around", " 8080\t", 8080, 8080),
+    ("each-ascii-space-around", ASCII_SIX + "8080" + ASCII_SIX[::-1], 8080, 8080),
+    *(
+        row
+        for name, c in zip(ASCII_NAMES, ASCII_SIX, strict=True)
+        for row in (
+            (f"{name}-before", c + "8080", 8080, 8080),
+            (f"{name}-after", "8080" + c, 8080, 8080),
+        )
+    ),
+    *(
+        row
+        for name, c in UNICODE_SPACES
+        for row in (
+            (f"{name}-before", c + "8080", REFUSED, REFUSED),
+            (f"{name}-after", "8080" + c, REFUSED, REFUSED),
+            # Unicode space alone is no blank: Compose reads it, quoted or from the
+            # environment, as a port it refuses.
+            (f"{name}-alone", c, REFUSED, REFUSED),
+        )
+    ),
+    ("ascii-then-no-break-space", "  8080 ", REFUSED, REFUSED),
+    ("no-break-space-inside-ascii", "\t8080 \n", REFUSED, REFUSED),
+    ("inner-space", "80 80", REFUSED, REFUSED),
+    # Blank: WEB_PORT's is Compose's default (#75), POSTGRES_PORT's is refused (#127).
+    ("empty", "", 8080, REFUSED),
+    ("a-space-alone", " ", 8080, REFUSED),
+    ("each-ascii-space-alone", ASCII_SIX, 8080, REFUSED),
+]
+
+#: Each setting's variable, its field and its sentence.
+PORT_SETTINGS = {
+    "web_port": ("WEB_PORT", WEB_PORT_RULE),
+    "postgres_port": ("POSTGRES_PORT", POSTGRES_PORT_RULE),
+}
+
+
+def _the_port_reads(monkeypatch, field: str, text: str):
+    """What `Settings` makes of `text` in the environment as the setting `field` names:
+    the port, or the refusal's type, field and sentence, after checking it quotes nothing
+    of the text and no input."""
+    variable, _ = PORT_SETTINGS[field]
+    with monkeypatch.context() as patch:
+        patch.setenv(variable, text)
+        try:
+            return getattr(Settings(_env_file=None), field)
+        except ValidationError as refused:
+            said = FOOTER.sub("", str(refused))
+            assert not _quoted(text, said), said
+            assert "input_value" not in said
+            (error,) = refused.errors(include_input=False)
+            return (error["type"], error["loc"], str(error.get("ctx", {}).get("error")))
+
+
+def _port_expected(field: str, outcome):
+    if outcome == REFUSED:
+        return ("value_error", (field,), PORT_SETTINGS[field][1])
+    return outcome
+
+
+@pytest.mark.parametrize("field", list(PORT_SETTINGS))
+@pytest.mark.parametrize(
+    ("text", "web", "postgres"), [pytest.param(t, w, p, id=r) for r, t, w, p in PORT_SPELLINGS]
+)
+def test_a_port_setting_trims_ascii_whitespace_alone(monkeypatch, field, text, web, postgres):
+    """Each port setting reads the port between ASCII's whitespace, and refuses any other
+    space beside it, or alone, in its own sentence by its own validator."""
+    outcome = web if field == "web_port" else postgres
+    assert _the_port_reads(monkeypatch, field, text) == _port_expected(field, outcome)
+
+
+@pytest.mark.parametrize(("field", "default"), [("web_port", 8080), ("postgres_port", 5432)])
+def test_an_absent_port_setting_is_its_default(monkeypatch, field, default):
+    variable, _ = PORT_SETTINGS[field]
+    monkeypatch.delenv(variable, raising=False)
+    monkeypatch.delenv(variable.lower(), raising=False)
+    assert getattr(Settings(_env_file=None), field) == default
+
+
+#: (row, the `.env` line's value as written, what WEB_PORT makes of it, POSTGRES_PORT).
+#: The `.env` reader trims an unquoted value of `str.strip()`'s set before the validator
+#: sees it, as Compose's own reader trims Go's (measured: python-dotenv and `docker
+#: compose config`), so a Unicode space reaches either validator only quoted, where
+#: Compose refuses it as a port.
+ENV_FILE_LINES = [
+    ("unquoted-no-break-space-before", " 8080", 8080, 8080),
+    ("unquoted-no-break-space-alone", " ", 8080, REFUSED),
+    ("quoted-no-break-space-before", '" 8080"', REFUSED, REFUSED),
+    ("quoted-ideographic-space-after", '"8080　"', REFUSED, REFUSED),
+    ("quoted-no-break-space-alone", '" "', REFUSED, REFUSED),
+    ("quoted-ascii-space-around", '" 8080\t"', 8080, 8080),
+]
+
+
+@pytest.mark.parametrize("field", list(PORT_SETTINGS))
+@pytest.mark.parametrize(
+    ("line", "web", "postgres"), [pytest.param(v, w, p, id=r) for r, v, w, p in ENV_FILE_LINES]
+)
+def test_a_port_setting_in_dot_env_is_read_as_the_validator_sees_it(
+    monkeypatch, tmp_path, field, line, web, postgres
+):
+    """A port setting in `.env`: unquoted, the reader's own trim leaves the validator the
+    port or a blank; quoted, the validator sees the text whole and trims ASCII's six."""
+    variable, _ = PORT_SETTINGS[field]
+    monkeypatch.delenv(variable, raising=False)
+    monkeypatch.delenv(variable.lower(), raising=False)
+    env_file = tmp_path / ".env"
+    env_file.write_text(f"{variable}={line}\n", encoding="utf-8")
+    try:
+        read = getattr(Settings(_env_file=env_file), field)
+    except ValidationError as refused:
+        assert "input_value" not in FOOTER.sub("", str(refused))
+        (error,) = refused.errors(include_input=False)
+        read = (error["type"], error["loc"], str(error.get("ctx", {}).get("error")))
+    outcome = web if field == "web_port" else postgres
+    assert read == _port_expected(field, outcome)

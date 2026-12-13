@@ -548,7 +548,10 @@ mechanism.
     peer and walks nothing. A port in any setting means one number to every reader: one to
     five digits as written, leading zeros counted, valued 1 to 65535 (`hostnames.is_port`),
     judged as each reader parses it, in the API and the web image's startup script alike
-    (#127). (brief → *Homelab integrations*.)
+    (#127). A setting that is a port alone (`WEB_PORT`, `POSTGRES_PORT`) reads it between
+    optional ASCII whitespace, the six `config._ASCII_SPACE` names, and refuses any other
+    space beside it or alone, as Compose refuses it (#221). (brief → *Homelab
+    integrations*.)
     *Prevents:* anything that can reach the container logging in by setting a
     header.
 23. **Placeholder domains only**, in code, docs, tests, fixtures, commits, issues
