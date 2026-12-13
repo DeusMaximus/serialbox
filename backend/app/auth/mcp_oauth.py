@@ -292,7 +292,7 @@ import time
 import uuid
 from binascii import Error as binascii_error
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import partial
@@ -564,6 +564,25 @@ def _absent_when_refused(validate: Callable[..., Any], collection: object) -> Ca
         except DeserializationError:
             read_as_absent(collection)
             return None
+
+    return read
+
+
+def _no_lifetime_without_a_record(ttl_many: Callable[..., Any]) -> Callable[..., Any]:
+    """An adapter's batch read of records and their lifetimes, each lifetime beside no
+    record cleared (#197). The library's `ttl_many` keeps a row's lifetime beside a record
+    it read as absent: one the adapter refused (`_absent_when_refused`) and one the
+    encrypting wrapper could not open, which another signing key sealed. Its `ttl` answers
+    `(None, None)` for both, as for a row that is not there, and so does this: a row this
+    instance cannot read is no record on every read, and no record has a lifetime."""
+
+    async def read(
+        keys: Sequence[str], *, collection: str | None = None
+    ) -> list[tuple[Any, float | None]]:
+        return [
+            (record, lifetime if record is not None else None)
+            for record, lifetime in await ttl_many(keys=keys, collection=collection)
+        ]
 
     return read
 
@@ -2014,10 +2033,13 @@ class SerialboxOAuthProxy(OAuthProxy):
         the refusal instead, at ERROR, with pydantic's error and so the decrypted value it
         refused, and its findings as the record's `extra`, which no record factory sees
         (rule 20; #169's second review). Raising, the library writes no record at all.
+        Each adapter's batch read of records and their lifetimes answers a row it reads as
+        no record with no lifetime, as its single read does (`_no_lifetime_without_a_record`,
+        #197).
 
         One adapter per collection the state module declares (`STATE_COLLECTIONS`): an
         adapter FastMCP adds for another, or one that moved its switch or its validation,
-        refuses to build rather than go unheld."""
+        refuses to build rather than go unheld, and so does one whose batch read moved."""
         adapters = [value for value in vars(self).values() if isinstance(value, PydanticAdapter)]
         adapters.append(self._upstream_token_store._inner)  # noqa: SLF001 — the gate's own
         held: set[str] = set()
@@ -2026,11 +2048,15 @@ class SerialboxOAuthProxy(OAuthProxy):
             switch = getattr(adapter, "_raise_on_validation_error", None)
             if not isinstance(switch, bool) or not callable(validate):
                 raise RuntimeError("MCP OAuth: FastMCP moved its adapters' validation switch")
+            batch = getattr(type(adapter), "ttl_many", None)
+            if not callable(batch):
+                raise RuntimeError("MCP OAuth: FastMCP moved its adapters' batch read")
             collection = getattr(adapter, "_default_collection", None)
             adapter._raise_on_validation_error = True  # noqa: SLF001
             adapter._validate_model = _absent_when_refused(  # noqa: SLF001
                 validate.__get__(adapter), collection
             )
+            adapter.ttl_many = _no_lifetime_without_a_record(batch.__get__(adapter))  # type: ignore[method-assign]
             held.add(collection)
         if held != STATE_COLLECTIONS:
             raise RuntimeError("MCP OAuth: FastMCP moved a collection; its reads must follow")
