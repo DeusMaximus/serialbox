@@ -42,6 +42,22 @@ Template:
 
 ---
 
+## 2026-12-13 — Claude (Opus 5.5), lane 1 worker — #205 the backend suite runs in five CI parts, gathered by one Backend check
+- **Done:**
+  - PR #208 (closes #205) merged as `1fc1d55` at head `2a6970c`, on the owner's word.
+  - `.github/workflows/ci.yml`: the `backend` job becomes `backend-part` (`Backend part (1)`…`(5)`, `fail-fast: false`, a `postgres:16` service each, cap 15), and a new `backend` job named `Backend` (the required check) gathers them as `integration` does its legs. Each part runs `python3 ci_parts.py check` before installing, lint and format in part 1 only, pytest over its files, and uploads its JUnit XML (`backend-part-N-junit`).
+  - `backend/ci_parts.py` (new, stdlib only): `PARTS` (five lists of whole files, balanced by `times --propose 5` on CI's times), and the commands `check`, `files N` and `times [--propose N]`. `backend/tests/test_ci_parts.py` (new, 19 tests).
+  - `.agents/testing-and-review.md`: the suites table's Backend row and the CI section's Backend bullet. `AGENTS.md` → Layout: one line.
+- **Decisions:** (approved by the owner at merge)
+  - Written file groups, not a plugin or markers; no dependency added.
+  - Five parts; the matrix position is checked against `PARTS`.
+  - The cap is 15, twice the slowest part over three runs (5m41s, 7m33s, 7m02s).
+  - `ci_parts.py` stays under the existing `backend/*` rule; `ci_changes.py` is unchanged.
+  - A whole run that is cancelled leaves `Backend` skipped, as `Integration` already is. Not shown by a run.
+- **State:** CI green at `2a6970c` (parts 4m43s to 6m28s). The Codex connector's one pass (`2a6970c`) found nothing; Greptile did not comment (out of quota). Evidence runs: the counts matched at one tree (9,953 + 1 xfailed, whole suite and parts alike, run 49057485864); a file in no part (49059340529), a failing part (49059343138) and a cancelled part (49059345727) each left Backend red. The orchestrator's checks at `2a6970c`: 68 files each in one of five parts, a wrong matrix count and an unassigned file each refused, `test_ci_parts.py` 19 passed, the merge of `main` replayed to the same tree. The lane's worktree, branches and databases are removed. No migration.
+- **Waiting on the owner:** whether to file the flaky `test_mutation_verdict.py::test_a_hung_test_that_ignores_sigterm_is_stopped_all_the_same` (`ProcessLookupError` at `c1301e8`, run 49052486209), and whether `backend/ci_parts.py` should get its own `ci_changes.py` rule.
+- **Next:** every new test file now needs a line in `PARTS` in `backend/ci_parts.py` (the check names the file). Rebalance from one run's JUnit artifacts with `ci_parts.py times --propose 5` when a part nears the cap. In flight: #175 (lane 2) and #201 (the second host), each of which takes `main` in.
+
 ## 2026-12-13 — Claude (Opus 5.5), lane 2 worker — #197 a row read as no record has no lifetime on any read
 - **Done:**
   - PR #203 (closes #197), head `3feb12b` (work commits `5ec0e04` and `ac31a76`; `main` merged in twice, last at `d17c718`; the counts row and the harness's conflict markers the only hand-resolved text), branch `197-ttl-many-damaged-row`. Files: `backend/app/auth/mcp_oauth.py`, `backend/app/auth/mcp_oauth_state.py`, `backend/tests/test_mcp_oauth_unreadable.py`, `backend/mutation_test.py`, the counts row.
@@ -104,20 +120,4 @@ Template:
 - **Waiting on the owner:** nothing from this issue.
 - **Next:** #153, #177, #201 and #202 share `test_sign_in_changes.py` (and #177 `oidc.py`): one at a time.
 - **In flight (orchestrator's note):** #197 (`ttl_many` keeps a damaged row's TTL) is in lane 2, automatic reviews only. The owner decided #198 on 2026-12-13: an unencrypted `mcp_oauth_state` value is always refused (recorded on the issue; it shares `mcp_oauth_state.py` with #177). The second host is clean and free. M0's open issues: the settings-grammar group (#128–#133, #163–#166), #153, #174, #175, #177, #197, #201.
-
-## 2026-12-13 — Claude (Opus 5.5), lane 1 worker on the second host — #154 AUDIT_RETENTION_DAYS refuses a count the clock cannot count back
-- **Done:**
-  - PR #196 (closes #154), head `00306cb` (work commits `7aea3aa` and `a60a0c1`; `main` at `83dd1bd` merged in, the counts row hand-resolved), branch `154-audit-retention-days-bound`. Files: `backend/app/config.py`, `backend/tests/test_settings_errors.py`, `backend/mutation_test.py`, the counts row.
-  - **Merged:** `e552ee3` on 2026-12-13, on the owner's word, at `00306cb`.
-  - `_validate_audit_retention_days` keeps the floor and refuses on `OverflowError` from `datetime.now(UTC) - timedelta(days=value)`, translated `from None`. One sentence (`_RETENTION_REFUSAL`) covers the floor and the bound and quotes nothing.
-  - Tests: two `STARTUP_REFUSALS` rows (800000, 1500000000), so #149's api-start matrix drives them; two `WHOLE_PROCESS` rows (migrate, recovery, api); two `TRANSLATIONS` rows; a pinned-clock bound test in 3 states; a today's-clock test that runs a real pass at the bound; controls at 180 and 3650. 28 new tests; the file has 771.
-  - 6 `ret154-` mutation cases, all RED. The harness holds 1335.
-- **Decisions:**
-  - The bound is the calendar's on the day of the start, as #119 chose for `prune-audit --older-than-days`, not a fixed number. Approved at merge.
-  - Briefed round 1 (GPT-6.1 Sol): GO at `00306cb`, one P3: the comment's "the clock only moves on" is false for a clock corrected backward (a count accepted at the edge with the clock a year ahead fails the pass once the clock is put back). Filed on the owner's word as #201, with the shared predicate both the author and the reviewer proposed (the calendar check is written in `app/config.py` and in `recovery._days`).
-  - One mutant survives and is in #201: `datetime.now(UTC)` written as a naive `datetime.now()` passes the pinned tests.
-- **State:** CI green at `00306cb`; the Codex connector found nothing at `a60a0c1`. Negative control on `b947cfe`: 23 red / 748 green, reproduced by the reviewer. No migration. The second host was asked to remove the lane's worktree and branch; confirm from its thread before the next lane there.
-- **Waiting on the owner:** nothing from this issue. #198 still needs its decision (refuse an unencrypted `mcp_oauth_state` value, or declare it).
-- **Next:** #201 shares `recovery.py` and `test_sign_in_changes.py` with #153, #177 and #190, and `config.py` with the settings-grammar issues: one at a time.
-- **In flight (orchestrator's note):** PR #200 (#190, lane 1) is GO at `4c37b99` (GPT-6.1 Sol, one pre-existing P3 filed as #202: the setup-token banner and `oidcBindIntro` promise a binding that is refused with several unbound administrators) and the owner has said to merge it; it is taking `main` in for the counts row (1336) first. Lane 2 and the second host are free. M0's open issues after #200: the settings-grammar group (#128–#133, #163–#166), #153, #174, #175, #177, #197, #201.
 
