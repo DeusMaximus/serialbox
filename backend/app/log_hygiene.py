@@ -75,6 +75,12 @@ What the process writes outside the logging module is held the same way (#79), b
   call (`_child_ended`, known by its caller's code) is the uncaught-exception hook's, so
   the child writes the record the shipped command writes, a refusal of its settings
   included; every other caller of `traceback.print_exc` gets the interpreter's own.
+- **An exit** (`SystemExit`) that ends the one process or a child is no uncaught exception
+  and reaches no hook (#215): the interpreter ends the one process with it, and a child's
+  bootstrap handles it before the branch that calls `print_exc`. Both read its code alike:
+  an integer or None is the exit status and writes nothing, and any other code is written
+  as its text, with the status 1. That text is a known limit (rule 20), the same in both
+  shapes; no server path raises such an exit.
 - **A warning** (`warnings.showwarning`) is a record on `py.warnings` with its place and
   category, never its words; any other record there (`logging.captureWarnings`' own)
   keeps its code location.
@@ -672,6 +678,8 @@ def _uncaught(exc_type: Any, exc_value: Any, tb: Any, _failed=_failed) -> None:
 #: The code that runs a process `multiprocessing` started (`BaseProcess._bootstrap`). An
 #: exception that ends the process reaches its bare `except`, which writes `Process <name>:`
 #: and then calls `traceback.print_exc()`, message and all, never `sys.excepthook` (#175).
+#: An exit (`SystemExit`) never reaches that branch: the bootstrap handles it first and
+#: writes a code that is neither an integer nor None as its text (#215, a known limit).
 _BOOTSTRAP = multiprocessing.process.BaseProcess._bootstrap.__code__
 
 

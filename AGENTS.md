@@ -408,8 +408,12 @@ mechanism.
     ended it with `traceback.print_exc()`, whose call from there, and from nowhere else, is
     the hook's. Each child writes the record the one process writes, the refusal of the
     settings below included, each time it starts: uvicorn's parent restarts a child that
-    ends this way (`--workers`) or waits for a change (`--reload`). The object an exception
-    was ignored in is named by its type and its code's name, never its repr, and the
+    ends this way (`--workers`) or waits for a change (`--reload`). An exit that ends the one
+    process or a child (`SystemExit`) is no uncaught exception and reaches no hook (#215):
+    the interpreter ends the one process with it, and a child's bootstrap handles it before
+    the branch that calls `print_exc`. Both read its code alike: an integer or `None` is the
+    exit status and writes nothing, and any other code is written as its text, with the
+    status 1. The object an exception was ignored in is named by its type and its code's name, never its repr, and the
     sentence is CPython's only when registered. A warning (`warnings.showwarning`, and
     `logging.captureWarnings`' record) keeps where it was raised and its category, never
     its words. A handler that fails to write a record (`logging.Handler.handleError`)
@@ -423,7 +427,10 @@ mechanism.
     fails while `app.log_hygiene` loads, which imports libraries and no other module of the
     app's; these hold the operator's configuration and no request), what a spawned child
     writes before then, and what its parent, which never imports the app, writes at all
-    (uvicorn's own records, #175), and what native code
+    (uvicorn's own records, #175), the text of an exit whose code is neither an integer nor
+    `None` (`sys.exit("…")`, #215), which no server path raises (the app's own are the
+    recovery command's, which the api never imports, and the locked libraries' are in
+    command-line paths the server never runs), and what native code
     writes to the stream itself (`faulthandler`, a fatal interpreter error, an extension's
     own output), is not held. An import inside `app.main` that fails is not in it, whether a
     library's settings refusing the operator's environment or one of the app's own modules:
