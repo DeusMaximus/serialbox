@@ -74,12 +74,19 @@ _LIMITED_BROADCAST = "255.255.255.255"
 #: this space (`::/0`) is accepted, and trusts only native IPv6 proxies.
 IPV4_MAPPED_SPACE = IPv6Network("::ffff:0:0/96")
 
-#: AUDIT_RETENTION_DAYS's rule (#154): a whole number of days, at least 1, that the
-#: clock can count back from now. Each retention pass prunes what is older than `days`
-#: ago (`prune_retained`), so a count the calendar cannot go back would fail every pass
-#: and prune nothing, with the API up. The bound is the calendar's on the day of the
-#: start, as the host-side `prune-audit --older-than-days` takes it (#119): the clock
-#: only moves on, so a count it can go back at the start it can go back at every pass.
+#: AUDIT_RETENTION_DAYS's rule (#154): a count `counts_back_from_now` accepts. Each
+#: retention pass prunes what is older than `days` ago (`prune_retained`), so a count the
+#: calendar cannot go back would fail every pass and prune nothing, with the API up. The
+#: bound is the calendar's on the day of the start, as the host-side `prune-audit
+#: --older-than-days` takes it (#119), judged by the same predicate (#201).
+#:
+#: The check holds at every pass only on a clock that does not go back, and a wall clock
+#: can be corrected backward. A count accepted at the start, no further from the
+#: calendar's bound than the clock is then moved back, is one the clock no longer counts
+#: back at the next pass: that pass fails, prunes nothing, writes no row and is logged as
+#: "audit retention pass failed", which names no count. The pass after it, a day on, runs
+#: again, and prunes once the clock counts back that far again. Nothing at runtime
+#: handles a clock stepped back: only a count near the calendar's first day meets it.
 _RETENTION_REFUSAL = (
     "AUDIT_RETENTION_DAYS must be a whole number of days, at least 1, "
     "and no more days than the calendar goes back"
@@ -88,6 +95,22 @@ _MAPPED_REFUSAL = (
     "TRUSTED_PROXIES entry {n} is an IPv4-mapped IPv6 network, which trusts no proxy: "
     "write the IPv4 network it maps"
 )
+
+
+def counts_back_from_now(days: int) -> bool:
+    """Whether `days` is a count of days the clock can count back from now: at least 1,
+    and no more days than the calendar goes back from today in UTC, the clock every
+    prune counts back on (`prune_retained`, `prune-audit`). The one predicate both
+    `AUDIT_RETENTION_DAYS` and `prune-audit --older-than-days` judge a count by (#201):
+    each keeps its own grammar and its own sentence. `timedelta`'s refusal quotes the
+    number and `datetime`'s says what it could not reach, so neither leaves here."""
+    if days < 1:
+        return False
+    try:
+        datetime.now(UTC) - timedelta(days=days)
+    except OverflowError:
+        return False
+    return True
 
 
 def trusted_proxy_entries(value: str) -> list[str]:
@@ -586,13 +609,9 @@ class Settings(BaseSettings):
     def _validate_audit_retention_days(cls, value: int | None) -> int | None:
         if value is None:
             return value
-        if value < 1:
-            raise ValueError(_RETENTION_REFUSAL)
-        # `timedelta`'s refusal quotes the number, and `datetime`'s says what it could not
-        # reach: the server's sentence here, never chained (rule 20, #61).
-        try:
-            datetime.now(UTC) - timedelta(days=value)
-        except OverflowError:
+        # The server's sentence, chained to nothing: `from None` keeps it so should the
+        # raise ever move inside an `except` (rule 20, #61).
+        if not counts_back_from_now(value):
             raise ValueError(_RETENTION_REFUSAL) from None
         return value
 

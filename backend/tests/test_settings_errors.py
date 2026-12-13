@@ -11,6 +11,10 @@ holds set in the environment, as `.env` sets them.
 from __future__ import annotations
 
 import ast
+import asyncio
+import contextlib
+import io
+import logging
 import os
 import re
 import subprocess
@@ -18,7 +22,7 @@ import sys
 import tomllib
 import traceback
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -27,6 +31,7 @@ from sqlalchemy import select
 
 import release_artifacts as release
 from app import config
+from app.auth import recovery
 from app.config import Settings
 from app.db import get_sessionmaker
 from app.models import SecurityEvent
@@ -1588,6 +1593,184 @@ async def test_a_real_retention_period_is_accepted_and_prunes(monkeypatch, days)
         await session.commit()
     assert await audit.prune_retained(configured) == 1
     assert await _security_rows("test.old", "test.kept", audit.AUDIT_PRUNED) == [
+        "test.kept",
+        audit.AUDIT_PRUNED,
+    ]
+
+
+# --- #201: both entry points judge a count of days by one predicate --------------------
+#
+# `AUDIT_RETENTION_DAYS` and `prune-audit --older-than-days` each held the calendar's
+# bound with a copy of its own. Both now ask `config.counts_back_from_now`, and each keeps
+# its own grammar and its own sentence. One table of counts, on a pinned clock in three
+# states, drives both: each accepts and refuses the same counts. The clock is pinned with
+# a local zone whose date is not UTC's, so a predicate that read the local wall time
+# (`datetime.now()`) would move the bound a day.
+
+#: `prune-audit`'s sentence for a count out of range, written out.
+FLAG_RULE = (
+    "argument --older-than-days: must be at least 1, and no more days than the calendar goes back"
+)
+
+#: (label, the instant `app.config`'s clock is pinned to, the hours its local zone is
+#: ahead of UTC, the most days the calendar goes back from the instant in UTC), the days
+#: written out as `date.toordinal() - 1` gives them. At midnight twelve hours west the
+#: local date is a day behind (2026-12-12, which goes back 739961), and at the last
+#: microsecond fourteen hours east a day ahead (2026-12-14, 739963): a bound counted on
+#: the local date is a day off in each, one way and the other.
+ONE_RULE_CLOCKS = [
+    ("midnight-west", datetime(2026, 12, 13, tzinfo=UTC), -12, 739962),
+    ("last-microsecond-east", datetime(2026, 12, 13, 23, 59, 59, 999999, tzinfo=UTC), 14, 739962),
+    ("a-year-on", datetime(2027, 12, 13, tzinfo=UTC), 10, 740327),
+]
+
+
+def _one_rule_counts(bound: int) -> list[tuple[str, int, bool]]:
+    """(row, a count, whether both entry points accept it), on a clock whose bound is
+    `bound`: the floor, ordinary periods, the bound and either side of it, and the two
+    overflows (`datetime`'s, then `timedelta`'s at its most days and past a C int)."""
+    return [
+        ("negative", -1, False),
+        ("zero", 0, False),
+        ("one", 1, True),
+        ("the-default", 180, True),
+        ("ten-years", 3650, True),
+        ("a-day-short", bound - 1, True),
+        ("the-bound", bound, True),
+        ("a-day-past", bound + 1, False),
+        ("timedeltas-most-days", 999999999, False),
+        ("past-timedelta", 1000000000, False),
+        ("past-a-c-int", 10**20, False),
+    ]
+
+
+class _NoClock:
+    """A clock that must not be read: `prune-audit`'s count is judged on `app.config`'s
+    clock, through the predicate, and never on one of `recovery`'s own."""
+
+    @classmethod
+    def now(cls, tz=None):
+        raise AssertionError("the count was judged on another clock than app.config's")
+
+
+def _pin_with_a_local_zone(monkeypatch, module, instant: datetime, hours_ahead: int) -> None:
+    """`module`'s clock reads `instant`: in UTC, or in any zone asked for, and asked for
+    none, as the local wall time of a zone `hours_ahead` of UTC, with no zone."""
+    local = timezone(timedelta(hours=hours_ahead))
+
+    class Pinned(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            if tz is None:
+                return instant.astimezone(local).replace(tzinfo=None)
+            return instant.astimezone(tz)
+
+    monkeypatch.setattr(module, "datetime", Pinned, raising=False)
+
+
+def _the_setting_accepts(monkeypatch, count: int) -> bool:
+    """Whether `Settings` accepts `count` as AUDIT_RETENTION_DAYS; a refusal is the rule's
+    own, in its sentence."""
+    with monkeypatch.context() as patch:
+        patch.setenv("AUDIT_RETENTION_DAYS", str(count))
+        try:
+            configured = Settings(_env_file=None).audit_retention_days
+        except ValidationError as refused:
+            (error,) = refused.errors(include_input=False)
+            assert (error["type"], error["loc"]) == ("value_error", ("audit_retention_days",))
+            assert str(error["ctx"]["error"]) == RETENTION_RULE
+            return False
+    assert configured == count
+    return True
+
+
+def _the_flag_accepts(count: int) -> bool:
+    """Whether `prune-audit --older-than-days` accepts `count`, parsed as the command
+    parses it; a refusal is the parser's, exit 2, in the flag's sentence."""
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        try:
+            parsed = recovery.build_parser().parse_args(
+                ["prune-audit", f"--older-than-days={count}"]
+            )
+        except SystemExit as stopped:
+            assert stopped.code == 2
+            assert err.getvalue().endswith(f" prune-audit: error: {FLAG_RULE}\n"), err.getvalue()
+            return False
+    assert (parsed.older_than_days, err.getvalue()) == (count, "")
+    return True
+
+
+@pytest.mark.parametrize(
+    ("instant", "hours_ahead", "count", "accepted"),
+    [
+        pytest.param(instant, hours, count, accepted, id=f"{label}-{row}")
+        for label, instant, hours, bound in ONE_RULE_CLOCKS
+        for row, count, accepted in _one_rule_counts(bound)
+    ],
+)
+def test_both_entry_points_accept_and_refuse_the_same_counts(
+    monkeypatch, instant, hours_ahead, count, accepted
+):
+    """The setting and the flag, on one pinned clock, each accept the counts the table
+    accepts and refuse the rest, each in its own sentence."""
+    _pin_with_a_local_zone(monkeypatch, config, instant, hours_ahead)
+    monkeypatch.setattr(recovery, "datetime", _NoClock)
+    assert (_the_setting_accepts(monkeypatch, count), _the_flag_accepts(count)) == (
+        accepted,
+        accepted,
+    )
+
+
+#: The limit the comment above `_RETENTION_REFUSAL` states: accepted with the clock a
+#: year on, at that day's bound, then the clock moved back a year.
+AT_THE_START, MOVED_BACK, BOUND_AT_THE_START = (
+    datetime(2027, 12, 13, tzinfo=UTC),
+    datetime(2026, 12, 13, tzinfo=UTC),
+    740327,
+)
+
+
+async def test_a_clock_moved_back_fails_the_pass_and_writes_nothing_of_the_count(
+    monkeypatch, caplog
+):
+    """The check assumes a clock that does not go back. A count accepted at the start, at
+    the calendar's edge, with the clock then moved back a year: the retention pass fails,
+    deletes nothing, writes no row and logs a record that names no count. With the clock
+    on again, the next pass prunes."""
+    _pin_with_a_local_zone(monkeypatch, config, AT_THE_START, 0)
+    days = Settings(_env_file=None, audit_retention_days=BOUND_AT_THE_START).audit_retention_days
+    assert days == BOUND_AT_THE_START
+    async with get_sessionmaker()() as session:
+        session.add(SecurityEvent(event_type="test.kept", occurred_at=MOVED_BACK))
+        await session.commit()
+
+    _pin_with_a_local_zone(monkeypatch, audit, MOVED_BACK, 0)
+    # The suite's migrations run alembic's `fileConfig`, which disables every logger that
+    # existed then; the process uvicorn runs never calls it.
+    monkeypatch.setattr(audit.log, "disabled", False)
+    caplog.set_level(logging.INFO, logger="serialbox.audit")
+    task = asyncio.create_task(audit.retention_loop(days, interval=3600))
+    for _ in range(500):
+        if any(record.name == "serialbox.audit" for record in caplog.records):
+            break
+        await asyncio.sleep(0.01)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    (record,) = (record for record in caplog.records if record.name == "serialbox.audit")
+    assert (record.levelno, record.getMessage()) == (
+        logging.ERROR,
+        "audit retention pass failed; next in 3600s",
+    )
+    # The exception is kept as its frames and type, never its message (rule 20).
+    assert caplog.text.rstrip().endswith("\nbuiltins.OverflowError: <omitted>"), caplog.text
+    assert str(days) not in caplog.text
+    assert await _security_rows("test.kept", audit.AUDIT_PRUNED) == ["test.kept"]
+
+    _pin_with_a_local_zone(monkeypatch, audit, AT_THE_START, 0)
+    assert await audit.prune_retained(days) == 0
+    assert await _security_rows("test.kept", audit.AUDIT_PRUNED) == [
         "test.kept",
         audit.AUDIT_PRUNED,
     ]
