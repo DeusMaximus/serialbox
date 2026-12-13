@@ -10208,15 +10208,19 @@ CASES += [
 # --- #215: an exit that ends the one process or a child `multiprocessing` started, whose
 # text, when its code is neither an integer nor None, is a known limit of rule 20's. Held by
 # the pins in `tests/test_outside_logging.py` (uvicorn under `--workers 2` and `--reload`,
-# and both shapes' exit status for a text, an integer and a None code) and by the scan of
-# the app's own exits. Each mutant changes what the pins say is printed, or breaks the
-# scan's premise: a child's text exit held, every child exit rewritten, the one process's
-# held at the import the rows exit in, a text exit in a module the api imports, and the
-# recovery command, the one module whose exits carry text, imported by the api.
+# with each initial worker's own word that it reached the exit, and both shapes' exit
+# status and output for each code `EXITS` lists) and by the scan of the app's own exits.
+# Each mutant changes what the pins say is printed, or breaks the scan's premise: a child's
+# text exit held, every child exit rewritten, the one process's held at the import the rows
+# exit in, the hooks that hold the two codes the readers part at undone, an initial worker
+# that never reaches the exit, a text exit in a module the api imports, one with two
+# arguments, the scan reading only the first argument, and the recovery command, the one
+# module whose exits carry text, imported by the api.
+_OUTSIDE_FILE = ROOT / "tests/test_outside_logging.py"
 _TEXT215 = _OUTSIDE + "test_a_spawned_child_s_text_exit_is_printed_as_its_text"
-_STATUS215 = _OUTSIDE + "test_an_exit_keeps_its_status_and_writes_only_a_text_code"
+_STATUS215 = _OUTSIDE + "test_an_exit_s_status_and_what_each_shape_writes"
 _SCAN215 = _OUTSIDE + "test_no_module_the_api_imports_exits_with_text"
-_K215 = "text_exit or an_exit_keeps or exits_with_text"
+_K215 = "text_exit or an_exit_s_status or exits_with_text or exit_scan"
 
 
 def _child_exit_held(held_when: str) -> str:
@@ -10287,6 +10291,59 @@ CASES += [
         "from app.log_hygiene import hold_settings_refusal\nimport app.auth.recovery\n",
         _K215,
         (_SCAN215,),
+    ),
+    # An exit with two arguments, whose code is a tuple both readers write as text.
+    (
+        "exit215-app-exits-with-two-arguments",
+        _MAIN,
+        "install_log_hygiene()\n\nimport asyncio\n",
+        "install_log_hygiene()\n\nif __name__ == '__never__':\n"
+        "    raise SystemExit(1, 'stopped: ' + __name__)\n\nimport asyncio\n",
+        _K215,
+        (_SCAN215,),
+    ),
+    # The scan reading the first argument alone, so `SystemExit(1, "…")` passes it.
+    (
+        "exit215-scan-first-argument",
+        _OUTSIDE_FILE,
+        "            len(given) == 1\n            and isinstance(only, ast.Constant)\n",
+        "            isinstance(only, ast.Constant)\n",
+        _K215,
+        (_OUTSIDE + "test_the_exit_scan_sees_a_text_exit",),
+    ),
+    # The child's exception Python ignores, as an integer too large for a status leaves one,
+    # written by the interpreter's own hook, message and all.
+    (
+        "exit215-large-integer-unheld",
+        _HYGIENE,
+        "    sys.unraisablehook = _unraisable\n",
+        "",
+        _K215,
+        (f"{_STATUS215}[child-too large]",),
+    ),
+    # The child's exception nothing caught, as a code whose `str()` raises leaves one,
+    # written by the interpreter's own hook, message and all.
+    (
+        "exit215-unprintable-unheld",
+        _HYGIENE,
+        "            _report(UNCAUGHT, (), exc_type, exc_value, tb)\n",
+        "            sys.__excepthook__(exc_type, exc_value, tb)\n",
+        _K215,
+        (f"{_STATUS215}[child-unprintable]",),
+    ),
+    # The second initial worker never reaches the exit, while the first and its restarts
+    # write the text: a count of text lines alone cannot tell.
+    (
+        "exit215-initial-worker-parked",
+        _OUTSIDE_FILE,
+        '    "        (REACHED / multiprocessing.current_process().name)'
+        '.write_text(str(held))\\n"\n',
+        "    \"        if multiprocessing.current_process().name == 'SpawnProcess-2':\\n\"\n"
+        "    \"            __import__('time').sleep(3600)\\n\"\n"
+        '    "        (REACHED / multiprocessing.current_process().name)'
+        '.write_text(str(held))\\n"\n',
+        _K215,
+        (f"{_TEXT215}[workers]",),
     ),
 ]
 
