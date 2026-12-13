@@ -800,6 +800,7 @@ backend/
   mutation_test.py     # the mutation harness (cases arrive with each rule)
   release_artifacts.py, promote_release.py  # the release workflows' helpers
   ci_changes.py        # CI's first job: which jobs a change runs
+  ci_parts.py          # which test files each Backend part runs (#205)
   tests/               # pytest against real Postgres; oidc_fake.py is the fake provider
                        #   schema_doc.py reads docs/schema.md's literal lists, column
                        #   rows and check expressions; db_rows.py writes valid rows
