@@ -143,6 +143,7 @@ from tests.test_mcp_oauth import (
     refresh,
     register,
 )
+from tests.test_settings_errors import _local_date_clocks, _pin_a_local_date
 from tests.test_write_gate import _backend_pid, _parked_behind
 
 pytestmark = pytest.mark.anyio
@@ -2810,7 +2811,15 @@ async def test_an_accepted_older_than_days_prunes_only_what_is_before_its_cutoff
     `days` back from the pinned instant, keeps the row at the cutoff and the later ones,
     records the cutoff in its own row and names the count in its report."""
     _pin_recovery_clock(monkeypatch, instant)
-    cutoff = instant - timedelta(days=days)
+    await _prunes_only_what_is_before(instant - timedelta(days=days), instant, after_command, days)
+
+
+async def _prunes_only_what_is_before(
+    cutoff: datetime, instant: datetime, after_command: list[str], days: int
+) -> None:
+    """`prune-audit`, run as the operator runs it with `after_command`, deletes the one row
+    before `cutoff`, keeps the row at it and the later ones, records `cutoff` in its own
+    row and names `days` in its report."""
     assert await _seed_around(cutoff, instant) == [BEFORE, AT_CUTOFF, AFTER, AT_NOW]
     code, out, err = await asyncio.to_thread(_command, ["prune-audit", *after_command])
     assert (code, out, err) == (0, f"Deleted 1 audit event(s) older than {days} days.\n", "")
@@ -2824,6 +2833,19 @@ async def test_an_accepted_older_than_days_prunes_only_what_is_before_its_cutoff
         audit.AUDIT_PRUNED,
         f"deleted=1 before={cutoff.isoformat()}",
     )
+
+
+@_local_date_clocks()
+@_accepted_days()
+async def test_prune_audit_counts_back_on_the_utc_clock(
+    monkeypatch, after_command, days, instant, hours_ahead
+):
+    """#212: on a clock whose local date is a day behind UTC's or a day ahead, `app.config`'s
+    and `app.auth.recovery`'s alike, each accepted count prunes what is before the cutoff
+    that many days back from the instant in UTC, and the prune's own row records that
+    cutoff, in UTC (`test_settings_errors.py` holds the retention pass the same way)."""
+    _pin_a_local_date(monkeypatch, (config, recovery), instant, hours_ahead)
+    await _prunes_only_what_is_before(instant - timedelta(days=days), instant, after_command, days)
 
 
 #: The cutoff each clock's bound counts back to, written out, and how many seeded rows

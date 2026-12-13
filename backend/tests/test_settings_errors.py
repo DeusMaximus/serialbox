@@ -1779,6 +1779,82 @@ async def test_a_clock_moved_back_fails_the_pass_and_writes_nothing_of_the_count
     ]
 
 
+# --- #212: both prune cutoffs count back on the UTC clock ------------------------------
+#
+# #201 pinned the predicate's clock with a local zone whose date is not UTC's. The two
+# cutoffs a count then reaches, `prune_retained` (the retention pass) and `_prune_audit`
+# (`prune-audit`), read their own modules' clocks, and #153's and #154's pins return one
+# instant whatever zone is asked for, so a naive read in either passed every test. Here
+# each cutoff's clock is pinned with a local zone whose date is a day behind UTC's, and
+# one a day ahead, and rows either side of the UTC cutoff say which instant the prune
+# counted back from. A naive read (`datetime.now()`) is the local wall time with no zone,
+# which asyncpg encodes as a time in the process's own zone (`astimezone`): the rows then
+# move by the pinned zone's offset less the host's, and the prune's own row records a
+# cutoff with no offset, on any host. `test_sign_in_changes.py` reads these clocks too.
+
+#: (label, the instant a cutoff's clock is pinned to, the hours its local zone is ahead of
+#: UTC): the two clocks of `ONE_RULE_CLOCKS` whose local date is not UTC's, written out. At
+#: midnight twelve hours west the local date is 2026-12-12, and at the last microsecond
+#: fourteen hours east it is 2026-12-14. No host is in both zones, so at least one of the
+#: two moves the rows of a naive read wherever the suite runs.
+LOCAL_DATE_CLOCKS = [
+    ("midnight-west", datetime(2026, 12, 13, tzinfo=UTC), -12),
+    ("last-microsecond-east", datetime(2026, 12, 13, 23, 59, 59, 999999, tzinfo=UTC), 14),
+]
+#: The rows a cutoff is held against: a microsecond before it, at it, a microsecond after.
+BEFORE_CUTOFF, AT_THE_CUTOFF, AFTER_CUTOFF = "test.before", "test.at_cutoff", "test.after"
+
+
+def _local_date_clocks():
+    return pytest.mark.parametrize(
+        ("instant", "hours_ahead"),
+        [pytest.param(instant, hours, id=label) for label, instant, hours in LOCAL_DATE_CLOCKS],
+    )
+
+
+def _pin_a_local_date(monkeypatch, modules, instant: datetime, hours_ahead: int) -> None:
+    """Each of `modules`' clocks pinned as `_pin_with_a_local_zone` pins one, and the
+    premise checked: the local date each reads is not the instant's in UTC."""
+    for module in modules:
+        _pin_with_a_local_zone(monkeypatch, module, instant, hours_ahead)
+        assert module.datetime.now().date() != module.datetime.now(UTC).date()
+
+
+async def _prune_details() -> list[str | None]:
+    async with get_sessionmaker()() as session:
+        rows = await session.scalars(
+            select(SecurityEvent.detail).where(SecurityEvent.event_type == audit.AUDIT_PRUNED)
+        )
+        return list(rows)
+
+
+@_local_date_clocks()
+@pytest.mark.parametrize("written", ["1", "180"])
+async def test_the_retention_pass_counts_back_on_the_utc_clock(
+    monkeypatch, written, instant, hours_ahead
+):
+    """The count the setting accepts, on a clock whose local date is a day behind UTC's or
+    a day ahead: the pass deletes the row before the cutoff that many days back from the
+    instant in UTC, keeps the row at it and the one after, and its own row records that
+    cutoff, in UTC."""
+    _pin_a_local_date(monkeypatch, (config, audit), instant, hours_ahead)
+    monkeypatch.setenv("AUDIT_RETENTION_DAYS", written)
+    days = Settings(_env_file=None).audit_retention_days
+    assert days == int(written)
+    cutoff = instant - timedelta(days=days)
+    one = timedelta(microseconds=1)
+    seeded = [(BEFORE_CUTOFF, cutoff - one), (AT_THE_CUTOFF, cutoff), (AFTER_CUTOFF, cutoff + one)]
+    async with get_sessionmaker()() as session:
+        session.add_all(SecurityEvent(event_type=kind, occurred_at=at) for kind, at in seeded)
+        await session.commit()
+    assert await audit.prune_retained(days) == 1
+    assert await _security_rows(BEFORE_CUTOFF, AT_THE_CUTOFF, AFTER_CUTOFF) == [
+        AT_THE_CUTOFF,
+        AFTER_CUTOFF,
+    ]
+    assert await _prune_details() == [f"deleted=1 before={cutoff.isoformat()}"]
+
+
 # --- #211: a count of days is ASCII digits, in the setting and the command alike ---------
 #
 # Each entry point read a count in a grammar of its own: pydantic's integer parsing for
