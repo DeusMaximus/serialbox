@@ -1,4 +1,5 @@
 import re
+import sys
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from ipaddress import IPv6Address, IPv6Network, ip_network
@@ -96,9 +97,10 @@ _RETENTION_SPELLING = "AUDIT_RETENTION_DAYS must be a whole number of days in th
 
 #: A count of days as it is written (#211): the ASCII decimal digits and nothing else.
 _DAY_DIGITS = re.compile(r"[0-9]+")
-#: The most digits a count of days can have, leading zeros aside, and still be one
-#: `timedelta` holds: any longer is past every bound `counts_back_from_now` accepts.
-_MOST_DAY_DIGITS = len(str(timedelta.max.days))
+#: The most digits, leading zeros aside, `days_written` hands `int()`: the length `int()`
+#: converts whatever limit the interpreter is given (`PYTHONINTMAXSTRDIGITS` cannot be set
+#: below it), and far past every count `counts_back_from_now` accepts.
+_MOST_DAY_DIGITS = sys.int_info.str_digits_check_threshold
 _MAPPED_REFUSAL = (
     "TRUSTED_PROXIES entry {n} is an IPv4-mapped IPv6 network, which trusts no proxy: "
     "write the IPv4 network it maps"
@@ -130,10 +132,11 @@ def days_written(text: str) -> int | None:
     either judges it by `counts_back_from_now`. `int()` would also read a sign, an
     underscore, any script's digits and Unicode's whitespace, and pydantic `30.0`.
 
-    The digits are converted here, never by `int()` on the text: a count longer than any
-    `timedelta` holds, leading zeros aside, is read as the first count past what it holds,
-    which the predicate refuses as it refuses any such count, so `int()` never reads a
-    length past its own limit and never says what it could not read."""
+    The digits are converted here, never by `int()` on the text, and every count of up to
+    `_MOST_DAY_DIGITS` digits, leading zeros aside, is read exactly. A longer one is read
+    as the first count past what `timedelta` holds, which the predicate refuses as it
+    refuses any such count, so `int()` never reads a length past its own limit and never
+    says what it could not read."""
     digits = text.strip(_ASCII_SPACE)
     if not _DAY_DIGITS.fullmatch(digits):
         return None
