@@ -461,7 +461,10 @@ mechanism.
     names the setting, its rule and, in a list, the entry's position, and quotes nothing
     of the value: text cannot tell a key pasted onto the wrong line from a typo, and
     `migrate`, the recovery command and the API's own start print a refusal whole (#149,
-    above). A parser's or a
+    above). A setting's text, and each entry of a list, is trimmed of ASCII's six
+    whitespace characters and nothing else (`config._ASCII_SPACE`, `split_csv`): any other
+    space beside it, or alone, is refused in the setting's own sentence, by the entry's
+    position in a list, and never dropped (#211, #221, #227). A parser's or a
     conversion's own message (`urlsplit`'s, `ipaddress`'s, SQLAlchemy's URL parser's, a
     port's, `int()`'s past its digit limit) can say what it could not read, so every
     failure of a conversion a validator makes is translated to the server's sentence

@@ -4211,9 +4211,9 @@ def _browser_origin(configured: str) -> str:
     writes it: the scheme and the host lowercased, the port read as a number, and the
     scheme's default port left out. Written from the URL standard's serialisation, not
     from either guard's normaliser."""
-    # Trimmed of the whitespace each setting is trimmed of: an entry of ALLOWED_ORIGINS
-    # of any (`split_csv`), PUBLIC_BASE_URL of ASCII's, refusing the rest.
-    scheme, _, authority = configured.strip().rstrip("/").partition("://")
+    # Trimmed of the whitespace each setting is trimmed of: ASCII's six, an entry of
+    # ALLOWED_ORIGINS (`split_csv`, #227) as PUBLIC_BASE_URL, refusing the rest.
+    scheme, _, authority = configured.strip(" \t\n\x0b\x0c\r").rstrip("/").partition("://")
     scheme = scheme.lower()
     if authority.startswith("["):
         host, _, rest = authority.partition("]")
@@ -4316,7 +4316,9 @@ def test_every_origin_the_shared_corpus_accepts_is_matched():
         "https://x.home.arpa:00080",
         "https://[fd00::10]:00080",
     }
-    assert sum(_decided_whole(origin) for _, origin, _ in accepted) > 10
+    # Ten: #227 refuses `base-no-break-space` as an ALLOWED_ORIGINS entry too, which
+    # `split_csv`'s trim of any whitespace had accepted.
+    assert sum(_decided_whole(origin) for _, origin, _ in accepted) >= 10
     assert _ports_misread(accepted) == []
 
 
