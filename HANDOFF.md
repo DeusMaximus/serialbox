@@ -42,6 +42,23 @@ Template:
 
 ---
 
+## 2026-12-13 — Claude (Opus 5.5), lane 1 worker on the second host — #153 an accepted prune-audit --older-than-days is held as the count written
+- **Done:**
+  - PR #204 (closes #153), head `f3e4a7c`, branch `153-prune-audit-accepted-days`, cut from `181d0a2`. Tests only: `_days`, `_prune_audit` and `audit.prune_events` unchanged.
+  - **Merged:** `36a3117` on 2026-12-13, on the owner's word, at `f3e4a7c`.
+  - Confirmed first: on `main`, `_days`'s `return days` → `return 180` passes all 1140 tests of `test_sign_in_changes.py`, `test_recovery_stdin.py`, `test_audit.py` and `test_settings_errors.py`.
+  - `tests/test_sign_in_changes.py`: a #153 block, 45 tests. `recovery.datetime` pinned in #154's three clock states. Accepted values (omitted → 180, 1, 180, 3650, joined, `0030`, ` 30\t`) parsed, and carried through `main` → `_prune_audit` to `security_event`: only the row strictly before the cutoff goes, the prune row records `deleted=1 before=<cutoff>`, and the report names the count. The calendar's bound per clock prunes back to day one; one day more is refused with nothing written. Two refused rows join #119's `PARSER_ROWS` (empty, whitespace).
+  - 4 `prune153-` mutation cases (constant, default, cutoff not carried, report names the default), all RED. The harness holds 1340.
+- **Decisions:** (approved at merge)
+  - Two more mutation cases than the issue's letter asks for.
+  - In-process `_command` runs, because the clock can be pinned only in-process.
+  - The naive-clock mutant is equivalent under the pin; it stays #201's.
+  - asyncpg writes `datetime(1,1,1,UTC)` as `-infinity` and reads it back as naive `datetime.min`: measured, recorded, not changed.
+- **State:** CI green at `f3e4a7c`. The Codex connector's one pass (`f3e4a7c`) found nothing. Automatic reviews only; the orchestrator ran the 66 prune-related tests and the four mutants on the main machine at `f3e4a7c` (passed; all killed). No migration. The second host was asked to remove the lane's worktree and branch; confirm from its thread before the next lane there.
+- **Waiting on the owner:** whether to file the `int()` spellings question (`--older-than-days` reads `+30`, `3_0` and non-ASCII digits as 30; `AUDIT_RETENTION_DAYS` has its own grammar), perhaps as a comment on #201.
+- **Next:** #177, #201 and #202 share `test_sign_in_changes.py`: one at a time.
+- **In flight (orchestrator's note):** PR #207 (#174, lane 1): CI green and no Codex finding at `4931689`, the orchestrator's checks passed, taking `main` in for the counts row, then the owner's merge. PR #203 (#197, lane 2): no Codex finding; its Backend job was cancelled at CI's 30-minute cap, not by a test, and it also takes `main` in. PR #206 raises that cap to 45 minutes on the owner's word (merge when green); #205 is filed to split the backend suite across jobs. M0's open issues after these: the settings-grammar group (#128–#133, #163–#166), #175, #177, #201, #205.
+
 ## 2026-12-13 — Claude (Opus 5.5), lane 1 worker — #190 rebind-oidc's refusal beside another unbound administrator names no step that refuses
 - **Done:**
   - PR #200 (closes #190), head `de0ef71`: the work at `4c37b99`, with `main` merged in at `e552ee3` after #196 (the counts row and the harness's conflict markers the only hand-resolved text). Branch `190-rebind-two-unbound-sentence`.
@@ -130,37 +147,4 @@ Template:
   the PR, then a re-check round on GPT-6 Sol (the fallback, after a refusal on GPT-6.1 Sol). #154 on the
   second host. Both take `main` in for the counts row, measured.
 - **Next:** #190 (decided: the sentence only), #153 and #177 share `test_sign_in_changes.py`: one at a time.
-
-## 2026-12-12 — Claude (Opus 5.5), lane 1 worker on the second host — #158 the argparse-template check holds every 3.12 release
-- **Done:**
-  - PR #195 (closes #158), branch `158-argparse-template-test-patch-release`. Test code and its harness
-    only: nothing under `backend/app/`, `.python-version`, CI or `backend/Dockerfile`.
-    **Merged:** `e5c62e5`, at head `94704a7`, on the owner's word.
-  - `tests/test_sign_in_changes.py`: the argparse-template check is a property, not an equality. A
-    template the running argparse builds and no row holds is refused on any release; a row it cannot
-    build passes only below the release `SINCE` names as first building it. `CHECKED_AGAINST`
-    (3.12.0 to 3.12.16) and `LACKS` (each release's measured set, written out) are literals; two new
-    tests (11 rows) hand the check each set, so CI's 3.12.16 holds the older releases' logic too.
-  - 9 `arg158-` mutation cases; the harness holds 1301 on `main` after this merge.
-- **Decisions:**
-  - Remedy 3, narrowed by `SINCE` so a row no argparse builds cannot stand for ever. Not remedy 2: a
-    distribution's build (the second host's 3.12.3 is one) can change the set without changing the
-    release number. Not remedy 1: the owner's, and not needed.
-  - No harness case for reading the running release: on 3.12.7 and later every row is built, so only an
-    older interpreter could kill it. Recorded as explicitly untested.
-- **State:**
-  - 3.12 template sets: 34 (3.12.0–2), 37 (3.12.3–6), 38 (3.12.7–16); no release drops one.
-  - Worker's suite at `94704a7`: 8712 passed, 1 xfailed on 3.12.3 and on 3.12.16. CI green at `94704a7`.
-    The orchestrator ran the argparse tests and all 9 mutants (killed) on 3.12.12.
-  - Codex connector: first pass at `94704a7`, no findings. No migration. The second host is clean.
-  - #192, a second filing of #158 made by the orchestrator in error, is closed as a duplicate.
-- **Waiting on the owner:** nothing from this lane.
-- **In flight:** PR #193 (#184, lane 1): briefed GO at `ec03196`, a wording P3 and the #185 tab sentences
-  being fixed in the PR. PR #194 (#169, lane 2): briefed GO at `013e14b`, a rule 20 log leak (P3) being
-  fixed in the PR, then a re-check round on GPT-6 Sol (the fallback, after a refusal on GPT-6.1 Sol).
-  Both must take `main` in for the counts row, measured.
-- **Next:**
-  - #154 is the last before-M1 issue not started. #190 is decided (the sentence only; recovery path
-    with the second-administrator feature) and, with #153 and #177, shares `test_sign_in_changes.py`:
-    one at a time.
 
