@@ -530,13 +530,16 @@ Two rules hold from the first case:
   --frozen`, then `ruff check` and `ruff format --check` in part 1 only, then `pytest`
   over its part's files, and uploads its JUnit XML (`backend-part-N-junit`, 14 days).
   The parts are whole test files, written out in `PARTS` in `backend/ci_parts.py`: a
-  new test file fails every part until it is assigned. The required **Backend** check
-  is a separate small job that passes only if every part succeeded, a failed or a
-  cancelled one included, and is skipped, under its own name, exactly when the parts
-  are; it is built the way Integration is, for the same reason. To rebalance, download
-  one run's reports (`gh run download <run> -p 'backend-part-*'`) and run
-  `python3 ci_parts.py times --propose 5 backend-part-*/*.xml`; changing the number of
-  parts changes the matrix in `ci.yml` and `PARTS` together. ‹TIMES›
+  new test file fails every part until it is assigned, so the diff that adds one puts
+  it in a part (the one with the least time is right until the next rebalance). The
+  required **Backend** check is a separate small job that passes only if every part
+  succeeded: a failed part, and one cancelled at its time limit, leave it red. It is
+  skipped, under its own name, exactly when the parts are, and is built the way
+  Integration is, for the same reason. On 2026-12-13 the five parts' slowest took 5½
+  to 7½ minutes, against 19 to 31 for the suite in one job, and their cap is 15. To
+  rebalance, download one run's reports (`gh run download <run> -p 'backend-part-*'`)
+  and run `python3 ci_parts.py times --propose 5 backend-part-*/*.xml`; changing the
+  number of parts changes the matrix in `ci.yml` and `PARTS` together.
 - **Frontend** — `npm ci`, lint, vitest, the translation coverage report into the job
   summary, the build.
 - **Integration** — the e2e suite against a freshly migrated database, the

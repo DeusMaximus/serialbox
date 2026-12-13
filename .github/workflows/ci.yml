@@ -91,10 +91,13 @@ jobs:
       matrix:
         part: [1, 2, 3, 4, 5]
     runs-on: ubuntu-latest
-    # The whole suite took 19 to 28 minutes in one job by 2026-12-13 and was cancelled
-    # at its 30-minute cap with no test failing; the cap was raised to 45 as a stopgap
-    # (#206) until this split.
-    timeout-minutes: 30
+    # In one job the suite took 19 to 28 minutes by 2026-12-13, was cancelled at its
+    # 30-minute cap with no test failing, and had its cap raised to 45 as a stopgap
+    # (#206); at 012e724's tree it took 31. Split in five (#205), the slowest part took
+    # 5m41s, 7m33s and 7m02s over three runs. 15 is twice the slowest, the headroom
+    # the single job's cap had against a slow shared runner: a cap for a hung part,
+    # not a slow one.
+    timeout-minutes: 15
     env:
       TEST_DATABASE_URL: postgresql+asyncpg://serialbox:serialbox@127.0.0.1:5432/serialbox_test
     services:
