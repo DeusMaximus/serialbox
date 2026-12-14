@@ -11160,10 +11160,55 @@ CASES += [
     (
         "rebind235-provider-message",
         _RECOVERY119,
-        '"OIDC binding cleared. Could not confirm revocation at the provider."',
-        "str(sys.exception())",
+        "revoked_upstream = None",
+        "raise auth_service.RecoveryError(str(sys.exception())) from None",
         "rebind_provider_failure_after_commit",
         (_SIC + "test_rebind_provider_failure_after_commit",),
+    ),
+    (
+        "rebind235-server-refusal-as-bug",
+        _RECOVERY119,
+        "except (OSError, asyncpg.PostgresError):",
+        "except (OSError, asyncpg.CannotConnectNowError):",
+        "rebind_server_refuses_connection",
+        tuple(
+            _SIC + f"test_rebind_server_refuses_connection[{missing}]"
+            for missing in ("database", "role")
+        ),
+    ),
+    (
+        "rebind235-all-checkout-errors-unreachable",
+        _RECOVERY119,
+        "except (OSError, asyncpg.PostgresError):",
+        "except Exception:",
+        _CASE235,
+        (_SENTENCE235 + "[connect-bug]", _SENTENCE235 + "[constraint]"),
+    ),
+    (
+        "rebind235-provider-oserror-only",
+        _RECOVERY119,
+        "    except Exception:\n",
+        "    except OSError:\n",
+        "rebind_provider_failure_after_commit",
+        (_SIC + "test_rebind_provider_failure_after_commit[asyncio-TypeError-oidc]",),
+    ),
+    (
+        "rebind235-provider-unknown-as-zero",
+        _RECOVERY119,
+        "revoked_upstream = None",
+        "revoked_upstream = 0",
+        "rebind_provider_failure_after_commit",
+        (_SIC + "test_rebind_provider_failure_after_commit[asyncio-ConnectionError-local]",),
+    ),
+    (
+        "rebind235-provider-omits-report",
+        _RECOVERY119,
+        "        provider = (\n",
+        "        if revoked_upstream is None:\n"
+        '            raise SystemExit("OIDC binding cleared. Provider revocation unknown.")\n'
+        "        provider = (\n",
+        "rebind_provider_failure_after_commit",
+        (_SIC + "test_rebind_provider_failure_after_commit[asyncio-ConnectionError-oidc]",),
     ),
 ]
 

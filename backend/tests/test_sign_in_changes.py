@@ -83,6 +83,7 @@ from key_value.aio._utils import managed_entry as kv_managed_entry
 from key_value.aio._utils import time_to_live as kv_time_to_live
 from sqlalchemy import select
 from sqlalchemy import text as sa_text
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DataError, DBAPIError, IntegrityError
 
 from app import config, error_codes
@@ -3506,7 +3507,14 @@ async def test_rebind_refuses_a_failed_purge_in_its_own_words(
 
 # A failure of the rebind, as the operator sees it (#235). The driver can include
 # the very same row in failures that call for different advice.
-UNREACHABLE = "Could not reach the database for the OIDC rebind.\n"
+UNREACHABLE = (
+    "Could not connect to the database for the OIDC rebind. "
+    "Check that the database is running and the connection settings are correct.\n"
+)
+DISCONNECTED = (
+    "Lost the database connection during the OIDC rebind. "
+    "Once reconnected, run `list-principals` to check the binding.\n"
+)
 STORED = "Could not complete the OIDC rebind. Check the stored sign-in state.\n"
 UNEXPECTED = "An unexpected error occurred during the OIDC rebind.\n"
 
@@ -3518,6 +3526,22 @@ def test_rebind_unreachable_database(monkeypatch):
         held.bind(("127.0.0.1", 0))
         port = held.getsockname()[1]
     monkeypatch.setenv("DATABASE_URL", f"postgresql+asyncpg://test@127.0.0.1:{port}/{CHOSEN}")
+    assert not reaches_the_configured(os.environ)
+    assert _process(["rebind-oidc"]) == (1, "", UNREACHABLE)
+
+
+@pytest.mark.parametrize("missing", ["database", "role"])
+def test_rebind_server_refuses_connection(monkeypatch, missing):
+    """A real refusal from the suite's server. Neither name is created, and the
+    missing role is given only a dummy password and the suite's own database."""
+    url = make_url(os.environ["DATABASE_URL"])
+    assert url.database == CHOSEN
+    absent = f"absent_{uuid.uuid4().hex}"
+    if missing == "database":
+        url = url.set(database=absent)
+    else:
+        url = url.set(username=absent, password="unused")
+    monkeypatch.setenv("DATABASE_URL", url.render_as_string(hide_password=False))
     assert not reaches_the_configured(os.environ)
     assert _process(["rebind-oidc"]) == (1, "", UNREACHABLE)
 
@@ -3534,13 +3558,15 @@ def _lost_connection(message):
         ("connect", socket.gaierror, UNREACHABLE),
         ("connect", OSError, UNREACHABLE),
         ("connect", asyncpg.CannotConnectNowError, UNREACHABLE),
+        ("connect", asyncpg.InvalidPasswordError, UNREACHABLE),
+        ("connect", asyncpg.TooManyConnectionsError, UNREACHABLE),
         ("connect", RuntimeError, UNEXPECTED),
-        ("statement", asyncpg.ConnectionDoesNotExistError, UNREACHABLE),
+        ("statement", asyncpg.ConnectionDoesNotExistError, DISCONNECTED),
         ("statement", asyncpg.CheckViolationError, STORED),
         ("statement", asyncpg.DataError, STORED),
         ("statement", asyncpg.PostgresSyntaxError, UNEXPECTED),
-        ("service", _lost_connection, UNREACHABLE),
-        ("service", ConnectionResetError, UNREACHABLE),
+        ("service", _lost_connection, DISCONNECTED),
+        ("service", ConnectionResetError, DISCONNECTED),
         ("service", lambda msg: IntegrityError(None, None, RuntimeError(msg)), STORED),
         ("service", lambda msg: DataError(None, None, RuntimeError(msg)), STORED),
         ("service", TypeError, UNEXPECTED),
@@ -3552,6 +3578,8 @@ def _lost_connection(message):
         "dns",
         "multiple-addresses",
         "starting",
+        "credentials",
+        "too-many-connections",
         "connect-bug",
         "disconnect",
         "constraint",
@@ -3566,8 +3594,8 @@ def _lost_connection(message):
     ],
 )
 def test_rebind_failure_sentence(monkeypatch, where, error, expected):
-    """The real driver adapter wraps errors during a statement differently from
-    connection failures. A bug at either step must not blame a stored row."""
+    """The adapter wraps statement errors even during checkout (the dialect's
+    first prepare), whereas the driver's own connect raises raw errors."""
 
     async def fail(*args, **kwargs):
         raise error("Failing row contains (private-row-235)") from ValueError("private-cause-235")
@@ -3581,16 +3609,32 @@ def test_rebind_failure_sentence(monkeypatch, where, error, expected):
     assert _command(["rebind-oidc"]) == (1, "", expected)
 
 
-async def test_rebind_provider_failure_after_commit(claimed_through_the_provider, monkeypatch):
-    """Even a connection failure here is neither the database nor a failed rebind."""
+@pytest.mark.parametrize("mode", ["local", "oidc"])
+@pytest.mark.parametrize("error", [ConnectionError, TypeError])
+async def test_rebind_provider_failure_after_commit(monkeypatch, mode, error):
+    """A bug after commit leaves the local counts and next step known. Only
+    the provider count is unknown, and the exception is never printed."""
+    fake = _provider()
+    await _populated_in_flight(fake, mode)
+    _in_mode(monkeypatch, mode, fake)
+    async with get_sessionmaker()() as session:
+        (admin,) = await tenancy.administrators(session)
 
     async def fail(*args, **kwargs):
-        raise ConnectionError("private-provider-235")
+        raise error("private-provider-235") from ValueError("private-cause-235")
 
     monkeypatch.setattr(oidc, "revoke_purged_grants_upstream", fail)
     assert await asyncio.to_thread(_command, ["rebind-oidc"]) == (
         1,
-        "",
-        "OIDC binding cleared. Could not confirm revocation at the provider.\n",
+        "OIDC binding cleared. 2 session(s) revoked. 1 MCP grant(s) and 1 pending code(s) "
+        f"purged, number revoked at the provider unknown. {REBIND_NEXT[mode]}\n",
+        "Warning: could not confirm revocation at the provider.\n",
     )
-    assert (await _administrator()).oidc_subject is None
+    row = await _principal_row(admin.id)
+    assert (row.oidc_issuer, row.oidc_subject) == (None, None)
+    assert not {GRANT_COLLECTION, CODE_COLLECTION} & await _collections()
+    async with get_sessionmaker()() as session:
+        sessions = (
+            await session.scalars(select(SessionRow).filter_by(principal_id=admin.id))
+        ).all()
+        assert len(sessions) == 2 and all(s.revoked_at is not None for s in sessions)

@@ -80,7 +80,14 @@ from app.services import audit as audit_service
 from app.services import auth as auth_service
 from app.services import oidc as oidc_service
 
-_UNREACHABLE = "Could not reach the database for the OIDC rebind."
+_UNREACHABLE = (
+    "Could not connect to the database for the OIDC rebind. "
+    "Check that the database is running and the connection settings are correct."
+)
+_DISCONNECTED = (
+    "Lost the database connection during the OIDC rebind. "
+    "Once reconnected, run `list-principals` to check the binding."
+)
 
 
 def _rebind_failure(error: Exception) -> str:
@@ -90,10 +97,10 @@ def _rebind_failure(error: Exception) -> str:
     driver = error
     if isinstance(error, DBAPIError):
         if error.connection_invalidated:
-            return _UNREACHABLE
+            return _DISCONNECTED
         driver = getattr(error.orig, "__cause__", None)
     if isinstance(driver, (ConnectionError, asyncpg.PostgresConnectionError)):
-        return _UNREACHABLE
+        return _DISCONNECTED
     if isinstance(error, (DataError, IntegrityError)) or isinstance(
         driver, (asyncpg.DataError, asyncpg.IntegrityConstraintViolationError)
     ):
@@ -101,15 +108,18 @@ def _rebind_failure(error: Exception) -> str:
     return "An unexpected error occurred during the OIDC rebind."
 
 
-async def _rebind_oidc(principal_id: uuid.UUID | None) -> tuple[oidc_service.RebindOutcome, int]:
+async def _rebind_oidc(
+    principal_id: uuid.UUID | None,
+) -> tuple[oidc_service.RebindOutcome, int | None]:
     settings = get_settings()
     try:
         async with get_sessionmaker()() as session:
-            # Check out the same connection the service will use. Only here does
-            # a plain OSError (e.g. several addresses failed) mean connect failed.
+            # The driver raises a server refusal raw at connect. Errors in the
+            # dialect's first statements here are wrapped and go to the classifier.
+            # Only here does a plain OSError mean a failed connection.
             try:
                 await session.connection()
-            except (OSError, asyncpg.CannotConnectNowError):
+            except (OSError, asyncpg.PostgresError):
                 raise auth_service.RecoveryError(_UNREACHABLE) from None
             outcome = await oidc_service.recovery_rebind_oidc(
                 session, settings=settings, principal_id=principal_id
@@ -124,9 +134,9 @@ async def _rebind_oidc(principal_id: uuid.UUID | None) -> tuple[oidc_service.Reb
             settings, outcome.upstream
         )
     except Exception:
-        raise auth_service.RecoveryError(
-            "OIDC binding cleared. Could not confirm revocation at the provider."
-        ) from None
+        # The rebind committed. The provider count alone is unknown, even if
+        # some revocations succeeded before the failure.
+        revoked_upstream = None
     return outcome, revoked_upstream
 
 
@@ -447,11 +457,19 @@ def main(argv: list[str] | None = None) -> int:
             outcome, revoked_upstream = asyncio.run(_rebind_oidc(args.principal))
         except auth_service.RecoveryError as exc:
             raise SystemExit(str(exc)) from exc
+        provider = (
+            "number revoked at the provider unknown"
+            if revoked_upstream is None
+            else f"{revoked_upstream} revoked at the provider"
+        )
         print(
             f"OIDC binding cleared. {outcome.sessions_revoked} session(s) revoked. "
             f"{outcome.grants_purged} MCP grant(s) and {outcome.codes_purged} pending code(s) "
-            f"purged, {revoked_upstream} revoked at the provider. {REBIND_NEXT[_mode()]}"
+            f"purged, {provider}. {REBIND_NEXT[_mode()]}"
         )
+        if revoked_upstream is None:
+            print("Warning: could not confirm revocation at the provider.", file=sys.stderr)
+            return 1
         return 0
 
     deleted = asyncio.run(_prune_audit(args.older_than_days))

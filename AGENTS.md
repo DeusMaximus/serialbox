@@ -397,10 +397,13 @@ mechanism.
     release gate or a developer.
 
     **The OIDC rebind** (#235) keeps a service refusal in its own words. A failure
-    to reach the database says so. Only a data or constraint error advises checking
-    stored sign-in state. An unexpected failure gets a fixed sentence, and one at
-    the provider after commit says the binding was cleared. None of these failures
-    prints the underlying exception's message, frames or type.
+    to connect, including a refusal by the database server, points to the database
+    and its settings. A lost connection points to `list-principals` to check the
+    binding, since the commit may have gone through. Only a data or constraint error
+    advises checking stored sign-in state. An unexpected failure gets a fixed
+    sentence. If the provider step raises after commit, the command reports the
+    local counts and next step, marks the provider count unknown, warns on standard
+    error and exits 1. None prints the underlying exception's message, frames or type.
 
     **What the api process writes outside the logging module** is held the same way
     (#79, `app/log_hygiene.py`). It is installed with the record factory, by `app.main`
