@@ -470,10 +470,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "rebind-oidc":
+        # An interrupt can arrive while classifying, rendering or converting a
+        # refusal to SystemExit. Let Python handle the stop itself, but never
+        # print the failure as its implicit context or its explicit cause.
         try:
-            outcome, revoked_upstream = asyncio.run(_rebind_oidc(args.principal))
-        except auth_service.RecoveryError as exc:
-            raise SystemExit(str(exc)) from exc
+            try:
+                outcome, revoked_upstream = asyncio.run(_rebind_oidc(args.principal))
+            except auth_service.RecoveryError as exc:
+                raise SystemExit(str(exc)) from exc
+        except BaseException as stop:
+            raise stop from None
         provider = (
             "number revoked at the provider unknown"
             if revoked_upstream is None

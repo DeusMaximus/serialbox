@@ -3813,3 +3813,81 @@ def test_rebind_renderer_failure(monkeypatch):
     monkeypatch.setattr(oidc, "recovery_rebind_oidc", fail)
     monkeypatch.setattr(log_hygiene, "_frames", broken)
     assert _command(["rebind-oidc"]) == (1, "", UNEXPECTED)
+
+
+@pytest.mark.parametrize(
+    "point",
+    [
+        "renderer",
+        "explicit-cause",
+        "double-interrupt",
+        "base-exception",
+        "system-exit",
+        "checkout",
+        "classify",
+        "refusal",
+    ],
+)
+def test_rebind_interrupted_as_a_process(point):
+    """Stopping while handling a failure must not make the interpreter print
+    it. Run as a process so Python decides which links and exit code to show."""
+    assert not reaches_the_configured(os.environ)
+    probe = """
+import signal, sys
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession
+from app import log_hygiene
+from app.auth import recovery
+
+point = sys.argv[1]
+row = "private-" + "row-235"
+signal.signal(signal.SIGINT, signal.default_int_handler)
+
+def stop(error, **kwargs):
+    if point == "system-exit":
+        raise SystemExit(23)
+    if point == "explicit-cause":
+        raise KeyboardInterrupt from error
+    if point == "double-interrupt":
+        signal.raise_signal(signal.SIGINT)
+        signal.raise_signal(signal.SIGINT)
+        raise AssertionError("expected the runner to interrupt")
+    if point == "base-exception":
+        raise BaseException()
+    raise KeyboardInterrupt
+
+async def checkout(session):
+    if point == "checkout":
+        raise DBAPIError(None, None, RuntimeError(row))
+
+async def service(*args, **kwargs):
+    if point == "refusal":
+        raise recovery.auth_service.RecoveryError("service refusal") from RuntimeError(row)
+    raise RuntimeError(row)
+
+AsyncSession.connection = checkout
+recovery.oidc_service.recovery_rebind_oidc = service
+if point in ("checkout", "classify"):
+    recovery._rebind_failure = stop
+elif point == "refusal":
+    recovery.auth_service.RecoveryError.__str__ = stop
+else:
+    log_hygiene._frames = stop
+
+recovery.main(["rebind-oidc"])
+"""
+    run = subprocess.run(
+        [sys.executable, "-c", probe, point], capture_output=True, text=True, timeout=60
+    )
+    assert run.stdout == ""
+    if point == "system-exit":
+        assert (run.returncode, run.stderr) == (23, "")
+        return
+    assert "private-row-235" not in run.stderr
+    assert run.stderr.count("Traceback (most recent call last):") == 1
+    if point == "base-exception":
+        assert run.returncode == 1 and run.stderr.endswith("\nBaseException\n")
+    else:
+        # CPython either terminates by SIGINT or reports the shell's 128 + SIGINT.
+        assert run.returncode in (-2, 130)
+        assert run.stderr.endswith("\nKeyboardInterrupt\n")

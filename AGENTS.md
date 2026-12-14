@@ -406,11 +406,16 @@ mechanism.
     cannot prove a commit. Only a data or constraint error advises checking
     stored sign-in state. An unexpected failure writes a fixed sentence to
     standard error followed by the exception's frames and type, chains and groups
-    included as above, and exits 1. If rendering fails, the sentence stands alone.
+    included as above, and exits 1. If the renderer raises an `Exception`, the
+    sentence stands alone. If a `KeyboardInterrupt` ends rendering, Python prints
+    the interrupt's own traceback instead. A stop during the rebind or its refusal
+    keeps its own exit behaviour, without printing the failure as its context or
+    cause. A `SystemExit` still writes only what its exit code calls for.
     If the provider step raises after commit, the command reports the local counts
     and next step, marks the provider count unknown, warns on standard error and
-    exits 1. Only the unexpected failure prints frames and type. None prints an
-    underlying exception's message, arguments or notes.
+    exits 1. Of the command's own answers only the unexpected failure includes
+    frames and type. None prints an underlying exception's message, arguments
+    or notes.
 
     **What the api process writes outside the logging module** is held the same way
     (#79, `app/log_hygiene.py`). It is installed with the record factory, by `app.main`

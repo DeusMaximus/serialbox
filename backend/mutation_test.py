@@ -11111,6 +11111,8 @@ _CONNECT235 = "except (OSError, asyncpg.PostgresError, asyncpg.ClientConfigurati
 _PROVIDER235 = "    except Exception:\n        # The rebind committed."
 _LOST235 = _SIC + "test_rebind_lost_commit_reply"
 _GROUP235 = _SIC + "test_rebind_unexpected_group_as_a_process"
+_INTERRUPT235 = "rebind_interrupted_as_a_process"
+_STOP235 = _SIC + "test_" + _INTERRUPT235
 CASES += [
     (
         "rebind235-unreachable-as-state",
@@ -11285,6 +11287,46 @@ CASES += [
         "return _DISCONNECTED",
         "rebind_lost_commit_reply",
         (_LOST235 + "[asyncio-True-oidc]",),
+    ),
+    (
+        "rebind235-stop-scope",
+        _RECOVERY119,
+        "            try:\n"
+        "                outcome, revoked_upstream = asyncio.run(_rebind_oidc(args.principal))\n"
+        "            except auth_service.RecoveryError as exc:\n"
+        "                raise SystemExit(str(exc)) from exc",
+        "            outcome, revoked_upstream = asyncio.run(_rebind_oidc(args.principal))\n"
+        "        except auth_service.RecoveryError as exc:\n"
+        "            raise SystemExit(str(exc)) from exc",
+        _INTERRUPT235 + " and refusal",
+        (_STOP235 + "[refusal]",),
+    ),
+    (
+        "rebind235-stop-kind",
+        _RECOVERY119,
+        "except BaseException as stop:",
+        "except KeyboardInterrupt as stop:",
+        _INTERRUPT235 + " and base-exception",
+        (_STOP235 + "[base-exception]",),
+    ),
+    (
+        "rebind235-stop-context",
+        _RECOVERY119,
+        "raise stop from None",
+        "raise",
+        _INTERRUPT235 + " and (renderer or checkout or classify or double-interrupt)",
+        tuple(
+            _STOP235 + f"[{point}]"
+            for point in ("renderer", "checkout", "classify", "double-interrupt")
+        ),
+    ),
+    (
+        "rebind235-stop-cause",
+        _RECOVERY119,
+        "raise stop from None",
+        "stop.__suppress_context__ = True\n            raise",
+        _INTERRUPT235 + " and explicit-cause",
+        (_STOP235 + "[explicit-cause]",),
     ),
 ]
 
