@@ -70,6 +70,10 @@ import sys
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import asyncpg
+from sqlalchemy.exc import DataError, DBAPIError, IntegrityError
+
+from app import log_hygiene
 from app.config import counts_back_from_now, days_written, get_settings
 from app.db import get_sessionmaker
 from app.exceptions import InvalidInputError
@@ -77,24 +81,79 @@ from app.services import audit as audit_service
 from app.services import auth as auth_service
 from app.services import oidc as oidc_service
 
+_UNREACHABLE = (
+    "Could not connect to the database for the OIDC rebind. "
+    "Check that the database is running and the connection settings are correct."
+)
+_DISCONNECTED = (
+    "Lost the database connection during the OIDC rebind. "
+    "Once the database is reachable, run `list-principals` and check the intended "
+    "administrator. If the original binding is still in place, retry `rebind-oidc` "
+    "with the same arguments. If the binding is clear, do not retry. This run did "
+    "not ask the provider to revoke any purged grants. "
+)
 
-async def _rebind_oidc(principal_id: uuid.UUID | None) -> tuple[oidc_service.RebindOutcome, int]:
+
+def _rebind_failure(error: Exception, *, mode: str, checkout: bool = False) -> str:
+    """Only a data or constraint error warrants advice about stored state (#235).
+    SQLAlchemy wraps a statement's asyncpg error in its adapter's error, then
+    DBAPIError. The driver can quote a row even with parameters hidden (#177)."""
+    driver = error
+    invalidated = isinstance(error, DBAPIError) and error.connection_invalidated
+    if isinstance(error, DBAPIError):
+        driver = getattr(error.orig, "__cause__", None)
+    if invalidated or isinstance(driver, (ConnectionError, asyncpg.PostgresConnectionError)):
+        # The dialect can lose the connection during its own first statements,
+        # before the service runs. Only a later loss could hide a commit.
+        if checkout:
+            return _UNREACHABLE
+        return _DISCONNECTED + REBIND_NEXT[mode]
+    if isinstance(error, (DataError, IntegrityError)) or isinstance(
+        driver, (asyncpg.DataError, asyncpg.IntegrityConstraintViolationError)
+    ):
+        return "Could not complete the OIDC rebind. Check the stored sign-in state."
+    # The API's renderer needs neither the record factory nor the process hooks.
+    # If rendering itself fails, never let the interpreter print either exception.
+    sentence = "An unexpected error occurred during the OIDC rebind."
+    try:
+        return sentence + "\n" + log_hygiene._frames(error)
+    except Exception:
+        return sentence
+
+
+async def _rebind_oidc(
+    principal_id: uuid.UUID | None,
+) -> tuple[oidc_service.RebindOutcome, int | None]:
     settings = get_settings()
-    async with get_sessionmaker()() as session:
-        try:
+    try:
+        async with get_sessionmaker()() as session:
+            # The driver raises a server refusal raw at connect. Errors in the
+            # dialect's first statements here are wrapped and go to the classifier.
+            # Only here does a plain OSError mean a failed connection.
+            try:
+                await session.connection()
+            except (OSError, asyncpg.PostgresError, asyncpg.ClientConfigurationError):
+                raise auth_service.RecoveryError(_UNREACHABLE) from None
+            except DBAPIError as exc:
+                raise auth_service.RecoveryError(
+                    _rebind_failure(exc, mode=settings.auth_mode, checkout=True)
+                ) from None
             outcome = await oidc_service.recovery_rebind_oidc(
                 session, settings=settings, principal_id=principal_id
             )
-        except auth_service.RecoveryError:
-            raise
-        except Exception:
-            # The driver's detail can quote a stored row even with parameters hidden.
-            # Keep the provider step after commit outside this refusal (#177).
-            raise auth_service.RecoveryError(
-                "Could not complete the OIDC rebind. Check the stored sign-in state."
-            ) from None
+    except auth_service.RecoveryError:
+        raise
+    except Exception as exc:
+        raise auth_service.RecoveryError(_rebind_failure(exc, mode=settings.auth_mode)) from None
     # After the commit and outside the write gate: the provider is asked, best effort.
-    revoked_upstream = await oidc_service.revoke_purged_grants_upstream(settings, outcome.upstream)
+    try:
+        revoked_upstream = await oidc_service.revoke_purged_grants_upstream(
+            settings, outcome.upstream
+        )
+    except Exception:
+        # The rebind committed. The provider count alone is unknown, even if
+        # some revocations succeeded before the failure.
+        revoked_upstream = None
     return outcome, revoked_upstream
 
 
@@ -411,15 +470,29 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "rebind-oidc":
+        # An interrupt can arrive while classifying, rendering or converting a
+        # refusal to SystemExit. Let Python handle the stop itself, but never
+        # print the failure as its implicit context or its explicit cause.
         try:
-            outcome, revoked_upstream = asyncio.run(_rebind_oidc(args.principal))
-        except auth_service.RecoveryError as exc:
-            raise SystemExit(str(exc)) from exc
+            try:
+                outcome, revoked_upstream = asyncio.run(_rebind_oidc(args.principal))
+            except auth_service.RecoveryError as exc:
+                raise SystemExit(str(exc)) from exc
+        except BaseException as stop:
+            raise stop from None
+        provider = (
+            "number revoked at the provider unknown"
+            if revoked_upstream is None
+            else f"{revoked_upstream} revoked at the provider"
+        )
         print(
             f"OIDC binding cleared. {outcome.sessions_revoked} session(s) revoked. "
             f"{outcome.grants_purged} MCP grant(s) and {outcome.codes_purged} pending code(s) "
-            f"purged, {revoked_upstream} revoked at the provider. {REBIND_NEXT[_mode()]}"
+            f"purged, {provider}. {REBIND_NEXT[_mode()]}"
         )
+        if revoked_upstream is None:
+            print("Warning: could not confirm revocation at the provider.", file=sys.stderr)
+            return 1
         return 0
 
     deleted = asyncio.run(_prune_audit(args.older_than_days))

@@ -11095,10 +11095,238 @@ CASES += [
     (
         "ending177-recovery-driver-message",
         _RECOVERY119,
-        '                "Could not complete the OIDC rebind. Check the stored sign-in state."\n',
-        "                str(sys.exception())\n",
+        'return "Could not complete the OIDC rebind. Check the stored sign-in state."',
+        "return str(sys.exception())",
         "rebind_refuses_a_failed_purge",
         (_SIC + "test_rebind_refuses_a_failed_purge_in_its_own_words",),
+    ),
+]
+
+# #235: the same quoted row can accompany any failure. Only data and
+# constraint errors warrant the stored-state advice that #177 still holds.
+_SENTENCE235 = _SIC + "test_rebind_failure_sentence"
+_CASE235 = "rebind_failure_sentence"
+_UNEXPECTED235 = 'return sentence + "\\n" + log_hygiene._frames(error)'
+_CONNECT235 = "except (OSError, asyncpg.PostgresError, asyncpg.ClientConfigurationError):"
+_PROVIDER235 = "    except Exception:\n        # The rebind committed."
+_LOST235 = _SIC + "test_rebind_lost_commit_reply"
+_GROUP235 = _SIC + "test_rebind_unexpected_group_as_a_process"
+_INTERRUPT235 = "rebind_interrupted_as_a_process"
+_STOP235 = _SIC + "test_" + _INTERRUPT235
+CASES += [
+    (
+        "rebind235-unreachable-as-state",
+        _RECOVERY119,
+        "raise auth_service.RecoveryError(_UNREACHABLE) from None",
+        'raise auth_service.RecoveryError("Could not complete the OIDC rebind. '
+        'Check the stored sign-in state.") from None',
+        "rebind_unreachable_database",
+        (_SIC + "test_rebind_unreachable_database",),
+    ),
+    (
+        "rebind235-connect-message",
+        _RECOVERY119,
+        "raise auth_service.RecoveryError(_UNREACHABLE) from None",
+        "raise auth_service.RecoveryError(str(sys.exception())) from None",
+        _CASE235,
+        (_SENTENCE235 + "[refused]",),
+    ),
+    (
+        "rebind235-ignore-driver",
+        _RECOVERY119,
+        'driver = getattr(error.orig, "__cause__", None)',
+        "driver = error.orig",
+        _CASE235,
+        (_SENTENCE235 + "[disconnect]", _SENTENCE235 + "[data]"),
+    ),
+    (
+        "rebind235-ignore-disconnect",
+        _RECOVERY119,
+        "if invalidated or isinstance(driver,",
+        "if isinstance(driver,",
+        _CASE235,
+        (_SENTENCE235 + "[invalidated]",),
+    ),
+    (
+        "rebind235-bug-as-state",
+        _RECOVERY119,
+        _UNEXPECTED235,
+        'return "Could not complete the OIDC rebind. Check the stored sign-in state."',
+        _CASE235,
+        (_SENTENCE235 + "[service-bug]",),
+    ),
+    (
+        "rebind235-bug-message",
+        _RECOVERY119,
+        _UNEXPECTED235,
+        "return str(error)",
+        _CASE235,
+        (_SENTENCE235 + "[syntax]",),
+    ),
+    (
+        "rebind235-provider-message",
+        _RECOVERY119,
+        "revoked_upstream = None",
+        "raise auth_service.RecoveryError(str(sys.exception())) from None",
+        "rebind_provider_failure_after_commit",
+        (_SIC + "test_rebind_provider_failure_after_commit",),
+    ),
+    (
+        "rebind235-server-refusal-as-bug",
+        _RECOVERY119,
+        _CONNECT235,
+        "except (OSError, asyncpg.CannotConnectNowError, asyncpg.ClientConfigurationError):",
+        "rebind_server_refuses_connection",
+        tuple(
+            _SIC + f"test_rebind_server_refuses_connection[{missing}]"
+            for missing in ("database", "role")
+        ),
+    ),
+    (
+        "rebind235-all-checkout-errors-unreachable",
+        _RECOVERY119,
+        _CONNECT235,
+        "except Exception:",
+        _CASE235,
+        (_SENTENCE235 + "[connect-bug]", _SENTENCE235 + "[checkout-constraint]"),
+    ),
+    (
+        "rebind235-provider-oserror-only",
+        _RECOVERY119,
+        _PROVIDER235,
+        _PROVIDER235.replace("Exception", "OSError"),
+        "rebind_provider_failure_after_commit",
+        (_SIC + "test_rebind_provider_failure_after_commit[asyncio-TypeError-oidc]",),
+    ),
+    (
+        "rebind235-provider-unknown-as-zero",
+        _RECOVERY119,
+        "revoked_upstream = None",
+        "revoked_upstream = 0",
+        "rebind_provider_failure_after_commit",
+        (_SIC + "test_rebind_provider_failure_after_commit[asyncio-ConnectionError-local]",),
+    ),
+    (
+        "rebind235-provider-omits-report",
+        _RECOVERY119,
+        "        provider = (\n",
+        "        if revoked_upstream is None:\n"
+        '            raise SystemExit("OIDC binding cleared. Provider revocation unknown.")\n'
+        "        provider = (\n",
+        "rebind_provider_failure_after_commit",
+        (_SIC + "test_rebind_provider_failure_after_commit[asyncio-ConnectionError-oidc]",),
+    ),
+    (
+        "rebind235-no-frames",
+        _RECOVERY119,
+        _UNEXPECTED235,
+        "return sentence",
+        "rebind_unexpected_group_as_a_process",
+        (_GROUP235,),
+    ),
+    (
+        "rebind235-unfiltered-frames",
+        _RECOVERY119,
+        _UNEXPECTED235,
+        'return sentence + "\\n" + "".join(__import__("traceback").format_exception(error))',
+        "rebind_unexpected_group_as_a_process",
+        (_GROUP235,),
+    ),
+    (
+        "rebind235-renderer-failure",
+        _RECOVERY119,
+        "    except Exception:\n        return sentence",
+        "    except Exception:\n        return str(sys.exception())",
+        "rebind_renderer_failure",
+        (_SIC + "test_rebind_renderer_failure",),
+    ),
+    (
+        "rebind235-checkout-disconnect",
+        _RECOVERY119,
+        "if checkout:",
+        "if False:",
+        _CASE235,
+        (_SENTENCE235 + "[checkout-disconnect]", _SENTENCE235 + "[checkout-invalidated]"),
+    ),
+    (
+        "rebind235-configuration-as-bug",
+        _RECOVERY119,
+        _CONNECT235,
+        "except (OSError, asyncpg.PostgresError):",
+        _CASE235,
+        (_SENTENCE235 + "[configuration]",),
+    ),
+    (
+        "rebind235-retry-bound",
+        _RECOVERY119,
+        "retry `rebind-oidc` ",
+        "do not retry `rebind-oidc` ",
+        "rebind_lost_commit_reply",
+        (_LOST235 + "[asyncio-False-local]",),
+    ),
+    (
+        "rebind235-retry-clear",
+        _RECOVERY119,
+        "If the binding is clear, do not retry.",
+        "If the binding is clear, retry.",
+        "rebind_lost_commit_reply",
+        (_LOST235 + "[asyncio-True-oidc]",),
+    ),
+    (
+        "rebind235-lost-provider",
+        _RECOVERY119,
+        "not ask the provider to revoke any purged grants.",
+        "ask the provider to revoke any purged grants.",
+        "rebind_lost_commit_reply",
+        (_LOST235 + "[asyncio-True-local]",),
+    ),
+    (
+        "rebind235-lost-next",
+        _RECOVERY119,
+        "return _DISCONNECTED + REBIND_NEXT[mode]",
+        "return _DISCONNECTED",
+        "rebind_lost_commit_reply",
+        (_LOST235 + "[asyncio-True-oidc]",),
+    ),
+    (
+        "rebind235-stop-scope",
+        _RECOVERY119,
+        "            try:\n"
+        "                outcome, revoked_upstream = asyncio.run(_rebind_oidc(args.principal))\n"
+        "            except auth_service.RecoveryError as exc:\n"
+        "                raise SystemExit(str(exc)) from exc",
+        "            outcome, revoked_upstream = asyncio.run(_rebind_oidc(args.principal))\n"
+        "        except auth_service.RecoveryError as exc:\n"
+        "            raise SystemExit(str(exc)) from exc",
+        _INTERRUPT235 + " and refusal",
+        (_STOP235 + "[refusal]",),
+    ),
+    (
+        "rebind235-stop-kind",
+        _RECOVERY119,
+        "except BaseException as stop:",
+        "except KeyboardInterrupt as stop:",
+        _INTERRUPT235 + " and base-exception",
+        (_STOP235 + "[base-exception]",),
+    ),
+    (
+        "rebind235-stop-context",
+        _RECOVERY119,
+        "raise stop from None",
+        "raise",
+        _INTERRUPT235 + " and (renderer or checkout or classify or double-interrupt)",
+        tuple(
+            _STOP235 + f"[{point}]"
+            for point in ("renderer", "checkout", "classify", "double-interrupt")
+        ),
+    ),
+    (
+        "rebind235-stop-cause",
+        _RECOVERY119,
+        "raise stop from None",
+        "stop.__suppress_context__ = True\n            raise",
+        _INTERRUPT235 + " and explicit-cause",
+        (_STOP235 + "[explicit-cause]",),
     ),
 ]
 

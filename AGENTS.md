@@ -396,6 +396,27 @@ mechanism.
     tells an operator to run: the others in `backend/` run from a checkout, for CI, the
     release gate or a developer.
 
+    **The OIDC rebind** (#235) keeps a service refusal in its own words. At
+    connection setup, an OS error, a raw Postgres error, an asyncpg client
+    configuration error or a wrapped disconnect points to the database and its
+    settings. A later disconnect directs the operator to `list-principals`: retry
+    with the same arguments if the original binding remains. If it is clear,
+    skip the retry, note that this run did not ask the provider to revoke purged
+    grants and follow the sign-in mode's next step. The current binding alone
+    cannot prove a commit. Only a data or constraint error advises checking
+    stored sign-in state. An unexpected failure writes a fixed sentence to
+    standard error followed by the exception's frames and type, chains and groups
+    included as above, and exits 1. If the renderer raises an `Exception`, the
+    sentence stands alone. If a `KeyboardInterrupt` ends rendering, Python prints
+    the interrupt's own traceback instead. A stop during the rebind or its refusal
+    keeps its own exit behaviour, without printing the failure as its context or
+    cause. A `SystemExit` still writes only what its exit code calls for.
+    If the provider step raises after commit, the command reports the local counts
+    and next step, marks the provider count unknown, warns on standard error and
+    exits 1. Of the command's own answers only the unexpected failure includes
+    frames and type. None prints an underlying exception's message, arguments
+    or notes.
+
     **What the api process writes outside the logging module** is held the same way
     (#79, `app/log_hygiene.py`). It is installed with the record factory, by `app.main`
     alone and before it imports anything else (#84), so the `migrate` service and the
