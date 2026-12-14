@@ -81,9 +81,18 @@ from app.services import oidc as oidc_service
 async def _rebind_oidc(principal_id: uuid.UUID | None) -> tuple[oidc_service.RebindOutcome, int]:
     settings = get_settings()
     async with get_sessionmaker()() as session:
-        outcome = await oidc_service.recovery_rebind_oidc(
-            session, settings=settings, principal_id=principal_id
-        )
+        try:
+            outcome = await oidc_service.recovery_rebind_oidc(
+                session, settings=settings, principal_id=principal_id
+            )
+        except auth_service.RecoveryError:
+            raise
+        except Exception:
+            # The driver's detail can quote a stored row even with parameters hidden.
+            # Keep the provider step after commit outside this refusal (#177).
+            raise auth_service.RecoveryError(
+                "Could not complete the OIDC rebind. Check the stored sign-in state."
+            ) from None
     # After the commit and outside the write gate: the provider is asked, best effort.
     revoked_upstream = await oidc_service.revoke_purged_grants_upstream(settings, outcome.upstream)
     return outcome, revoked_upstream

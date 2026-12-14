@@ -237,23 +237,21 @@ mechanism.
     proxy's state store (client registrations, consent transactions, authorization
     codes, token mappings: registration is anonymous by protocol, so a row per
     registration would let anyone fill the table; the grants issued and ended are
-    audited, each ending recorded field by field from what the purge can use: its client
-    from the grant's record whenever the purge can open it (the fingerprint of the client
-    id the record holds, or of none), and only when it cannot from what the grant's row
-    keeps beside the record; its tenant from the record when the purge can open it and it
-    names one, and otherwise from what the row keeps beside it. What the row keeps is the
-    grant's tenant and its client's fingerprint (#124). That attribution is what the
-    row's last writer stored, believed as written, and not proof of whose grant it is:
-    nothing binds it to its grant, so a row rewritten to name another tenant or another
-    client, in the shape written, ends under what it says wherever the record does not
-    supply that field (#143). The purge uses it only when
-    it is of the shape written, Python can parse it (#142) and it names a tenant that
-    exists (#143); a readable record's own tenant is not yet checked for existence. An
-    ending with a tenant from neither says `tenant=unknown`; a client's revocation, and a
-    use or a refresh under another issuer, that meets a grant whose record cannot be read
-    ends it with its client the presented token's and its tenant read as the purge reads
-    the row's, #169), and the `last_used_at` touches
-    on sessions and tokens. Also declared
+    audited. A purge takes the client's fingerprint from the readable record, even
+    the fingerprint of an empty client id, and takes the tenant it names. A named
+    tenant that does not exist means `tenant=unknown`, with the same client and no
+    second choice (#177). Only when the record cannot be read does the purge take
+    the client from the attribution stored beside it, and only then or when the
+    record names no tenant does it take the tenant from there. That attribution
+    (#124) is usable only as a pair of the shape written, a tenant id and a client
+    fingerprint, that Python can parse (#142) and whose tenant exists (#143). It
+    is believed as written, even if rewritten to name another tenant or client.
+    Nothing binds it to the grant. An ending without a tenant says `tenant=unknown`
+    and one without a client omits it. A client's revocation or a use or refresh
+    under another issuer that ends an unreadable grant takes the presented token's
+    client and the tenant a purge would take (#169). One resolver (#177) checks
+    each chosen tenant and holds it with `FOR KEY SHARE` through the event's insert),
+    and the `last_used_at` touches on sessions and tokens. Also declared
     (#2, and #3 for the two rows revision 001 adds): the schema's own seed rows — the
     default tenant, the instance-settings singleton, the default tenant's settings row
     and its Devices section, which a migration inserts. No principal writes them, they

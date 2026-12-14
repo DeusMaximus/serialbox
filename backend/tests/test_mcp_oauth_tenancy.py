@@ -18,31 +18,37 @@ start in local mode with no key, a start in OIDC mode under another key) attribu
 ending from what the grant's row stores beside the record: its tenant and its client's
 fingerprint, in the clear, written with the record and gone with it (#124), and believed
 as written, not as proof of whose grant it is (#143). A readable record that names no
-tenant takes its tenant from there too. A grant whose row stores none is ended with no
-tenant and says so, and nothing guesses one. So is one whose row holds a value Python
-cannot parse, which Postgres keeps all the same: reading it never stops the purge,
+tenant takes its tenant from there too. A record naming a tenant that is gone keeps
+its client and ends with no tenant (#177). A grant with no usable source of a
+tenant says so, and nothing guesses one. A row can hold a value Python
+cannot parse, which Postgres keeps all the same. Reading it never stops the purge,
 whichever key the purge holds (#142). Nor does a pending code whose provider response
 carries an id_token Python cannot parse: a start's sweep reads its issuer as none, which
 ends it.
 
-Two principals in two tenants throughout, so a tenant that came from the wrong
+Two principals in two tenants, so a tenant that came from the wrong
 place — the default tenant, the other grant's, a lookup — shows.
 """
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import secrets
 import uuid
+from contextlib import asynccontextmanager
+from itertools import permutations
 from urllib.parse import parse_qsl, urlsplit
 
 import pytest
 from sqlalchemy import delete, text
+from sqlalchemy.exc import IntegrityError
 
 from app.auth.mcp_oauth_state import (
     GRANT_COLLECTION,
     MCP_OAUTH_STATE_TABLE,
+    build_state_store,
     state_value_opener,
 )
 from app.config import Settings
@@ -1129,3 +1135,252 @@ async def test_a_code_whose_id_token_cannot_be_parsed_never_stops_the_start(star
         codes, grants_purged = 2, 2
     [summary] = await _events(audit.SIGN_IN_BINDING_CHANGED)
     assert f"grants_purged={grants_purged} codes_purged={codes} " in summary.detail
+
+
+# --- an ending's sources and their lifetime (#177) ----------------------------------------
+
+
+@pytest.mark.parametrize("purge", READ_PURGES)
+async def test_a_missing_record_tenant_never_stops_a_purge(purge, monkeypatch):
+    """Two real grants. The second record names a tenant that has gone, while its
+    attribution still names a real one. Neither that tenant nor its client wins."""
+    principals = await _two_tenants()
+    grants = await _link_both(principals)
+    gone = await second_tenant("Gone")
+    await _change_grant_tenant(principals, gone, source="record")
+    await _rewrite_the_second_grants_attribution(principals, grants, "both")
+    async with get_sessionmaker()() as session:
+        assert (await session.execute(delete(Tenant).where(Tenant.id == gone))).rowcount == 1
+        await session.commit()
+    if purge == "rebind_purge":
+        async with get_sessionmaker()() as session:
+            outcome = await oidc_module.recovery_rebind_oidc(
+                session, settings=oidc_settings(), principal_id=principals[OWNER_SUB][0]
+            )
+        assert outcome.grants_purged == 2
+        target, ended_by = "recovery rebind-oidc", "rebind"
+    else:
+        await _end_under_another_binding(purge, grants, monkeypatch)
+        target, ended_by = "startup", "binding_changed"
+    assert GRANT_COLLECTION not in {c for c, _ in await _state_rows()}
+    assert await _endings() == sorted(
+        (
+            f"client={_audit_reference(grants[sub]['client_id'])} {marker}ended_by={ended_by}",
+            tenant,
+            target,
+            "internal",
+            None,
+        )
+        for sub, tenant, marker in [
+            (OWNER_SUB, principals[OWNER_SUB][1], ""),
+            (SECOND_SUB, None, "tenant=unknown "),
+        ]
+    )
+
+
+async def _change_grant_tenant(principals, tenant, *, source):
+    """Change just one source on the second grant. The other names a different tenant."""
+    _, wrapper = build_state_store(oidc_settings())
+    async with get_sessionmaker()() as session:
+        key, value = (
+            await session.execute(
+                text(
+                    "SELECT key, value FROM mcp_oauth_state WHERE collection = :c "
+                    "AND value -> 'serialbox_attribution' ->> 'tenant_id' = :t"
+                ),
+                {"c": GRANT_COLLECTION, "t": str(principals[SECOND_SUB][1])},
+            )
+        ).one()
+        if source == "record":
+            record = wrapper._decrypt_value(value)
+            record["tenant_id"] = str(tenant)
+            value.update(wrapper._encrypt_value(record))
+            assert wrapper._decrypt_value(value) == record
+        else:
+            value[ATTRIBUTION_KEY]["tenant_id"] = str(tenant)
+        await session.execute(
+            text(
+                "UPDATE mcp_oauth_state SET value = CAST(:v AS jsonb) "
+                "WHERE collection = :c AND key = :k"
+            ),
+            {"c": GRANT_COLLECTION, "k": key, "v": json.dumps(value)},
+        )
+        await session.commit()
+
+
+@pytest.mark.parametrize("source", ["record", "stored"])
+async def test_purge_holds_the_ending_tenant_through_insert(source, monkeypatch):
+    principals = await _two_tenants()
+    grants = await _link_both(principals)
+    # A bare tenant: no earlier event, membership or settings row can stop its deletion.
+    tenant = await second_tenant("Held")
+    await _change_grant_tenant(principals, tenant, source=source)
+    settings = (
+        oidc_settings()
+        if source == "record"
+        else oidc_settings(mcp_oauth_signing_key=OTHER_SIGNING_KEY_HEX)
+    )
+    async with _delete_before_insert(monkeypatch, tenant):
+        async with get_sessionmaker()() as session:
+            outcome = await oidc_module.recovery_rebind_oidc(
+                session, settings=settings, principal_id=principals[OWNER_SUB][0]
+            )
+    assert outcome.grants_purged == 2
+    assert GRANT_COLLECTION not in {c for c, _ in await _state_rows()}
+    assert await _endings() == sorted(
+        (
+            f"client={_audit_reference(grants[sub]['client_id'])} ended_by=rebind",
+            who,
+            "recovery rebind-oidc",
+            "internal",
+            None,
+        )
+        for sub, who in [(OWNER_SUB, principals[OWNER_SUB][1]), (SECOND_SUB, tenant)]
+    )
+
+
+@asynccontextmanager
+async def _delete_before_insert(monkeypatch, tenant):
+    """At the last point before the event is even staged, prove the DELETE waits
+    behind the very connection that inserts it. After commit only that FK stops it."""
+    record = audit.record_event
+    attempt = None
+    blocked = False
+    async with get_sessionmaker()() as other:
+        waiter = await other.scalar(text("SELECT pg_backend_pid()"))
+
+        async def before(session, event_type, **kwargs):
+            nonlocal attempt, blocked
+            if (
+                event_type == audit.MCP_GRANT_REVOKED
+                and (kwargs.get("tenant_id") or kwargs["principal"].tenant_id) == tenant
+            ):
+                assert attempt is None
+                # A stronger lock would stop an ordinary edit too. Only KEY SHARE
+                # permits this lock while still making the subsequent DELETE wait.
+                assert (
+                    await other.scalar(
+                        text("SELECT id FROM tenant WHERE id = :id FOR NO KEY UPDATE NOWAIT"),
+                        {"id": tenant},
+                    )
+                    == tenant
+                )
+                attempt = asyncio.create_task(
+                    other.execute(delete(Tenant).where(Tenant.id == tenant))
+                )
+                async with asyncio.timeout(10):
+                    while not attempt.done():
+                        if await session.scalar(
+                            text("SELECT pg_backend_pid() = ANY(pg_blocking_pids(:pid))"),
+                            {"pid": waiter},
+                        ):
+                            blocked = True
+                            break
+                assert blocked, "DELETE did not wait for the ending's transaction"
+            return await record(session, event_type, **kwargs)
+
+        monkeypatch.setattr(audit, "record_event", before)
+        try:
+            yield
+            assert attempt is not None and blocked, (
+                "DELETE did not wait for the ending's transaction"
+            )
+            with pytest.raises(IntegrityError) as refused:
+                await asyncio.wait_for(attempt, timeout=10)
+            assert refused.value.orig.sqlstate == "23503"
+            assert "fk_security_event_tenant_id_tenant" in str(refused.value.orig)
+        finally:
+            if attempt is not None:
+                attempt.cancel()
+                await asyncio.gather(attempt, return_exceptions=True)
+
+
+async def test_attribution_by_source_and_usability():
+    """One grant per purge, so even identical endings cannot hide a swap. Both
+    tenants take each role. A malformed pair supplies neither field (#143)."""
+    principals = await _two_tenants()
+    settings = oidc_settings()
+    _, wrapper = build_state_store(settings)
+    client = _audit_reference("record")
+    empty = _audit_reference("")
+    beside = _audit_reference("stored")
+    absent = object()
+    async with get_sessionmaker()() as session:
+        for (_, own), (_, other) in permutations(principals.values()):
+            # Record field, expected field. Only a missing or invalid UUID defers
+            # to the row. An absent client still has the fingerprint of no client.
+            tenants = [
+                (str(own), own),
+                (NO_SUCH_TENANT, None),
+                (absent, "stored"),
+                (None, "stored"),
+                ("", "stored"),
+                (" ", "stored"),
+                ("bad", "stored"),
+            ]
+            clients = [
+                ("record", client),
+                (absent, empty),
+                (None, empty),
+                ("", empty),
+                (" ", _audit_reference(" ")),
+            ]
+            # Stored pair, accepted tenant and client if the record is unreadable.
+            valid = {"tenant_id": str(other), "client": beside}
+            rows = [
+                (valid, other, beside),
+                ({**valid, "tenant_id": str(own)}, own, beside),
+                ({**valid, "tenant_id": NO_SUCH_TENANT}, None, None),
+                ({**valid, "tenant_id": None}, None, None),
+                ({**valid, "client": "bad"}, None, None),
+                ({**valid, "client": None}, None, None),
+                ({"tenant_id": "", "client": ""}, None, None),
+                (absent, None, None),
+                (None, None, None),
+            ]
+            records = [(None, "stored", "stored")]
+            for raw_tenant, tenant in tenants:
+                for raw_client, fingerprint in clients:
+                    fields = {"tenant_id": raw_tenant, "client_id": raw_client}
+                    records.append(
+                        ({k: v for k, v in fields.items() if v is not absent}, tenant, fingerprint)
+                    )
+            for record, tenant, fingerprint in records:
+                for stored, stored_tenant, stored_client in rows:
+                    value = (
+                        wrapper._encrypt_value(record) if record is not None else {ENCRYPTED: "!"}
+                    )
+                    if stored is not absent:
+                        value[ATTRIBUTION_KEY] = stored
+                    await session.execute(
+                        text(
+                            "INSERT INTO mcp_oauth_state (collection, key, value) "
+                            "VALUES (:c, 'one', CAST(:v AS jsonb))"
+                        ),
+                        {"c": GRANT_COLLECTION, "v": json.dumps(value)},
+                    )
+                    await oidc_module._purge_mcp_grants(
+                        session, settings, target="startup", ended_by="binding_changed"
+                    )
+                    await session.flush()
+                    actual = (
+                        await session.execute(
+                            text(
+                                "SELECT tenant_id, detail FROM security_event "
+                                "WHERE event_type = 'auth.mcp_grant_revoked'"
+                            )
+                        )
+                    ).one()
+                    who = stored_tenant if tenant == "stored" else tenant
+                    ref = stored_client if fingerprint == "stored" else fingerprint
+                    detail = (
+                        (f"client={ref} " if ref else "")
+                        + ("" if who else "tenant=unknown ")
+                        + "ended_by=binding_changed"
+                    )
+                    assert actual == (who, detail), (record, stored)
+                    await session.execute(
+                        text(
+                            "DELETE FROM security_event WHERE event_type = 'auth.mcp_grant_revoked'"
+                        )
+                    )

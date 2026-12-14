@@ -351,6 +351,7 @@ from mcp.shared.auth import (
 )
 from pydantic import AnyUrl, BaseModel, ConfigDict, ValidationError
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.applications import Starlette
 from starlette.datastructures import Headers
 from starlette.requests import Request
@@ -926,25 +927,6 @@ _transition_in_flight: ContextVar[_Transition | None] = ContextVar(
 )
 
 
-@dataclass(frozen=True)
-class _UnreadGrant:
-    """A grant whose live row this instance cannot read (#169), as an ending finds it:
-    the tenant its ending is recorded in, or None for one no source names."""
-
-    tenant_id: uuid.UUID | None
-
-
-def _ending_tenant(
-    grant: UpstreamTokenSet | None, unread: _UnreadGrant | None
-) -> tuple[uuid.UUID | None, str]:
-    """The tenant a grant's ending is recorded in, and what its detail says of it before
-    the rest: a record's own tenant, as ever, or an unreadable grant's (#169), whose
-    detail says when it names none (`tenant=unknown`, as a purge's does: #142)."""
-    if unread is None:
-        return getattr(grant, "tenant_id", None), ""
-    return unread.tenant_id, "" if unread.tenant_id is not None else f"{UNATTRIBUTED} "
-
-
 class _GrantLock:
     """`_one_redemption`'s lock: one transaction holding the advisory lock for
     the handle, committed or rolled back — either releases it — when the
@@ -957,7 +939,7 @@ class _GrantLock:
         self._handle = handle
         self._session = None
 
-    async def __aenter__(self) -> None:
+    async def __aenter__(self) -> AsyncSession:
         self._session = get_sessionmaker()()
         # The key is derived here, not by `hashtext` in SQL: the handle is a
         # secret (an authorization code), and the engine's DEBUG log would
@@ -968,6 +950,7 @@ class _GrantLock:
             ),
             {"namespace": GRANT_LOCK_NAMESPACE, "key": _lock_key(self._handle)},
         )
+        return self._session
 
     async def __aexit__(self, exc_type, exc, tb) -> bool:
         assert self._session is not None
@@ -2648,27 +2631,31 @@ class SerialboxOAuthProxy(OAuthProxy):
         provider is not asked to revoke anything: it is not the configured one. A
         token behind which nothing remains ends nothing and writes nothing."""
         grant: UpstreamTokenSet | None = None
-        unread: _UnreadGrant | None = None
         mapping = await self._jti_mapping_store.get(key=jti)
         if mapping is not None:
-            async with _GrantLock(mapping.upstream_token_id):
+            async with _GrantLock(mapping.upstream_token_id) as session:
                 grant = await self._upstream_token_store.get(key=mapping.upstream_token_id)
                 if grant is None:
-                    # A record this instance cannot read is ended too (#169).
-                    unread = await self._unread_grant(mapping.upstream_token_id)
+                    await self._record_unread_ending(
+                        session,
+                        mapping.upstream_token_id,
+                        binding,
+                        client_id,
+                        target=target,
+                        reason=f"ended_by={ENDED_BY_BINDING_CHANGE}",
+                    )
                 await self._upstream_token_store.delete(key=mapping.upstream_token_id)
                 await self._jti_mapping_store.delete(key=jti)
         if refresh_hash is not None:
             await self._refresh_token_store.delete(key=refresh_hash)
-        if grant is None and unread is None:
+        if grant is None:
             return
-        tenant_id, unknown = _ending_tenant(grant, unread)
+        tenant_id = getattr(grant, "tenant_id", None)
         await self._record(
             audit.MCP_GRANT_REVOKED,
             principal=_binding_principal(binding, tenant_id),
             detail=(
-                f"client={audit.external_reference(client_id)} "
-                f"{unknown}ended_by={ENDED_BY_BINDING_CHANGE}"
+                f"client={audit.external_reference(client_id)} ended_by={ENDED_BY_BINDING_CHANGE}"
             ),
             target=target,
         )
@@ -2836,19 +2823,33 @@ class SerialboxOAuthProxy(OAuthProxy):
             return None
         return RefreshToken(token=token, client_id=str(payload.get("client_id") or ""), scopes=[])
 
-    async def _unread_grant(self, grant_id: str) -> _UnreadGrant | None:
-        """A grant whose record the proxy found none of, under the grant's lock, before
-        its row is deleted: `None` when no live row holds it, and otherwise a grant whose
-        record this instance cannot read (#169), which is ended like any other. Its
-        ending names the tenant the purge would name for the same row: the one the row
-        stores beside the record, read by the purge's own reader (`oidc`'s, #124 and
-        #143), or none, which the ending says (`tenant=unknown`, #142). Its client is
-        the presented token's, as for any revocation."""
+    async def _record_unread_ending(
+        self,
+        session: AsyncSession,
+        grant_id: str,
+        binding: IdentityBinding,
+        client_id: str,
+        *,
+        target: str,
+        reason: str,
+    ) -> bool:
+        """Only a live unreadable row ends (#169). Stage its event before deleting
+        the row, in the grant lock's transaction: the purge's resolver holds the
+        tenant through the insert at lock exit (#177). The token supplies the client."""
         if not await self._state_store.holds_live(GRANT_COLLECTION, grant_id):
-            return None
-        async with session_scope() as session:
-            attribution = await stored_attribution_of(session, grant_id)
-        return _UnreadGrant(tenant_id=attribution.tenant_id if attribution else None)
+            return False
+        attribution = await stored_attribution_of(session, grant_id)
+        tenant_id = attribution.tenant_id
+        unknown = "" if tenant_id is not None else f"{UNATTRIBUTED} "
+        await audit.record_event(
+            session,
+            audit.MCP_GRANT_REVOKED,
+            principal=_binding_principal(binding, tenant_id),
+            request=_current_request(),
+            target=target,
+            detail=f"client={audit.external_reference(client_id)} {unknown}{reason}",
+        )
+        return True
 
     async def revoke_token(self, token: AccessToken | RefreshToken) -> None:
         """RFC 7009 §2.1 for the grant: whichever half is presented — located
@@ -2861,8 +2862,8 @@ class SerialboxOAuthProxy(OAuthProxy):
         row."""
         presented = "refresh_token" if isinstance(token, RefreshToken) else "access_token"
         handle = self._grant_handle(token)
+        unread = False
         grant: UpstreamTokenSet | None = None
-        unread: _UnreadGrant | None = None
         if handle is not None:
             jti, binding = handle
             mapping = await self._jti_mapping_store.get(key=jti)
@@ -2870,10 +2871,17 @@ class SerialboxOAuthProxy(OAuthProxy):
                 # Under the grant's lock, so a refresh at the provider with
                 # this record in hand writes after this — into a record that
                 # is gone, which the gate refuses — never over it.
-                async with _GrantLock(mapping.upstream_token_id):
+                async with _GrantLock(mapping.upstream_token_id) as session:
                     grant = await self._upstream_token_store.get(key=mapping.upstream_token_id)
                     if grant is None:
-                        unread = await self._unread_grant(mapping.upstream_token_id)
+                        unread = await self._record_unread_ending(
+                            session,
+                            mapping.upstream_token_id,
+                            binding,
+                            token.client_id,
+                            target=f"{MCP_MOUNT}/revoke",
+                            reason=f"presented={presented}",
+                        )
                     await self._upstream_token_store.delete(key=mapping.upstream_token_id)
                     await self._jti_mapping_store.delete(key=jti)
             else:
@@ -2884,21 +2892,17 @@ class SerialboxOAuthProxy(OAuthProxy):
             # Its own hash entry; not what serializes a concurrent refresh — the
             # mapping and the record, under the lock, are — so outside it.
             await self._refresh_token_store.delete(key=_hash_token(token.token))
-        if handle is None or (grant is None and unread is None):
+        if unread:
+            log.info("MCP OAuth: a grant record could not be read; ended locally only")
+        if handle is None or grant is None:
             return
-        tenant_id, unknown = _ending_tenant(grant, unread)
+        tenant_id = getattr(grant, "tenant_id", None)
         await self._record(
             audit.MCP_GRANT_REVOKED,
             principal=_binding_principal(handle[1], tenant_id),
-            detail=(
-                f"client={audit.external_reference(token.client_id)} {unknown}presented={presented}"
-            ),
+            detail=f"client={audit.external_reference(token.client_id)} presented={presented}",
             target=f"{MCP_MOUNT}/revoke",
         )
-        if grant is None:
-            # Nothing of the record could be read, so nothing to ask the provider.
-            log.info("MCP OAuth: a grant record could not be read; ended locally only")
-            return
         await self._revoke_upstream(grant)
 
     def _grant_handle(
