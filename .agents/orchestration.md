@@ -124,7 +124,7 @@ in `.agents/testing-and-review.md` → "Which reviewer" once it has one.
 | --- | --- | --- |
 | Orchestrator | Claude Fable 5.2, high | The loop, triage, the shape of the work |
 | Implementer | Claude Opus 5.5, high | Every issue with code in it; the default |
-| Second implementer | GPT-6.3 Astra through Codex, high | An issue with code in it, when the orchestrator or the owner picks it over the default (seated by the owner on 2026-12-14, after #177 and #235) |
+| Second implementer | GPT-6.3 Astra through Codex, high | The hardest issues with code in them, under the rule below; never UI design (seated by the owner on 2026-12-14, after #177 and #235) |
 | Design and spec work | Claude Fable 5.2, high | Issues whose work is deciding what to build (the schema design), under the rule below for moving work up to Fable |
 | Briefed reviewer | GPT-6.1 Sol through Codex, high | Every briefed round on a PR a Claude model wrote |
 | Briefed reviewer for the second implementer | Claude Opus 5.5, high | Every briefed round on a PR GPT-6.3 Astra wrote |
@@ -135,6 +135,17 @@ in `.agents/testing-and-review.md` → "Which reviewer" once it has one.
   implementer's PR is reviewed by Sol, and Astra's by Opus. Keep that true when a seat
   changes. On Astra's PR the Codex connector is from the author's family: its passes
   are still asked for and answered, and they are never the outside read.
+- **Give an issue to Astra** when it is among the hardest in the wave: a shared
+  mechanism with several writers, a concurrency or ordering defect, a class sweep
+  across layers, work the default implementer's PR has already struggled with. It is
+  meant to be in Fable's league, so it isn't spent on routine issues for their own
+  sake. Usage counts too: the Claude allowance runs short by the end of a week and the
+  Codex one doesn't, so when a hard issue could go to either, and when Claude usage is
+  tight, lean to Astra. Its briefed rounds still cost Opus.
+- **UI design stays with Claude models** until Astra has a record there: a screen, a
+  component, `docs/design.md`, anything whose work is how the interface looks or
+  behaves. Backend work behind a screen can be Astra's. The owner lifts this, not the
+  orchestrator.
 - **Astra's settings:** `t3_thread_launch` with instance `codex`, model
   `gpt-6.3-astra`, option `reasoningEffort: high`. Its brief says not to end the turn
   when the PR opens: its first run here did (#177).
