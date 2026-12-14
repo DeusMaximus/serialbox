@@ -396,14 +396,21 @@ mechanism.
     tells an operator to run: the others in `backend/` run from a checkout, for CI, the
     release gate or a developer.
 
-    **The OIDC rebind** (#235) keeps a service refusal in its own words. A failure
-    to connect, including a refusal by the database server, points to the database
-    and its settings. A lost connection points to `list-principals` to check the
-    binding, since the commit may have gone through. Only a data or constraint error
-    advises checking stored sign-in state. An unexpected failure gets a fixed
-    sentence. If the provider step raises after commit, the command reports the
-    local counts and next step, marks the provider count unknown, warns on standard
-    error and exits 1. None prints the underlying exception's message, frames or type.
+    **The OIDC rebind** (#235) keeps a service refusal in its own words. At
+    connection setup, an OS error, a raw Postgres error, an asyncpg client
+    configuration error or a wrapped disconnect points to the database and its
+    settings. A later disconnect directs the operator to `list-principals`: retry
+    with the same arguments if the original binding remains. If it is clear,
+    skip the retry, note that this run did not ask the provider to revoke purged
+    grants and follow the sign-in mode's next step. The current binding alone
+    cannot prove a commit. Only a data or constraint error advises checking
+    stored sign-in state. An unexpected failure writes a fixed sentence to
+    standard error followed by the exception's frames and type, chains and groups
+    included as above, and exits 1. If rendering fails, the sentence stands alone.
+    If the provider step raises after commit, the command reports the local counts
+    and next step, marks the provider count unknown, warns on standard error and
+    exits 1. Only the unexpected failure prints frames and type. None prints an
+    underlying exception's message, arguments or notes.
 
     **What the api process writes outside the logging module** is held the same way
     (#79, `app/log_hygiene.py`). It is installed with the record factory, by `app.main`

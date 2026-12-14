@@ -73,6 +73,7 @@ from datetime import UTC, datetime, timedelta
 import asyncpg
 from sqlalchemy.exc import DataError, DBAPIError, IntegrityError
 
+from app import log_hygiene
 from app.config import counts_back_from_now, days_written, get_settings
 from app.db import get_sessionmaker
 from app.exceptions import InvalidInputError
@@ -86,26 +87,38 @@ _UNREACHABLE = (
 )
 _DISCONNECTED = (
     "Lost the database connection during the OIDC rebind. "
-    "Once reconnected, run `list-principals` to check the binding."
+    "Once the database is reachable, run `list-principals` and check the intended "
+    "administrator. If the original binding is still in place, retry `rebind-oidc` "
+    "with the same arguments. If the binding is clear, do not retry. This run did "
+    "not ask the provider to revoke any purged grants. "
 )
 
 
-def _rebind_failure(error: Exception) -> str:
+def _rebind_failure(error: Exception, *, mode: str, checkout: bool = False) -> str:
     """Only a data or constraint error warrants advice about stored state (#235).
     SQLAlchemy wraps a statement's asyncpg error in its adapter's error, then
     DBAPIError. The driver can quote a row even with parameters hidden (#177)."""
     driver = error
+    invalidated = isinstance(error, DBAPIError) and error.connection_invalidated
     if isinstance(error, DBAPIError):
-        if error.connection_invalidated:
-            return _DISCONNECTED
         driver = getattr(error.orig, "__cause__", None)
-    if isinstance(driver, (ConnectionError, asyncpg.PostgresConnectionError)):
-        return _DISCONNECTED
+    if invalidated or isinstance(driver, (ConnectionError, asyncpg.PostgresConnectionError)):
+        # The dialect can lose the connection during its own first statements,
+        # before the service runs. Only a later loss could hide a commit.
+        if checkout:
+            return _UNREACHABLE
+        return _DISCONNECTED + REBIND_NEXT[mode]
     if isinstance(error, (DataError, IntegrityError)) or isinstance(
         driver, (asyncpg.DataError, asyncpg.IntegrityConstraintViolationError)
     ):
         return "Could not complete the OIDC rebind. Check the stored sign-in state."
-    return "An unexpected error occurred during the OIDC rebind."
+    # The API's renderer needs neither the record factory nor the process hooks.
+    # If rendering itself fails, never let the interpreter print either exception.
+    sentence = "An unexpected error occurred during the OIDC rebind."
+    try:
+        return sentence + "\n" + log_hygiene._frames(error)
+    except Exception:
+        return sentence
 
 
 async def _rebind_oidc(
@@ -119,15 +132,19 @@ async def _rebind_oidc(
             # Only here does a plain OSError mean a failed connection.
             try:
                 await session.connection()
-            except (OSError, asyncpg.PostgresError):
+            except (OSError, asyncpg.PostgresError, asyncpg.ClientConfigurationError):
                 raise auth_service.RecoveryError(_UNREACHABLE) from None
+            except DBAPIError as exc:
+                raise auth_service.RecoveryError(
+                    _rebind_failure(exc, mode=settings.auth_mode, checkout=True)
+                ) from None
             outcome = await oidc_service.recovery_rebind_oidc(
                 session, settings=settings, principal_id=principal_id
             )
     except auth_service.RecoveryError:
         raise
     except Exception as exc:
-        raise auth_service.RecoveryError(_rebind_failure(exc)) from None
+        raise auth_service.RecoveryError(_rebind_failure(exc, mode=settings.auth_mode)) from None
     # After the commit and outside the write gate: the provider is asked, best effort.
     try:
         revoked_upstream = await oidc_service.revoke_purged_grants_upstream(

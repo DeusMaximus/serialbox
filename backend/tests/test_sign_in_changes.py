@@ -85,7 +85,7 @@ from sqlalchemy import select
 from sqlalchemy import text as sa_text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DataError, DBAPIError, IntegrityError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app import config, error_codes
@@ -3515,7 +3515,10 @@ UNREACHABLE = (
 )
 DISCONNECTED = (
     "Lost the database connection during the OIDC rebind. "
-    "Once reconnected, run `list-principals` to check the binding.\n"
+    "Once the database is reachable, run `list-principals` and check the intended "
+    "administrator. If the original binding is still in place, retry `rebind-oidc` "
+    "with the same arguments. If the binding is clear, do not retry. This run did "
+    "not ask the provider to revoke any purged grants. "
 )
 STORED = "Could not complete the OIDC rebind. Check the stored sign-in state.\n"
 UNEXPECTED = "An unexpected error occurred during the OIDC rebind.\n"
@@ -3562,8 +3565,12 @@ def _lost_connection(message):
         ("connect", asyncpg.CannotConnectNowError, UNREACHABLE),
         ("connect", asyncpg.InvalidPasswordError, UNREACHABLE),
         ("connect", asyncpg.TooManyConnectionsError, UNREACHABLE),
+        ("connect", asyncpg.ClientConfigurationError, UNREACHABLE),
+        ("connect", TypeError, UNEXPECTED),
         ("connect", RuntimeError, UNEXPECTED),
-        ("checkout", asyncpg.ConnectionDoesNotExistError, DISCONNECTED),
+        ("codec", asyncpg.ConnectionDoesNotExistError, UNREACHABLE),
+        ("checkout", asyncpg.ConnectionDoesNotExistError, UNREACHABLE),
+        ("invalidated", _lost_connection, UNREACHABLE),
         ("checkout", asyncpg.CheckViolationError, STORED),
         ("checkout", asyncpg.DataError, STORED),
         ("checkout", asyncpg.PostgresSyntaxError, UNEXPECTED),
@@ -3586,8 +3593,12 @@ def _lost_connection(message):
         "starting",
         "credentials",
         "too-many-connections",
+        "configuration",
+        "connect-type-error",
         "connect-bug",
+        "codec-disconnect",
         "checkout-disconnect",
+        "checkout-invalidated",
         "checkout-constraint",
         "checkout-data",
         "checkout-syntax",
@@ -3607,18 +3618,27 @@ def test_rebind_failure_sentence(monkeypatch, where, error, expected):
     """The adapter wraps statement errors even during checkout (the dialect's
     first prepare), whereas the driver's own connect raises raw errors."""
 
+    _in_mode(monkeypatch, "local", _provider())
+    row = "Failing row contains (private-row-235)"
+    cause = ValueError("private-cause-235")
+    failure = error(row)
+    failure.add_note("private-note-235")
+
     async def fail(*args, **kwargs):
-        raise error("Failing row contains (private-row-235)") from ValueError("private-cause-235")
+        raise failure from cause
 
     if where == "connect":
         monkeypatch.setattr(asyncpg, "connect", fail)
-    elif where == "checkout":
+    elif where == "invalidated":
+        monkeypatch.setattr(AsyncSession, "connection", fail)
+    elif where in ("checkout", "codec"):
         # The suite's database guard already used the app's engine. Give the
         # command a fresh dialect for its first-connect SQL, as in a new process.
         engine = create_async_engine(get_engine().url, poolclass=NullPool)
         maker = async_sessionmaker(engine)
         monkeypatch.setattr(recovery, "get_sessionmaker", lambda: maker)
-        monkeypatch.setattr(asyncpg.Connection, "prepare", fail)
+        method = "prepare" if where == "checkout" else "set_type_codec"
+        monkeypatch.setattr(asyncpg.Connection, method, fail)
     elif where == "statement":
         rebind = oidc.recovery_rebind_oidc
 
@@ -3631,7 +3651,18 @@ def test_rebind_failure_sentence(monkeypatch, where, error, expected):
         monkeypatch.setattr(oidc, "recovery_rebind_oidc", at_service)
     else:
         monkeypatch.setattr(oidc, "recovery_rebind_oidc", fail)
-    assert _command(["rebind-oidc"]) == (1, "", expected)
+    code, out, err = _command(["rebind-oidc"])
+    assert (code, out) == (1, "")
+    if expected == UNEXPECTED:
+        assert err.startswith(UNEXPECTED + "builtins.ValueError: <omitted>\n")
+        assert "The above exception was the direct cause" in err
+        assert "in _rebind_oidc" in err and "in fail" in err
+        assert f".{error.__name__}: <omitted>\n" in err
+        assert "private-" not in err and "[SQL:" not in err
+    elif expected == DISCONNECTED:
+        assert err == DISCONNECTED + REBIND_NEXT["local"] + "\n"
+    else:
+        assert err == expected
 
 
 @pytest.mark.parametrize("mode", ["local", "oidc"])
@@ -3663,3 +3694,122 @@ async def test_rebind_provider_failure_after_commit(monkeypatch, mode, error):
             await session.scalars(select(SessionRow).filter_by(principal_id=admin.id))
         ).all()
         assert len(sessions) == 2 and all(s.revoked_at is not None for s in sessions)
+
+
+@pytest.mark.parametrize("mode", ["local", "oidc"])
+@pytest.mark.parametrize("committed", [False, True])
+async def test_rebind_lost_commit_reply(monkeypatch, mode, committed):
+    """The same disconnect on either side of a real commit. Only the operator
+    can check the intended administrator once the database is reachable."""
+    fake = _provider()
+    await _populated_in_flight(fake, mode)
+    _in_mode(monkeypatch, mode, fake)
+    handed = _provider_step_recorded(monkeypatch)
+    async with get_sessionmaker()() as session:
+        (admin,) = await tenancy.administrators(session)
+
+    commit = AsyncSession.commit
+
+    async def lose_reply(session):
+        if committed:
+            await commit(session)
+        raise ConnectionResetError("private-commit-235")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(AsyncSession, "commit", lose_reply)
+        result = await asyncio.to_thread(_command, ["rebind-oidc"])
+    assert not handed
+    code, listed, err = await asyncio.to_thread(_command, ["list-principals"])
+    assert (code, err) == (0, "")
+    (row,) = (line for line in listed.splitlines() if line.startswith(str(admin.id)))
+    assert ("oidc_bound=no" if committed else "oidc_bound=yes") in row
+    records = {GRANT_COLLECTION, CODE_COLLECTION}
+    assert await _collections() & records == (set() if committed else records)
+    assert result == (1, "", DISCONNECTED + REBIND_NEXT[mode] + "\n")
+
+
+def test_rebind_unexpected_group_as_a_process():
+    """The actual CLI's stderr, including an implicit context and a member's
+    explicit cause. No installed API hooks, SQL, parameters, notes or messages."""
+    assert not reaches_the_configured(os.environ)
+    probe = """
+import logging, sys, threading, traceback, warnings
+import asyncpg
+from sqlalchemy.exc import DBAPIError
+
+def hooks():
+    return (logging.getLogRecordFactory(), sys.excepthook, sys.unraisablehook,
+            threading.excepthook, warnings.showwarning, traceback.print_exc,
+            logging.Handler.handleError)
+
+original = hooks()
+from app.auth import recovery
+
+class Bug(Exception):
+    def __str__(self):
+        return "private-str-235"
+    def __repr__(self):
+        return "private-repr-235"
+
+def member():
+    try:
+        raise ValueError("private-cause-235")
+    except ValueError as cause:
+        nested = Bug("private-args-235")
+        nested.add_note("private-member-note-235")
+        raise nested from cause
+
+async def fail(*args, **kwargs):
+    try:
+        member()
+    except Bug as caught:
+        first = caught
+    try:
+        raise KeyError("private-context-235")
+    except KeyError:
+        sql = DBAPIError(
+            "private-sql-235", ("private-parameter-235",), RuntimeError("private-row-235")
+        )
+        group = ExceptionGroup("private-group-235", [first, sql])
+        group.add_note("private-group-note-235")
+        raise group
+
+asyncpg.connect = fail
+try:
+    recovery.main(["rebind-oidc"])
+finally:
+    assert "app.main" not in sys.modules and hooks() == original
+"""
+    run = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, timeout=60)
+    assert (run.returncode, run.stdout) == (1, "")
+    err = run.stderr
+    assert err.startswith(UNEXPECTED + "Traceback (most recent call last):\n")
+    assert "private-" not in err and "[SQL:" not in err and "[parameters:" not in err
+    for frame in ("in _rebind_oidc", "in fail", "in member"):
+        assert frame in err
+    offset = 0
+    for text in (
+        "builtins.KeyError: <omitted>",
+        "During handling of the above exception, another exception occurred:",
+        "builtins.ExceptionGroup: <omitted>",
+        "builtins.ValueError: <omitted>",
+        "The above exception was the direct cause of the following exception:",
+        "__main__.Bug: <omitted>",
+        "sqlalchemy.exc.DBAPIError: <omitted>",
+    ):
+        offset = err.index(text, offset) + len(text)
+
+
+def test_rebind_renderer_failure(monkeypatch):
+    """A failure of the diagnostic must never expose either exception."""
+    from app import log_hygiene
+
+    async def fail(*args, **kwargs):
+        raise RuntimeError("private-row-235")
+
+    def broken(error):
+        raise LookupError("private-renderer-235")
+
+    monkeypatch.setattr(oidc, "recovery_rebind_oidc", fail)
+    monkeypatch.setattr(log_hygiene, "_frames", broken)
+    assert _command(["rebind-oidc"]) == (1, "", UNEXPECTED)

@@ -11106,7 +11106,11 @@ CASES += [
 # constraint errors warrant the stored-state advice that #177 still holds.
 _SENTENCE235 = _SIC + "test_rebind_failure_sentence"
 _CASE235 = "rebind_failure_sentence"
-_UNEXPECTED235 = 'return "An unexpected error occurred during the OIDC rebind."'
+_UNEXPECTED235 = 'return sentence + "\\n" + log_hygiene._frames(error)'
+_CONNECT235 = "except (OSError, asyncpg.PostgresError, asyncpg.ClientConfigurationError):"
+_PROVIDER235 = "    except Exception:\n        # The rebind committed."
+_LOST235 = _SIC + "test_rebind_lost_commit_reply"
+_GROUP235 = _SIC + "test_rebind_unexpected_group_as_a_process"
 CASES += [
     (
         "rebind235-unreachable-as-state",
@@ -11136,8 +11140,8 @@ CASES += [
     (
         "rebind235-ignore-disconnect",
         _RECOVERY119,
-        "if error.connection_invalidated:",
-        "if False:",
+        "if invalidated or isinstance(driver,",
+        "if isinstance(driver,",
         _CASE235,
         (_SENTENCE235 + "[invalidated]",),
     ),
@@ -11168,8 +11172,8 @@ CASES += [
     (
         "rebind235-server-refusal-as-bug",
         _RECOVERY119,
-        "except (OSError, asyncpg.PostgresError):",
-        "except (OSError, asyncpg.CannotConnectNowError):",
+        _CONNECT235,
+        "except (OSError, asyncpg.CannotConnectNowError, asyncpg.ClientConfigurationError):",
         "rebind_server_refuses_connection",
         tuple(
             _SIC + f"test_rebind_server_refuses_connection[{missing}]"
@@ -11179,7 +11183,7 @@ CASES += [
     (
         "rebind235-all-checkout-errors-unreachable",
         _RECOVERY119,
-        "except (OSError, asyncpg.PostgresError):",
+        _CONNECT235,
         "except Exception:",
         _CASE235,
         (_SENTENCE235 + "[connect-bug]", _SENTENCE235 + "[checkout-constraint]"),
@@ -11187,8 +11191,8 @@ CASES += [
     (
         "rebind235-provider-oserror-only",
         _RECOVERY119,
-        "    except Exception:\n",
-        "    except OSError:\n",
+        _PROVIDER235,
+        _PROVIDER235.replace("Exception", "OSError"),
         "rebind_provider_failure_after_commit",
         (_SIC + "test_rebind_provider_failure_after_commit[asyncio-TypeError-oidc]",),
     ),
@@ -11209,6 +11213,78 @@ CASES += [
         "        provider = (\n",
         "rebind_provider_failure_after_commit",
         (_SIC + "test_rebind_provider_failure_after_commit[asyncio-ConnectionError-oidc]",),
+    ),
+    (
+        "rebind235-no-frames",
+        _RECOVERY119,
+        _UNEXPECTED235,
+        "return sentence",
+        "rebind_unexpected_group_as_a_process",
+        (_GROUP235,),
+    ),
+    (
+        "rebind235-unfiltered-frames",
+        _RECOVERY119,
+        _UNEXPECTED235,
+        'return sentence + "\\n" + "".join(__import__("traceback").format_exception(error))',
+        "rebind_unexpected_group_as_a_process",
+        (_GROUP235,),
+    ),
+    (
+        "rebind235-renderer-failure",
+        _RECOVERY119,
+        "    except Exception:\n        return sentence",
+        "    except Exception:\n        return str(sys.exception())",
+        "rebind_renderer_failure",
+        (_SIC + "test_rebind_renderer_failure",),
+    ),
+    (
+        "rebind235-checkout-disconnect",
+        _RECOVERY119,
+        "if checkout:",
+        "if False:",
+        _CASE235,
+        (_SENTENCE235 + "[checkout-disconnect]", _SENTENCE235 + "[checkout-invalidated]"),
+    ),
+    (
+        "rebind235-configuration-as-bug",
+        _RECOVERY119,
+        _CONNECT235,
+        "except (OSError, asyncpg.PostgresError):",
+        _CASE235,
+        (_SENTENCE235 + "[configuration]",),
+    ),
+    (
+        "rebind235-retry-bound",
+        _RECOVERY119,
+        "retry `rebind-oidc` ",
+        "do not retry `rebind-oidc` ",
+        "rebind_lost_commit_reply",
+        (_LOST235 + "[asyncio-False-local]",),
+    ),
+    (
+        "rebind235-retry-clear",
+        _RECOVERY119,
+        "If the binding is clear, do not retry.",
+        "If the binding is clear, retry.",
+        "rebind_lost_commit_reply",
+        (_LOST235 + "[asyncio-True-oidc]",),
+    ),
+    (
+        "rebind235-lost-provider",
+        _RECOVERY119,
+        "not ask the provider to revoke any purged grants.",
+        "ask the provider to revoke any purged grants.",
+        "rebind_lost_commit_reply",
+        (_LOST235 + "[asyncio-True-local]",),
+    ),
+    (
+        "rebind235-lost-next",
+        _RECOVERY119,
+        "return _DISCONNECTED + REBIND_NEXT[mode]",
+        "return _DISCONNECTED",
+        "rebind_lost_commit_reply",
+        (_LOST235 + "[asyncio-True-oidc]",),
     ),
 ]
 
