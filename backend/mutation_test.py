@@ -11182,7 +11182,7 @@ CASES += [
         "except (OSError, asyncpg.PostgresError):",
         "except Exception:",
         _CASE235,
-        (_SENTENCE235 + "[connect-bug]", _SENTENCE235 + "[constraint]"),
+        (_SENTENCE235 + "[connect-bug]", _SENTENCE235 + "[checkout-constraint]"),
     ),
     (
         "rebind235-provider-oserror-only",

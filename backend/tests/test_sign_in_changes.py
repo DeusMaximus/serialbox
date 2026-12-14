@@ -85,6 +85,8 @@ from sqlalchemy import select
 from sqlalchemy import text as sa_text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DataError, DBAPIError, IntegrityError
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
 from app import config, error_codes
 from app.auth import administrator, credentials, recovery
@@ -101,7 +103,7 @@ from app.auth.mcp_oauth_state import (
 from app.auth.sessions import PLAIN_COOKIE_NAME
 from app.auth.setup_token import setup_token_state
 from app.config import Settings
-from app.db import get_sessionmaker, session_scope
+from app.db import get_engine, get_sessionmaker, session_scope
 from app.main import create_app
 from app.models import (
     AuditLog,
@@ -3561,6 +3563,10 @@ def _lost_connection(message):
         ("connect", asyncpg.InvalidPasswordError, UNREACHABLE),
         ("connect", asyncpg.TooManyConnectionsError, UNREACHABLE),
         ("connect", RuntimeError, UNEXPECTED),
+        ("checkout", asyncpg.ConnectionDoesNotExistError, DISCONNECTED),
+        ("checkout", asyncpg.CheckViolationError, STORED),
+        ("checkout", asyncpg.DataError, STORED),
+        ("checkout", asyncpg.PostgresSyntaxError, UNEXPECTED),
         ("statement", asyncpg.ConnectionDoesNotExistError, DISCONNECTED),
         ("statement", asyncpg.CheckViolationError, STORED),
         ("statement", asyncpg.DataError, STORED),
@@ -3581,6 +3587,10 @@ def _lost_connection(message):
         "credentials",
         "too-many-connections",
         "connect-bug",
+        "checkout-disconnect",
+        "checkout-constraint",
+        "checkout-data",
+        "checkout-syntax",
         "disconnect",
         "constraint",
         "data",
@@ -3602,8 +3612,23 @@ def test_rebind_failure_sentence(monkeypatch, where, error, expected):
 
     if where == "connect":
         monkeypatch.setattr(asyncpg, "connect", fail)
-    elif where == "statement":
+    elif where == "checkout":
+        # The suite's database guard already used the app's engine. Give the
+        # command a fresh dialect for its first-connect SQL, as in a new process.
+        engine = create_async_engine(get_engine().url, poolclass=NullPool)
+        maker = async_sessionmaker(engine)
+        monkeypatch.setattr(recovery, "get_sessionmaker", lambda: maker)
         monkeypatch.setattr(asyncpg.Connection, "prepare", fail)
+    elif where == "statement":
+        rebind = oidc.recovery_rebind_oidc
+
+        async def at_service(*args, **kwargs):
+            # Install only now so a first-connect statement cannot speak for
+            # the rebind's own first statement, which takes the write gate.
+            monkeypatch.setattr(asyncpg.Connection, "prepare", fail)
+            return await rebind(*args, **kwargs)
+
+        monkeypatch.setattr(oidc, "recovery_rebind_oidc", at_service)
     else:
         monkeypatch.setattr(oidc, "recovery_rebind_oidc", fail)
     assert _command(["rebind-oidc"]) == (1, "", expected)
