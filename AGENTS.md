@@ -396,6 +396,12 @@ mechanism.
     tells an operator to run: the others in `backend/` run from a checkout, for CI, the
     release gate or a developer.
 
+    **The OIDC rebind** (#235) keeps a service refusal in its own words. A failure
+    to reach the database says so. Only a data or constraint error advises checking
+    stored sign-in state. An unexpected failure gets a fixed sentence, and one at
+    the provider after commit says the binding was cleared. None of these failures
+    prints the underlying exception's message, frames or type.
+
     **What the api process writes outside the logging module** is held the same way
     (#79, `app/log_hygiene.py`). It is installed with the record factory, by `app.main`
     alone and before it imports anything else (#84), so the `migrate` service and the

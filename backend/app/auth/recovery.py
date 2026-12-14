@@ -70,6 +70,9 @@ import sys
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import asyncpg
+from sqlalchemy.exc import DataError, DBAPIError, IntegrityError
+
 from app.config import counts_back_from_now, days_written, get_settings
 from app.db import get_sessionmaker
 from app.exceptions import InvalidInputError
@@ -77,24 +80,53 @@ from app.services import audit as audit_service
 from app.services import auth as auth_service
 from app.services import oidc as oidc_service
 
+_UNREACHABLE = "Could not reach the database for the OIDC rebind."
+
+
+def _rebind_failure(error: Exception) -> str:
+    """Only a data or constraint error warrants advice about stored state (#235).
+    SQLAlchemy wraps a statement's asyncpg error in its adapter's error, then
+    DBAPIError. The driver can quote a row even with parameters hidden (#177)."""
+    driver = error
+    if isinstance(error, DBAPIError):
+        if error.connection_invalidated:
+            return _UNREACHABLE
+        driver = getattr(error.orig, "__cause__", None)
+    if isinstance(driver, (ConnectionError, asyncpg.PostgresConnectionError)):
+        return _UNREACHABLE
+    if isinstance(error, (DataError, IntegrityError)) or isinstance(
+        driver, (asyncpg.DataError, asyncpg.IntegrityConstraintViolationError)
+    ):
+        return "Could not complete the OIDC rebind. Check the stored sign-in state."
+    return "An unexpected error occurred during the OIDC rebind."
+
 
 async def _rebind_oidc(principal_id: uuid.UUID | None) -> tuple[oidc_service.RebindOutcome, int]:
     settings = get_settings()
-    async with get_sessionmaker()() as session:
-        try:
+    try:
+        async with get_sessionmaker()() as session:
+            # Check out the same connection the service will use. Only here does
+            # a plain OSError (e.g. several addresses failed) mean connect failed.
+            try:
+                await session.connection()
+            except (OSError, asyncpg.CannotConnectNowError):
+                raise auth_service.RecoveryError(_UNREACHABLE) from None
             outcome = await oidc_service.recovery_rebind_oidc(
                 session, settings=settings, principal_id=principal_id
             )
-        except auth_service.RecoveryError:
-            raise
-        except Exception:
-            # The driver's detail can quote a stored row even with parameters hidden.
-            # Keep the provider step after commit outside this refusal (#177).
-            raise auth_service.RecoveryError(
-                "Could not complete the OIDC rebind. Check the stored sign-in state."
-            ) from None
+    except auth_service.RecoveryError:
+        raise
+    except Exception as exc:
+        raise auth_service.RecoveryError(_rebind_failure(exc)) from None
     # After the commit and outside the write gate: the provider is asked, best effort.
-    revoked_upstream = await oidc_service.revoke_purged_grants_upstream(settings, outcome.upstream)
+    try:
+        revoked_upstream = await oidc_service.revoke_purged_grants_upstream(
+            settings, outcome.upstream
+        )
+    except Exception:
+        raise auth_service.RecoveryError(
+            "OIDC binding cleared. Could not confirm revocation at the provider."
+        ) from None
     return outcome, revoked_upstream
 
 

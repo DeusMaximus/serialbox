@@ -11095,10 +11095,75 @@ CASES += [
     (
         "ending177-recovery-driver-message",
         _RECOVERY119,
-        '                "Could not complete the OIDC rebind. Check the stored sign-in state."\n',
-        "                str(sys.exception())\n",
+        'return "Could not complete the OIDC rebind. Check the stored sign-in state."',
+        "return str(sys.exception())",
         "rebind_refuses_a_failed_purge",
         (_SIC + "test_rebind_refuses_a_failed_purge_in_its_own_words",),
+    ),
+]
+
+# #235: the same quoted row can accompany any failure. Only data and
+# constraint errors warrant the stored-state advice that #177 still holds.
+_SENTENCE235 = _SIC + "test_rebind_failure_sentence"
+_CASE235 = "rebind_failure_sentence"
+_UNEXPECTED235 = 'return "An unexpected error occurred during the OIDC rebind."'
+CASES += [
+    (
+        "rebind235-unreachable-as-state",
+        _RECOVERY119,
+        "raise auth_service.RecoveryError(_UNREACHABLE) from None",
+        'raise auth_service.RecoveryError("Could not complete the OIDC rebind. '
+        'Check the stored sign-in state.") from None',
+        "rebind_unreachable_database",
+        (_SIC + "test_rebind_unreachable_database",),
+    ),
+    (
+        "rebind235-connect-message",
+        _RECOVERY119,
+        "raise auth_service.RecoveryError(_UNREACHABLE) from None",
+        "raise auth_service.RecoveryError(str(sys.exception())) from None",
+        _CASE235,
+        (_SENTENCE235 + "[refused]",),
+    ),
+    (
+        "rebind235-ignore-driver",
+        _RECOVERY119,
+        'driver = getattr(error.orig, "__cause__", None)',
+        "driver = error.orig",
+        _CASE235,
+        (_SENTENCE235 + "[disconnect]", _SENTENCE235 + "[data]"),
+    ),
+    (
+        "rebind235-ignore-disconnect",
+        _RECOVERY119,
+        "if error.connection_invalidated:",
+        "if False:",
+        _CASE235,
+        (_SENTENCE235 + "[invalidated]",),
+    ),
+    (
+        "rebind235-bug-as-state",
+        _RECOVERY119,
+        _UNEXPECTED235,
+        'return "Could not complete the OIDC rebind. Check the stored sign-in state."',
+        _CASE235,
+        (_SENTENCE235 + "[service-bug]",),
+    ),
+    (
+        "rebind235-bug-message",
+        _RECOVERY119,
+        _UNEXPECTED235,
+        "return str(error)",
+        _CASE235,
+        (_SENTENCE235 + "[syntax]",),
+    ),
+    (
+        "rebind235-provider-message",
+        _RECOVERY119,
+        '"OIDC binding cleared. Could not confirm revocation at the provider."',
+        "str(sys.exception())",
+        "rebind_provider_failure_after_commit",
+        (_SIC + "test_rebind_provider_failure_after_commit",),
     ),
 ]
 

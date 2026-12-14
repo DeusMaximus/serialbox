@@ -66,6 +66,7 @@ import io
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import uuid
@@ -74,6 +75,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
+import asyncpg
 import httpx
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -81,6 +83,7 @@ from key_value.aio._utils import managed_entry as kv_managed_entry
 from key_value.aio._utils import time_to_live as kv_time_to_live
 from sqlalchemy import select
 from sqlalchemy import text as sa_text
+from sqlalchemy.exc import DataError, DBAPIError, IntegrityError
 
 from app import config, error_codes
 from app.auth import administrator, credentials, recovery
@@ -114,6 +117,7 @@ from app.services import auth as auth_service
 from app.services.auth import RecoveryError
 from app.services.oidc import CallbackError
 from app.services.write_gate import acquire_write_gate
+from tests.child_database import CHOSEN, reaches_the_configured
 from tests.conftest import claim_principal, mint_bearer, second_tenant
 from tests.oidc_fake import (
     BASE,
@@ -3498,3 +3502,95 @@ async def test_rebind_refuses_a_failed_purge_in_its_own_words(
         b"",
         b"Could not complete the OIDC rebind. Check the stored sign-in state.\n",
     )
+
+
+# A failure of the rebind, as the operator sees it (#235). The driver can include
+# the very same row in failures that call for different advice.
+UNREACHABLE = "Could not reach the database for the OIDC rebind.\n"
+STORED = "Could not complete the OIDC rebind. Check the stored sign-in state.\n"
+UNEXPECTED = "An unexpected error occurred during the OIDC rebind.\n"
+
+
+def test_rebind_unreachable_database(monkeypatch):
+    """Run the command against a closed loopback port. Release the socket first:
+    a bound but non-listening socket can leave connect waiting for a timeout."""
+    with socket.socket() as held:
+        held.bind(("127.0.0.1", 0))
+        port = held.getsockname()[1]
+    monkeypatch.setenv("DATABASE_URL", f"postgresql+asyncpg://test@127.0.0.1:{port}/{CHOSEN}")
+    assert not reaches_the_configured(os.environ)
+    assert _process(["rebind-oidc"]) == (1, "", UNREACHABLE)
+
+
+def _lost_connection(message):
+    return DBAPIError(None, None, RuntimeError(message), connection_invalidated=True)
+
+
+@pytest.mark.parametrize(
+    ("where", "error", "expected"),
+    [
+        ("connect", ConnectionRefusedError, UNREACHABLE),
+        ("connect", TimeoutError, UNREACHABLE),
+        ("connect", socket.gaierror, UNREACHABLE),
+        ("connect", OSError, UNREACHABLE),
+        ("connect", asyncpg.CannotConnectNowError, UNREACHABLE),
+        ("connect", RuntimeError, UNEXPECTED),
+        ("statement", asyncpg.ConnectionDoesNotExistError, UNREACHABLE),
+        ("statement", asyncpg.CheckViolationError, STORED),
+        ("statement", asyncpg.DataError, STORED),
+        ("statement", asyncpg.PostgresSyntaxError, UNEXPECTED),
+        ("service", _lost_connection, UNREACHABLE),
+        ("service", ConnectionResetError, UNREACHABLE),
+        ("service", lambda msg: IntegrityError(None, None, RuntimeError(msg)), STORED),
+        ("service", lambda msg: DataError(None, None, RuntimeError(msg)), STORED),
+        ("service", TypeError, UNEXPECTED),
+        ("service", OSError, UNEXPECTED),
+    ],
+    ids=[
+        "refused",
+        "timeout",
+        "dns",
+        "multiple-addresses",
+        "starting",
+        "connect-bug",
+        "disconnect",
+        "constraint",
+        "data",
+        "syntax",
+        "invalidated",
+        "reset",
+        "wrapped-constraint",
+        "wrapped-data",
+        "service-bug",
+        "other-os-error",
+    ],
+)
+def test_rebind_failure_sentence(monkeypatch, where, error, expected):
+    """The real driver adapter wraps errors during a statement differently from
+    connection failures. A bug at either step must not blame a stored row."""
+
+    async def fail(*args, **kwargs):
+        raise error("Failing row contains (private-row-235)") from ValueError("private-cause-235")
+
+    if where == "connect":
+        monkeypatch.setattr(asyncpg, "connect", fail)
+    elif where == "statement":
+        monkeypatch.setattr(asyncpg.Connection, "prepare", fail)
+    else:
+        monkeypatch.setattr(oidc, "recovery_rebind_oidc", fail)
+    assert _command(["rebind-oidc"]) == (1, "", expected)
+
+
+async def test_rebind_provider_failure_after_commit(claimed_through_the_provider, monkeypatch):
+    """Even a connection failure here is neither the database nor a failed rebind."""
+
+    async def fail(*args, **kwargs):
+        raise ConnectionError("private-provider-235")
+
+    monkeypatch.setattr(oidc, "revoke_purged_grants_upstream", fail)
+    assert await asyncio.to_thread(_command, ["rebind-oidc"]) == (
+        1,
+        "",
+        "OIDC binding cleared. Could not confirm revocation at the provider.\n",
+    )
+    assert (await _administrator()).oidc_subject is None
