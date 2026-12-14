@@ -3474,3 +3474,27 @@ def test_the_banner_refuses_to_print_a_binding_in_local_mode():
             live, case=setup_token.SetupCase.BINDING, setup_url="http://localhost:8080/setup"
         )
     assert not _printed_a_setup_token(live)
+
+
+async def test_rebind_refuses_a_failed_purge_in_its_own_words(
+    claimed_through_the_provider, monkeypatch
+):
+    """Force a real database refusal at the ending's insert. Postgres quotes the
+    failing row (including its tenant) in the error. The command must not."""
+    fake, *_ = claimed_through_the_provider
+    before = await _every_table()
+    await _sql(
+        "ALTER TABLE security_event ADD CONSTRAINT refuse_ending_177 "
+        "CHECK (event_type <> 'auth.mcp_grant_revoked') NOT VALID"
+    )
+    try:
+        monkeypatch.setenv("MCP_OAUTH_SIGNING_KEY", "")
+        result = await asyncio.to_thread(_own_process, ["rebind-oidc"], "local", fake)
+    finally:
+        await _sql("ALTER TABLE security_event DROP CONSTRAINT refuse_ending_177")
+    assert await _every_table() == before
+    assert (result.returncode, result.stdout, result.stderr) == (
+        1,
+        b"",
+        b"Could not complete the OIDC rebind. Check the stored sign-in state.\n",
+    )

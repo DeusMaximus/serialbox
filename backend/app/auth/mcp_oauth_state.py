@@ -284,7 +284,7 @@ _CLIENT_REFERENCE = re.compile(r"sha256:[0-9a-f]{64}")
 
 @dataclass(frozen=True)
 class GrantAttribution:
-    """Who a grant's ending is recorded against: the tenant the grant was issued in, and
+    """What a grant stores beside its record: the tenant the grant was issued in, and
     its client's fingerprint (`audit.external_reference`), never the client id itself.
     Neither is a credential: the row it is stored in already shows both."""
 
@@ -295,7 +295,7 @@ class GrantAttribution:
         return {"tenant_id": str(self.tenant_id), "client": self.client}
 
 
-def _tenant(value: object) -> uuid.UUID | None:
+def tenant_uuid(value: object) -> uuid.UUID | None:
     """A tenant id as a record or an attribution holds it, or None for anything else."""
     if isinstance(value, uuid.UUID):
         return value
@@ -311,7 +311,7 @@ def grant_attribution(record: Mapping[str, Any]) -> GrantAttribution | None:
     """A grant record's attribution, as written: the tenant it names and its client id's
     fingerprint. None for a record that names no tenant, which has nothing to attribute
     its ending to."""
-    tenant_id = _tenant(record.get("tenant_id"))
+    tenant_id = tenant_uuid(record.get("tenant_id"))
     if tenant_id is None:
         return None
     return GrantAttribution(tenant_id, external_reference(str(record.get("client_id") or "")))
@@ -346,7 +346,7 @@ def stored_attribution(stored: object) -> GrantAttribution | None:
     row did not get from the server (rule 20)."""
     if not isinstance(stored, dict) or set(stored) != {"tenant_id", "client"}:
         return None
-    tenant_id, client = _tenant(stored["tenant_id"]), stored["client"]
+    tenant_id, client = tenant_uuid(stored["tenant_id"]), stored["client"]
     if tenant_id is None or stored["tenant_id"] != str(tenant_id):
         return None
     if not isinstance(client, str) or not _CLIENT_REFERENCE.fullmatch(client):

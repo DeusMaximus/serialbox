@@ -423,9 +423,9 @@ CASES += [
     (
         "grant-purge-no-tenant",
         _OIDC,
-        "tenant_id = _grant_tenant(record)",
+        'tenant_id = tenant_uuid(record.get("tenant_id")) if record is not None else None',
         "tenant_id = None",
-        _GRANT_TENANCY,
+        "a_grant_from_before_124",
         (
             f"{_GRANT_TESTS}test_a_grant_from_before_124_is_attributed_from_its_record_when_it_is_read",
         ),
@@ -6404,9 +6404,9 @@ CASES += [
     (
         "bind101-sweep-unread-grant-row-gone",
         _OIDC,
-        "        record = records.get(grant_id)\n        stored = attributions.get(grant_id)\n",
-        "        record = records.get(grant_id)\n        if record is None:\n            continue\n"
-        "        stored = attributions.get(grant_id)\n",
+        "        record = records.get(grant_id)\n",
+        "        record = records.get(grant_id)\n"
+        "        if record is None:\n            continue\n",
         "never_comes_back and refresh",
         (_T101_REKEYED + "[asyncio-refresh]",),
     ),
@@ -6536,8 +6536,8 @@ CASES += [
     (
         "bind101-audit-ending-row-says-upstream",
         _MCP_OAUTH,
-        'ended_by={ENDED_BY_BINDING_CHANGE}"',
-        'ended_by={ENDED_BY_UPSTREAM}"',
+        'client_id)} ended_by={ENDED_BY_BINDING_CHANGE}"',
+        'client_id)} ended_by={ENDED_BY_UPSTREAM}"',
         "without_the_sweep",
         (_T101_UNSWEPT,),
     ),
@@ -6766,8 +6766,8 @@ CASES += [
     (
         "attr124-read-none",
         _OIDC,
-        "    attributions = await _attributions(session, grant_ids)\n",
-        "    attributions = {}\n",
+        "            found[key] = attribution\n",
+        "            pass\n",
         "purge_that_cannot_read",
         (_T124_UNREAD,),
     ),
@@ -6809,7 +6809,7 @@ CASES += [
         "        if tenant_id is None and stored is not None:\n"
         "            tenant_id = stored.tenant_id\n",
         "        if tenant_id is None:\n"
-        "            tenant_id = (stored or next(iter(attributions.values()))).tenant_id\n",
+        "            tenant_id = (stored or next(iter(found.values()))).tenant_id\n",
         "no_attribution and none",
         (_T124_NONE,),
     ),
@@ -8722,19 +8722,21 @@ CASES += [
 # cannot read the record rolls back). And a record the purge reads is believed over what
 # its row stores beside it, tenant and client each (the control: either taken from the
 # attribution instead, which the rows rewritten to name the other grant's tenant or client
-# show). Held by tests/test_mcp_oauth_tenancy.py.
+# show). The shared existence check also owes a kill by every proxy ending
+# with a missing stored tenant (#177).
+_PROXY177 = "tests/test_mcp_oauth_unreadable.py::test_proxy_holds_the_ending_tenant_through_insert"
+_ACTIONS177 = ("use", "refresh", "revoke_access_token", "revoke_refresh_token")
 _T143_CONTROL = _T124 + "test_a_record_the_purge_reads_is_believed_over_its_rows_attribution"
 _READ143 = ("rebind_purge", "start_in_local_mode", "start_at_another_issuer")
 CASES += [
     (
         "claim143-tenant-unchecked",
         _OIDC,
-        "    return {key: a for key, a in found.items() if a.tenant_id in existing}\n",
-        "    return found\n",
-        "no_attribution and does_not_exist",
-        tuple(
-            f"{_T124_NONE}[asyncio-{purge}-a_tenant_that_does_not_exist]" for purge in _UNREAD142
-        ),
+        "tenant_id = candidate if candidate in existing else None",
+        "tenant_id = candidate",
+        "(no_attribution and does_not_exist) or (proxy_holds_the_ending and gone)",
+        tuple(f"{_T124_NONE}[asyncio-{purge}-a_tenant_that_does_not_exist]" for purge in _UNREAD142)
+        + tuple(f"{_PROXY177}[asyncio-{action}-gone]" for action in _ACTIONS177),
     ),
     (
         "claim143-attribution-tenant-over-record",
@@ -8751,8 +8753,9 @@ CASES += [
     (
         "claim143-attribution-client-over-record",
         _OIDC,
-        "            client = audit.external_reference(client_id)\n",
-        "            client = stored.client if stored else audit.external_reference(client_id)\n",
+        '            client = audit.external_reference(str(record.get("client_id") or ""))\n',
+        "            client = stored.client if stored else "
+        'audit.external_reference(str(record.get("client_id") or ""))\n',
         "believed_over and (clients_fingerprint or both)",
         tuple(
             f"{_T143_CONTROL}[asyncio-{purge}-{rewritten}]"
@@ -9767,8 +9770,9 @@ CASES += [
         "unread169-revocation-ends-unread-silently",
         _PROXY169,
         "                    if grant is None:\n"
-        "                        unread = await self._unread_grant(mapping.upstream_token_id)\n",
-        "",
+        "                        unread = await self._record_unread_ending(\n",
+        "                    if False:\n"
+        "                        unread = await self._record_unread_ending(\n",
         _K169 + " and (record_cannot_be_read or only_a_live)",
         (
             f"{_GRANT169}[asyncio-revoke_access_token-a_number_past_the_digit_limit]",
@@ -9780,9 +9784,9 @@ CASES += [
     (
         "unread169-another-binding-ends-unread-silently",
         _PROXY169,
-        "                    # A record this instance cannot read is ended too (#169).\n"
-        "                    unread = await self._unread_grant(mapping.upstream_token_id)\n",
-        "                    unread = None\n",
+        "                if grant is None:\n"
+        "                    await self._record_unread_ending(\n",
+        "                if False:\n                    await self._record_unread_ending(\n",
         _K169 + " and another_binding",
         (
             f"{_BINDING169}[asyncio-another_issuer_on_use-a_scalar-unreadable_first]",
@@ -9815,8 +9819,8 @@ CASES += [
     (
         "unread169-attribution-unread",
         _PROXY169,
-        "            attribution = await stored_attribution_of(session, grant_id)\n",
-        "            attribution = None\n",
+        "        tenant_id = attribution.tenant_id\n",
+        "        tenant_id = None\n",
         _K169 + " and the_record_past_the_digit_limit",
         (
             f"{_GRANT169}[asyncio-revoke_access_token-the_record_past_the_digit_limit]",
@@ -9827,8 +9831,8 @@ CASES += [
     (
         "unread169-unknown-unsaid",
         _PROXY169,
-        '    return unread.tenant_id, "" if unread.tenant_id is not None else f"{UNATTRIBUTED} "\n',
-        '    return unread.tenant_id, ""\n',
+        '        unknown = "" if tenant_id is not None else f"{UNATTRIBUTED} "\n',
+        '        unknown = ""\n',
         _K169 + " and (record_cannot_be_read or another_binding)",
         (
             f"{_GRANT169}[asyncio-revoke_refresh_token-a_scalar]",
@@ -10991,6 +10995,110 @@ CASES += [
             f"{_TRIM227}[no-break-space-after-origin]",
             f"{_TRIM227}[em-space-after-origin-second]",
         ),
+    ),
+]
+
+# #177: choose the record's tenant before checking existence. Only an absent
+# tenant can borrow the stored pair's. #143's cases above hold the opposite
+# direction (a stored pair taken over a record) and the pair's existence check.
+_MISSING177 = _T124 + "test_a_missing_record_tenant_never_stops_a_purge"
+_MATRIX177 = _T124 + "test_attribution_by_source_and_usability"
+_HELD177 = _T124 + "test_purge_holds_the_ending_tenant_through_insert"
+_EACH_PROXY177 = tuple(f"{_PROXY177}[asyncio-{action}-held]" for action in _ACTIONS177)
+_EACH_PURGE177 = tuple(f"{_MISSING177}[asyncio-{purge}]" for purge in _READ143)
+_CHOSEN177 = "        tenant_id = candidate if candidate in existing else None\n"
+_CLIENT177 = '            client = audit.external_reference(str(record.get("client_id") or ""))\n'
+CASES += [
+    (
+        "ending177-record-unchecked",
+        _OIDC,
+        _CHOSEN177,
+        "        tenant_id = candidate if key in records or candidate in existing else None\n",
+        "missing_record_tenant",
+        _EACH_PURGE177,
+    ),
+    (
+        "ending177-missing-switches-tenant",
+        _OIDC,
+        _CHOSEN177,
+        _CHOSEN177 + "        if tenant_id is None and key in found:\n"
+        "            tenant_id = found[key].tenant_id\n",
+        "missing_record_tenant",
+        _EACH_PURGE177,
+    ),
+    (
+        "ending177-missing-drops-client",
+        _OIDC,
+        _CLIENT177,
+        _CLIENT177 + "            if tenant_id is None:\n                client = None\n",
+        "missing_record_tenant",
+        _EACH_PURGE177,
+    ),
+    (
+        "ending177-no-tenant-no-fallback",
+        _OIDC,
+        "        if tenant_id is None and stored is not None:\n",
+        "        if record is None and stored is not None:\n",
+        "attribution_by_source_and_usability",
+        (_MATRIX177,),
+    ),
+    (
+        "ending177-empty-client-borrowed",
+        _OIDC,
+        _CLIENT177,
+        _CLIENT177 + '            if not record.get("client_id") and stored:\n'
+        "                client = stored.client\n",
+        "attribution_by_source_and_usability",
+        (_MATRIX177,),
+    ),
+    (
+        "ending177-invalid-pair-keeps-client",
+        _OIDC,
+        "        elif tenant_id is not None and stored is not None:\n",
+        "        elif stored is not None:\n",
+        "attribution_by_source_and_usability",
+        (_MATRIX177,),
+    ),
+    (
+        "ending177-tenant-not-held",
+        _OIDC,
+        "            .with_for_update(read=True, key_share=True)\n",
+        "",
+        "holds_the_ending_tenant_through_insert and not gone",
+        (f"{_HELD177}[asyncio-record]", f"{_HELD177}[asyncio-stored]", *_EACH_PROXY177),
+    ),
+    (
+        "ending177-tenant-held-against-edits",
+        _OIDC,
+        "            .with_for_update(read=True, key_share=True)\n",
+        "            .with_for_update(read=True)\n",
+        "holds_the_ending_tenant_through_insert and not gone",
+        (f"{_HELD177}[asyncio-record]", f"{_HELD177}[asyncio-stored]", *_EACH_PROXY177),
+    ),
+    (
+        "ending177-proxy-releases-before-insert",
+        _PROXY169,
+        "        attribution = await stored_attribution_of(session, grant_id)\n",
+        "        async with session_scope() as other:\n"
+        "            attribution = await stored_attribution_of(other, grant_id)\n",
+        "proxy_holds_the_ending and held",
+        _EACH_PROXY177,
+    ),
+    (
+        "ending177-proxy-borrows-client",
+        _PROXY169,
+        'detail=f"client={audit.external_reference(client_id)} {unknown}{reason}",',
+        'detail=f"client={attribution.client} {unknown}{reason}",',
+        "proxy_holds_the_ending and held",
+        _EACH_PROXY177,
+    ),
+    (
+        "ending177-recovery-driver-message",
+        _RECOVERY119,
+        '                "Could not complete the OIDC rebind. Check the stored sign-in state."\n',
+        "                str(sys.exception())\n",
+        "rebind_refuses_a_failed_purge",
+        (_SIC + "test_rebind_refuses_a_failed_purge_in_its_own_words",),
     ),
 ]
 

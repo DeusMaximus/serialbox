@@ -14,7 +14,7 @@ reaches the response, a kept record or a log.
 Revocation ends what it can reach. A token whose grant record cannot be read ends the grant:
 its row and the presented token's mapping go, and `auth.mcp_grant_revoked` names its client
 (the presented token's, as for any revocation) and the tenant the purges name for the same
-row: the one its row stores beside the record when Python can read that, and otherwise none,
+row: the one its row stores beside the record when usable and still present, otherwise none,
 which the detail says (`tenant=unknown`, #142). Nothing of the record could be read, so the
 provider is not asked. A token whose own mapping cannot be read leads to no grant: its row
 goes and nothing is ended. A refresh token whose metadata cannot be read is still the token
@@ -33,6 +33,7 @@ import json
 import logging
 import re
 import uuid
+from contextlib import nullcontext
 
 import pytest
 from cryptography.fernet import Fernet
@@ -44,6 +45,7 @@ from app.auth.mcp_oauth_state import build_state_store
 from app.db import get_sessionmaker
 from app.services import audit
 from app.services import oidc as oidc_module
+from tests.conftest import second_tenant
 from tests.oidc_fake import BASE, OWNER_SUB, SIGNING_KEY_HEX, FakeIdp, oidc_settings
 from tests.test_mcp_oauth import (
     _audit_reference,
@@ -63,8 +65,10 @@ from tests.test_mcp_oauth import (
     revoke,
 )
 from tests.test_mcp_oauth_tenancy import (
+    NO_SUCH_TENANT,
     OTHER_ISSUER,
     SECOND_SUB,
+    _delete_before_insert,
     _id_token,
     _no_sweep,
     _two_tenants,
@@ -1123,3 +1127,49 @@ async def test_a_damaged_row_is_logged_by_its_collection_and_nothing_of_its_valu
     (kept,) = _KEPT
     assert [r for r in kept.records if r.name.startswith("key_value")] == []
     _nothing_kept()
+
+
+@pytest.mark.parametrize("state", ["held", "gone"])
+@pytest.mark.parametrize("action", ACTIONS)
+async def test_proxy_holds_the_ending_tenant_through_insert(action, state, monkeypatch):
+    """Both revocations and both ways of meeting the grant at another issuer.
+    Only the stored tenant is used. The presented client's fingerprint wins."""
+    fake = FakeIdp()
+    async with oauth_app(fake) as (_, client):
+        pair = await _link_two(client, fake)
+        key = await _grant_key(pair.second_tenant)
+        tenant = await second_tenant("Held") if state == "held" else None
+
+        def damaged(value):
+            value[ATTRIBUTION] = {
+                "tenant_id": str(tenant) if tenant else NO_SUCH_TENANT,
+                "client": _audit_reference("different"),
+            }
+            return PART["the_record_past_the_digit_limit"](value)
+
+        await _damage(GRANTS, key, damaged)
+    monkeypatch.setattr(oidc_module, "end_what_another_binding_opened", _no_sweep, raising=False)
+    if action not in REVOCATIONS:
+        fake.issuer = OTHER_ISSUER
+    async with oauth_app(fake, issuer=fake.issuer) as (_, client):
+        async with _delete_before_insert(monkeypatch, tenant) if tenant else nullcontext():
+            answered = await _act(client, fake, pair, action)
+        if action in REVOCATIONS:
+            assert (answered.status_code, answered.text) == (200, "")
+            target, detail = "/mcp/revoke", f"presented={REVOCATIONS[action]}"
+        else:
+            _refused_as(answered, action, error="invalid_grant")
+            target = "/mcp/" if action == "use" else "/mcp/token"
+            detail = "ended_by=binding_changed"
+    assert key not in await _keys(GRANTS)
+    if tenant is None:
+        detail = f"tenant=unknown {detail}"
+    assert await _endings() == [
+        (
+            f"client={_audit_reference(pair.second['client_id'])} {detail}",
+            tenant,
+            target,
+            "mcp:write",
+            pair.principals[SECOND_SUB][0],
+        )
+    ]
