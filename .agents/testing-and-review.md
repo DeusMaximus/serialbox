@@ -753,7 +753,8 @@ of its loop). State the call and the reason in the hand-off entry.
     owner's to trigger, and the plan caps them each month.
   - Both are enabled on this repository (2026-11-21).
 - **A briefed round** is the review this repository relies on: Codex, GPT-6.1 Sol on
-  high, started through T3 Code (below). Browser and Docker legs run there, so the
+  high, or Claude Opus 5.5 on high for a PR GPT-6.3 Astra wrote, started through T3
+  Code (below). Browser and Docker legs run there, so the
   route doesn't depend on the kind of change. When you're unsure whether a PR owes
   one, run one.
   - **Outside T3 Code,** the owner pastes the same one line into the Codex app.
@@ -776,6 +777,20 @@ of its loop). State the call and the reason in the hand-off entry.
   - **Claude Opus 5.5, high (the implementer's rule-by-rule check of a design),
     2026-11-21:** PR #6, at `1dc04d2`: two P2s and eleven P3s, none declined by the
     author. It tested rows in a database of its own.
+  - **Claude Opus 5.5, high (briefed rounds on GPT-6.3 Astra's PRs), 2026-12-14:**
+    - PR #233 (#177), round 1: GO with three P3s. It ran the negative control, the
+      race tests five times over and two mutants of its own, both of which survived
+      and became #234. It missed the harness's counts row, left at 1411.
+    - PR #236 (#235), four rounds, each GO: four P3s, then one P3 and two nits, then
+      one P3 and a nit, then two nits. It ran the command as a process against real
+      refusals, real constraint errors and real signals. Found by nothing else: a
+      server's refusal at connect read as a bug, and a second ^C inside the renderer
+      printing the failure's message. Two of its remedies needed measuring, and the
+      author's measurement showed each incomplete (a binding flag that cannot prove a
+      commit; a suppressed context that leaves an explicit cause printed). A single ^C
+      while the session closed after a failure printed the stored row from the PR's
+      first head on; three rounds passed it, and round 4 found it only after the
+      author's wider guard had closed it.
   - **The Codex connector, 2026-11-21:** on code with tests it converged: three
     passes on PR #7 and four on PR #12, the last clean each time. On PR #6, a design,
     it made eleven passes and found something in seven, each in the place the last fix
@@ -791,7 +806,8 @@ orchestrator:
    `.dev/<issue>/review-brief-<round>.md` in the main checkout.
 2. Call `delegate_task` with `target` provider `codex`, model `gpt-6.1-sol`, option
    `reasoningEffort: high` (T3 Code's default for Sol is lower, so set it), `role:
-   review` and `isolation: worktree`. The task is the one line, *"Follow the review
+   review` and `isolation: worktree`. For a PR GPT-6.3 Astra wrote, the target is
+   provider `claudeAgent`, model `claude-opus-5-5`, option `effort: high`. The task is the one line, *"Follow the review
    brief at `<absolute path>`"*. The file stays in the main checkout, and the worktree
    reads it by that path. A round the reviewer's safety filter refused is run again on
    another target, without asking: `.agents/orchestration.md` → "When a model

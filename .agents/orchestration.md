@@ -116,21 +116,30 @@ result.
 
 ## Roster
 
-The owner's working experience, as of 2026-11-21. Edit in place when a seat changes or
+The owner's working experience, as of 2026-12-14. Edit in place when a seat changes or
 a model surprises you in either direction. Each reviewer's measured record here starts
 in `.agents/testing-and-review.md` → "Which reviewer" once it has one.
 
 | Seat | Model | Use for |
 | --- | --- | --- |
 | Orchestrator | Claude Fable 5.2, high | The loop, triage, the shape of the work |
-| Implementer | Claude Opus 5.5, high | Every issue with code in it |
+| Implementer | Claude Opus 5.5, high | Every issue with code in it; the default |
+| Second implementer | GPT-6.3 Astra through Codex, high | An issue with code in it, when the orchestrator or the owner picks it over the default (seated by the owner on 2026-12-14, after #177 and #235) |
 | Design and spec work | Claude Fable 5.2, high | Issues whose work is deciding what to build (the schema design), under the rule below for moving work up to Fable |
-| Briefed reviewer | GPT-6.1 Sol through Codex, high | Every briefed round |
+| Briefed reviewer | GPT-6.1 Sol through Codex, high | Every briefed round on a PR a Claude model wrote |
+| Briefed reviewer for the second implementer | Claude Opus 5.5, high | Every briefed round on a PR GPT-6.3 Astra wrote |
 | Refusal fallback | GPT-6 Sol with Daybreak Blue through Codex, high | A review or work a model here has refused |
 
 - **Sonnet has no seat,** as in the sibling project this process comes from.
-- **Every PR gets a read from outside the author's model family:** the implementers
-  are Claude models and the reviewer isn't. Keep that true when a seat changes.
+- **Every PR gets a read from outside the author's model family:** a Claude
+  implementer's PR is reviewed by Sol, and Astra's by Opus. Keep that true when a seat
+  changes. On Astra's PR the Codex connector is from the author's family: its passes
+  are still asked for and answered, and they are never the outside read.
+- **Astra's settings:** `t3_thread_launch` with instance `codex`, model
+  `gpt-6.3-astra`, option `reasoningEffort: high`. Its brief says not to end the turn
+  when the PR opens: its first run here did (#177).
+- **No GPT-6.2 model has a seat,** the owner's decision on 2026-12-14. GPT-6.1 Sol stays
+  the reviewer.
 - **Move an issue up to the design seat** when the work is deciding what to build (a
   schema design, a spike's write-up, a spec change), or when an implementer's PR has
   failed two briefed rounds. Say which in the readiness comment's Seat line.
