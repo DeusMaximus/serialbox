@@ -8,21 +8,31 @@ import stat
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner
 from uvicorn import Config
 
 from ingress_matrix import write_private
 
 
-@pytest.mark.parametrize(
-    "web_workers,uvicorn_workers", [(None, None), ("4", None), (None, "4"), ("4", "8")]
-)
-def test_packaged_worker_count_ignores_environment(web_workers, uvicorn_workers, monkeypatch):
-    """Exercise Uvicorn's real CLI, including its two environment defaults."""
+def image_command() -> list[str]:
+    """The image's command, as the `Dockerfile`'s `CMD` line writes it in JSON."""
     dockerfile = Path(__file__).resolve().parents[1] / "Dockerfile"
     (line,) = [line for line in dockerfile.read_text().splitlines() if line.startswith("CMD ")]
-    command = json.loads(line.removeprefix("CMD "))
-    assert command[0] == "uvicorn"
+    return json.loads(line.removeprefix("CMD "))
+
+
+@pytest.mark.parametrize(
+    "web_workers,uvicorn_workers,workers",
+    [(None, None, [1]), ("4", None, [1]), (None, "4", None), ("4", "8", None)],
+)
+def test_packaged_worker_count_ignores_environment(
+    web_workers, uvicorn_workers, workers, monkeypatch, capsys
+):
+    """Exercise Uvicorn's real CLI through the image's command, including its two
+    environment defaults: `WEB_CONCURRENCY` reaches uvicorn and changes nothing, since the
+    command passes `--workers 1`, and `UVICORN_WORKERS` never reaches it (#217)."""
+    command = image_command()
+    assert command[:3] == ["python", "-m", "app.launch"]
+    launch = importlib.import_module("app.launch")
     module = importlib.import_module("uvicorn.main")
     observed = []
 
@@ -30,13 +40,20 @@ def test_packaged_worker_count_ignores_environment(web_workers, uvicorn_workers,
         observed.append(Config(app, workers=kwargs["workers"]).workers)
 
     monkeypatch.setattr(module, "run", capture)
-    result = CliRunner().invoke(
-        module.main,
-        command[1:],
-        env={"WEB_CONCURRENCY": web_workers, "UVICORN_WORKERS": uvicorn_workers},
-    )
-    assert result.exit_code == 0, result.output
-    assert observed == [1]
+    for name, value in (("WEB_CONCURRENCY", web_workers), ("UVICORN_WORKERS", uvicorn_workers)):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+    with pytest.raises(SystemExit) as stopped:
+        launch.main(command[3:])
+    if workers is None:
+        assert stopped.value.code == 1
+        assert "UVICORN_WORKERS: the API takes no uvicorn option" in capsys.readouterr().err
+        assert observed == []
+    else:
+        assert stopped.value.code == 0, capsys.readouterr()
+        assert observed == workers
 
 
 @pytest.mark.parametrize("previous", [None, "", "a longer previous synthetic value"])

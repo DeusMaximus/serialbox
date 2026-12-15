@@ -415,14 +415,13 @@ def test_the_hooks_are_installed_by_the_app_alone():
     ], result.stderr
 
 
-#: uvicorn's command line as the image runs it (`Dockerfile`), on a port the system hands
-#: out. Each row's import fails before it binds.
+#: uvicorn's command line as the image runs it (`Dockerfile`), through the launcher that
+#: refuses a `UVICORN_` variable first (#217), on a port the system hands out. Each row's
+#: import fails before it binds.
 UVICORN = (
-    "import sys\n"
-    "from uvicorn.main import main\n"
-    "sys.argv = ['uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '0',\n"
-    "            '--no-proxy-headers', '--workers', '1']\n"
-    "main()\n"
+    "from app.launch import main\n"
+    "main(['app.main:app', '--host', '127.0.0.1', '--port', '0',\n"
+    "      '--no-proxy-headers', '--workers', '1'])\n"
 )
 
 #: A module of the app's whose import fails with the caller's text in its message, as a
@@ -712,9 +711,9 @@ def test_a_hook_installed_later_stays_in_charge():
 
 #: uvicorn's command line in the two shapes that import the app in a process
 #: `multiprocessing` starts, and how many children each starts at once. Neither is the
-#: shipped command, which runs one worker in its own process; `UVICORN_RELOAD` in `.env`
-#: turns it into the second. The reloader watches a directory of the row's own, so nothing
-#: the suite writes restarts it.
+#: shipped command, which runs one worker in its own process and refuses `UVICORN_RELOAD`
+#: (#217); a developer passes `--reload`. The reloader watches a directory of the row's
+#: own, so nothing the suite writes restarts it.
 SPAWNED: dict[str, tuple[tuple[str, ...], int]] = {
     "workers": (("--workers", "2"), 2),
     "reload": (("--reload", "--reload-dir", "{watched}"), 1),

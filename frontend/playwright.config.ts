@@ -60,7 +60,7 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: `uv run uvicorn app.main:app --host 127.0.0.1 --port ${API_PORT} --no-proxy-headers`,
+      command: `uv run python -m app.launch app.main:app --host 127.0.0.1 --port ${API_PORT} --no-proxy-headers`,
       cwd: "../backend",
       url: `http://127.0.0.1:${API_PORT}/healthz`,
       reuseExistingServer: true,
