@@ -3656,7 +3656,7 @@ def test_rebind_failure_sentence(monkeypatch, where, error, expected):
     if expected == UNEXPECTED:
         assert err.startswith(UNEXPECTED + "builtins.ValueError: <omitted>\n")
         assert "The above exception was the direct cause" in err
-        assert "in _rebind_oidc" in err and "in fail" in err
+        assert "in _database" in err and "in fail" in err
         assert f".{error.__name__}: <omitted>\n" in err
         assert "private-" not in err and "[SQL:" not in err
     elif expected == DISCONNECTED:
@@ -3785,7 +3785,7 @@ finally:
     err = run.stderr
     assert err.startswith(UNEXPECTED + "Traceback (most recent call last):\n")
     assert "private-" not in err and "[SQL:" not in err and "[parameters:" not in err
-    for frame in ("in _rebind_oidc", "in fail", "in member"):
+    for frame in ("in _database", "in fail", "in member"):
         assert frame in err
     offset = 0
     for text in (
@@ -3868,7 +3868,7 @@ async def service(*args, **kwargs):
 AsyncSession.connection = checkout
 recovery.oidc_service.recovery_rebind_oidc = service
 if point in ("checkout", "classify"):
-    recovery._rebind_failure = stop
+    recovery._failure = stop
 elif point == "refusal":
     recovery.auth_service.RecoveryError.__str__ = stop
 else:
@@ -3891,3 +3891,232 @@ recovery.main(["rebind-oidc"])
         # CPython either terminates by SIGINT or reports the shell's 128 + SIGINT.
         assert run.returncode in (-2, 130)
         assert run.stderr.endswith("\nKeyboardInterrupt\n")
+
+
+# #237. The same row, with the same text, must earn different advice depending
+# on the exception and the command. A read never leaves a commit in doubt.
+_RECOVERY_COMMANDS = {
+    "list-principals": (auth_service, "recovery_list_principals"),
+    "reset-password": (auth_service, "recovery_reset_password"),
+    "revoke-sessions": (auth_service, "recovery_revoke_sessions"),
+    "prune-audit": (audit, "prune_events"),
+}
+_CHECK_WRITE = {
+    "reset-password": "Check security_event for auth.recovery_run targeting "
+    "recovery reset-password "
+    "and verify the intended principal with `list-principals` before retrying.",
+    "revoke-sessions": "Check security_event for auth.recovery_run targeting "
+    "recovery revoke-sessions "
+    "before retrying. A retry signs out new sessions too.",
+    "prune-audit": "Check security_event for auth.audit_pruned targeting maintenance prune-audit "
+    "before retrying. A retry uses a later cutoff.",
+}
+
+
+def _recovery_args(command):
+    if command == "reset-password":
+        return [
+            command,
+            "--password-stdin",
+            "--login-name",
+            "private237",
+            "--reference-currency",
+            "AUD",
+        ]
+    return [command]
+
+
+def _lost_advice(command):
+    advice = "Retry once the database is reachable."
+    if command != "list-principals":
+        advice = "The change may have committed. " + _CHECK_WRITE[command]
+    return f"Lost the database connection during `{command}`. {advice}\n"
+
+
+@pytest.mark.parametrize("command", _RECOVERY_COMMANDS)
+@pytest.mark.parametrize("point", ["closed", "server", "settings"])
+def test_recovery_connection_as_a_process(monkeypatch, command, point):
+    url = make_url(os.environ["DATABASE_URL"])
+    assert url.database == CHOSEN
+    if point == "closed":
+        with socket.socket() as held:
+            held.bind(("127.0.0.1", 0))
+            port = held.getsockname()[1]
+        url = url.set(host="127.0.0.1", port=port)
+    elif point == "server":
+        url = url.set(username=f"absent_{uuid.uuid4().hex}", password="unused")
+    else:
+        monkeypatch.setenv("WEB_PORT", "private-port-237")
+    monkeypatch.setenv("DATABASE_URL", url.render_as_string(hide_password=False))
+    assert not reaches_the_configured(os.environ)
+    run = subprocess.run(
+        [sys.executable, "-m", "app.auth.recovery", *_recovery_args(command)],
+        input=PASSWORD + "\n",
+        capture_output=True,
+        text=True,
+        timeout=90,
+    )
+    assert (run.returncode, run.stdout) == (1, "")
+    if point == "settings":
+        assert "ValidationError" in run.stderr and "WEB_PORT" in run.stderr
+        assert "private-" not in run.stderr
+    else:
+        assert run.stderr == (
+            f"Could not connect to the database for `{command}`. "
+            "Check that the database is running and the connection settings are correct.\n"
+        )
+
+
+@pytest.mark.parametrize("command", _RECOVERY_COMMANDS)
+@pytest.mark.parametrize("kind", ["data", "constraint", "disconnect", "bug", "refusal"])
+def test_recovery_failure(monkeypatch, command, kind):
+    """Use the real adapter and server for the data error. A cast of the
+    synthetic row fails with SQLSTATE 22P02 and quotes it in the driver."""
+    row = f"private-row-237 {PASSWORD}"
+
+    async def fail(session, **kwargs):
+        if kind == "data":
+            await session.execute(
+                sa_text("SELECT CAST(CAST(:row AS text) AS integer)"), {"row": row}
+            )
+        if kind == "constraint":
+            raise IntegrityError(None, None, RuntimeError(row))
+        if kind == "disconnect":
+            raise _lost_connection(row)
+        if kind == "refusal":
+            raise auth_service.RecoveryError("service refusal") from RuntimeError(row)
+        raise TypeError(row) from ValueError(row)
+
+    monkeypatch.setattr(*_RECOVERY_COMMANDS[command], fail)
+    code, out, err = _command(_recovery_args(command))
+    assert (code, out) == (1, "")
+    assert "private-row-237" not in err and "private237" not in err and PASSWORD not in err
+    if kind == "refusal":
+        assert err == "service refusal\n"
+    elif kind == "disconnect":
+        assert err == _lost_advice(command)
+    elif kind == "bug":
+        assert err.startswith(f"An unexpected error occurred during `{command}`.\n")
+        assert "in fail" in err and "builtins.ValueError: <omitted>" in err
+        assert err.endswith("builtins.TypeError: <omitted>\n")
+    else:
+        state = "security events" if command == "prune-audit" else "sign-in state"
+        assert err == f"Could not complete `{command}`. Check the stored {state}.\n"
+
+
+@pytest.mark.parametrize("command", _CHECK_WRITE)
+@pytest.mark.parametrize("point", ["before", "after", "report", "close"])
+async def test_recovery_commit(monkeypatch, command, point):
+    """Lose the reply on either side of a real commit, or fail closing a
+    session after the service returned. Inspect the precise event we advise."""
+    commit, close = AsyncSession.commit, AsyncSession.close
+
+    message = "private-failure-237"
+
+    async def lose_reply(session):
+        if point == "report":
+            await commit(session)
+            raise RuntimeError(message)
+        if point == "after":
+            await commit(session)
+        raise ConnectionResetError("private-reply-237")
+
+    async def failed_close(session):
+        await close(session)
+        raise RuntimeError(message)
+
+    with monkeypatch.context() as patch:
+        if point == "close":
+            patch.setattr(AsyncSession, "close", failed_close)
+        else:
+            patch.setattr(AsyncSession, "commit", lose_reply)
+        code, out, err = await asyncio.to_thread(_command, _recovery_args(command))
+
+    async with get_sessionmaker()() as session:
+        events = (await session.scalars(select(SecurityEvent))).all()
+    matches = [e for e in events if f"{e.event_type} targeting {e.target}" in _CHECK_WRITE[command]]
+    assert len(matches) == int(point != "before")
+    assert (code, out) == (1, "")
+    if point in ("close", "report"):
+        assert err.startswith(
+            f"An unexpected error occurred during `{command}`. "
+            f"The change committed. {_CHECK_WRITE[command]}\n"
+        )
+        assert ("in failed_close" if point == "close" else "in lose_reply") in err
+        assert message not in err
+    else:
+        assert err == _lost_advice(command)
+
+
+@pytest.mark.parametrize("command", [*_RECOVERY_COMMANDS, "rebind-oidc"])
+def test_recovery_interrupted_during_close(command):
+    """One SIGINT as the failed service's session closes. The runner turns
+    cancellation into KeyboardInterrupt with the original failure in its chain."""
+    assert not reaches_the_configured(os.environ)
+    probe = """
+import asyncio, signal, sys
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.auth import recovery
+
+signal.signal(signal.SIGINT, signal.default_int_handler)
+close = AsyncSession.close
+
+async def interrupt(session):
+    AsyncSession.close = close
+    signal.raise_signal(signal.SIGINT)
+    await asyncio.sleep(0.3)
+    await close(session)
+
+async def fail(*args, **kwargs):
+    raise RuntimeError("private-" + "row-237")
+
+async def checkout(session):
+    pass
+
+AsyncSession.close = interrupt
+AsyncSession.connection = checkout
+recovery.auth_service.recovery_list_principals = fail
+recovery.auth_service.recovery_reset_password = fail
+recovery.auth_service.recovery_revoke_sessions = fail
+recovery.audit_service.prune_events = fail
+recovery.oidc_service.recovery_rebind_oidc = fail
+recovery.main(sys.argv[1:])
+"""
+    run = subprocess.run(
+        [sys.executable, "-c", probe, *_recovery_args(command)],
+        input=PASSWORD + "\n",
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert run.returncode in (-2, 130)
+    assert run.stdout == ""
+    assert "private-row-237" not in run.stderr
+    assert run.stderr.count("Traceback (most recent call last):") == 1
+    assert run.stderr.endswith("\nKeyboardInterrupt\n")
+
+
+async def test_recovery_rebind_after_commit(monkeypatch):
+    """The commit succeeded but building the service result failed. There
+    is no outcome to hand to the provider or counts to report."""
+    fake = _provider()
+    await _populated_in_flight(fake, "local")
+    _in_mode(monkeypatch, "local", fake)
+    handed = _provider_step_recorded(monkeypatch)
+    message = "private-result-237"
+
+    def fail(**kwargs):
+        raise TypeError(message)
+
+    monkeypatch.setattr(oidc, "RebindOutcome", fail)
+    code, out, err = await asyncio.to_thread(_command, ["rebind-oidc"])
+    assert not handed
+    assert not {GRANT_COLLECTION, CODE_COLLECTION} & await _collections()
+    assert (code, out) == (1, "")
+    assert err.startswith(
+        "An unexpected error occurred during the OIDC rebind. "
+        "The binding was cleared. This run did not contact the provider. "
+        + REBIND_NEXT["local"]
+        + "\n"
+    )
+    assert "in fail" in err and message not in err

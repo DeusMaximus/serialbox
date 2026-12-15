@@ -68,10 +68,13 @@ import asyncio
 import getpass
 import sys
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
 import asyncpg
+from sqlalchemy import event
 from sqlalchemy.exc import DataError, DBAPIError, IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import log_hygiene
 from app.config import counts_back_from_now, days_written, get_settings
@@ -81,8 +84,24 @@ from app.services import audit as audit_service
 from app.services import auth as auth_service
 from app.services import oidc as oidc_service
 
+# The parser chooses the command. Never put an option, a row or a driver's
+# message in advice an operator might paste into a support request (#237).
+_CHECK_WRITE = {
+    "reset-password": (
+        "Check security_event for auth.recovery_run targeting recovery reset-password "
+        "and verify the intended principal with `list-principals` before retrying."
+    ),
+    "revoke-sessions": (
+        "Check security_event for auth.recovery_run targeting recovery revoke-sessions "
+        "before retrying. A retry signs out new sessions too."
+    ),
+    "prune-audit": (
+        "Check security_event for auth.audit_pruned targeting maintenance prune-audit "
+        "before retrying. A retry uses a later cutoff."
+    ),
+}
 _UNREACHABLE = (
-    "Could not connect to the database for the OIDC rebind. "
+    "Could not connect to the database for {action}. "
     "Check that the database is running and the connection settings are correct."
 )
 _DISCONNECTED = (
@@ -94,57 +113,97 @@ _DISCONNECTED = (
 )
 
 
-def _rebind_failure(error: Exception, *, mode: str, checkout: bool = False) -> str:
-    """Only a data or constraint error warrants advice about stored state (#235).
-    SQLAlchemy wraps a statement's asyncpg error in its adapter's error, then
-    DBAPIError. The driver can quote a row even with parameters hidden (#177)."""
+def _action(command: str) -> str:
+    return "the OIDC rebind" if command == "rebind-oidc" else f"`{command}`"
+
+
+def _failure(error: Exception, *, command: str, mode: str, checkout: bool, committed: bool) -> str:
+    """Classify by type alone. SQLAlchemy wraps a statement's asyncpg error
+    in its adapter's error, then DBAPIError. Even with parameters hidden the
+    driver can quote a row (#177, #235)."""
+    action = _action(command)
     driver = error
     invalidated = isinstance(error, DBAPIError) and error.connection_invalidated
     if isinstance(error, DBAPIError):
         driver = getattr(error.orig, "__cause__", None)
     if invalidated or isinstance(driver, (ConnectionError, asyncpg.PostgresConnectionError)):
-        # The dialect can lose the connection during its own first statements,
-        # before the service runs. Only a later loss could hide a commit.
         if checkout:
-            return _UNREACHABLE
-        return _DISCONNECTED + REBIND_NEXT[mode]
+            return _UNREACHABLE.format(action=action)
+        if command == "rebind-oidc":
+            return _DISCONNECTED + REBIND_NEXT[mode]
+        if command == "list-principals":
+            advice = "Retry once the database is reachable."
+        else:
+            advice = "The change may have committed. " + _CHECK_WRITE[command]
+        return f"Lost the database connection during {action}. {advice}"
+
+    # A lost connection always gets the cautious advice above. For other
+    # failures we may have seen a commit even before the service returned.
+    after = ""
+    if committed:
+        if command == "rebind-oidc":
+            after = (
+                " The binding was cleared. This run did not contact the provider. "
+                + REBIND_NEXT[mode]
+            )
+        else:
+            after = " The change committed. " + _CHECK_WRITE[command]
     if isinstance(error, (DataError, IntegrityError)) or isinstance(
         driver, (asyncpg.DataError, asyncpg.IntegrityConstraintViolationError)
     ):
-        return "Could not complete the OIDC rebind. Check the stored sign-in state."
+        state = "security events" if command == "prune-audit" else "sign-in state"
+        return f"Could not complete {action}. Check the stored {state}." + after
     # The API's renderer needs neither the record factory nor the process hooks.
     # If rendering itself fails, never let the interpreter print either exception.
-    sentence = "An unexpected error occurred during the OIDC rebind."
+    sentence = f"An unexpected error occurred during {action}." + after
     try:
         return sentence + "\n" + log_hygiene._frames(error)
     except Exception:
         return sentence
 
 
+async def _database[T](command: str, service: Callable[..., Awaitable[T]], **kwargs) -> T:
+    """One session and failure boundary for every command. Build settings
+    outside it so a settings refusal keeps its own text."""
+    mode = _mode()
+    checkout = True
+    committed = False
+
+    def after_commit(session):
+        nonlocal committed
+        if not session.in_nested_transaction():
+            committed = True
+
+    try:
+        async with get_sessionmaker()() as session:
+            event.listen(session.sync_session, "after_commit", after_commit)
+            # The driver raises a server refusal raw at connect. The dialect's
+            # first statements can already fail with a wrapped disconnect.
+            try:
+                await session.connection()
+            except (OSError, asyncpg.PostgresError, asyncpg.ClientConfigurationError):
+                action = _action(command)
+                raise auth_service.RecoveryError(_UNREACHABLE.format(action=action)) from None
+            checkout = False
+            return await service(session, **kwargs)
+    except (auth_service.RecoveryError, InvalidInputError):
+        raise
+    except Exception as exc:
+        raise auth_service.RecoveryError(
+            _failure(exc, command=command, mode=mode, checkout=checkout, committed=committed)
+        ) from None
+
+
 async def _rebind_oidc(
     principal_id: uuid.UUID | None,
 ) -> tuple[oidc_service.RebindOutcome, int | None]:
     settings = get_settings()
-    try:
-        async with get_sessionmaker()() as session:
-            # The driver raises a server refusal raw at connect. Errors in the
-            # dialect's first statements here are wrapped and go to the classifier.
-            # Only here does a plain OSError mean a failed connection.
-            try:
-                await session.connection()
-            except (OSError, asyncpg.PostgresError, asyncpg.ClientConfigurationError):
-                raise auth_service.RecoveryError(_UNREACHABLE) from None
-            except DBAPIError as exc:
-                raise auth_service.RecoveryError(
-                    _rebind_failure(exc, mode=settings.auth_mode, checkout=True)
-                ) from None
-            outcome = await oidc_service.recovery_rebind_oidc(
-                session, settings=settings, principal_id=principal_id
-            )
-    except auth_service.RecoveryError:
-        raise
-    except Exception as exc:
-        raise auth_service.RecoveryError(_rebind_failure(exc, mode=settings.auth_mode)) from None
+    outcome = await _database(
+        "rebind-oidc",
+        oidc_service.recovery_rebind_oidc,
+        settings=settings,
+        principal_id=principal_id,
+    )
     # After the commit and outside the write gate: the provider is asked, best effort.
     try:
         revoked_upstream = await oidc_service.revoke_purged_grants_upstream(
@@ -157,36 +216,9 @@ async def _rebind_oidc(
     return outcome, revoked_upstream
 
 
-async def _reset_password(
-    password: str,
-    login_name: str | None,
-    principal_id: uuid.UUID | None,
-    reference_currency: str | None = None,
-) -> int:
-    async with get_sessionmaker()() as session:
-        return await auth_service.recovery_reset_password(
-            session,
-            password=password,
-            login_name=login_name,
-            principal_id=principal_id,
-            reference_currency=reference_currency,
-        )
-
-
-async def _revoke_sessions() -> int:
-    async with get_sessionmaker()() as session:
-        return await auth_service.recovery_revoke_sessions(session)
-
-
-async def _list_principals() -> list[dict]:
-    async with get_sessionmaker()() as session:
-        return await auth_service.recovery_list_principals(session)
-
-
-async def _prune_audit(older_than_days: int) -> int:
+async def _prune_audit(session: AsyncSession, older_than_days: int) -> int:
     before = datetime.now(UTC) - timedelta(days=older_than_days)
-    async with get_sessionmaker()() as session:
-        return await audit_service.prune_events(session, before=before)
+    return await audit_service.prune_events(session, before=before)
 
 
 #: What a reported success tells the operator to do next, by the mode the instance is in
@@ -439,8 +471,23 @@ def build_parser() -> _Parser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
+    # A stop can arrive even during session close, before we handle the
+    # failure, or during conversion to SystemExit. Suppress both implicit
+    # context and explicit cause without changing the stop's exit behaviour.
+    try:
+        try:
+            return _dispatch(args)
+        except auth_service.RecoveryError as exc:
+            raise SystemExit(str(exc)) from exc
+        except InvalidInputError as exc:
+            raise SystemExit(_with_its_flag(exc)) from exc
+    except BaseException as stop:
+        raise stop from None
+
+
+def _dispatch(args: argparse.Namespace) -> int:
     if args.command == "list-principals":
-        rows = asyncio.run(_list_principals())
+        rows = asyncio.run(_database(args.command, auth_service.recovery_list_principals))
         if not rows:
             print("No principals: the instance is unclaimed.")
         for row in rows:
@@ -453,33 +500,26 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "reset-password":
         password = _read_password(args.password_stdin)
-        try:
-            revoked = asyncio.run(
-                _reset_password(password, args.login_name, args.principal, args.reference_currency)
+        revoked = asyncio.run(
+            _database(
+                args.command,
+                auth_service.recovery_reset_password,
+                password=password,
+                login_name=args.login_name,
+                principal_id=args.principal,
+                reference_currency=args.reference_currency,
             )
-        except auth_service.RecoveryError as exc:
-            raise SystemExit(str(exc)) from exc
-        except InvalidInputError as exc:
-            raise SystemExit(_with_its_flag(exc)) from exc
+        )
         print(f"Password reset. {revoked} session(s) revoked. {RESET_NEXT[_mode()]}")
         return 0
 
     if args.command == "revoke-sessions":
-        revoked = asyncio.run(_revoke_sessions())
+        revoked = asyncio.run(_database(args.command, auth_service.recovery_revoke_sessions))
         print(f"{revoked} session(s) revoked. Every browser must sign in again.")
         return 0
 
     if args.command == "rebind-oidc":
-        # An interrupt can arrive while classifying, rendering or converting a
-        # refusal to SystemExit. Let Python handle the stop itself, but never
-        # print the failure as its implicit context or its explicit cause.
-        try:
-            try:
-                outcome, revoked_upstream = asyncio.run(_rebind_oidc(args.principal))
-            except auth_service.RecoveryError as exc:
-                raise SystemExit(str(exc)) from exc
-        except BaseException as stop:
-            raise stop from None
+        outcome, revoked_upstream = asyncio.run(_rebind_oidc(args.principal))
         provider = (
             "number revoked at the provider unknown"
             if revoked_upstream is None
@@ -495,7 +535,9 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         return 0
 
-    deleted = asyncio.run(_prune_audit(args.older_than_days))
+    deleted = asyncio.run(
+        _database(args.command, _prune_audit, older_than_days=args.older_than_days)
+    )
     print(f"Deleted {deleted} audit event(s) older than {args.older_than_days} days.")
     return 0
 
