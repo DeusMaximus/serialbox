@@ -806,7 +806,8 @@ def _command(argv: list[str], password: str = PASSWORD) -> tuple[int, str, str]:
     A `SystemExit` carrying text is what the interpreter writes to standard error, with
     status 1."""
     stdin = sys.stdin
-    sys.stdin = io.StringIO(password + "\n")
+    # The bytes a pipe holds, as `--password-stdin` reads them (#240).
+    sys.stdin = io.TextIOWrapper(io.BytesIO((password + "\n").encode()), encoding="utf-8")
     out, err = io.StringIO(), io.StringIO()
     try:
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -1060,7 +1061,7 @@ RESET_NEXT = {
 REBIND_NEXT = {
     "oidc": (
         "Restart the API to get a setup token, then sign in at the identity provider with "
-        "it — that identity is bound to the administrator left unbound."
+        "it; that identity is bound to the administrator left unbound."
     ),
     "local": (
         "This instance signs in with passwords (AUTH_MODE=local), where no binding is "
@@ -4120,3 +4121,224 @@ async def test_recovery_rebind_after_commit(monkeypatch):
         + "\n"
     )
     assert "in fail" in err and message not in err
+
+
+# #240. What the command prints, on an ASCII stdout (`PYTHONIOENCODING=ascii`, a
+# terminal that is not UTF-8). On `main` `list-principals` stopped at the first stored
+# character the stream could not hold, with a traceback naming it, and an OIDC-mode
+# `rebind-oidc` committed and then stopped at the em dash in its next step: the binding
+# cleared, nothing said, and the provider's warning lost too.
+_ASCII_PROBE = """
+import sys
+from app.auth import recovery
+from app.services import oidc
+
+async def accepted(settings, purged, *, http_client=None):
+    return len(purged)
+
+async def fails(settings, purged, *, http_client=None):
+    raise RuntimeError("private-" + "provider-240")
+
+step = sys.argv[1]
+if step != "none":
+    oidc.revoke_purged_grants_upstream = accepted if step == "accepted" else fails
+raise SystemExit(recovery.main(sys.argv[2:]))
+"""
+_REBIND_ASCII = re.compile(
+    r"OIDC binding cleared\. [1-9]\d* session\(s\) revoked\. [1-9]\d* MCP grant\(s\) and "
+    r"[1-9]\d* pending code\(s\) purged, (?P<provider>[^.]*)\. (?P<next>.*)\n",
+    re.DOTALL,
+)
+
+
+NEW_PASSWORD = "new-horse-battery-staple"
+_STORE_WARNING = re.compile(
+    r"^<@beartype\(key_value\.[^\n]*UserWarning: A configured store is unstable[^\n]*\n",
+    re.MULTILINE,
+)
+
+
+def _printed(
+    argv: list[str], mode: str, fake: FakeIdp, *, stream: str = "ascii", step: str = "none"
+) -> tuple[int, str, str]:
+    """The command as its own process, standard output opened with `stream`, the provider
+    step replaced by `step` (`none` keeps the command's own), the password on stdin."""
+    assert not reaches_the_configured(os.environ)
+    environment = {**os.environ, "AUTH_MODE": mode, "PYTHONIOENCODING": stream}
+    environment.pop("PYTHONUTF8", None)
+    if mode == "oidc":
+        environment |= {
+            "OIDC_ISSUER": fake.issuer,
+            "OIDC_CLIENT_ID": CLIENT_ID,
+            "OIDC_CLIENT_SECRET": CLIENT_SECRET,
+            "PUBLIC_BASE_URL": BASE,
+            "MCP_OAUTH_SIGNING_KEY": SIGNING_KEY_HEX,
+        }
+    run = subprocess.run(
+        [sys.executable, "-c", _ASCII_PROBE, step, *argv],
+        cwd=Path(__file__).resolve().parents[1],
+        env=environment,
+        input=(NEW_PASSWORD + "\n").encode(),
+        capture_output=True,
+        timeout=120,
+    )
+    encoding = stream.partition(":")[0]
+    # The key-value store's own warning, which every OIDC-mode start writes.
+    err = _STORE_WARNING.sub("", run.stderr.decode(encoding))
+    return run.returncode, run.stdout.decode(encoding), err
+
+
+_STORED_NAME = "Zoë Ångström — lab"
+
+
+async def _a_stored_name_no_ascii_stream_holds() -> uuid.UUID:
+    """An administrator signing in as `admin`, whose display name ASCII cannot hold."""
+    principal_id = await _principal(role="administrator", login_name="admin")
+    await _sql(
+        "UPDATE principal SET display_name = :name WHERE id = :id",
+        name=_STORED_NAME,
+        id=principal_id,
+    )
+    return principal_id
+
+
+async def test_list_principals_prints_a_stored_name_on_an_ascii_stdout():
+    """Every row, whole, each character the stream cannot hold as its backslash escape:
+    exactly what a UTF-8 stdout prints, escaped. Nothing on standard error."""
+    fake = _provider()
+    await _populated_in_flight(fake, "local")
+    await _a_stored_name_no_ascii_stream_holds()
+    utf8 = await asyncio.to_thread(_printed, ["list-principals"], "local", fake, stream="utf-8")
+    assert utf8[0] == 0 and utf8[2] == ""
+    code, out, err = await asyncio.to_thread(_printed, ["list-principals"], "local", fake)
+    assert (code, err) == (0, "")
+    assert out == utf8[1].encode("ascii", "backslashreplace").decode("ascii")
+    assert "display_name=Zo\\xeb \\xc5ngstr\\xf6m \\u2014 lab\n" in out
+
+
+@pytest.mark.parametrize(
+    ("argv", "mode", "printed"),
+    [
+        (["reset-password", "--password-stdin"], "local", RESET_DONE.format(revoked=1)),
+        (
+            ["reset-password", "--password-stdin"],
+            "oidc",
+            "Password reset. 1 session(s) revoked. " + RESET_NEXT["oidc"] + "\n",
+        ),
+        (["revoke-sessions"], "local", "1 session(s) revoked. Every browser must sign in again.\n"),
+        (["prune-audit"], "local", "Deleted 0 audit event(s) older than 180 days.\n"),
+    ],
+    ids=["reset-password-local", "reset-password-oidc", "revoke-sessions", "prune-audit"],
+)
+async def test_a_writer_prints_its_result_on_an_ascii_stdout(argv, mode, printed):
+    """The writers' results, written out, on an ASCII stdout, beside a stored name the
+    stream cannot hold."""
+    fake = _provider()
+    await _a_stored_name_no_ascii_stream_holds()
+    assert await asyncio.to_thread(_printed, argv, mode, fake) == (0, printed, "")
+
+
+@pytest.mark.parametrize(
+    ("mode", "step", "provider", "code", "warned"),
+    [
+        ("local", "none", "0 revoked at the provider", 0, ""),
+        ("oidc", "accepted", "[1-9][0-9]* revoked at the provider", 0, ""),
+        (
+            "oidc",
+            "fails",
+            "number revoked at the provider unknown",
+            1,
+            "Warning: could not confirm revocation at the provider.\n",
+        ),
+    ],
+    ids=["local", "oidc", "oidc-provider-fails"],
+)
+async def test_a_rebind_reports_its_commit_on_an_ascii_stdout(mode, step, provider, code, warned):
+    """The rebind's report, whole, after its commit: the counts, the provider's, the next
+    step in the mode the instance is in and, when the provider step fails, its warning.
+    The binding is cleared, as the report says."""
+    fake = _provider()
+    await _populated_in_flight(fake, mode)
+    (admin_id,) = [p.id for p in await _administrators()]
+    assert (await _principal_row(admin_id)).oidc_subject is not None
+    said = await asyncio.to_thread(_printed, ["rebind-oidc"], mode, fake, step=step)
+    assert (said[0], said[2]) == (code, warned)
+    report = _REBIND_ASCII.fullmatch(said[1])
+    assert report is not None, said[1]
+    assert re.fullmatch(provider, report["provider"])
+    assert report["next"] == REBIND_NEXT[mode]
+    assert "private-provider-240" not in said[1] + said[2]
+    assert (await _principal_row(admin_id)).oidc_subject is None
+
+
+async def _administrators():
+    async with get_sessionmaker()() as session:
+        return await tenancy.administrators(session)
+
+
+# #240, N2: SQLAlchemy dispatches `after_commit` when a savepoint is released too. Only
+# the command's own transaction committing is a commit the report may claim.
+@pytest.mark.parametrize("command", [*_RECOVERY_COMMANDS, "rebind-oidc"])
+async def test_a_released_savepoint_is_no_commit(monkeypatch, command):
+    """A service that releases a real savepoint, then fails before its own commit,
+    committed nothing, and the report says nothing of a commit."""
+    seen = await _events()
+
+    row = "private-" + "row-240"
+
+    async def fail(session, **kwargs):
+        async with session.begin_nested():
+            await session.execute(sa_text("SELECT 1"))
+        raise TypeError(row)
+
+    if command == "rebind-oidc":
+        monkeypatch.setattr(oidc, "recovery_rebind_oidc", fail)
+        _in_mode(monkeypatch, "local", _provider())
+    else:
+        monkeypatch.setattr(*_RECOVERY_COMMANDS[command], fail)
+    code, out, err = await asyncio.to_thread(_command, _recovery_args(command))
+    action = "the OIDC rebind" if command == "rebind-oidc" else f"`{command}`"
+    assert (code, out) == (1, "")
+    assert err.startswith(f"An unexpected error occurred during {action}.\n"), err
+    assert "in fail" in err and "private-row-240" not in err
+    assert await _events_since(seen) == []
+
+
+# #240, N3: a stored-state failure after a confirmed commit says the commit once, first.
+@pytest.mark.parametrize("command", [*_CHECK_WRITE, "rebind-oidc"])
+async def test_a_stored_state_failure_after_the_commit_says_it_once(monkeypatch, command):
+    close = AsyncSession.close
+
+    async def failed_close(session):
+        await close(session)
+        raise IntegrityError(None, None, RuntimeError("private-" + "row-240"))
+
+    if command == "rebind-oidc":
+        fake = _provider()
+        await _populated_in_flight(fake, "local")
+        _in_mode(monkeypatch, "local", fake)
+        handed = _provider_step_recorded(monkeypatch)
+        after = (
+            "The OIDC rebind committed, then failed. Check the stored sign-in state. "
+            "The binding was cleared. This run did not contact the provider. "
+            + REBIND_NEXT["local"]
+        )
+    else:
+        handed = []
+        state = "security events" if command == "prune-audit" else "sign-in state"
+        after = (
+            f"`{command}` committed, then failed. Check the stored {state}. "
+            + _CHECK_WRITE[command]
+        )
+    seen = await _events()
+    with monkeypatch.context() as patch:
+        patch.setattr(AsyncSession, "close", failed_close)
+        code, out, err = await asyncio.to_thread(_command, _recovery_args(command))
+    assert (code, out, err) == (1, "", after + "\n")
+    assert handed == []
+    written = {event_type for event_type, _, _ in await _events_since(seen)}
+    assert (
+        "auth.audit_pruned" in written
+        if command == "prune-audit"
+        else "auth.recovery_run" in written
+    )

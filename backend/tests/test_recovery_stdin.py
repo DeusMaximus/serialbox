@@ -174,3 +174,130 @@ async def test_a_piped_password_is_its_first_line_with_one_line_ending_removed(
     assert credentials.verify_password(stored, value)
     for other in _near_misses(piped, value):
         assert not credentials.verify_password(stored, other), repr(other)
+
+
+# #240. The first line is read as bytes and is UTF-8 whatever the stream's encoding or
+# error handler, so each row runs under a strict UTF-8 stdin (`LC_ALL=en_US.UTF-8` from
+# source), a `surrogateescape` one (the C and C.UTF-8 locales, where Python's UTF-8 mode
+# is on) and an ASCII one. On `main` the strict stream printed a traceback naming one byte
+# of the password and its position, and the escaping one handed the hasher a lone
+# surrogate and called the bad file a bug.
+NOT_UTF8 = (
+    "the password read from standard input is not UTF-8 text, which a password typed "
+    "at the sign-in screen always is; save it as UTF-8 and pipe it again\n"
+)
+TYPED_UNREADABLE = (
+    "the password typed could not be read as text in the terminal's encoding; type it "
+    "in a terminal whose encoding matches the locale's, or pipe it as UTF-8 with "
+    "--password-stdin\n"
+)
+UMLAUT = "new-hörse-battery-stäple"
+STREAMS = {
+    "strict": "utf-8:strict",
+    "surrogateescape": "utf-8:surrogateescape",
+    "ascii": "ascii",
+}
+#: (row, the bytes piped, the password stored, or None for the refusal). Literal.
+UNDECODABLE_ROWS = [
+    ("invalid-start-byte", b"abc\xffdef-secret-horse\n", None),
+    ("truncated-sequence", UMLAUT.encode()[:-2] + b"\xc3\n", None),
+    ("latin-1", UMLAUT.encode("latin-1") + b"\n", None),
+    ("encoded-surrogate", b"new-horse-\xed\xa0\x80-battery\n", None),
+    ("undecodable-before-crlf", b"new-horse-battery\xff\r\n", None),
+    ("non-ascii", UMLAUT.encode() + b"\n", UMLAUT),
+    ("non-ascii-crlf", UMLAUT.encode() + b"\r\n", UMLAUT),
+    ("undecodable-second-line", NEW.encode() + b"\n\xff\xfe-second-line\n", NEW),
+]
+#: What a refusal must never hold: the bytes, their position, the decoder's words.
+UNSAID = ("0xff", "\\xff", "0xc3", "0xed", "position", "Unicode", "codec", "Traceback")
+
+
+def _piped_bytes(argv: list[str], stdin: bytes, stream: str, **options) -> tuple[int, str, str]:
+    """`_recovery` with `stdin` as raw bytes and the interpreter's standard streams opened
+    with `stream` (`PYTHONIOENCODING`), the locale's own say taken away."""
+    environment = {**os.environ, "AUTH_MODE": "local", "PYTHONIOENCODING": stream}
+    environment.pop("PYTHONUTF8", None)
+    run = subprocess.run(
+        [sys.executable, "-m", "app.auth.recovery", *argv],
+        cwd=BACKEND,
+        env=environment,
+        input=stdin,
+        capture_output=True,
+        timeout=120,
+        **options,
+    )
+    return run.returncode, run.stdout.decode(), run.stderr.decode("utf-8", "backslashreplace")
+
+
+@pytest.mark.parametrize("state", ["claimed", "unclaimed"])
+@pytest.mark.parametrize("stream", STREAMS)
+@pytest.mark.parametrize(
+    ("piped", "stored"), [row[1:] for row in UNDECODABLE_ROWS], ids=[r[0] for r in UNDECODABLE_ROWS]
+)
+async def test_a_piped_password_is_read_as_utf8_whatever_the_stream(state, stream, piped, stored):
+    """A first line that is not UTF-8 is refused in the server's sentence, exit 1, with
+    nothing written and nothing of the line said; a UTF-8 one sets the password it
+    holds, framed as #120 frames it, on every stream; a second line is never decoded."""
+    argv = ["reset-password", "--password-stdin"]
+    if state == "claimed":
+        await _claim_with_a_password()
+    else:
+        argv += ["--login-name", "admin", "--reference-currency", "AUD"]
+    before = await _what_recovery_writes()
+
+    code, out, err = await asyncio.to_thread(_piped_bytes, argv, piped, STREAMS[stream])
+
+    if stored is None:
+        assert (code, out, err) == (1, "", NOT_UTF8)
+        for unsaid in UNSAID:
+            assert unsaid not in err
+        assert await _what_recovery_writes() == before
+        if state == "claimed":
+            assert await _sign_in(CLAIMED) == (200, "anonymous")
+        else:
+            assert (await _sign_in(CLAIMED))[1] == "unclaimed"
+        return
+    revoked = 1 if state == "claimed" else 0
+    assert (code, out, err) == (0, RESET_DONE.format(revoked=revoked), "")
+    assert await _sign_in(stored) == (200, "anonymous")
+    assert credentials.verify_password(await _stored_hash(), stored)
+
+
+@pytest.mark.parametrize("stream", ["strict", "surrogateescape"])
+@pytest.mark.parametrize(
+    ("typed", "stored"),
+    [
+        (b"abc\xffdef-secret-horse\n", None),
+        (UMLAUT.encode("latin-1") + b"\n", None),
+        (UMLAUT.encode() + b"\n", UMLAUT),
+    ],
+    ids=["invalid-start-byte", "latin-1", "non-ascii"],
+)
+async def test_a_typed_password_that_cannot_be_read_is_refused(stream, typed, stored):
+    """The prompt, with no terminal to open (a new session has none), reads standard
+    input, as `getpass` falls back to: what it cannot read as text, strictly or kept as a
+    lone surrogate, is refused in the server's sentence, exit 1, nothing written. What
+    it can is the password, typed twice."""
+    await _claim_with_a_password()
+    before = await _what_recovery_writes()
+
+    code, out, err = await asyncio.to_thread(
+        _piped_bytes,
+        ["reset-password"],
+        typed * 2,
+        STREAMS[stream],
+        start_new_session=True,
+    )
+
+    if stored is None:
+        assert (code, out) == (1, "")
+        # Refused at the first prompt, before the second is shown.
+        assert err.endswith(TYPED_UNREADABLE), err
+        assert "New password: " in err and "Confirm password: " not in err
+        for unsaid in UNSAID:
+            assert unsaid not in err
+        assert await _what_recovery_writes() == before
+        assert await _sign_in(CLAIMED) == (200, "anonymous")
+        return
+    assert (code, out) == (0, RESET_DONE.format(revoked=1))
+    assert await _sign_in(stored) == (200, "anonymous")
