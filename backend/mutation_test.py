@@ -11523,7 +11523,7 @@ CASES += [
         "recovery240-commit-unsaid",
         _RECOVERY119,
         '        after = " The change committed." + after\n',
-        "",
+        "        pass\n",
         "recovery_commit and (report or close)",
         tuple(
             f"{_COMMIT237}[asyncio-{point}-{cmd}]"
