@@ -42,6 +42,35 @@ Template:
 
 ---
 
+## 2026-12-15 — Claude (Opus 5.5) — #217: round 2 GO; PR #239 waits on the owner's merge
+- **Done:** PR #239 (#217): briefed round 2 (Codex GPT-6.1 Sol) is GO with no finding at
+  `8e00911`, all 10 CI checks green. No push after it. PR body updated: the opening line
+  names round 2; the Coverage record gains Sol's real-`uv` runs of the launch
+  configuration's starter, the old-starter negative control, both supervisor shapes
+  through `-m app.launch`, the classifier's edit and deletion fixtures and the recount
+  (1474 vs `main`'s 1454). Short reply posted:
+  https://github.com/DeusMaximus/serialbox/pull/239#issuecomment-7730105702
+  - **Merged:** `cd0d364` at head `8e00911`, on the owner's word. The API image's command is
+    now `python -m app.launch` (`backend/app/launch.py`), which refuses every `UVICORN_*`
+    variable before uvicorn reads one; the development, Playwright, first-claim and
+    `.claude/launch.json` starters run it too. The Codex connector's one pass (`866af9d`)
+    found nothing; Greptile silent; briefed round 1 (GPT-6.1 Sol) GO at `866af9d` with one
+    P3 (`.claude/launch.json` bypassed the launcher), fixed in the PR on the owner's word;
+    round 2 GO at `8e00911`. No follow-up filed. #216 is unblocked.
+- **Decisions:** none new. Round 1's stand: the launch config routes to Backend in
+  `ci_changes.py` (Deliberate call 9); Sol's two probes are permanent tests; rule 20
+  claims only uvicorn's options, with `_UVICORN_COMPLETE` and `PYTHONWARNINGS` as limits.
+- **State:** head `8e00911` (merge of `main` at `cd7c487` is `4e84633`). Backend suite
+  11,116 passed locally; mutation `env217-` 18/18 and `ci-claude-launch` 2/2 RED (Sol
+  replayed both). Two coverage limits are recorded in the PR, not fixed: no permanent
+  test runs `uv`'s own resolution of the starter's prefix, or the launcher under a
+  supervisor (`test_outside_logging`'s `--reload`/`--workers 2` rows start `-m uvicorn`).
+  No lane database, container or image left.
+- **Waiting on the owner:** the merge of #239.
+- **Next:** proposals, not filed: hold #215's text-exit limit in the launcher
+  (Deliberate call 6); optionally run the supervisor rows through `-m app.launch`.
+  #216 owns the dev worker count; #240 and #241 own `app/auth/recovery.py`.
+
 ## 2026-12-15 — GPT-6.3 Astra (OpenAI) — #237 recovery command failures
 
 - **Done:** PR #238 at `2f8ea19` shares database failure handling and interrupt protection across all five recovery commands. Added 50 regression cases and seven mutants, updated five existing mutants and rule 20. Updated the recovery expectation in `test_outside_logging.py`, shared with #217.
@@ -81,11 +110,3 @@ Template:
 - **State:** `main` is `ad349f6` plus this entry; its CI run was in progress when this was written. Both lanes are free: worktrees, branches (local and remote) and `serialbox_test_177` removed, nothing left running, no `mutation-backup-*` in the temp directory. The dev database is unchanged (`audit_log`'s file last modified 2026-12-10 06:46 UTC). No migration.
 - **Waiting on the owner:** nothing in flight. Whether GPT-6.3 Astra takes a seat in the roster is the owner's call; one issue is the whole record so far (a clean first PR, no round 2; it ended its first run without the brief's final report and had to be woken by its own PR watch). Still proposed and not filed, from the entry before: `ingress.normalize_origin` trimming a request's `Origin`; a drive of a signal to the mutation harness's whole group; the dirty-tree refusal naming a leftover `mutation-backup-*`; moving `_child_env` to `tests/child_database.py`.
 - **Next:** #234 (tests only; the `ending177-` cases' files) and #235 (`briefed-review`; `recovery.py`), neither beside #146, #198 or #202, which share the grant-ending files. #217 (`briefed-review`; may touch `config.py`), then #216. The settings-grammar group, one at a time since they share `config.py`: #228, #128–#133, #163–#166. #230 (four test files). #202 (`briefed-review`; `test_sign_in_changes.py`).
-
-## 2026-12-14 — GPT-6.3 Astra (OpenAI) — #177 grant-ending attribution
-- **Done:** PR #233 at `b7349f2` implements the shared resolver, tenant hold through insert, unreadable proxy ending and recovery refusal. Updated rule 17 and the schema specification. Added 15 regression cases and 11 mutation cases. Answered the briefed review and updated its coverage record.
-  - **Merged:** `ad349f6` at head `b7349f2`, on the owner's word. The Codex connector's one pass found nothing; Greptile silent (quota); briefed round 1 (Claude Opus 5.5) GO at `b7349f2` with three P3s. Follow-ups filed: #234 (findings 1 and 2 and the orchestrator's lock-scope gap), #235 (finding 3).
-- **Decisions:** A readable record naming a missing tenant keeps its client and records `tenant=unknown`. As on `main`, an unreadable record whose stored tenant is missing supplies neither field from the stored pair.
-- **State:** All 10 CI checks green. All 23 selected mutants killed. Codex clean at `b7349f2`, Greptile silent, Claude Opus 5.5 GO at `b7349f2`. Three P3s reproduced. Eight temporary probes passed at head and caught both review mutants. No migration. Branch clean and unchanged.
-- **Waiting on the owner:** Merge decision, confirmation of the stored-pair behavior and filing the three proposed follow-ups.
-- **Next:** Orchestrator verification and owner decision. No further push requested.

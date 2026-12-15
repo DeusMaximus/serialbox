@@ -94,6 +94,7 @@ PARTS: tuple[tuple[str, ...], ...] = (
         "tests/test_database_url.py",
         "tests/test_declared_only.py",
         "tests/test_deployment_hygiene.py",
+        "tests/test_uvicorn_environment.py",
         "tests/test_first_claim_database.py",
         "tests/test_kept_exceptions.py",
         "tests/test_mcp.py",

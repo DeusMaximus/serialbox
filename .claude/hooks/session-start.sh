@@ -87,7 +87,7 @@ fi
 log "syncing backend dependencies"
 (cd "$REPO/backend" && uv sync --frozen --python 3.12 >&2)
 
-# The dev database at head, so `uv run uvicorn app.main:app` works straight away.
+# The dev database at head, so the dev server (AGENTS.md → Commands) works straight away.
 # The test suite migrates its own database (down + up) on every run.
 #
 # Only the local database is ever migrated, and only when Settings() — what the
