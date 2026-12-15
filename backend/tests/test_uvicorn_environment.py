@@ -372,18 +372,12 @@ def _env(extra: dict[str, str]) -> dict[str, str]:
     return env
 
 
-def _run(
-    argv: list[str],
-    name: str | None,
-    value: str = "",
-    cwd: Path = BACKEND,
-    extra: dict[str, str] | None = None,
-) -> Ran:
-    """`python argv` from `cwd`, with `name` set to `value` (when named), `extra` set, and
-    no other `UVICORN_` variable, against the suite's own database were it to get as far
-    as connecting. A run still going after 20 seconds is serving: its process group is
+def _run(argv: list[str], name: str | None, value: str = "", cwd: Path = BACKEND) -> Ran:
+    """`python argv` from `cwd`, with `name` set to `value` (when named) and no other
+    `UVICORN_` variable, against the suite's own database were it to get as far as
+    connecting. A run still going after 20 seconds is serving: its process group is
     stopped, a reloader's child with it, and its status is `None`."""
-    env = _env(extra or {})
+    env = _env({})
     if name is not None:
         env[name] = value
     assert not reaches_the_configured(env)
@@ -711,37 +705,43 @@ def _starter(shape: str) -> tuple[list[str], Path]:
     return [*launch_config_command(), *LOOPBACK], ROOT
 
 
-@pytest.mark.parametrize("row", list(WORKER_STARTERS))
-def test_more_than_one_worker_is_refused_once_and_the_parent_ends(row):
-    """Each starter, as a real process, given two workers: the refusal is its whole
-    output, written once, with the status 1, and the process is gone well inside the 20
-    seconds `_run` waits; no socket was bound, no supervisor or child started, and the app
-    was never imported, so a setting it would refuse is never read."""
-    shape, extra, source = WORKER_STARTERS[row]
-    argv, cwd = _starter(shape)
-    result = _run(argv, None, cwd=cwd, extra=extra)
-    assert (result.returncode, result.stdout) == (1, ""), result.stderr
-    assert result.stderr == WORKERS_HEADING + WORKERS_REFUSED[source]
-
-
 def _until(
-    argv: list[str], extra: dict[str, str], done, tmp: Path, limit: float = 60
-) -> tuple[str, bool]:
-    """`python argv` from the backend, under `_supervised`, until `done(stderr)` holds,
-    the process ends or `limit` seconds pass: what it wrote to standard error, and whether
-    it was still running when the wait ended. Its group is stopped after."""
-    err = tmp / "stderr"
+    argv: list[str],
+    extra: dict[str, str],
+    tmp: Path,
+    done=lambda err: False,
+    cwd: Path = BACKEND,
+    limit: float = 20,
+) -> Ran:
+    """`python argv` from `cwd` with `_env(extra)`, under `_supervised` (#222), until
+    `done(stderr)` holds, the process ends or `limit` seconds pass: its status when it
+    ended (`None` when it was still running as the wait ended) and what it wrote. Its
+    group is stopped after, so a supervisor a mutant starts goes with it, and with the
+    runner however the runner ends."""
+    out, err = tmp / "stdout", tmp / "stderr"
     with (
-        (tmp / "stdout").open("ab") as stdout,
+        out.open("ab") as stdout,
         err.open("ab") as stderr,
-        _supervised([sys.executable, *argv], _env(extra), stdout, stderr) as process,
+        _supervised([sys.executable, *argv], _env(extra), stdout, stderr, cwd=cwd) as process,
     ):
         deadline = time.monotonic() + limit
         while not done(err.read_text()) and process.poll() is None and time.monotonic() < deadline:
             time.sleep(0.2)
-        running = process.poll() is None
-        text = err.read_text()
-    return text, running
+        status = process.poll()
+    return Ran(status, out.read_text(), err.read_text())
+
+
+@pytest.mark.parametrize("row", list(WORKER_STARTERS))
+def test_more_than_one_worker_is_refused_once_and_the_parent_ends(row, tmp_path):
+    """Each starter, as a real process, given two workers: the refusal is its whole
+    output, written once, with the status 1, and the process is gone well inside the 20
+    seconds the run waits; no socket was bound, no supervisor or child started, and the
+    app was never imported, so a setting it would refuse is never read."""
+    shape, extra, source = WORKER_STARTERS[row]
+    argv, cwd = _starter(shape)
+    result = _until(argv, extra, tmp_path, cwd=cwd)
+    assert (result.returncode, result.stdout) == (1, ""), result.stderr
+    assert result.stderr == WORKERS_HEADING + WORKERS_REFUSED[source]
 
 
 def test_the_image_s_command_with_web_concurrency_starts_one_server(tmp_path):
@@ -751,25 +751,27 @@ def test_the_image_s_command_with_web_concurrency_starts_one_server(tmp_path):
     command = image_command()
     argv = [*command[1 : command.index("app.main:app")], *_image_args_on_loopback()]
     assert "--workers" in argv and argv[argv.index("--workers") + 1] == "1"
-    err, running = _until(
+    result = _until(
         argv,
         {"WEB_CONCURRENCY": "4"},
-        lambda text: "Application startup complete." in text,
         tmp_path,
+        lambda text: "Application startup complete." in text,
+        limit=60,
     )
-    assert running, err
+    err = result.stderr
+    assert result.returncode is None, err
     assert "Application startup complete." in err
     assert err.count("Started server process") == 1, err
     assert "parent process" not in err and "worker count" not in err, err
 
 
-def test_the_image_s_command_with_web_concurrency_refuses_a_setting_once():
+def test_the_image_s_command_with_web_concurrency_refuses_a_setting_once(tmp_path):
     """The shipped command's start that is refused is unchanged: with `WEB_CONCURRENCY=4`
     and a setting the api refuses, it writes the settings' refusal once, nothing of the
     worker count, and exits 1."""
     command = image_command()
     argv = [*command[1 : command.index("app.main:app")], *_image_args_on_loopback()]
-    result = _run(argv, None, extra={"WEB_CONCURRENCY": "4", **REFUSED_SETTING})
+    result = _until(argv, {"WEB_CONCURRENCY": "4", **REFUSED_SETTING}, tmp_path)
     assert (result.returncode, result.stdout) == (1, ""), result.stderr
     assert result.stderr.count(SPAWNED_SETTINGS_RECORD) == 1, result.stderr
     assert result.stderr.startswith(SPAWNED_SETTINGS_RECORD), result.stderr
@@ -782,13 +784,15 @@ def test_unlaunched_uvicorn_restarts_a_refused_worker_for_as_long_as_it_runs(tmp
     supervisor, which restarts each child the refusal ends, so the refusal is written
     again, past one for each worker, while the parent stays up."""
     args = _with_workers(_image_args_on_loopback(), "2")
-    err, running = _until(
+    result = _until(
         ["-m", "uvicorn", *args],
         REFUSED_SETTING,
-        lambda text: text.count(SPAWNED_SETTINGS_RECORD) > 2,
         tmp_path,
+        lambda text: text.count(SPAWNED_SETTINGS_RECORD) > 2,
+        limit=60,
     )
-    assert running, err
+    err = result.stderr
+    assert result.returncode is None, err
     assert err.count(SPAWNED_SETTINGS_RECORD) > 2, err
     assert "Started parent process" in err and "died" in err, err
     assert "worker count" not in err
