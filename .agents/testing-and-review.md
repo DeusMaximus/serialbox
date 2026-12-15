@@ -790,6 +790,10 @@ of its loop). State the call and the reason in the hand-off entry.
       64 author probes and the orchestrator's re-run had both passed, and service
       invariants that corrections could break. It rebuilt two worked examples from the
       brief before reading the author's.
+    - PR #239 (#217), two rounds, each GO: one P3, then nothing. It built both images and
+      compared them. Found by nothing else: a checked-in starter that bypassed the new
+      launcher, against the PR's claim that none did, and two mutants no test killed. Its
+      remedy worked as written.
   - **Claude Opus 5.5, high (the implementer's rule-by-rule check of a design),
     2026-11-21:** PR #6, at `1dc04d2`: two P2s and eleven P3s, none declined by the
     author. It tested rows in a database of its own.
