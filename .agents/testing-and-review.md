@@ -794,6 +794,10 @@ of its loop). State the call and the reason in the hand-off entry.
       compared them. Found by nothing else: a checked-in starter that bypassed the new
       launcher, against the PR's claim that none did, and two mutants no test killed. Its
       remedy worked as written.
+    - PR #242 (#240), two rounds, each GO: two P3s, then one. Found by nothing else: two
+      mutants no test killed, and a rule 20 sentence that claimed too much. The sentence
+      written to fix it claimed too much again: it gave exact outcomes for an unavailable
+      stream, and two of them were wrong. Deleting the examples was the fix.
   - **Claude Opus 5.5, high (the implementer's rule-by-rule check of a design),
     2026-11-21:** PR #6, at `1dc04d2`: two P2s and eleven P3s, none declined by the
     author. It tested rows in a database of its own.

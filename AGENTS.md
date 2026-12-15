@@ -442,10 +442,7 @@ mechanism.
     **A known limit, not an exception:** the command cannot deliver what it
     has nowhere to write. A closed or broken standard output loses what the
     command prints, a committed change's report included, and a closed or
-    unwritable standard error loses a refusal. Closed before the command
-    starts (`2>&-`), nothing is written and the exit status is the
-    refusal's; a stream closed under the command ends it in Python's own
-    report of the lost stream, exit 1 (#240).
+    unwritable standard error loses a refusal (#240).
 
     **The OIDC rebind** after a disconnect directs the operator to
     `list-principals`. Retry with the same arguments if the original binding
