@@ -10998,8 +10998,8 @@ CASES += [
     (
         "env217-status",
         _LAUNCH217,
-        "        raise SystemExit(1)\n",
-        "        raise SystemExit(0)\n",
+        "    raise SystemExit(1)\n",
+        "    raise SystemExit(0)\n",
         _K217,
         (f"{_NAMES217}[UVICORN_FACTORY]",),
     ),
@@ -11070,6 +11070,94 @@ CASES += [
         '"--app-dir", "backend"',
         "test_uvicorn_environment and no_proxy_headers",
         (f"{_UE217}test_the_commands_take_no_proxy_headers_and_no_root_path[launch-config-4]",),
+    ),
+]
+
+# --- #216: the API's command runs one worker. Held by tests/test_uvicorn_environment.py:
+# the launcher's `Config` never installed or left installed, the count refused at three,
+# a count under `--reload` refused, the source named the other way round, the remedy for
+# one source given for both, a `WEB_CONCURRENCY` `int()` cannot read left to uvicorn's
+# `ValueError`, and the image's command without its `--workers 1`.
+_UE216 = "tests/test_uvicorn_environment.py::"
+_JUDGES216 = _UE216 + "test_one_worker_judges_the_count_uvicorn_resolves"
+_STARTERS216 = _UE216 + "test_more_than_one_worker_is_refused_once_and_the_parent_ends"
+_K216 = "test_uvicorn_environment and (one_worker or more_than_one_worker)"
+CASES += [
+    (
+        "one216-not-installed",
+        _LAUNCH217,
+        "    COMMAND_MODULE.Config = one_worker(built)\n",
+        "    COMMAND_MODULE.Config = built\n",
+        _K216,
+        (
+            _UE216 + "test_the_launcher_runs_uvicorn_with_the_one_worker_config",
+            f"{_STARTERS216}[image-workers-2]",
+            f"{_STARTERS216}[dev-web-concurrency-2]",
+        ),
+    ),
+    (
+        "one216-not-restored",
+        _LAUNCH217,
+        "    finally:\n        COMMAND_MODULE.Config = built\n",
+        "    finally:\n        pass\n",
+        _K216,
+        (_UE216 + "test_the_launcher_runs_uvicorn_with_the_one_worker_config",),
+    ),
+    (
+        "one216-counts-from-three",
+        _LAUNCH217,
+        "        if built.workers > 1 and not built.should_reload:\n",
+        "        if built.workers > 2 and not built.should_reload:\n",
+        _K216,
+        (
+            f"{_JUDGES216}[workers-2]",
+            f"{_JUDGES216}[env-2]",
+            f"{_STARTERS216}[image-workers-2]",
+        ),
+    ),
+    (
+        "one216-refuses-under-reload",
+        _LAUNCH217,
+        "        if built.workers > 1 and not built.should_reload:\n",
+        "        if built.workers > 1:\n",
+        _K216,
+        (f"{_JUDGES216}[workers-2-reload]", f"{_JUDGES216}[env-2-reload]"),
+    ),
+    (
+        "one216-source-swapped",
+        _LAUNCH217,
+        'source = "WEB_CONCURRENCY" if kwargs.get("workers") is None else "--workers"',
+        'source = "--workers" if kwargs.get("workers") is None else "WEB_CONCURRENCY"',
+        _K216,
+        (f"{_JUDGES216}[workers-2]", f"{_STARTERS216}[dev-web-concurrency-2]"),
+    ),
+    (
+        "one216-one-remedy",
+        _LAUNCH217,
+        "(WORKERS_HEADING, what, WORKERS_REMEDY[source])",
+        '(WORKERS_HEADING, what, WORKERS_REMEDY["--workers"])',
+        _K216,
+        (f"{_JUDGES216}[env-2]", f"{_JUDGES216}[env-placeholder]"),
+    ),
+    (
+        "one216-unread-left-to-uvicorn",
+        _LAUNCH217,
+        "    except ValueError:\n        return True\n",
+        "    except ValueError:\n        return False\n",
+        _K216,
+        (
+            f"{_JUDGES216}[env-placeholder]",
+            f"{_JUDGES216}[env-past-digit-limit]",
+            _UE216 + "test_one_worker_reads_an_env_file_s_count_as_uvicorn_does[file-unreadable]",
+        ),
+    ),
+    (
+        "one216-image-without-one-worker",
+        ROOT / "Dockerfile",
+        '"--no-proxy-headers", "--workers", "1"]',
+        '"--no-proxy-headers"]',
+        "test_uvicorn_environment and web_concurrency",
+        (_UE216 + "test_the_image_s_command_with_web_concurrency_starts_one_server",),
     ),
 ]
 

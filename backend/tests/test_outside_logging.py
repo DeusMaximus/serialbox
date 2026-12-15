@@ -718,8 +718,11 @@ def test_a_hook_installed_later_stays_in_charge():
 #: uvicorn's command line in the two shapes that import the app in a process
 #: `multiprocessing` starts, and how many children each starts at once. Neither is the
 #: shipped command, which runs one worker in its own process and refuses `UVICORN_RELOAD`
-#: (#217); a developer passes `--reload`. The reloader watches a directory of the row's
-#: own, so nothing the suite writes restarts it.
+#: (#217); a developer passes `--reload`. The launcher refuses `--workers` above one
+#: (#216), so these rows start uvicorn directly, the route rule 20 names a known limit,
+#: where a child's record is still written (`tests/test_uvicorn_environment.py` holds the
+#: launcher's refusal and this route's restarts). The reloader watches a directory of the
+#: row's own, so nothing the suite writes restarts it.
 SPAWNED: dict[str, tuple[tuple[str, ...], int]] = {
     "workers": (("--workers", "2"), 2),
     "reload": (("--reload", "--reload-dir", "{watched}"), 1),
