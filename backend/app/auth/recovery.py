@@ -30,7 +30,17 @@ instance: a claim chooses the currency once, and this command never changes it.
 `--password-stdin` takes the first line of standard input and ignores what follows. The
 password is that line with its one line ending, LF or CRLF, removed: leading, interior
 and trailing spaces and tabs are part of it, and a line that still ends in a carriage
-return is refused, nothing written (#120). A file saved on Windows works as it is.
+return is refused, nothing written (#120). A file saved on Windows works as it is. The
+line is read as bytes and is UTF-8, as the sign-in form sends a password, whatever the
+locale: a first line that is not is refused in the server's sentence, nothing written,
+and what follows it is never decoded. The prompt refuses typed input it cannot read as
+text the same way (#240).
+
+What the command prints on standard output, a stored display name included, is printed
+whole on a writable stream of any encoding: a character the stream cannot hold is written
+as a backslash escape, as standard error always writes one. That is encoding only: a
+closed or broken standard output, or a standard error that cannot be written, still loses
+what the command meant to write there (#240).
 
 A command line the parser refuses is refused with the refusing parser's usage line, one
 of the server's sentences and exit status 2. Nothing typed is quoted: text cannot tell a
@@ -147,12 +157,20 @@ def _failure(error: Exception, *, command: str, mode: str, checkout: bool, commi
                 + REBIND_NEXT[mode]
             )
         else:
-            after = " The change committed. " + _CHECK_WRITE[command]
+            after = " " + _CHECK_WRITE[command]
     if isinstance(error, (DataError, IntegrityError)) or isinstance(
         driver, (asyncpg.DataError, asyncpg.IntegrityConstraintViolationError)
     ):
         state = "security events" if command == "prune-audit" else "sign-in state"
-        return f"Could not complete {action}. Check the stored {state}." + after
+        if not committed:
+            return f"Could not complete {action}. Check the stored {state}."
+        # Say it once, the commit first (#240).
+        return (
+            f"{action[0].upper()}{action[1:]} committed, then failed. Check the stored {state}."
+            + after
+        )
+    if committed and command != "rebind-oidc":
+        after = " The change committed." + after
     # The API's renderer needs neither the record factory nor the process hooks.
     # If rendering itself fails, never let the interpreter print either exception.
     sentence = f"An unexpected error occurred during {action}." + after
@@ -235,7 +253,7 @@ RESET_NEXT = {
 REBIND_NEXT = {
     "oidc": (
         "Restart the API to get a setup token, then sign in at the identity provider with "
-        "it — that identity is bound to the administrator left unbound."
+        "it; that identity is bound to the administrator left unbound."
     ),
     "local": (
         "This instance signs in with passwords (AUTH_MODE=local), where no binding is "
@@ -254,6 +272,47 @@ STDIN_PASSWORD_ENDS_IN_CR = (
     "line ending is removed, which a typed password never does; pipe it as one line "
     "ending in a single LF or CRLF"
 )
+
+
+#: `--password-stdin`'s refusal of a first line that is not UTF-8 text (#240). The
+#: server's sentence: it names no byte and no position of what was read.
+STDIN_PASSWORD_NOT_UTF8 = (
+    "the password read from standard input is not UTF-8 text, which a password typed "
+    "at the sign-in screen always is; save it as UTF-8 and pipe it again"
+)
+#: The prompt's refusal of typed input it cannot read as text (#240).
+TYPED_PASSWORD_UNREADABLE = (
+    "the password typed could not be read as text in the terminal's encoding; type it "
+    "in a terminal whose encoding matches the locale's, or pipe it as UTF-8 with "
+    "--password-stdin"
+)
+
+
+def _password_from_stdin(line: bytes) -> str:
+    """The password standard input's first line carries, read as the bytes it is (#240).
+    The line is UTF-8, as the sign-in form sends a password, whatever encoding or error
+    handler the stream was opened with: a line that is not is refused before anything is
+    read from or written to the database, in a sentence that names no byte of it. Its
+    framing is then #120's (`_password_from_line`). Only the first line is decoded, so
+    what follows it is never read as text."""
+    try:
+        text = line.decode("utf-8")
+    except UnicodeDecodeError:
+        raise SystemExit(STDIN_PASSWORD_NOT_UTF8) from None
+    return _password_from_line(text)
+
+
+def _typed(prompt: str) -> str:
+    """One password typed at `getpass`'s prompt. It decodes what was typed in the
+    terminal's encoding, strictly; with no terminal it reads standard input, whose
+    error handler may keep an undecodable byte as a lone surrogate. Either is refused
+    in the server's sentence, which names nothing typed (#240)."""
+    try:
+        typed = getpass.getpass(prompt)
+        typed.encode("utf-8")
+    except UnicodeError:
+        raise SystemExit(TYPED_PASSWORD_UNREADABLE) from None
+    return typed
 
 
 def _password_from_line(line: str) -> str:
@@ -276,9 +335,9 @@ def _password_from_line(line: str) -> str:
 def _read_password(from_stdin: bool) -> str:
     if from_stdin:
         # The first line only: what follows it is not the password and is never used.
-        return _password_from_line(sys.stdin.readline())
-    first = getpass.getpass("New password: ")
-    second = getpass.getpass("Confirm password: ")
+        return _password_from_stdin(sys.stdin.buffer.readline())
+    first = _typed("New password: ")
+    second = _typed("Confirm password: ")
     if first != second:
         raise SystemExit("The passwords did not match.")
     return first
@@ -468,7 +527,19 @@ def build_parser() -> _Parser:
     return parser
 
 
+def _escape_what_stdout_cannot_encode() -> None:
+    """Standard output writes a character its encoding cannot hold as a backslash
+    escape, as standard error always does, so a result (a stored display name, the
+    usage line, `--help`) is printed whole on an ASCII stream and never fails after a
+    commit with the character it could not write (#240). A stream that is not a text
+    file of the interpreter's (none, or one a caller swapped in) is left as it is."""
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure is not None:
+        reconfigure(errors="backslashreplace")
+
+
 def main(argv: list[str] | None = None) -> int:
+    _escape_what_stdout_cannot_encode()
     args = build_parser().parse_args(argv)
 
     # A stop can arrive even during session close, before we handle the

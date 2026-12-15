@@ -420,7 +420,32 @@ mechanism.
     revocation signs out new sessions too. For `prune-audit`, check
     `auth.audit_pruned` with target `maintenance prune-audit`. A retry uses a
     later cutoff. For other failures after a confirmed commit, the command
-    says the change committed and gives the same checks.
+    says the change committed, once, and gives the same checks: a data or
+    constraint error opens with it (`revoke-sessions` committed, then
+    failed), and an unexpected one says it after its sentence (#240). A
+    savepoint released inside the command's transaction is no commit.
+
+    **What the recovery command reads and prints** (#240). `--password-stdin`
+    reads its first line as bytes and takes it as UTF-8, as the sign-in form
+    sends a password, whatever the locale and the stream's error handler: a
+    line that is not UTF-8 is refused in a fixed sentence, exit 1, nothing
+    written, and what follows the first line is never decoded. The prompt
+    refuses what it cannot read as text, a byte its decoder refuses or one it
+    kept as a lone surrogate, in a sentence of its own. Neither names a byte
+    or its position. Standard output writes a character its encoding cannot
+    hold as a backslash escape, as standard error always does, so a result,
+    a stored display name and a committed rebind's report included, is
+    printed whole on an ASCII stream. The module's own sentences are ASCII,
+    and every refusal, a settings refusal included, goes to standard error,
+    which escapes what its encoding cannot hold, so encoding never stops a
+    refusal on a standard error that can be written.
+    **A known limit, not an exception:** the command cannot deliver what it
+    has nowhere to write. A closed or broken standard output loses what the
+    command prints, a committed change's report included, and a closed or
+    unwritable standard error loses a refusal. Closed before the command
+    starts (`2>&-`), nothing is written and the exit status is the
+    refusal's; a stream closed under the command ends it in Python's own
+    report of the lost stream, exit 1 (#240).
 
     **The OIDC rebind** after a disconnect directs the operator to
     `list-principals`. Retry with the same arguments if the original binding

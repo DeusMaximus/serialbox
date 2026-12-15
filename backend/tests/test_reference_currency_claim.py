@@ -23,6 +23,7 @@ own, so a write that reached the wrong row, or every row, shows.
 from __future__ import annotations
 
 import asyncio
+import io
 import re
 import uuid
 from pathlib import Path
@@ -449,14 +450,20 @@ async def test_recovery_on_a_claimed_instance_never_writes_the_currency(anon_cli
     assert after.id == before.id
 
 
+def _piped(password: str) -> io.TextIOWrapper:
+    """Standard input holding `password` as one line, as bytes, which is how
+    `--password-stdin` reads it (#240)."""
+    return io.TextIOWrapper(io.BytesIO((password + "\n").encode()), encoding="utf-8")
+
+
 async def test_the_recovery_command_line_takes_the_currency(monkeypatch, capsys):
     default, other = await _two_tenants()
-    monkeypatch.setattr("sys.stdin", __import__("io").StringIO(PASSWORD + "\n"))
+    monkeypatch.setattr("sys.stdin", _piped(PASSWORD))
     argv = ["reset-password", "--login-name", "admin", "--password-stdin"]
 
     # The service's own sentence, and the flag the command passes that field by.
     for extra in ([], ["--reference-currency", "EURO"]):
-        monkeypatch.setattr("sys.stdin", __import__("io").StringIO(PASSWORD + "\n"))
+        monkeypatch.setattr("sys.stdin", _piped(PASSWORD))
         with pytest.raises(SystemExit) as stopped:
             await asyncio.to_thread(recovery.main, [*argv, *extra])
         said = str(stopped.value)
@@ -465,7 +472,7 @@ async def test_the_recovery_command_line_takes_the_currency(monkeypatch, capsys)
         assert "EURO" not in said
         await _nothing_was_written(default, other, None)
 
-    monkeypatch.setattr("sys.stdin", __import__("io").StringIO(PASSWORD + "\n"))
+    monkeypatch.setattr("sys.stdin", _piped(PASSWORD))
     assert await asyncio.to_thread(recovery.main, [*argv, "--reference-currency", "eur"]) == 0
     assert "Password reset." in capsys.readouterr().out
     assert await _currencies() == {default: "EUR", other: OTHER}

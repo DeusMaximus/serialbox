@@ -7408,8 +7408,8 @@ CASES += [
     (
         "stdin120-every-line-read",
         _RECOVERY120,
-        "        return _password_from_line(sys.stdin.readline())\n",
-        "        return _password_from_line(sys.stdin.read())\n",
+        "        return _password_from_stdin(sys.stdin.buffer.readline())\n",
+        "        return _password_from_stdin(sys.stdin.buffer.read())\n",
         _K120,
         _rows120("second-line"),
     ),
@@ -11269,7 +11269,7 @@ CASES += [
     (
         "ending177-recovery-driver-message",
         _RECOVERY119,
-        'return f"Could not complete {action}. Check the stored {state}." + after',
+        'return f"Could not complete {action}. Check the stored {state}."',
         "return str(error)",
         "rebind_refuses_a_failed_purge",
         (_SIC + "test_rebind_refuses_a_failed_purge_in_its_own_words",),
@@ -11546,7 +11546,7 @@ CASES += [
     (
         "recovery237-server-message",
         _RECOVERY119,
-        'return f"Could not complete {action}. Check the stored {state}." + after',
+        'return f"Could not complete {action}. Check the stored {state}."',
         "return str(error)",
         "recovery_failure and data",
         tuple(f"{_FAILURE237}[data-{cmd}]" for cmd in _FOUR237),
@@ -11591,6 +11591,135 @@ CASES += [
         "return str(error)",
         "recovery_failure and bug",
         tuple(f"{_FAILURE237}[bug-{cmd}]" for cmd in _FOUR237),
+    ),
+]
+
+# #240. Input the command cannot decode and output it cannot encode, the savepoint a
+# commit is not (N2), and the stored-state sentence after a commit (N3).
+_PIPED240 = (
+    "tests/test_recovery_stdin.py::test_a_piped_password_is_read_as_utf8_whatever_the_stream"
+)
+_TYPED240 = "tests/test_recovery_stdin.py::test_a_typed_password_that_cannot_be_read_is_refused"
+_ASCII240 = _SIC + "test_a_rebind_reports_its_commit_on_an_ascii_stdout"
+_SAVEPOINT240 = _SIC + "test_a_released_savepoint_is_no_commit"
+_ONCE240 = _SIC + "test_a_stored_state_failure_after_the_commit_says_it_once"
+_STREAMS240 = ("strict", "surrogateescape", "ascii")
+
+
+def _piped240(row: str, *streams: str) -> tuple[str, ...]:
+    """A row of #240's piped matrix on each stream named, in both states."""
+    return tuple(
+        f"{_PIPED240}[asyncio-{row}-{stream}-{state}]"
+        for stream in streams
+        for state in ("claimed", "unclaimed")
+    )
+
+
+CASES += [
+    (
+        "recovery240-stdin-as-text",
+        _RECOVERY119,
+        "        return _password_from_stdin(sys.stdin.buffer.readline())\n",
+        "        return _password_from_line(sys.stdin.readline())\n",
+        "utf8_whatever_the_stream",
+        _piped240("invalid-start-byte", *_STREAMS240)
+        + _piped240("non-ascii", "ascii")
+        + _piped240("undecodable-second-line", "strict", "ascii"),
+    ),
+    (
+        "recovery240-stdin-decoded-leniently",
+        _RECOVERY119,
+        'text = line.decode("utf-8")',
+        'text = line.decode("utf-8", "surrogateescape")',
+        "utf8_whatever_the_stream",
+        _piped240("invalid-start-byte", *_STREAMS240) + _piped240("latin-1", *_STREAMS240),
+    ),
+    (
+        "recovery240-prompt-surrogate-kept",
+        _RECOVERY119,
+        '        typed.encode("utf-8")\n',
+        "",
+        "typed_password_that_cannot_be_read",
+        tuple(
+            f"{_TYPED240}[asyncio-{row}-surrogateescape]"
+            for row in ("invalid-start-byte", "latin-1")
+        ),
+    ),
+    (
+        "recovery240-prompt-decode-uncaught",
+        _RECOVERY119,
+        "    except UnicodeError:\n        raise SystemExit(TYPED_PASSWORD_UNREADABLE)",
+        "    except UnicodeEncodeError:\n        raise SystemExit(TYPED_PASSWORD_UNREADABLE)",
+        "typed_password_that_cannot_be_read",
+        tuple(f"{_TYPED240}[asyncio-{row}-strict]" for row in ("invalid-start-byte", "latin-1")),
+    ),
+    (
+        "recovery240-confirmation-surrogate-kept",
+        _RECOVERY119,
+        '        typed.encode("utf-8")\n',
+        '        if prompt != "Confirm password: ":\n            typed.encode("utf-8")\n',
+        "typed_password_that_cannot_be_read",
+        (f"{_TYPED240}[asyncio-unreadable-confirmation-surrogateescape]",),
+    ),
+    (
+        "recovery240-stdout-forced-ascii",
+        _RECOVERY119,
+        'reconfigure(errors="backslashreplace")',
+        'reconfigure(encoding="ascii", errors="backslashreplace")',
+        "list_principals_prints_a_stored_name",
+        (_SIC + "test_list_principals_prints_a_stored_name_on_an_ascii_stdout[asyncio]",),
+    ),
+    (
+        "recovery240-stdout-strict",
+        _RECOVERY119,
+        "    _escape_what_stdout_cannot_encode()\n    args = build_parser().parse_args(argv)\n",
+        "    args = build_parser().parse_args(argv)\n",
+        "ascii_stdout",
+        (_SIC + "test_list_principals_prints_a_stored_name_on_an_ascii_stdout[asyncio]",),
+    ),
+    (
+        "recovery240-next-step-not-ascii",
+        _RECOVERY119,
+        '"it; that identity is bound to the administrator left unbound."',
+        '"it — that identity is bound to the administrator left unbound."',
+        "rebind_reports_its_commit_on_an_ascii_stdout",
+        (f"{_ASCII240}[asyncio-oidc]", f"{_ASCII240}[asyncio-oidc-provider-fails]"),
+    ),
+    (
+        "recovery240-savepoint-is-a-commit",
+        _RECOVERY119,
+        "        if not session.in_nested_transaction():\n            committed = True\n",
+        "        committed = True\n",
+        "released_savepoint_is_no_commit",
+        tuple(f"{_SAVEPOINT240}[asyncio-{cmd}]" for cmd in (*_FOUR237, "rebind-oidc")),
+    ),
+    (
+        "recovery240-said-twice",
+        _RECOVERY119,
+        'f"{action[0].upper()}{action[1:]} committed, then failed. Check the stored {state}."',
+        'f"Could not complete {action}. Check the stored {state}. The change committed."',
+        "says_it_once",
+        tuple(f"{_ONCE240}[asyncio-{cmd}]" for cmd in (*_WRITERS237, "rebind-oidc")),
+    ),
+    (
+        "recovery240-commit-assumed",
+        _RECOVERY119,
+        '        if not committed:\n            return f"Could not complete',
+        '        if False:\n            return f"Could not complete',
+        "recovery_failure and data",
+        tuple(f"{_FAILURE237}[data-{cmd}]" for cmd in _FOUR237),
+    ),
+    (
+        "recovery240-commit-unsaid",
+        _RECOVERY119,
+        '        after = " The change committed." + after\n',
+        "        pass\n",
+        "recovery_commit and (report or close)",
+        tuple(
+            f"{_COMMIT237}[asyncio-{point}-{cmd}]"
+            for point in ("report", "close")
+            for cmd in _WRITERS237
+        ),
     ),
 ]
 
