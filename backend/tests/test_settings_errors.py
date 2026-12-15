@@ -663,13 +663,13 @@ def test_the_https_refusal_names_the_setting_and_quotes_nothing(monkeypatch):
     assert "nas.home.arpa" not in text
 
 
-#: The api as the image starts it (`Dockerfile`'s command), on a port the system hands
-#: out: a refusal stops it before it binds, and a start that failed to refuse serves on
-#: no port another process uses.
+#: The api as the image starts it (`Dockerfile`'s command, uvicorn through `app.launch`:
+#: #217), on a port the system hands out: a refusal stops it before it binds, and a start
+#: that failed to refuse serves on no port another process uses.
 SHIPPED = [
     sys.executable,
     "-m",
-    "uvicorn",
+    "app.launch",
     "app.main:app",
     "--host",
     "127.0.0.1",

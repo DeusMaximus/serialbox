@@ -357,7 +357,8 @@ mechanism.
     **The process's other loggers** (swept by #64, held by #69 in `app/log_hygiene.py`).
     The app's own (`serialbox.*`) and FastAPI's write server sentences, counts, claim
     names and configured URLs. `uvicorn.error` writes fixed sentences. Under the shipped
-    command (`uvicorn app.main:app`), two kinds of its records are made from an
+    command (uvicorn's command line through `app.launch`, which takes no option from the
+    environment: below), two kinds of its records are made from an
     exception's text rather than handed the exception, and each is one of the server's
     sentences with the exception's frames and type (#98): a lifespan's failure at startup or shutdown
     (Starlette sends the whole traceback as text, and it is written from the exception
@@ -441,8 +442,8 @@ mechanism.
     without a caller, at exit too, a weak reference's or an `atexit` callback's) is a
     record on `serialbox.process` and keeps its frames and type. So is one that ends a
     process `multiprocessing` started (#175): uvicorn imports the app in one under
-    `--reload` and `--workers N`, which the shipped command passes neither of but runs as
-    the first when `.env` sets `UVICORN_RELOAD`, and that process's bootstrap prints what
+    `--reload` and `--workers N`, which the shipped command passes neither of and refuses
+    from the environment (`UVICORN_RELOAD`, below), and that process's bootstrap prints what
     ended it with `traceback.print_exc()`, whose call from there, and from nowhere else, is
     the hook's. Each child writes the record the one process writes, the refusal of the
     settings below included, each time it starts: uvicorn's parent restarts a child that
@@ -487,9 +488,10 @@ mechanism.
     or its model, so a `ValidationError` of any other model, or of `Settings` built anywhere
     else, keeps its frames and type and no message. A lifespan's failure is not in it: the
     app is built, and the record factory installed, before the lifespan runs (#98). A
-    failure under `--factory`, which the shipped command never passes, is also a known
-    limit: importing `app.main` builds the app and installs the record factory, after
-    which uvicorn writes the factory's failure with the exception's text, unheld (#98).
+    failure under `--factory`, which the shipped command never passes and refuses from the
+    environment (`UVICORN_FACTORY`, below), is also a known limit: importing `app.main`
+    builds the app and installs the record factory, after which uvicorn writes the
+    factory's failure with the exception's text, unheld (#98).
 
     **A startup refusal** (`app/config.py`, and the host grammar in `app/hostnames.py`)
     names the setting, its rule and, in a list, the entry's position, and quotes nothing
@@ -504,6 +506,31 @@ mechanism.
     failure of a conversion a validator makes is translated to the server's sentence
     and never kept or chained (#61). A file a refusal points at is one a release bundle's operator has:
     `.env`.
+
+    **What uvicorn reads from the environment** (#217, `app/launch.py`). uvicorn's command
+    line reads each option it is not given from a variable named `UVICORN_` and the
+    option's name, and Compose hands the `api` service the whole `.env`. So the image's
+    command is `python -m app.launch`, which refuses every variable whose name begins
+    `UVICORN_`, whatever it holds, the empty value included, before uvicorn reads one, and
+    otherwise runs uvicorn's command line with its arguments. What these rules say of the
+    shipped command's uvicorn options therefore holds in every environment the image
+    accepts: they are the ones it passes and uvicorn's defaults. The refusal is a startup refusal's
+    shape: the server's heading, a line naming each variable uvicorn declares in the
+    declaration's spelling, a count of any other whose name begins `UVICORN_` (that name is
+    the operator's text), and `.env` as the remedy; it quotes no value, writes nothing
+    else and exits 1. uvicorn's two other variables are overridden by the command's own
+    flags: `WEB_CONCURRENCY` by `--workers 1` (how a worker count arrives is #216's) and
+    `FORWARDED_ALLOW_IPS` by `--no-proxy-headers`. The development command, Playwright's,
+    the first-claim spec's and the launch configuration's (`.claude/launch.json`) run the
+    launcher too. **Known limits, not exceptions:** a direct `uvicorn app.main:app`, which
+    no document or configuration of the project runs, reads its options from the
+    environment as uvicorn declares. The launcher holds uvicorn's options and no other
+    variable: `_UVICORN_COMPLETE`, click's shell completion, makes uvicorn's command line
+    print a completion script and exit 0 with no server, and Python reads its own
+    variables before the launcher runs, so an invalid `PYTHONWARNINGS` is printed by the
+    interpreter before the app, as rule 20's limit on what precedes `app.main` says. The
+    owner has not asked for either to be refused. `migrate` and the recovery command run
+    no uvicorn and read no `UVICORN_` variable.
 
     **The web image's startup script** (`frontend/nginx/15-serialbox-server-names.envsh`)
     writes a kept record too: what it writes is `docker compose logs web`. It refuses a
@@ -537,8 +564,11 @@ mechanism.
     Access can sit in front as an outer gate, never as the sign-in. The instance's
     own names and origin come from configuration, never from `Host`, `Origin` or
     `X-Forwarded-*`. A forwarded client address is believed only from a configured
-    trusted proxy. The API and nginx read one chain alike: an IPv4-mapped peer or hop
-    is tested as its IPv4 address, against the IPv4 networks alone, and the client is
+    trusted proxy. The API resolves it itself: uvicorn's own proxy-header middleware is
+    off (`--no-proxy-headers`) and it sets no root path, so the app reads the socket's
+    peer and the request's own path, and no environment changes either, since the image's
+    command refuses every `UVICORN_` variable (#217, rule 20). The API and nginx read one
+    chain alike: an IPv4-mapped peer or hop is tested as its IPv4 address, against the IPv4 networks alone, and the client is
     spelled as nginx spells it (#117). A dotted `255.255.255.255`, bare or as an IPv6
     address's last 32 bits, is a hop neither reads, and the walk tests the address it
     parsed, never its own spelling of it (#150). Both cut a chain into hops alike (#185): a
@@ -554,9 +584,9 @@ mechanism.
     the server's HTTP parser (httptools and h11 alike) before the API reads it, and nginx
     keeps it, so where the API walks the chain itself the two readers can differ on such a
     value, and the API cannot tell (#185). Under `--http h11`, which the shipped command
-    never selects, a tab at the very end of the value is removed too, so the API's walk
-    reads a hop nginx does not; httptools keeps it, and the two agree (#185). The bundled
-    API keeps the address nginx wrote for either tab, under either parser, since it walks no
+    never selects and refuses from the environment (`UVICORN_HTTP`, #217), a tab at the
+    very end of the value is removed too, so the API's walk reads a hop nginx does not;
+    httptools keeps it, and the two agree (#185). The bundled API keeps the address nginx wrote for either tab, under either parser, since it walks no
     chain nginx resolved (below; measured by #184). **A second known limit, the owner's
     decision (#184):** nginx reads three spellings of a hop the API's own walk refuses, so
     nginx walks on past such a hop, or stops at it, where the walk stops at the trusted
@@ -765,7 +795,8 @@ uv run pytest                         # the suite: creates <POSTGRES_DB>_test (o
                                       #   truncates between tests
 uv run ruff check --fix . && uv run ruff format .   # lint + format; CI checks both
 uv run alembic upgrade head           # migrate the dev database
-uv run uvicorn app.main:app --no-proxy-headers      # REST on :8000, MCP at /mcp/
+uv run python -m app.launch app.main:app --no-proxy-headers  # REST on :8000, MCP at
+                                      #   /mcp/; refuses any UVICORN_* variable (#217)
 uv run python scripts/render_ingress.py             # regenerate the nginx template's
                                                     #   generated regions (--check verifies)
 uv run python mutation_test.py        # the mutation harness (-k <label> for some)
@@ -830,6 +861,7 @@ backend/
   Dockerfile           # multi-stage uv build; also the migrate service's image
   app/
     main.py            # app factory: middleware, routers, MCP mounted at /mcp
+    launch.py          # the image's command: uvicorn, refusing any UVICORN_* variable
     config.py          # Settings, read from .env; the DSN assembled from POSTGRES_*
     auth/              # principal, route policy registry, default-deny dependency,
                        #   pre-routing gate, sessions, tokens, setup token, recovery,

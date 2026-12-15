@@ -105,6 +105,7 @@ EXTRA_TARGETS: list[pathlib.Path] = [
     ROOT.parent / "docker-compose.yml",
     ROOT / "mutation_test.py",
     ROOT / "scripts/first_claim_database.py",
+    ROOT.parent / ".claude/launch.json",
 ]
 
 
@@ -168,6 +169,7 @@ _CI_RULES = [
     ("ci-deploy", "deploy/*", "BACKEND", "NONE"),
     ("ci-release-env", "release.env.example", "BACKEND", "INTEGRATION"),
     ("ci-schema-doc", "docs/schema.md", "BACKEND", "NONE"),
+    ("ci-claude-launch", ".claude/launch.json", "BACKEND", "NONE"),
     ("ci-compose", "docker-compose.yml", "BACKEND | INTEGRATION", "BACKEND"),
     ("ci-compose-build", "docker-compose.build.yml", "BACKEND | INTEGRATION", "BACKEND"),
     ("ci-compose-dev", "docker-compose.dev.yml", "INTEGRATION", "NONE"),
@@ -10896,6 +10898,178 @@ CASES += [
             f"{_PORT221}[no-break-space-alone-web_port]",
             f"{_PORT221}[next-line-alone-web_port]",
         ),
+    ),
+]
+
+# --- #217: the API's command takes no uvicorn option from the environment. Held by
+# tests/test_uvicorn_environment.py: the image's command put back to uvicorn's own, the
+# refusal skipped, each half of what it refuses (the declared names, the other names with
+# the prefix) and of what it reads (click's two sources of a name), a value or a name's
+# case read, the refusal's status and sentences, uvicorn run without its arguments
+# or its name, and (round 1) the process's own arguments dropped, proxy headers turned on
+# in the image's command, and the launch configuration's starter put back to uvicorn's own
+# or without `--no-proxy-headers`.
+_LAUNCH217 = ROOT / "app/launch.py"
+_LAUNCH_CONFIG217 = ROOT.parent / ".claude/launch.json"
+_UE217 = "tests/test_uvicorn_environment.py::"
+_NAMES217 = _UE217 + "test_refusal_names_each_declared_variable"
+_OTHERS217 = _UE217 + "test_refusal_counts_a_variable_uvicorn_does_not_declare"
+_RUNS217 = _UE217 + "test_without_a_uvicorn_variable_the_launcher_runs_uvicorn"
+_K217 = "test_uvicorn_environment and not reads_each_variable and not unlaunched"
+CASES += [
+    (
+        "env217-image-command",
+        ROOT / "Dockerfile",
+        'CMD ["python", "-m", "app.launch", "app.main:app",',
+        'CMD ["uvicorn", "app.main:app",',
+        "test_uvicorn_environment and image_s_command",
+        tuple(
+            f"{_UE217}test_the_image_s_command_refuses_before_uvicorn_reads[{row}]"
+            for row in ("factory", "http", "reload", "lifespan", "env-file", "version")
+        ),
+    ),
+    (
+        "env217-no-refusal",
+        _LAUNCH217,
+        "    if named or others:\n",
+        "    if False:\n",
+        _K217,
+        (f"{_NAMES217}[UVICORN_RELOAD]", f"{_OTHERS217}[undeclared]"),
+    ),
+    (
+        "env217-others-pass",
+        _LAUNCH217,
+        "    if named or others:\n",
+        "    if named:\n",
+        _K217,
+        (f"{_OTHERS217}[undeclared]", f"{_OTHERS217}[flag-spelling]"),
+    ),
+    (
+        "env217-reads-value",
+        _LAUNCH217,
+        "    named = tuple(sorted(name for name in DECLARED if name in environ))\n",
+        "    named = tuple(sorted(name for name in DECLARED if environ.get(name)))\n",
+        _K217,
+        (_UE217 + "test_refusal_reads_no_value[UVICORN_RELOAD-empty]",),
+    ),
+    (
+        "env217-names-the-operator-s",
+        _LAUNCH217,
+        "    named = tuple(sorted(name for name in DECLARED if name in environ))\n",
+        "    named = tuple(sorted(name for name in environ if name.startswith(PREFIX)))\n",
+        _K217,
+        (f"{_OTHERS217}[undeclared]", f"{_OTHERS217}[control]"),
+    ),
+    (
+        "env217-prefix-anywhere",
+        _LAUNCH217,
+        "if name.startswith(PREFIX) and name not in DECLARED)",
+        "if PREFIX in name and name not in DECLARED)",
+        _K217,
+        (f"{_RUNS217}[inner-prefix]",),
+    ),
+    (
+        "env217-case-folded",
+        _LAUNCH217,
+        "if name.startswith(PREFIX) and name not in DECLARED)",
+        "if name.upper().startswith(PREFIX) and name not in DECLARED)",
+        _K217,
+        (f"{_RUNS217}[lower-case]",),
+    ),
+    (
+        "env217-no-auto-names",
+        _LAUNCH217,
+        "        if prefix and isinstance(param, click.Option)",
+        "        if False and isinstance(param, click.Option)",
+        _K217,
+        (_UE217 + "test_the_launcher_refuses_by_name_every_variable_the_sweep_found",),
+    ),
+    (
+        "env217-no-own-envvar",
+        _LAUNCH217,
+        "        if isinstance(param.envvar, str):\n            names.add(param.envvar)\n",
+        "        if isinstance(param.envvar, str):\n            pass\n",
+        _K217,
+        (
+            _UE217 + "test_the_launcher_refuses_by_name_every_variable_the_sweep_found",
+            f"{_NAMES217}[UVICORN_APP]",
+        ),
+    ),
+    (
+        "env217-status",
+        _LAUNCH217,
+        "        raise SystemExit(1)\n",
+        "        raise SystemExit(0)\n",
+        _K217,
+        (f"{_NAMES217}[UVICORN_FACTORY]",),
+    ),
+    (
+        "env217-no-remedy",
+        _LAUNCH217,
+        "    lines.append(REMEDY)\n",
+        "",
+        _K217,
+        (f"{_NAMES217}[UVICORN_HTTP]",),
+    ),
+    (
+        "env217-plural",
+        _LAUNCH217,
+        's="" if others == 1 else "s"',
+        's="s"',
+        _K217,
+        (f"{_OTHERS217}[bare-prefix]",),
+    ),
+    (
+        "env217-no-arguments",
+        _LAUNCH217,
+        '    uvicorn_main(args=argv, prog_name="uvicorn")\n',
+        '    uvicorn_main(prog_name="uvicorn")\n',
+        _K217,
+        (f"{_RUNS217}[none]",),
+    ),
+    (
+        "env217-no-name",
+        _LAUNCH217,
+        '    uvicorn_main(args=argv, prog_name="uvicorn")\n',
+        "    uvicorn_main(args=argv)\n",
+        _K217,
+        (f"{_RUNS217}[web-concurrency]",),
+    ),
+    # Round 1's two survivors (Sol's probes) and the launch configuration's starter.
+    (
+        "env217-argv-empty",
+        _LAUNCH217,
+        '    uvicorn_main(args=argv, prog_name="uvicorn")\n',
+        '    uvicorn_main(args=argv or [], prog_name="uvicorn")\n',
+        "test_uvicorn_environment and own_command_line",
+        (f"{_UE217}test_the_launcher_hands_uvicorn_its_own_command_line",),
+    ),
+    (
+        "env217-proxy-headers",
+        ROOT / "Dockerfile",
+        '"--no-proxy-headers", "--workers", "1"]',
+        '"--proxy-headers", "--workers", "1"]',
+        "test_uvicorn_environment and no_proxy_headers",
+        (f"{_UE217}test_the_commands_take_no_proxy_headers_and_no_root_path[image-1]",),
+    ),
+    (
+        "env217-launch-config",
+        _LAUNCH_CONFIG217,
+        '"run", "--project", "backend", "python", "-m", "app.launch",',
+        '"run", "--project", "backend", "uvicorn",',
+        "test_uvicorn_environment and launch_configuration",
+        tuple(
+            f"{_UE217}test_the_launch_configuration_s_starter_refuses_before_uvicorn_reads[{row}]"
+            for row in ("factory", "http", "reload", "lifespan", "env-file", "version")
+        ),
+    ),
+    (
+        "env217-launch-config-proxy",
+        _LAUNCH_CONFIG217,
+        '"--app-dir", "backend", "--no-proxy-headers"',
+        '"--app-dir", "backend"',
+        "test_uvicorn_environment and no_proxy_headers",
+        (f"{_UE217}test_the_commands_take_no_proxy_headers_and_no_root_path[launch-config-4]",),
     ),
 ]
 

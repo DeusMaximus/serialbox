@@ -10,7 +10,10 @@
     {
       "name": "api",
       "runtimeExecutable": "uv",
-      "runtimeArgs": ["run", "--project", "backend", "uvicorn", "app.main:app", "--app-dir", "backend"],
+      "runtimeArgs": [
+        "run", "--project", "backend", "python", "-m", "app.launch",
+        "app.main:app", "--app-dir", "backend", "--no-proxy-headers"
+      ],
       "port": 8000
     }
   ]

@@ -57,7 +57,11 @@ EXPOSE 8000
 # on its trust list, and request.client is the raw socket peer that /readyz's
 # `internal` check reads. The app resolves the forwarded address itself, from
 # TRUSTED_PROXIES, into a separate key (app/ingress.py).
-# Pin one worker explicitly: WEB_CONCURRENCY and UVICORN_WORKERS can override
-# uvicorn's default. The in-process global login failure budget requires this
-# pin; adding workers requires a shared store first (design notes upstream §5.6, T8).
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers", "--workers", "1"]
+# Pin one worker explicitly: WEB_CONCURRENCY can override uvicorn's default. The
+# in-process global login failure budget requires this pin; adding workers requires
+# a shared store first (design notes upstream §5.6, T8).
+#
+# app.launch runs uvicorn's command line with these arguments, after refusing any
+# UVICORN_* variable in the environment (#217): uvicorn would read each option this
+# command does not pass from one, and Compose hands this service the whole .env.
+CMD ["python", "-m", "app.launch", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers", "--workers", "1"]

@@ -68,6 +68,7 @@ PINNED = {
     "LICENSE": set(),
     ".agents/handoff/notes.txt": set(),
     "docs/diagram.svg": set(),
+    ".claude/launch.json": BACK,  # read by test_uvicorn_environment
     ".claude/hooks/session-start.sh": set(),
     ".gitignore": set(),
 }
