@@ -4203,13 +4203,17 @@ async def _a_stored_name_no_ascii_stream_holds() -> uuid.UUID:
 
 
 async def test_list_principals_prints_a_stored_name_on_an_ascii_stdout():
-    """Every row, whole, each character the stream cannot hold as its backslash escape:
-    exactly what a UTF-8 stdout prints, escaped. Nothing on standard error."""
+    """Every row, whole: on a UTF-8 stdout the stored name as stored, and on an ASCII one
+    each character the stream cannot hold as its backslash escape, exactly what the UTF-8
+    stdout printed, escaped. Nothing on standard error."""
     fake = _provider()
     await _populated_in_flight(fake, "local")
     await _a_stored_name_no_ascii_stream_holds()
     utf8 = await asyncio.to_thread(_printed, ["list-principals"], "local", fake, stream="utf-8")
     assert utf8[0] == 0 and utf8[2] == ""
+    # A stream that holds the name gets it as stored, before the ASCII run is compared
+    # with this one: escaping both would make the two agree (#240's review).
+    assert f"display_name={_STORED_NAME}\n" in utf8[1]
     code, out, err = await asyncio.to_thread(_printed, ["list-principals"], "local", fake)
     assert (code, err) == (0, "")
     assert out == utf8[1].encode("ascii", "backslashreplace").decode("ascii")

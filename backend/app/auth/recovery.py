@@ -37,8 +37,10 @@ and what follows it is never decoded. The prompt refuses typed input it cannot r
 text the same way (#240).
 
 What the command prints on standard output, a stored display name included, is printed
-whole on a stream of any encoding: a character the stream cannot hold is written as a
-backslash escape, as standard error always writes one (#240).
+whole on a writable stream of any encoding: a character the stream cannot hold is written
+as a backslash escape, as standard error always writes one. That is encoding only: a
+closed or broken standard output, or a standard error that cannot be written, still loses
+what the command meant to write there (#240).
 
 A command line the parser refuses is refused with the refusing parser's usage line, one
 of the server's sentences and exit status 2. Nothing typed is quoted: text cannot tell a

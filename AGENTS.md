@@ -437,9 +437,15 @@ mechanism.
     a stored display name and a committed rebind's report included, is
     printed whole on an ASCII stream. The module's own sentences are ASCII,
     and every refusal, a settings refusal included, goes to standard error,
-    which never fails to write one.
-    **A known limit, not an exception:** a closed or broken standard output
-    loses what the command prints, a committed change's report included.
+    which escapes what its encoding cannot hold, so encoding never stops a
+    refusal on a standard error that can be written.
+    **A known limit, not an exception:** the command cannot deliver what it
+    has nowhere to write. A closed or broken standard output loses what the
+    command prints, a committed change's report included, and a closed or
+    unwritable standard error loses a refusal. Closed before the command
+    starts (`2>&-`), nothing is written and the exit status is the
+    refusal's; a stream closed under the command ends it in Python's own
+    report of the lost stream, exit 1 (#240).
 
     **The OIDC rebind** after a disconnect directs the operator to
     `list-principals`. Retry with the same arguments if the original binding

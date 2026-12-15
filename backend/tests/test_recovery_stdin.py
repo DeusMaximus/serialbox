@@ -263,37 +263,48 @@ async def test_a_piped_password_is_read_as_utf8_whatever_the_stream(state, strea
     assert credentials.verify_password(await _stored_hash(), stored)
 
 
+#: Where each stream refuses a confirmation that cannot be read after a first password
+#: that can: the strict reader decodes ahead of the line it returns, so it refuses at the
+#: first prompt; the escaping one hands the confirmation over as a lone surrogate.
+_AT_CONFIRMATION = {"strict": "New password: ", "surrogateescape": "Confirm password: "}
+
+
 @pytest.mark.parametrize("stream", ["strict", "surrogateescape"])
 @pytest.mark.parametrize(
-    ("typed", "stored"),
+    ("typed", "stored", "refused_at"),
     [
-        (b"abc\xffdef-secret-horse\n", None),
-        (UMLAUT.encode("latin-1") + b"\n", None),
-        (UMLAUT.encode() + b"\n", UMLAUT),
+        (b"abc\xffdef-secret-horse\n" * 2, None, None),
+        ((UMLAUT.encode("latin-1") + b"\n") * 2, None, None),
+        (UMLAUT.encode() + b"\n" + b"abc\xffdef-secret-horse\n", None, _AT_CONFIRMATION),
+        ((UMLAUT.encode() + b"\n") * 2, UMLAUT, None),
     ],
-    ids=["invalid-start-byte", "latin-1", "non-ascii"],
+    ids=["invalid-start-byte", "latin-1", "unreadable-confirmation", "non-ascii"],
 )
-async def test_a_typed_password_that_cannot_be_read_is_refused(stream, typed, stored):
+async def test_a_typed_password_that_cannot_be_read_is_refused(stream, typed, stored, refused_at):
     """The prompt, with no terminal to open (a new session has none), reads standard
     input, as `getpass` falls back to: what it cannot read as text, strictly or kept as a
-    lone surrogate, is refused in the server's sentence, exit 1, nothing written. What
-    it can is the password, typed twice."""
+    lone surrogate, at either prompt, is refused in the server's sentence, exit 1,
+    nothing written. What it can is the password, typed twice."""
     await _claim_with_a_password()
     before = await _what_recovery_writes()
 
     code, out, err = await asyncio.to_thread(
         _piped_bytes,
         ["reset-password"],
-        typed * 2,
+        typed,
         STREAMS[stream],
         start_new_session=True,
     )
 
     if stored is None:
         assert (code, out) == (1, "")
-        # Refused at the first prompt, before the second is shown.
         assert err.endswith(TYPED_UNREADABLE), err
-        assert "New password: " in err and "Confirm password: " not in err
+        assert "The passwords did not match." not in err
+        if (refused_at or {}).get(stream) == "Confirm password: ":
+            assert "New password: " in err and "Confirm password: " in err
+        else:
+            # Refused at the first prompt, before the second is shown.
+            assert "New password: " in err and "Confirm password: " not in err
         for unsaid in UNSAID:
             assert unsaid not in err
         assert await _what_recovery_writes() == before

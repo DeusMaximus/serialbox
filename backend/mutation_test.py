@@ -11654,6 +11654,22 @@ CASES += [
         tuple(f"{_TYPED240}[asyncio-{row}-strict]" for row in ("invalid-start-byte", "latin-1")),
     ),
     (
+        "recovery240-confirmation-surrogate-kept",
+        _RECOVERY119,
+        '        typed.encode("utf-8")\n',
+        '        if prompt != "Confirm password: ":\n            typed.encode("utf-8")\n',
+        "typed_password_that_cannot_be_read",
+        (f"{_TYPED240}[asyncio-unreadable-confirmation-surrogateescape]",),
+    ),
+    (
+        "recovery240-stdout-forced-ascii",
+        _RECOVERY119,
+        'reconfigure(errors="backslashreplace")',
+        'reconfigure(encoding="ascii", errors="backslashreplace")',
+        "list_principals_prints_a_stored_name",
+        (_SIC + "test_list_principals_prints_a_stored_name_on_an_ascii_stdout[asyncio]",),
+    ),
+    (
         "recovery240-stdout-strict",
         _RECOVERY119,
         "    _escape_what_stdout_cannot_encode()\n    args = build_parser().parse_args(argv)\n",
