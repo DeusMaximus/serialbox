@@ -11159,6 +11159,19 @@ CASES += [
         "test_uvicorn_environment and web_concurrency",
         (_UE216 + "test_the_image_s_command_with_web_concurrency_starts_one_server",),
     ),
+    # CI's part 4 at the PR's first head: the hygiene test built uvicorn's `Config` with
+    # its default logging, which left handlers on a stream `capsys` had closed.
+    (
+        "one216-hygiene-logging",
+        ROOT / "tests/test_deployment_hygiene.py",
+        'Config(app, workers=kwargs["workers"], log_config=None)',
+        'Config(app, workers=kwargs["workers"])',
+        "test_deployment_hygiene and packaged_worker",
+        (
+            "tests/test_deployment_hygiene.py::"
+            "test_packaged_worker_count_ignores_environment[None-None-workers0]",
+        ),
+    ),
 ]
 
 # #227: AUTH_MODE, OIDC_ISSUER, MCP_OAUTH_SIGNING_KEY and `split_csv` (ALLOWED_ORIGINS and

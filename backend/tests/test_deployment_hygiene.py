@@ -3,6 +3,7 @@
 import errno
 import importlib
 import json
+import logging
 import os
 import stat
 from pathlib import Path
@@ -29,7 +30,13 @@ def test_packaged_worker_count_ignores_environment(
 ):
     """Exercise Uvicorn's real CLI through the image's command, including its two
     environment defaults: `WEB_CONCURRENCY` reaches uvicorn and changes nothing, since the
-    command passes `--workers 1`, and `UVICORN_WORKERS` never reaches it (#217)."""
+    command passes `--workers 1`, and `UVICORN_WORKERS` never reaches it (#217). `Config`
+    is built with no logging configured, and uvicorn's loggers are left as they were: its
+    default configuration would install handlers on the stream `capsys` hands it, which is
+    closed when the test ends, and every later test that logs through uvicorn would write
+    "--- Logging error ---" to its own standard error (#216)."""
+    loggers = [logging.getLogger(name) for name in ("uvicorn", "uvicorn.error", "uvicorn.access")]
+    before = [(list(logger.handlers), logger.propagate, logger.level) for logger in loggers]
     command = image_command()
     assert command[:3] == ["python", "-m", "app.launch"]
     launch = importlib.import_module("app.launch")
@@ -37,7 +44,7 @@ def test_packaged_worker_count_ignores_environment(
     observed = []
 
     def capture(app, **kwargs):
-        observed.append(Config(app, workers=kwargs["workers"]).workers)
+        observed.append(Config(app, workers=kwargs["workers"], log_config=None).workers)
 
     monkeypatch.setattr(module, "run", capture)
     for name, value in (("WEB_CONCURRENCY", web_workers), ("UVICORN_WORKERS", uvicorn_workers)):
@@ -54,6 +61,8 @@ def test_packaged_worker_count_ignores_environment(
     else:
         assert stopped.value.code == 0, capsys.readouterr()
         assert observed == workers
+    after = [(list(logger.handlers), logger.propagate, logger.level) for logger in loggers]
+    assert after == before
 
 
 @pytest.mark.parametrize("previous", [None, "", "a longer previous synthetic value"])

@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import logging
 import os
 import signal
 import subprocess
@@ -55,6 +56,7 @@ from types import ModuleType
 from typing import NamedTuple
 
 import pytest
+from _pytest.logging import LogCaptureHandler
 from click.core import ParameterSource
 from uvicorn.main import main as uvicorn_main
 
@@ -558,6 +560,40 @@ WORKER_ROWS: dict[str, tuple[int | None, bool, str | None, str]] = {
 }
 
 
+#: uvicorn's loggers: the two its default configuration gives handlers, and the one its
+#: `Config` writes its warnings and its env-file line through.
+UVICORN_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
+
+
+@pytest.fixture
+def uvicorn_logging():
+    """uvicorn's loggers in a known state for the row: no handler of their own, `uvicorn`
+    holding a `NullHandler` and propagating nothing, so a record `Config` writes goes
+    nowhere, whatever another test left installed (a handler bound to a stream that test
+    has closed writes "--- Logging error ---" to this row's standard error, #216). After the
+    row, each still holds only what the fixture gave it, beside pytest's own capture
+    handlers, so the row configured no logging of its own, and each is put back as it
+    was."""
+    loggers = [logging.getLogger(name) for name in UVICORN_LOGGERS]
+    saved = [(list(logger.handlers), logger.propagate) for logger in loggers]
+    quiet = logging.NullHandler()
+    for logger in loggers:
+        logger.handlers = [quiet] if logger.name == "uvicorn" else []
+    loggers[0].propagate = False
+    try:
+        yield
+        # pytest's own capture handlers come and go with each phase; any other is the row's.
+        held = [
+            [handler for handler in logger.handlers if not isinstance(handler, LogCaptureHandler)]
+            for logger in loggers
+        ]
+        assert held == [[quiet], [], []]
+    finally:
+        for logger, (handlers, propagate) in zip(loggers, saved, strict=True):
+            logger.handlers = handlers
+            logger.propagate = propagate
+
+
 def _config_kwargs(workers: int | None, reload: bool, watched: Path) -> dict[str, object]:
     """`Config`'s arguments for a row, as `run` would pass them for these two options:
     with no logging configured, so the suite's is left as it was, and a reloader watching
@@ -569,7 +605,9 @@ def _config_kwargs(workers: int | None, reload: bool, watched: Path) -> dict[str
 
 
 @pytest.mark.parametrize("row", list(WORKER_ROWS))
-def test_one_worker_judges_the_count_uvicorn_resolves(row, monkeypatch, capsys, tmp_path):
+def test_one_worker_judges_the_count_uvicorn_resolves(
+    row, monkeypatch, capsys, tmp_path, uvicorn_logging
+):
     """The launcher's `Config`, against uvicorn's own: where uvicorn would run one server
     or a reloader, it returns uvicorn's own object with the count uvicorn resolved; where
     `run` would start its supervisor of more than one worker, it refuses with the status 1
@@ -614,7 +652,7 @@ def test_one_worker_judges_the_count_uvicorn_resolves(row, monkeypatch, capsys, 
     ids=["file-2", "environment-1-wins", "file-unreadable", "environment-2-wins"],
 )
 def test_one_worker_reads_an_env_file_s_count_as_uvicorn_does(
-    in_file, in_environment, expected, monkeypatch, capsys, tmp_path
+    in_file, in_environment, expected, monkeypatch, capsys, tmp_path, uvicorn_logging
 ):
     """`Config` loads an `--env-file` before it reads `WEB_CONCURRENCY`, and the
     environment's own value wins over the file's (`load_dotenv` overrides nothing): the
@@ -641,7 +679,7 @@ def test_one_worker_reads_an_env_file_s_count_as_uvicorn_does(
     assert capsys.readouterr().err == WORKERS_HEADING + WORKERS_REFUSED[expected]
 
 
-def test_the_launcher_runs_uvicorn_with_the_one_worker_config(monkeypatch, capsys):
+def test_the_launcher_runs_uvicorn_with_the_one_worker_config(monkeypatch, capsys, uvicorn_logging):
     """While uvicorn's command line runs, the `Config` its `run` builds by name is the
     launcher's, which refuses two workers; once it ends, uvicorn's own is back, so nothing
     else in the process finds it changed."""
