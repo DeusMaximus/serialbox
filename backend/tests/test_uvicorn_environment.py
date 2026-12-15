@@ -19,9 +19,16 @@ otherwise runs uvicorn's command line with the arguments it was given.
   uvicorn's parser would quote, refused before uvicorn reads them; and the control, the
   same variables under a direct `uvicorn`.
 
+- **The launch configuration's starter** (`.claude/launch.json`), as a process from the
+  repository's root: refused the same way. Its arguments, the image's and the development
+  command's, under uvicorn's own parser and `Config` through the launcher: no proxy
+  headers and no root path, `FORWARDED_ALLOW_IPS` read and never applied. A flag of
+  uvicorn's own, `--version`, still reaches uvicorn's command line.
+
 The development command, Playwright's and the first-claim spec's run the launcher too;
 Integration runs the last two. No backend test reads them, so a change to them alone
-runs no backend job (`ci_changes.py`).
+runs no backend job (`ci_changes.py`). The launch configuration is read here, so
+`ci_changes.py` runs Backend for it.
 """
 
 from __future__ import annotations
@@ -45,6 +52,7 @@ from tests.test_settings_errors import _child_env
 
 PLACEHOLDER = "placeholder-credential-value"
 BACKEND = Path(__file__).resolve().parents[1]
+ROOT = BACKEND.parent
 
 #: The sweep's table (#217): every environment variable uvicorn 0.52.1's command line
 #: reads, mapped to whether the image's command passes its option. The options are
@@ -110,6 +118,9 @@ SWEEP: dict[str, bool] = {
 DEV_ARGS = ["app.main:app", "--no-proxy-headers"]
 DEV_PASSES = {"UVICORN_APP", "UVICORN_PROXY_HEADERS"}
 
+#: The options the launch configuration's starter passes (`launch_config_args`).
+LAUNCH_CONFIG_PASSES = {"UVICORN_APP", "UVICORN_APP_DIR", "UVICORN_PROXY_HEADERS"}
+
 HEADING = "The environment was refused; the process stops\n"
 REMEDY = "Remove each from the environment; in the packaged stack, from .env\n"
 
@@ -131,6 +142,24 @@ def image_command() -> list[str]:
 def image_args() -> list[str]:
     """The arguments the image's command hands uvicorn: everything from the app on."""
     command = image_command()
+    return command[command.index("app.main:app") :]
+
+
+def launch_config_command() -> list[str]:
+    """The launch configuration's API starter (`.claude/launch.json`, which an editor's
+    launcher starts from the repository's root), after `uv run --project backend`: the
+    interpreter of the backend's environment and its arguments."""
+    configurations = json.loads((ROOT / ".claude/launch.json").read_text())["configurations"]
+    (api,) = [entry for entry in configurations if entry["name"] == "api"]
+    assert api["runtimeExecutable"] == "uv"
+    args = api["runtimeArgs"]
+    assert args[:4] == ["run", "--project", "backend", "python"]
+    return args[4:]
+
+
+def launch_config_args() -> list[str]:
+    """The arguments the launch configuration's starter hands uvicorn."""
+    command = launch_config_command()
     return command[command.index("app.main:app") :]
 
 
@@ -159,6 +188,7 @@ def test_the_launcher_refuses_by_name_every_variable_the_sweep_found():
     [
         ("image", {name for name, passed in SWEEP.items() if passed}),
         ("dev", DEV_PASSES),
+        ("launch-config", LAUNCH_CONFIG_PASSES),
     ],
 )
 @pytest.mark.parametrize("name", list(SWEEP))
@@ -166,7 +196,9 @@ def test_uvicorn_reads_each_variable_its_command_does_not_pass(shape, passes, na
     """Under the command's own arguments, uvicorn's parser takes the variable's value from
     the environment exactly when the command does not pass its option: the table's second
     column, and the reason a launcher is needed at all."""
-    args = image_args() if shape == "image" else DEV_ARGS
+    args = {"image": image_args, "dev": lambda: DEV_ARGS, "launch-config": launch_config_args}[
+        shape
+    ]()
     for other in [key for key in os.environ if key.startswith("UVICORN_")]:
         monkeypatch.delenv(other)
     monkeypatch.setenv(name, "1")
@@ -314,20 +346,22 @@ class Ran(NamedTuple):
     stderr: str
 
 
-def _run(argv: list[str], name: str, value: str) -> Ran:
-    """`python argv` from `backend/`, with `name` set to `value` and no other `UVICORN_`
-    variable, against the suite's own database were it to get as far as connecting. A run
-    still going after 20 seconds is serving: its process group is stopped, a reloader's
-    child with it, and its status is `None`."""
+def _run(argv: list[str], name: str | None, value: str = "", cwd: Path = BACKEND) -> Ran:
+    """`python argv` from `cwd`, with `name` set to `value` (when named) and no other
+    `UVICORN_` variable, against the suite's own database were it to get as far as
+    connecting. A run still going after 20 seconds is serving: its process group is
+    stopped, a reloader's child with it, and its status is `None`."""
     base = {key: val for key, val in os.environ.items() if not key.startswith("UVICORN_")}
-    env = {**base, **_child_env({"AUTH_MODE": "local"}), name: value}
+    env = {**base, **_child_env({"AUTH_MODE": "local"})}
+    if name is not None:
+        env[name] = value
     assert not reaches_the_configured(env)
     process = subprocess.Popen(
         [sys.executable, *argv],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
-        cwd=BACKEND,
+        cwd=cwd,
         env=env,
         start_new_session=True,
     )
@@ -381,3 +415,62 @@ def test_unlaunched_uvicorn_reads_the_variable(row):
     result = _run(["-m", "uvicorn", *_image_args_on_loopback()], name, value)
     assert result.returncode == status, result.stderr
     assert fragment in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("row", list(PROCESS_ROWS))
+def test_the_launch_configuration_s_starter_refuses_before_uvicorn_reads(row):
+    """The launch configuration's starter, as its `runtimeArgs` write it, from the
+    repository's root: the same refusal and nothing else. `uv run --project backend
+    python` is the backend environment's interpreter, the one this suite runs in."""
+    name, value = PROCESS_ROWS[row]
+    command = launch_config_command()
+    assert command[:2] == ["-m", "app.launch"]
+    result = _run(command, name, value, cwd=ROOT)
+    assert (result.returncode, result.stdout) == (1, ""), result.stderr
+    assert result.stderr == HEADING + _named(name) + REMEDY
+
+
+def test_the_launcher_hands_uvicorn_its_own_command_line():
+    """With no `UVICORN_` variable, `python -m app.launch --version` is uvicorn's own
+    `--version`: the launcher hands uvicorn the process's arguments, not a list of its
+    own."""
+    result = _run(["-m", "app.launch", "--version"], None)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith("Running uvicorn "), result.stdout
+
+
+@pytest.mark.parametrize(
+    ("shape", "workers"),
+    [("image", 1), ("dev", 4), ("launch-config", 4)],
+)
+def test_the_commands_take_no_proxy_headers_and_no_root_path(shape, workers, monkeypatch):
+    """Each command's arguments through the launcher, uvicorn's command line and its
+    `Config`, with `FORWARDED_ALLOW_IPS` and `WEB_CONCURRENCY` set as an operator's
+    `.env` could set them: no proxy headers, so the middleware that would apply the
+    allowed addresses is never installed, and no root path. The image's `--workers 1`
+    overrides `WEB_CONCURRENCY`, and a command without it reads it (#216's). `Config` is
+    built as `run` builds it, with only `log_config` replaced, so the suite's logging is
+    left as it was."""
+    import uvicorn
+
+    # `uvicorn.main` is the command, which the package exports under its module's name.
+    module = importlib.import_module("uvicorn.main")
+    args = {"image": image_args, "dev": lambda: DEV_ARGS, "launch-config": launch_config_args}[
+        shape
+    ]()
+    for key in [key for key in os.environ if key.upper().startswith("UVICORN")]:
+        monkeypatch.delenv(key)
+    monkeypatch.setenv("FORWARDED_ALLOW_IPS", "*")
+    monkeypatch.setenv("WEB_CONCURRENCY", "4")
+    calls: list[tuple] = []
+    monkeypatch.setattr(module, "run", lambda app, **kwargs: calls.append((app, kwargs)))
+    with pytest.raises(SystemExit) as exit_:
+        _launch().main(list(args))
+    assert exit_.value.code == 0
+    ((app, kwargs),) = calls
+    # `run` takes `app_dir` for itself, onto `sys.path`, and builds `Config` from the rest.
+    kwargs = {key: value for key, value in kwargs.items() if key != "app_dir"}
+    config = uvicorn.Config(app, **{**kwargs, "log_config": None})
+    assert (config.proxy_headers, config.root_path) == (False, "")
+    assert config.forwarded_allow_ips == "*"
+    assert config.workers == workers

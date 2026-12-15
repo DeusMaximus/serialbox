@@ -40,6 +40,7 @@ RULES: tuple[tuple[str, frozenset[str], str], ...] = (
     ("deploy/*", BACKEND, "read by the deployment gate and its tests"),
     ("release.env.example", BACKEND, "read by test_release_artifacts"),
     ("docs/schema.md", BACKEND, "the schema spec; the schema tests read its lists"),
+    (".claude/launch.json", BACKEND, "the API's starter; read by test_uvicorn_environment"),
     ("docker-compose.yml", BACKEND | INTEGRATION, "the packaged stack; release tests"),
     ("docker-compose.build.yml", BACKEND | INTEGRATION, "the packaged stack; release tests"),
     ("docker-compose.dev.yml", INTEGRATION, "the e2e database"),

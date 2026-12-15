@@ -105,6 +105,7 @@ EXTRA_TARGETS: list[pathlib.Path] = [
     ROOT.parent / "docker-compose.yml",
     ROOT / "mutation_test.py",
     ROOT / "scripts/first_claim_database.py",
+    ROOT.parent / ".claude/launch.json",
 ]
 
 
@@ -168,6 +169,7 @@ _CI_RULES = [
     ("ci-deploy", "deploy/*", "BACKEND", "NONE"),
     ("ci-release-env", "release.env.example", "BACKEND", "INTEGRATION"),
     ("ci-schema-doc", "docs/schema.md", "BACKEND", "NONE"),
+    ("ci-claude-launch", ".claude/launch.json", "BACKEND", "NONE"),
     ("ci-compose", "docker-compose.yml", "BACKEND | INTEGRATION", "BACKEND"),
     ("ci-compose-build", "docker-compose.build.yml", "BACKEND | INTEGRATION", "BACKEND"),
     ("ci-compose-dev", "docker-compose.dev.yml", "INTEGRATION", "NONE"),
@@ -10903,9 +10905,12 @@ CASES += [
 # tests/test_uvicorn_environment.py: the image's command put back to uvicorn's own, the
 # refusal skipped, each half of what it refuses (the declared names, the other names with
 # the prefix) and of what it reads (click's two sources of a name), a value or a name's
-# case read, the refusal's status and sentences, and uvicorn run without its arguments
-# or its name.
+# case read, the refusal's status and sentences, uvicorn run without its arguments
+# or its name, and (round 1) the process's own arguments dropped, proxy headers turned on
+# in the image's command, and the launch configuration's starter put back to uvicorn's own
+# or without `--no-proxy-headers`.
 _LAUNCH217 = ROOT / "app/launch.py"
+_LAUNCH_CONFIG217 = ROOT.parent / ".claude/launch.json"
 _UE217 = "tests/test_uvicorn_environment.py::"
 _NAMES217 = _UE217 + "test_refusal_names_each_declared_variable"
 _OTHERS217 = _UE217 + "test_refusal_counts_a_variable_uvicorn_does_not_declare"
@@ -11029,6 +11034,42 @@ CASES += [
         "    uvicorn_main(args=argv)\n",
         _K217,
         (f"{_RUNS217}[web-concurrency]",),
+    ),
+    # Round 1's two survivors (Sol's probes) and the launch configuration's starter.
+    (
+        "env217-argv-empty",
+        _LAUNCH217,
+        '    uvicorn_main(args=argv, prog_name="uvicorn")\n',
+        '    uvicorn_main(args=argv or [], prog_name="uvicorn")\n',
+        "test_uvicorn_environment and own_command_line",
+        (f"{_UE217}test_the_launcher_hands_uvicorn_its_own_command_line",),
+    ),
+    (
+        "env217-proxy-headers",
+        ROOT / "Dockerfile",
+        '"--no-proxy-headers", "--workers", "1"]',
+        '"--proxy-headers", "--workers", "1"]',
+        "test_uvicorn_environment and no_proxy_headers",
+        (f"{_UE217}test_the_commands_take_no_proxy_headers_and_no_root_path[image-1]",),
+    ),
+    (
+        "env217-launch-config",
+        _LAUNCH_CONFIG217,
+        '"run", "--project", "backend", "python", "-m", "app.launch",',
+        '"run", "--project", "backend", "uvicorn",',
+        "test_uvicorn_environment and launch_configuration",
+        tuple(
+            f"{_UE217}test_the_launch_configuration_s_starter_refuses_before_uvicorn_reads[{row}]"
+            for row in ("factory", "http", "reload", "lifespan", "env-file", "version")
+        ),
+    ),
+    (
+        "env217-launch-config-proxy",
+        _LAUNCH_CONFIG217,
+        '"--app-dir", "backend", "--no-proxy-headers"',
+        '"--app-dir", "backend"',
+        "test_uvicorn_environment and no_proxy_headers",
+        (f"{_UE217}test_the_commands_take_no_proxy_headers_and_no_root_path[launch-config-4]",),
     ),
 ]
 
