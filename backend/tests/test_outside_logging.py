@@ -718,8 +718,11 @@ def test_a_hook_installed_later_stays_in_charge():
 #: uvicorn's command line in the two shapes that import the app in a process
 #: `multiprocessing` starts, and how many children each starts at once. Neither is the
 #: shipped command, which runs one worker in its own process and refuses `UVICORN_RELOAD`
-#: (#217); a developer passes `--reload`. The reloader watches a directory of the row's
-#: own, so nothing the suite writes restarts it.
+#: (#217); a developer passes `--reload`. The launcher refuses `--workers` above one
+#: (#216), so these rows start uvicorn directly, the route rule 20 names a known limit,
+#: where a child's record is still written (`tests/test_uvicorn_environment.py` holds the
+#: launcher's refusal and this route's restarts). The reloader watches a directory of the
+#: row's own, so nothing the suite writes restarts it.
 SPAWNED: dict[str, tuple[tuple[str, ...], int]] = {
     "workers": (("--workers", "2"), 2),
     "reload": (("--reload", "--reload-dir", "{watched}"), 1),
@@ -764,8 +767,9 @@ _CHILD_END = re.compile(
 #: child it started, and itself; it names the group by its own id, so the kill reaches
 #: that group or none. SIGTERM, which the runner's own stop sends the whole group, it
 #: outlasts until the supervisor has stopped, so the runner's wait ends when the supervisor
-#: has written its last. `-I`: the row's environment is the supervisor's, and the keeper
-#: reads none of it.
+#: has written its last. It ends with the command's status, so a command that ends on its
+#: own is read as it ended (#216). `-I`: the row's environment is the supervisor's, and
+#: the keeper reads none of it.
 KEEPER = (
     "import os, signal, subprocess, sys, threading\n"
     "signal.signal(signal.SIGTERM, lambda *_: None)\n"
@@ -775,21 +779,26 @@ KEEPER = (
     "        pass\n"
     "    os.killpg(os.getpid(), signal.SIGKILL)\n"
     "threading.Thread(target=lifeline, daemon=True).start()\n"
-    "server.wait()\n"
+    "sys.exit(server.wait())\n"
 )
 
 
 @contextlib.contextmanager
 def _supervised(
-    command: list[str], env: dict[str, str], stdout: IO[bytes], stderr: IO[bytes]
+    command: list[str],
+    env: dict[str, str],
+    stdout: IO[bytes],
+    stderr: IO[bytes],
+    cwd: Path = BACKEND,
 ) -> Iterator[subprocess.Popen[bytes]]:
-    """`command` under `KEEPER`, in a session of its own, until the block ends; the
-    process given is the keeper. Then its group is stopped whole: SIGTERM, and SIGKILL if
-    it has not ended 15 seconds later. A `finally` runs only when Python unwinds; whatever
-    ends the runner without unwinding it ends the group through the keeper's lifeline."""
+    """`command` under `KEEPER`, in a session of its own, from `cwd`, until the block
+    ends; the process given is the keeper. Then its group is stopped whole: SIGTERM, and
+    SIGKILL if it has not ended 15 seconds later. A `finally` runs only when Python
+    unwinds; whatever ends the runner without unwinding it ends the group through the
+    keeper's lifeline."""
     process = subprocess.Popen(
         [sys.executable, "-I", "-c", KEEPER, *command],
-        cwd=BACKEND,
+        cwd=cwd,
         env=env,
         stdin=subprocess.PIPE,
         stdout=stdout,

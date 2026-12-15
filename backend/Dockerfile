@@ -58,8 +58,10 @@ EXPOSE 8000
 # `internal` check reads. The app resolves the forwarded address itself, from
 # TRUSTED_PROXIES, into a separate key (app/ingress.py).
 # Pin one worker explicitly: WEB_CONCURRENCY can override uvicorn's default. The
-# in-process global login failure budget requires this pin; adding workers requires
-# a shared store first (design notes upstream §5.6, T8).
+# in-process global login failure budget requires one worker; adding workers requires
+# a shared store first (design notes upstream §5.6, T8). app.launch refuses a count
+# above one (#216), so the pin is what keeps a WEB_CONCURRENCY in .env from refusing
+# this command's start.
 #
 # app.launch runs uvicorn's command line with these arguments, after refusing any
 # UVICORN_* variable in the environment (#217): uvicorn would read each option this

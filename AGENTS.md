@@ -465,11 +465,13 @@ mechanism.
     record on `serialbox.process` and keeps its frames and type. So is one that ends a
     process `multiprocessing` started (#175): uvicorn imports the app in one under
     `--reload` and `--workers N`, which the shipped command passes neither of and refuses
-    from the environment (`UVICORN_RELOAD`, below), and that process's bootstrap prints what
+    from the environment (`UVICORN_RELOAD`, below), and whose second the launcher refuses
+    above one (#216, below), and that process's bootstrap prints what
     ended it with `traceback.print_exc()`, whose call from there, and from nowhere else, is
     the hook's. Each child writes the record the one process writes, the refusal of the
     settings below included, each time it starts: uvicorn's parent restarts a child that
-    ends this way (`--workers`) or waits for a change (`--reload`). The object an exception
+    ends this way (`--workers`, under a direct `uvicorn` alone: below) or waits for a change
+    (`--reload`). The object an exception
     was ignored in is named by its type and its code's name, never its repr, and the
     sentence is CPython's only when registered. A warning (`warnings.showwarning`, and
     `logging.captureWarnings`' record) keeps where it was raised and its category, never
@@ -541,12 +543,29 @@ mechanism.
     declaration's spelling, a count of any other whose name begins `UVICORN_` (that name is
     the operator's text), and `.env` as the remedy; it quotes no value, writes nothing
     else and exits 1. uvicorn's two other variables are overridden by the command's own
-    flags: `WEB_CONCURRENCY` by `--workers 1` (how a worker count arrives is #216's) and
-    `FORWARDED_ALLOW_IPS` by `--no-proxy-headers`. The development command, Playwright's,
+    flags: `WEB_CONCURRENCY` by `--workers 1` and `FORWARDED_ALLOW_IPS` by
+    `--no-proxy-headers`. **The API runs one worker** (#216): its sign-in failure budget
+    (`app/auth/budget.py`) is held in the process's memory, and under uvicorn's supervisor a
+    refused start never ends, since the supervisor restarts a child that dies with any
+    status but its own startup failure's (3), and a refused import dies with 1. So the
+    launcher refuses the start of a supervisor of more than one worker, in a startup
+    refusal's shape: the server's heading, the count's source (`--workers`, or
+    `WEB_CONCURRENCY`, the environment's or an `--env-file`'s), its remedy, nothing of the
+    count, the status 1. It judges the count where uvicorn's `run` has resolved it and done
+    nothing else, in the `Config` it builds, before a socket is bound, the app imported or
+    a process started, so the start is refused once and the parent ends. A
+    `WEB_CONCURRENCY` uvicorn's `int()` cannot read, which `Config` would raise with the
+    value in its message, is refused the same way. A count under `--reload`, which uvicorn
+    ignores with its own warning, running one process, is not refused. The image's
+    `--workers 1` wins over `WEB_CONCURRENCY`, so its start, refused or not, is as before;
+    the development command and the others below, which pass no count, are refused a
+    `WEB_CONCURRENCY` above one. The development command, Playwright's,
     the first-claim spec's and the launch configuration's (`.claude/launch.json`) run the
     launcher too. **Known limits, not exceptions:** a direct `uvicorn app.main:app`, which
     no document or configuration of the project runs, reads its options from the
-    environment as uvicorn declares. The launcher holds uvicorn's options and no other
+    environment as uvicorn declares, and runs the workers it is given: under `--workers N`
+    a refused child is restarted, and writes its record again, for as long as the parent
+    runs (#216). The launcher holds uvicorn's options and no other
     variable: `_UVICORN_COMPLETE`, click's shell completion, makes uvicorn's command line
     print a completion script and exit 0 with no server, and Python reads its own
     variables before the launcher runs, so an invalid `PYTHONWARNINGS` is printed by the

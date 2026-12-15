@@ -20,23 +20,48 @@ any other whose name begins `UVICORN_` without naming it (its name is the operat
 not the server's), and quotes no value. It imports nothing of the app's: the refusal is
 written before `app.main`'s first statement, by a module that holds no request.
 
+The API runs one worker (#216): its sign-in failure budget is held in the process's
+memory (`app/auth/budget.py`), so a second worker would keep a second budget. And under
+uvicorn's supervisor a start that is refused never ends: the supervisor restarts a child
+that dies with any status but its own startup failure's, and a child whose import of the
+app is refused dies with 1, so each child writes its refusal again and again for as long
+as the parent runs. So this module refuses, before uvicorn binds a
+socket, imports the app or starts a process, the start of any supervisor of more than one
+worker, in the server's sentence and quoting nothing of the count. It judges the count
+uvicorn resolves, at the one place where uvicorn has resolved it and done nothing else:
+the `Config` that uvicorn's `run` builds, from `--workers` or, when that is not given,
+`WEB_CONCURRENCY`, which `Config` reads with `int()` after loading any `--env-file`. A
+`WEB_CONCURRENCY` that `int()` cannot read, which `Config` would raise with its value in
+the message, is refused the same way. Under `--reload` uvicorn ignores a worker count,
+with its own warning, and runs one process: that start is not refused. The image's
+command passes `--workers 1`, which `WEB_CONCURRENCY` cannot override, so its start is
+the same as before.
+
 The image's command, every command the project documents and the launch configuration's
 starter (`.claude/launch.json`) run this module (`python -m app.launch app.main:app …`).
 A direct `uvicorn app.main:app`, which no document or configuration runs, still reads its
-options from the environment as uvicorn declares. The module holds uvicorn's options and
-no other variable: `_UVICORN_COMPLETE`, click's shell completion, still prints a
-completion script and exits 0 with no server, and Python reads its own variables
-(`PYTHONWARNINGS` among them) before this module runs.
+options from the environment as uvicorn declares, and still runs as many workers as it is
+given, restarting a refused child for as long as its parent runs. The module holds
+uvicorn's options and no other variable: `_UVICORN_COMPLETE`, click's shell completion,
+still prints a completion script and exits 0 with no server, and Python reads its own
+variables (`PYTHONWARNINGS` among them) before this module runs.
 """
 
 from __future__ import annotations
 
+import importlib
 import os
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from typing import Any, NoReturn
 
 import click
+from uvicorn.config import Config
 from uvicorn.main import main as uvicorn_main
+
+#: The module whose `run` builds uvicorn's `Config` by this name. The package exports the
+#: command under the module's own name, so `uvicorn.main` as an attribute is the command.
+COMMAND_MODULE = importlib.import_module("uvicorn.main")
 
 #: What every name the refusal holds begins with: the prefix uvicorn's command line puts
 #: before an option's name, and the `UVICORN_APP` its argument reads.
@@ -88,18 +113,90 @@ def refusal(named: tuple[str, ...], others: int) -> str:
     return "".join(f"{line}\n" for line in lines)
 
 
+#: The sentences of the worker count's refusal (#216). `{source}` is `--workers` when the
+#: command line gave the count and `WEB_CONCURRENCY` otherwise; the count is never quoted.
+WORKERS_HEADING = "The worker count was refused; the process stops"
+WORKERS_NAMED = (
+    "{source}: the API runs one worker, since its sign-in failure budget is held in the"
+    " process's memory"
+)
+WORKERS_UNREAD = "WEB_CONCURRENCY: not a number of workers uvicorn can read"
+WORKERS_REMEDY = {
+    "--workers": "Pass --workers 1, as the image's command does",
+    "WEB_CONCURRENCY": (
+        "Set WEB_CONCURRENCY to 1 or remove it from the environment, or pass --workers 1,"
+        " as the image's command does"
+    ),
+}
+
+
+def workers_refusal(source: str, unread: bool = False) -> str:
+    """The text the worker count's refusal writes: the heading, what was refused (a count
+    above one from `source`, or with `unread` a `WEB_CONCURRENCY` that `int()` cannot
+    read), and the remedy for that source."""
+    what = WORKERS_UNREAD if unread else WORKERS_NAMED.format(source=source)
+    return "".join(f"{line}\n" for line in (WORKERS_HEADING, what, WORKERS_REMEDY[source]))
+
+
+def _refuse(text: str) -> NoReturn:
+    sys.stderr.write(text)
+    sys.stderr.flush()
+    raise SystemExit(1)
+
+
+def _unreadable(value: str | None) -> bool:
+    """Whether `value`, `WEB_CONCURRENCY` as the environment holds it, is one `Config`'s
+    `int()` refuses. An absent one is not."""
+    if value is None:
+        return False
+    try:
+        int(value)
+    except ValueError:
+        return True
+    return False
+
+
+def one_worker(build: Callable[..., Config]) -> Callable[..., Config]:
+    """`build`, uvicorn's `Config`, refusing a configuration under which uvicorn's `run`
+    would start its supervisor of more than one worker: a resolved count above one, not
+    under `--reload`, which ignores it. A `WEB_CONCURRENCY` that `Config`'s `int()`
+    refuses, read only when the command line gave no count and only after `Config` has
+    loaded any `--env-file`, is refused in place of `Config`'s `ValueError`. What it
+    returns is `build`'s own object, so nothing downstream sees another type."""
+
+    def config(*args: Any, **kwargs: Any) -> Config:
+        source = "WEB_CONCURRENCY" if kwargs.get("workers") is None else "--workers"
+        try:
+            built = build(*args, **kwargs)
+        except ValueError:
+            if source == "WEB_CONCURRENCY" and _unreadable(os.environ.get("WEB_CONCURRENCY")):
+                _refuse(workers_refusal(source, unread=True))
+            raise
+        if built.workers > 1 and not built.should_reload:
+            _refuse(workers_refusal(source))
+        return built
+
+    return config
+
+
 def main(argv: list[str] | None = None) -> None:
     """Refuse the environment if it sets a `UVICORN_` variable, with the status 1 and the
     refusal on standard error; otherwise run uvicorn's command line on `argv` (the
     process's own arguments when it is `None`), under uvicorn's own name, so a usage error
-    reads as the `uvicorn` script's. uvicorn's command line ends the process itself, as
-    click's standalone mode does, so its exits are the `uvicorn` script's too."""
+    reads as the `uvicorn` script's, with its `Config` refusing more than one worker
+    (`one_worker`) in the same way. uvicorn's command line ends the process itself, as
+    click's standalone mode does, so its exits are the `uvicorn` script's too. The
+    `Config` it held before is put back as it ends, so a caller in the same process, a
+    test, finds uvicorn as it was."""
     named, others = refused(os.environ)
     if named or others:
-        sys.stderr.write(refusal(named, others))
-        sys.stderr.flush()
-        raise SystemExit(1)
-    uvicorn_main(args=argv, prog_name="uvicorn")
+        _refuse(refusal(named, others))
+    built = COMMAND_MODULE.Config
+    COMMAND_MODULE.Config = one_worker(built)
+    try:
+        uvicorn_main(args=argv, prog_name="uvicorn")
+    finally:
+        COMMAND_MODULE.Config = built
 
 
 if __name__ == "__main__":
