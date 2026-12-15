@@ -42,6 +42,31 @@ Template:
 
 ---
 
+## 2026-12-15 — Claude (Opus 5.5) — #240 recovery input and output encoding
+- **Done:** PR #242 (closes #240).
+  - `--password-stdin` reads its first line as bytes and takes it as UTF-8; a line that is
+    not is refused in a fixed sentence, exit 1, nothing written. The prompt refuses text it
+    cannot read, at either prompt. Standard output escapes a character its encoding cannot
+    hold. The OIDC next step is ASCII, so a committed rebind is reported on an ASCII stdout.
+  - A stored-state failure after a commit says the commit once, first. A test holds that a
+    released savepoint is no commit. Rule 20 gains "What the recovery command reads and
+    prints". 73 new process cases, 12 `recovery240-` mutants; the harness holds 1486.
+  - **Merged:** `2db02c3` at head `70a15d0`, on the owner's word. The Codex connector's one
+    pass (`fae39fa`) found nothing; Greptile silent. Briefed round 1 (GPT-6.1 Sol) GO at
+    `fae39fa` with two P3s, both fixed in the PR on the owner's word; round 2 GO at `70a15d0`
+    with one P3, two wrong examples in rule 20's delivery limit, deleted on `main` in this
+    entry's commit, on the owner's word. No follow-up filed.
+  - Orchestrator's checks, base `b229a45` against `fae39fa`: an undecodable piped password,
+    `list-principals` and an OIDC `rebind-oidc` on an ASCII stdout (base: exit 1, empty
+    stdout, the binding cleared and three events written; head: the report, exit 0). At the
+    head, the prompt through a pseudo-terminal. The 12 mutants and the base control (51 red,
+    22 green) are the reviewer's measurements, not repeated.
+- **Decisions:** (the owner's) a piped password is UTF-8 whatever the locale, so a Latin-1
+  file a Latin-1 host accepted before is refused.
+- **State:** all ten CI checks green at `70a15d0`. No migration. Lane 1 is free.
+- **Waiting on the owner:** nothing for #240.
+- **Next:** PR #243 (#216) takes `main` in, recounts the harness, then its briefed round.
+
 ## 2026-12-15 — Claude (Opus 5.5) — #217: round 2 GO; PR #239 waits on the owner's merge
 - **Done:** PR #239 (#217): briefed round 2 (Codex GPT-6.1 Sol) is GO with no finding at
   `8e00911`, all 10 CI checks green. No push after it. PR body updated: the opening line
@@ -98,15 +123,3 @@ Template:
 - **State:** All ten CI checks green. Backend CI 10,816 passed and one expected failure. All 48 focused cases passed. The eight new cases gave seven red and one green at `9c09676`. All 26 selected mutants killed, harness total 1,447. Both Codex passes used. Greptile silent. No migration. Worktree clean and lane databases removed.
 - **Waiting on the owner:** No outstanding implementation decisions. The other four recovery commands are tracked in #237.
 - **Next:** Independent re-check at `7c495eb`. Round 3's GO covered `9c09676` only. The owner authorized merge following GO at the revised head.
-
-## 2026-12-14 — Claude (Fable 5.2), orchestrator — #177 merged, written by GPT-6.3 Astra and reviewed by Opus 5.5; #234, #235 filed; both lanes free
-- **Done:**
-  - PR #233 (closes #177) merged as `ad349f6` at head `b7349f2`, on the owner's word. The worker's entry is below. The seats were a one-off, the owner's experiment: GPT-6.3 Astra (Codex, high effort) implemented, and Claude Opus 5.5 ran the briefed round because the roster's reviewer is from the author's family. The roster in `.agents/orchestration.md` is unchanged.
-  - Briefed round 1 (Opus 5.5): **GO at `b7349f2`, three P3s**, none blocking, answered by the author on the PR with no push. The reviewer's measurements: the negative control on `5bd6651` (11 red, 4 green, each red on the named defect), 761 passed in the three test files, the race tests 5 runs of 5, all 11 `ending177-` mutants RED, the harness at 1422, and two mutants of its own that survived (`skip_locked=True` in the resolver; `request=None` in `_record_unread_ending`).
-  - Orchestrator's checks at `b7349f2`: 358 passed in `tests/test_mcp_oauth_tenancy.py` and `tests/test_mcp_oauth_unreadable.py`; one mutant of its own survived 513 tests (`_purge_mcp_grants` passing every grant id to `_attributions`); the diff and commit scanned for names, paths and domains. CI green (ten checks), the Codex connector's one pass found nothing (the author's family, so not the outside read), Greptile silent (quota). Not repeated by anyone but the worker: its full backend run, the frontend runs, the 12 re-anchored older mutants.
-  - Filed on the owner's word: **#234** (three properties of the tenant hold no test holds: a tenant delete already under way when the resolver locks, which tenants are locked, the client address on the proxy's unreadable ending) and **#235** (`rebind-oidc`'s catch is too wide: an unreachable database or a bug prints "Check the stored sign-in state"; `briefed-review`).
-  - `.agents/testing-and-review.md`'s counts row now says 1422 and names the `ending177-` cases: PR #233 left it at 1411 and no review caught it.
-- **Decisions:** (the owner's, at merge) an unreadable record whose stored tenant no longer exists ends with neither field from the stored pair, as on `main` before: the pair is used whole or not at all.
-- **State:** `main` is `ad349f6` plus this entry; its CI run was in progress when this was written. Both lanes are free: worktrees, branches (local and remote) and `serialbox_test_177` removed, nothing left running, no `mutation-backup-*` in the temp directory. The dev database is unchanged (`audit_log`'s file last modified 2026-12-10 06:46 UTC). No migration.
-- **Waiting on the owner:** nothing in flight. Whether GPT-6.3 Astra takes a seat in the roster is the owner's call; one issue is the whole record so far (a clean first PR, no round 2; it ended its first run without the brief's final report and had to be woken by its own PR watch). Still proposed and not filed, from the entry before: `ingress.normalize_origin` trimming a request's `Origin`; a drive of a signal to the mutation harness's whole group; the dirty-tree refusal naming a leftover `mutation-backup-*`; moving `_child_env` to `tests/child_database.py`.
-- **Next:** #234 (tests only; the `ending177-` cases' files) and #235 (`briefed-review`; `recovery.py`), neither beside #146, #198 or #202, which share the grant-ending files. #217 (`briefed-review`; may touch `config.py`), then #216. The settings-grammar group, one at a time since they share `config.py`: #228, #128–#133, #163–#166. #230 (four test files). #202 (`briefed-review`; `test_sign_in_changes.py`).
