@@ -396,31 +396,46 @@ mechanism.
     tells an operator to run: the others in `backend/` run from a checkout, for CI, the
     release gate or a developer.
 
-    **The OIDC rebind** (#235) keeps a service refusal in its own words. At
-    connection setup, an OS error, a raw Postgres error, an asyncpg client
+    **All five recovery commands** (#235, #237) keep settings and service
+    refusals in their own words. One path handles database failures by type.
+    At connection setup an OS error, a raw Postgres error, an asyncpg client
     configuration error or a wrapped disconnect points to the database and its
-    settings. A later disconnect directs the operator to `list-principals`: retry
-    with the same arguments if the original binding remains. If it is clear,
-    skip the retry, note that this run did not ask the provider to revoke purged
-    grants and follow the sign-in mode's next step. The current binding alone
-    cannot prove a commit. Only a data or constraint error advises checking
-    stored sign-in state. An unexpected failure writes a fixed sentence to
-    standard error followed by the exception's frames and type, chains and groups
-    included as above, and exits 1. If the renderer raises an `Exception`, the
-    sentence stands alone. If a `KeyboardInterrupt` ends rendering, Python prints
-    the interrupt's own traceback instead. A stop during the rebind or its refusal
-    keeps its own exit behaviour, without printing the failure as its context or
-    cause. A `SystemExit` still writes only what its exit code calls for.
-    If the provider step raises after commit, the command reports the local counts
-    and next step, marks the provider count unknown, warns on standard error and
-    exits 1. Of the command's own answers only the unexpected failure includes
-    frames and type. None prints an underlying exception's message, arguments
-    or notes.
+    settings. Only data or constraint errors advise checking stored sign-in
+    state (security events for `prune-audit`). An unexpected failure writes a
+    fixed sentence to standard error followed by the exception's frames and
+    type, chains and groups included as above. If rendering raises an
+    `Exception`, the sentence stands alone. These failures exit 1. None prints
+    a driver's message, arguments or notes, a stored row or a typed value.
+    A stop anywhere in the command, including session close and refusal
+    handling, keeps its own exit behaviour without printing the failure as
+    context or cause. Python prints a `KeyboardInterrupt`'s own traceback.
+    A `SystemExit` writes only what its exit code calls for.
+
+    A later disconnect never says whether a write committed. The read-only
+    `list-principals` can be retried once the database is reachable. Before
+    retrying a write, check its record in `security_event`. For `reset-password`
+    and `revoke-sessions` it is `auth.recovery_run` with the command's target.
+    Check the intended principal with `list-principals` for a reset. A second
+    revocation signs out new sessions too. For `prune-audit`, check
+    `auth.audit_pruned` with target `maintenance prune-audit`. A retry uses a
+    later cutoff. For other failures after a confirmed commit, the command
+    says the change committed and gives the same checks.
+
+    **The OIDC rebind** after a disconnect directs the operator to
+    `list-principals`. Retry with the same arguments if the original binding
+    remains. If clear, skip the retry and follow the sign-in mode's next step.
+    The binding alone cannot prove a commit. If the service result or session
+    close fails after a confirmed commit, the command reports the cleared
+    binding and next step. In either case the provider has yet to be asked to
+    revoke purged grants. If the provider step itself raises after commit, the
+    command reports the local counts and next step, marks the provider count
+    unknown, warns on standard error and exits 1.
 
     **What the api process writes outside the logging module** is held the same way
     (#79, `app/log_hygiene.py`). It is installed with the record factory, by `app.main`
-    alone and before it imports anything else (#84), so the `migrate` service and the
-    recovery CLI, which never import it, keep the interpreter's own output whole. An exception nothing caught, in the main thread (`sys.excepthook`) or ending a
+    alone and before it imports anything else (#84). The `migrate` service retains
+    the interpreter's own output and recovery handles its failures as above.
+    Neither imports `app.main`. An exception nothing caught, in the main thread (`sys.excepthook`) or ending a
     thread (`threading.excepthook`, which names the thread), and one Python ignores
     (`sys.unraisablehook`: a finaliser's, a generator's or an async generator's closed
     without a caller, at exit too, a weak reference's or an `atexit` callback's) is a
