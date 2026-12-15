@@ -798,8 +798,8 @@ of its loop). State the call and the reason in the hand-off entry.
       first head on; three rounds passed it, and round 4 found it only after the
       author's wider guard had closed it.
     - PR #238 (#237), round 1: GO with two P3s and four nits. It forced real server
-      errors with triggers and constraints, and terminated backends before COMMIT, with
-      no Python patch. Found by nothing else: an acceptance line the author had reported
+      errors with triggers and constraints, with no Python patch, and terminated
+      backends just before COMMIT. Found by nothing else: an acceptance line the author had reported
       as met and was not (a password byte and a stored character printed by an encoding
       error), and a committed rebind that reported nothing.
   - **The Codex connector, 2026-11-21:** on code with tests it converged: three
