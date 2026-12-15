@@ -798,6 +798,9 @@ of its loop). State the call and the reason in the hand-off entry.
       mutants no test killed, and a rule 20 sentence that claimed too much. The sentence
       written to fix it claimed too much again: it gave exact outcomes for an unavailable
       stream, and two of them were wrong. Deleting the examples was the fix.
+    - PR #243 (#216), one round, GO with two P3s, filed as #244: a mutant that answers every
+      startup `ValueError` as a bad worker count survived all 33 new tests, and a rule 20
+      sentence said more than the code does.
   - **Claude Opus 5.5, high (the implementer's rule-by-rule check of a design),
     2026-11-21:** PR #6, at `1dc04d2`: two P2s and eleven P3s, none declined by the
     author. It tested rows in a database of its own.

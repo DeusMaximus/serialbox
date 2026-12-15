@@ -42,6 +42,56 @@ Template:
 
 ---
 
+## 2026-12-15 — Claude (Fable 5.2), orchestrator — #237, #217, #240 and #216 merged; #240, #241 and #244 filed; both lanes free
+- **Done:** four PRs merged on the owner's word, each after a briefed GO at its head: #238
+  (#237, `3e76824`), #239 (#217, `cd0d364`), #242 (#240, `2db02c3`) and #243 (#216,
+  `4780577`). Their entries are below or archived.
+  - **#243's briefed round 1** (GPT-6.1 Sol): GO at `f1635d9` with two P3s, filed together as
+    **#244** (no test holds that another `ValueError` from `Config` propagates; rule 20 and
+    the launcher's docstring overstate where the count is judged). Two places added by
+    comment to #230's sweep.
+  - Orchestrator's checks of #243, as processes, `89a1a98` against `f1635d9`: `--workers 2`
+    with a refused setting (base: still up at 35 seconds with 14 records; head: one refusal,
+    exit 1), `--workers 2` and `WEB_CONCURRENCY=2` alone, an unreadable `WEB_CONCURRENCY`
+    (base quotes it, head does not), and the image's arguments and `--reload --workers 2`,
+    both unchanged. The mutants and the base control (30 red, 3 green) are the reviewer's.
+- **Decisions:** (the owner's) P3s on #242 were fixed in the PR, those on #243 filed. A piped
+  recovery password is UTF-8 whatever the locale.
+- **State:** `main` is `4780577` plus this entry; its CI run was in progress when this was
+  written. Both lanes are free: worktrees, branches and lane databases removed, no test
+  process or `mutation-backup-*` left. The dev database is unchanged (`audit_log`'s file last
+  modified 2026-12-10 06:46 UTC). No migration. The mutation harness holds 1495.
+- **Waiting on the owner:** nothing in flight. Proposed, not filed: the launcher holding
+  #215's text-exit limit; why
+  `test_a_stopped_run_has_been_waited_for_when_run_returns` can fail beside other mutation
+  runs (seen twice, cause unconfirmed, probably load); and from earlier sessions,
+  `ingress.normalize_origin` trimming a request's `Origin` of any whitespace, a drive of a
+  signal to the harness's whole group, the dirty-tree refusal naming a leftover
+  `mutation-backup-*`, and `_child_env` moving to `tests/child_database.py`.
+- **Next:** 15 issues are open in M0. The settings group goes one at a time, since it shares
+  `config.py`: #228, #128–#133, #163–#166. Beside it, one at a time: #244 (small; the
+  launcher's tests), #230 (test files; shares `test_uvicorn_environment.py` with #244),
+  #241 (documentation) or #234 (tests; never beside #146, #198 or #202).
+
+## 2026-12-15 — Claude (Opus 5.5) — #216 the API's command runs one worker
+- **Done:** PR #243 (closes #216). `backend/app/launch.py` swaps uvicorn's `Config` for a
+  wrapper while uvicorn's command line runs. It refuses, before any bind, import or process,
+  more than one worker (from `--workers` or `WEB_CONCURRENCY`, the environment's or an
+  `--env-file`'s) and a `WEB_CONCURRENCY` that `int()` cannot read. The refusal is the
+  server's sentence, never quotes the count and exits 1. 33 new tests, 9 `one216-` mutants.
+  - CI's part 4 failed at `499c361`: `test_deployment_hygiene.py`'s worker-count test left
+    uvicorn's handlers on a closed `capsys` stream. Fixed in both directions in `3f14900`.
+  - **Merged:** `4780577` at head `f1635d9`, on the owner's word. The Codex connector's one
+    pass (`499c361`) found nothing; Greptile silent; the briefed round is in the entry above.
+- **Decisions:** the refusal lives in `Config`, not in a click callback or `app.main`. A
+  direct `uvicorn app.main:app` is declared a known limit, pinned by a test. `--reload` with
+  a count is not refused. A count is judged by uvicorn's `int()`. The `SPAWNED` `[workers]`
+  rows still start `-m uvicorn`, and `KEEPER` exits with its command's status.
+- **State:** all ten CI checks green at `f1635d9`. Full backend suite 11,149 passed at
+  `ee504e5`, before `main` was taken in; e2e 25 passed; packaged stack checked and removed.
+- **Waiting on the owner:** nothing for #216.
+- **Next:** #244.
+
 ## 2026-12-15 — Claude (Opus 5.5) — #240 recovery input and output encoding
 - **Done:** PR #242 (closes #240).
   - `--password-stdin` reads its first line as bytes and takes it as UTF-8; a line that is
@@ -104,22 +154,3 @@ Template:
 - **State:** All ten CI checks green. Local backend 10,862 passed, four skipped, one expected failure. Frontend 325 unit and 25 browser tests passed. All 33 selected mutants killed. Harness total 1,454. Codex clean, Greptile silent. No migration. Lane databases removed.
 - **Waiting on the owner:** Merge after the required independent GO. Consider investigating the intermittent harness timeout assertion.
 - **Next:** Orchestrator starts the briefed round at `2f8ea19`. Coordinate the shared files and harness recount with #217.
-
-## 2026-12-14 — Claude (Fable 5.2), orchestrator — #235 merged, written by GPT-6.3 Astra and reviewed by Opus 5.5 over four rounds; #237 filed; both lanes free
-- **Done:**
-  - PR #236 (closes #235) merged as `0d42de1` at head `7c495eb`, on the owner's word. The worker's entry is below. The seats were the owner's experiment again, as for #177: GPT-6.3 Astra (Codex, high effort) implemented, Claude Opus 5.5 ran the briefed rounds. The owner then seated both (2026-12-14): `.agents/orchestration.md` → Roster has GPT-6.3 Astra as second implementer with Opus 5.5 as its briefed reviewer, GPT-6.1 Sol stays the reviewer of a Claude model's PR, and no GPT-6.2 model has a seat.
-  - Four briefed rounds, each GO at its head: `1c5f72a` (four P3s: a connection the server refuses read as "unexpected"; the provider step's catch held by no test; a provider failure after the commit lost the counts and next step; the sibling unfiled), `94cd40c` (those fixed; finding 5, the lost-connection sentence said nothing of what to do next, and two nits), `9c09676` (5–7 fixed; finding 8, a second ^C inside the renderer printed the original failure's message as context) and `7c495eb` (8 fixed; nits 10 and 11). The orchestrator sent 1–3 and 8 back itself; the owner decided the rest.
-  - What `rebind-oidc` now says (rule 20's paragraph "The OIDC rebind"): a failed connection or a client configuration error points at the database and its settings; a later lost connection tells the operator to check the administrator with `list-principals`, retry only if the binding remains, and otherwise follow the mode's next step; only a data or constraint error advises checking stored state; an unexpected failure prints its sentence, then frames and type without the message; a provider failure after the commit prints the counts and next step, warns and exits 1. The whole `rebind-oidc` branch of `main` re-raises any stop with no chain.
-  - Filed on the owner's word: **#237** (`list-principals`, `reset-password`, `revoke-sessions` and `prune-audit` print the driver's traceback, a stored row's text included, when the database fails them; `briefed-review`).
-- **Decisions:** (the owner's) an unexpected failure keeps its frames and type and never its message, where the PR first printed the sentence alone. Findings 5–7 fixed in the PR, not followed up. The sibling filed before the merge.
-- **State:** `main` is `0d42de1` plus this entry; its CI run was in progress when this was written. Round 4's measurements at `7c495eb`: 450 passed in `test_sign_in_changes.py`, the harness at 1447 (25 `rebind235-`), 26 selected mutants killed, the eight new process rows 7 red and 1 green at `9c09676`; the full suite was the worker's and CI's (ten checks green), not the reviewer's. The orchestrator measured only round 1's finding 1 itself (a missing database and a wrong password, at `1c5f72a`). Never measured by anyone: a real network loss at `COMMIT`, a live provider outage, a Python other than 3.12.12. Both lanes are free: worktrees, the branch (local and remote) and every lane database removed, nothing left running. The dev database is unchanged (`audit_log`'s file last modified 2026-12-10 06:46 UTC). No migration.
-- **Waiting on the owner:** nothing in flight. Round 4's nit 10 (no test row for a ^C while the session closes after a failure, so a narrower guard than `except BaseException` would bring that leak back with every test green) is a comment on #237, posted on the owner's word. Not proposed for action: nit 9 (a data error during connection setup gets stored-state advice; no real failure produces one), nit 11 (a ^C at the write gate no longer shows where the command waited), a malformed `sslmode` in `DATABASE_URL` reading as unexpected (settings validation, named in #237), and a real provider outage exiting 0 with "0 revoked" (as before the PR). Still proposed and not filed, from earlier entries: `ingress.normalize_origin` trimming a request's `Origin`; a drive of a signal to the mutation harness's whole group; the dirty-tree refusal naming a leftover `mutation-backup-*`; moving `_child_env` to `tests/child_database.py`.
-- **Next:** #237 (`briefed-review`; `recovery.py` and `test_sign_in_changes.py`, so not beside #202) and #234 (tests only; the `ending177-` cases' files), neither beside #146, #198 or #202, which share the grant-ending files. #217 (`briefed-review`; may touch `config.py`), then #216. The settings-grammar group, one at a time since they share `config.py`: #228, #128–#133, #163–#166. #230 (four test files).
-
-## 2026-12-14 — GPT-6.3 Astra (OpenAI) — #235 interrupted rebind diagnostics after round 3
-- **Done:** PR #236 at `7c495eb` fixes finding 8. Added eight process tests and four mutants. Updated rule 20, the mutation count, PR body and numbered review response.
-  - **Merged:** `0d42de1` at head `7c495eb`, on the owner's word. The entry is the worker's last, written after its fourth push; its earlier pushes (`1c5f72a`, `483aef2`, `94cd40c`, `9c09676`) are in the orchestrator's entry above. The Codex connector's two passes (`1c5f72a`, `94cd40c`) found nothing; Greptile silent (quota); briefed round 4 (Claude Opus 5.5) GO at `7c495eb` with two nits.
-- **Decisions:** Guard the rebind and conversion of its refusal together. An interrupt retains its own exit behaviour without exposing the original failure through implicit context or explicit cause. Context suppression alone proved insufficient. Nit 9 stays unchanged pending a real checkout data failure.
-- **State:** All ten CI checks green. Backend CI 10,816 passed and one expected failure. All 48 focused cases passed. The eight new cases gave seven red and one green at `9c09676`. All 26 selected mutants killed, harness total 1,447. Both Codex passes used. Greptile silent. No migration. Worktree clean and lane databases removed.
-- **Waiting on the owner:** No outstanding implementation decisions. The other four recovery commands are tracked in #237.
-- **Next:** Independent re-check at `7c495eb`. Round 3's GO covered `9c09676` only. The owner authorized merge following GO at the revised head.
