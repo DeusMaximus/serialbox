@@ -23,7 +23,7 @@ and the words are the server's. Each channel is driven in a
 process of its own that imports the app as uvicorn does, with the caller's text in the
 message, and stderr is read whole. The same script without the app is the control: it
 proves the row reaches the channel it names. The `migrate` service and the recovery CLI
-install nothing, and keep their whole error output.
+install nothing. Recovery handles database failures itself (#237).
 
 An import inside `app.main` that fails is held the same way (#84): the install is its
 first statement, and `app.log_hygiene` imports no other module of the app's.
@@ -360,11 +360,10 @@ UNREACHABLE = "postgresql+asyncpg://nobody:unused@127.0.0.1:1/serialbox_unreacha
     [["-m", "alembic", "upgrade", "head"], ["-m", "app.auth.recovery", "list-principals"]],
     ids=["migrate", "recovery"],
 )
-def test_migrate_and_the_recovery_cli_keep_their_whole_error(command):
+def test_migrate_and_recovery_report_a_failed_connection_without_the_api_hooks(command):
     """A first start that can't reach the database fails in `migrate`, and its whole
-    error is how the operator finds out why (the owner's call on PR #77); the recovery
-    CLI is the operator's own tool. Neither installs the hooks: their uncaught
-    exception keeps its message."""
+    error is how the operator finds out why (the owner's call on PR #77). The
+    recovery command gives connection advice without the driver text (#237)."""
     env = {**os.environ, "DATABASE_URL": UNREACHABLE}
     # A port nothing listens on, and a database that is not the configured one (#178).
     assert not reaches_the_configured(env)
@@ -377,6 +376,13 @@ def test_migrate_and_the_recovery_cli_keep_their_whole_error(command):
         env=env,
     )
     assert result.returncode == 1, result.stderr
+    if command[1] == "app.auth.recovery":
+        assert result.stdout == ""
+        assert result.stderr == (
+            "Could not connect to the database for `list-principals`. "
+            "Check that the database is running and the connection settings are correct.\n"
+        )
+        return
     assert "Traceback (most recent call last):" in result.stderr, result.stderr
     assert "ConnectionRefusedError: [Errno " in result.stderr, result.stderr
     assert "Connect call failed" in result.stderr, result.stderr

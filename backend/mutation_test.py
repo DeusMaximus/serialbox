@@ -11228,8 +11228,8 @@ CASES += [
     (
         "ending177-recovery-driver-message",
         _RECOVERY119,
-        'return "Could not complete the OIDC rebind. Check the stored sign-in state."',
-        "return str(sys.exception())",
+        'return f"Could not complete {action}. Check the stored {state}." + after',
+        "return str(error)",
         "rebind_refuses_a_failed_purge",
         (_SIC + "test_rebind_refuses_a_failed_purge_in_its_own_words",),
     ),
@@ -11246,11 +11246,20 @@ _LOST235 = _SIC + "test_rebind_lost_commit_reply"
 _GROUP235 = _SIC + "test_rebind_unexpected_group_as_a_process"
 _INTERRUPT235 = "rebind_interrupted_as_a_process"
 _STOP235 = _SIC + "test_" + _INTERRUPT235
+_GUARD237 = """    try:
+        try:
+            return _dispatch(args)
+        except auth_service.RecoveryError as exc:
+            raise SystemExit(str(exc)) from exc
+        except InvalidInputError as exc:
+            raise SystemExit(_with_its_flag(exc)) from exc
+    except BaseException as stop:
+        raise stop from None"""
 CASES += [
     (
         "rebind235-unreachable-as-state",
         _RECOVERY119,
-        "raise auth_service.RecoveryError(_UNREACHABLE) from None",
+        "raise auth_service.RecoveryError(_UNREACHABLE.format(action=action)) from None",
         'raise auth_service.RecoveryError("Could not complete the OIDC rebind. '
         'Check the stored sign-in state.") from None',
         "rebind_unreachable_database",
@@ -11259,7 +11268,7 @@ CASES += [
     (
         "rebind235-connect-message",
         _RECOVERY119,
-        "raise auth_service.RecoveryError(_UNREACHABLE) from None",
+        "raise auth_service.RecoveryError(_UNREACHABLE.format(action=action)) from None",
         "raise auth_service.RecoveryError(str(sys.exception())) from None",
         _CASE235,
         (_SENTENCE235 + "[refused]",),
@@ -11424,13 +11433,14 @@ CASES += [
     (
         "rebind235-stop-scope",
         _RECOVERY119,
-        "            try:\n"
-        "                outcome, revoked_upstream = asyncio.run(_rebind_oidc(args.principal))\n"
-        "            except auth_service.RecoveryError as exc:\n"
-        "                raise SystemExit(str(exc)) from exc",
-        "            outcome, revoked_upstream = asyncio.run(_rebind_oidc(args.principal))\n"
-        "        except auth_service.RecoveryError as exc:\n"
-        "            raise SystemExit(str(exc)) from exc",
+        _GUARD237,
+        """    try:
+        return _dispatch(args)
+    except BaseException as stop:
+        try:
+            raise stop from None
+        except auth_service.RecoveryError as exc:
+            raise SystemExit(str(exc)) from exc""",
         _INTERRUPT235 + " and refusal",
         (_STOP235 + "[refusal]",),
     ),
@@ -11457,9 +11467,89 @@ CASES += [
         "rebind235-stop-cause",
         _RECOVERY119,
         "raise stop from None",
-        "stop.__suppress_context__ = True\n            raise",
+        "stop.__suppress_context__ = True\n        raise",
         _INTERRUPT235 + " and explicit-cause",
         (_STOP235 + "[explicit-cause]",),
+    ),
+]
+
+# #237. Require a kill by each command sharing the changed branch.
+_FOUR237 = ("list-principals", "reset-password", "revoke-sessions", "prune-audit")
+_WRITERS237 = _FOUR237[1:]
+_FAILURE237 = _SIC + "test_recovery_failure"
+_COMMIT237 = _SIC + "test_recovery_commit"
+_CLOSE237 = _SIC + "test_recovery_interrupted_during_close"
+CASES += [
+    (
+        "recovery237-handler-only",
+        _RECOVERY119,
+        _GUARD237,
+        """    try:
+        return _dispatch(args)
+    except auth_service.RecoveryError as exc:
+        try:
+            raise SystemExit(str(exc)) from exc
+        except BaseException as stop:
+            raise stop from None""",
+        "recovery_interrupted_during_close",
+        tuple(f"{_CLOSE237}[{cmd}]" for cmd in (*_FOUR237, "rebind-oidc")),
+    ),
+    (
+        "recovery237-swallow-refusal",
+        _RECOVERY119,
+        "except (auth_service.RecoveryError, InvalidInputError):",
+        "except InvalidInputError:",
+        "recovery_failure and refusal",
+        tuple(f"{_FAILURE237}[refusal-{cmd}]" for cmd in _FOUR237),
+    ),
+    (
+        "recovery237-server-message",
+        _RECOVERY119,
+        'return f"Could not complete {action}. Check the stored {state}." + after',
+        "return str(error)",
+        "recovery_failure and data",
+        tuple(f"{_FAILURE237}[data-{cmd}]" for cmd in _FOUR237),
+    ),
+    (
+        "recovery237-read-as-write",
+        _RECOVERY119,
+        'advice = "Retry once the database is reachable."',
+        'advice = "The change may have committed."',
+        "recovery_failure and disconnect and list-principals",
+        (_FAILURE237 + "[disconnect-list-principals]",),
+    ),
+    (
+        "recovery237-assume-rollback",
+        _RECOVERY119,
+        'advice = "The change may have committed. " + _CHECK_WRITE[command]',
+        'advice = "Nothing changed. Retry."',
+        "recovery_commit and (before or after)",
+        tuple(
+            f"{_COMMIT237}[asyncio-{point}-{cmd}]"
+            for point in ("before", "after")
+            for cmd in _WRITERS237
+        ),
+    ),
+    (
+        "recovery237-commit-unseen",
+        _RECOVERY119,
+        "committed = True",
+        "committed = False",
+        "(recovery_commit and (report or close)) or recovery_rebind_after_commit",
+        tuple(
+            f"{_COMMIT237}[asyncio-{point}-{cmd}]"
+            for point in ("report", "close")
+            for cmd in _WRITERS237
+        )
+        + (_SIC + "test_recovery_rebind_after_commit",),
+    ),
+    (
+        "recovery237-bug-message",
+        _RECOVERY119,
+        _UNEXPECTED235,
+        "return str(error)",
+        "recovery_failure and bug",
+        tuple(f"{_FAILURE237}[bug-{cmd}]" for cmd in _FOUR237),
     ),
 ]
 
