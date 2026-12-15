@@ -513,18 +513,24 @@ mechanism.
     command is `python -m app.launch`, which refuses every variable whose name begins
     `UVICORN_`, whatever it holds, the empty value included, before uvicorn reads one, and
     otherwise runs uvicorn's command line with its arguments. What these rules say of the
-    shipped command therefore holds for every environment the image accepts: its options
-    are the ones it passes and uvicorn's defaults. The refusal is a startup refusal's
+    shipped command's uvicorn options therefore holds in every environment the image
+    accepts: they are the ones it passes and uvicorn's defaults. The refusal is a startup refusal's
     shape: the server's heading, a line naming each variable uvicorn declares in the
     declaration's spelling, a count of any other whose name begins `UVICORN_` (that name is
     the operator's text), and `.env` as the remedy; it quotes no value, writes nothing
     else and exits 1. uvicorn's two other variables are overridden by the command's own
     flags: `WEB_CONCURRENCY` by `--workers 1` (how a worker count arrives is #216's) and
-    `FORWARDED_ALLOW_IPS` by `--no-proxy-headers`. The development command, Playwright's
-    and the first-claim spec's run the launcher too. **A known limit, not an exception:**
-    a direct `uvicorn app.main:app`, which no document or configuration of the project
-    runs, reads its options from the environment as uvicorn declares. `migrate` and the
-    recovery command run no uvicorn and read no `UVICORN_` variable.
+    `FORWARDED_ALLOW_IPS` by `--no-proxy-headers`. The development command, Playwright's,
+    the first-claim spec's and the launch configuration's (`.claude/launch.json`) run the
+    launcher too. **Known limits, not exceptions:** a direct `uvicorn app.main:app`, which
+    no document or configuration of the project runs, reads its options from the
+    environment as uvicorn declares. The launcher holds uvicorn's options and no other
+    variable: `_UVICORN_COMPLETE`, click's shell completion, makes uvicorn's command line
+    print a completion script and exit 0 with no server, and Python reads its own
+    variables before the launcher runs, so an invalid `PYTHONWARNINGS` is printed by the
+    interpreter before the app, as rule 20's limit on what precedes `app.main` says. The
+    owner has not asked for either to be refused. `migrate` and the recovery command run
+    no uvicorn and read no `UVICORN_` variable.
 
     **The web image's startup script** (`frontend/nginx/15-serialbox-server-names.envsh`)
     writes a kept record too: what it writes is `docker compose logs web`. It refuses a

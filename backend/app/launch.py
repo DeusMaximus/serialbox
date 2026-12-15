@@ -20,9 +20,13 @@ any other whose name begins `UVICORN_` without naming it (its name is the operat
 not the server's), and quotes no value. It imports nothing of the app's: the refusal is
 written before `app.main`'s first statement, by a module that holds no request.
 
-The image's command and every command the project documents run this module
-(`python -m app.launch app.main:app …`). A direct `uvicorn app.main:app`, which no
-document runs, still reads its options from the environment as uvicorn declares.
+The image's command, every command the project documents and the launch configuration's
+starter (`.claude/launch.json`) run this module (`python -m app.launch app.main:app …`).
+A direct `uvicorn app.main:app`, which no document or configuration runs, still reads its
+options from the environment as uvicorn declares. The module holds uvicorn's options and
+no other variable: `_UVICORN_COMPLETE`, click's shell completion, still prints a
+completion script and exits 0 with no server, and Python reads its own variables
+(`PYTHONWARNINGS` among them) before this module runs.
 """
 
 from __future__ import annotations
