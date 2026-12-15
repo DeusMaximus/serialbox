@@ -797,6 +797,11 @@ of its loop). State the call and the reason in the hand-off entry.
       while the session closed after a failure printed the stored row from the PR's
       first head on; three rounds passed it, and round 4 found it only after the
       author's wider guard had closed it.
+    - PR #238 (#237), round 1: GO with two P3s and four nits. It forced real server
+      errors with triggers and constraints, and terminated backends before COMMIT, with
+      no Python patch. Found by nothing else: an acceptance line the author had reported
+      as met and was not (a password byte and a stored character printed by an encoding
+      error), and a committed rebind that reported nothing.
   - **The Codex connector, 2026-11-21:** on code with tests it converged: three
     passes on PR #7 and four on PR #12, the last clean each time. On PR #6, a design,
     it made eleven passes and found something in seven, each in the place the last fix
