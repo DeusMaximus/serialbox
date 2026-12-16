@@ -14,7 +14,7 @@ from sqlalchemy.exc import ArgumentError
 from app.hostnames import (
     LOOPBACK_HOSTS,
     PORT_RULE,
-    is_database_host,
+    database_host_error,
     is_loopback_host,
     is_port,
     is_unspecified_host,
@@ -258,19 +258,6 @@ _DATABASE_URL_PORT = re.compile(
     re.X,
 )
 
-#: POSTGRES_HOST's and DATABASE_URL's host refusals (#129): a sentence of their own,
-#: quoting nothing, pointing at `.env`.
-_POSTGRES_HOST_RULE = (
-    "POSTGRES_HOST must be a DNS name (labels of at most 63 characters, name of at most "
-    "253, no wildcard), an IPv4 address or an IPv6 address — no port, path or whitespace. "
-    "Fix POSTGRES_HOST in .env."
-)
-_DATABASE_URL_HOST_RULE = (
-    "DATABASE_URL's host must be a DNS name (labels of at most 63 characters, name of at "
-    "most 253, no wildcard), an IPv4 address or a bracketed IPv6 address — no path or "
-    "whitespace. Fix DATABASE_URL in .env."
-)
-
 
 def _redirect_pattern_port(netloc: str) -> str | None:
     """A redirect pattern's port as FastMCP's matcher reads it
@@ -316,8 +303,8 @@ def _database_host(value: str) -> str:
                 "POSTGRES_HOST is a host name or an IP address, without a port — the "
                 "port is POSTGRES_PORT"
             ) from None
-    if not is_database_host(value):
-        raise ValueError(_POSTGRES_HOST_RULE)
+    if error := database_host_error(value):
+        raise ValueError(f"POSTGRES_HOST {error}. Fix POSTGRES_HOST in .env.")
     return host
 
 
@@ -696,10 +683,13 @@ class Settings(BaseSettings):
             raise ValueError(f"DATABASE_URL has a port that is not a {PORT_RULE}")
         host = matched["host"] if matched else None
         rest = value[matched.end() :] if matched else ""
-        if (rest and not rest.startswith(("/", "?"))) or (
-            host is not None and not is_database_host(host, allow_bare_ipv6=False)
-        ):
-            raise ValueError(_DATABASE_URL_HOST_RULE)
+        if rest and not rest.startswith(("/", "?")):
+            raise ValueError(
+                "DATABASE_URL's host has unexpected text after a bracketed IPv6 address. "
+                "Fix DATABASE_URL in .env."
+            )
+        if host is not None and (error := database_host_error(host, allow_bare_ipv6=False)):
+            raise ValueError(f"DATABASE_URL's host {error}. Fix DATABASE_URL in .env.")
         return value
 
     @field_validator("audit_retention_days", mode="before")
