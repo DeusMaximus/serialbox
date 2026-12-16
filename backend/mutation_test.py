@@ -7199,7 +7199,7 @@ CASES += [
         '    if bracketed or "[" in host or "]" in host:\n',
         "    if False:\n",
         _K61,
-        # Since #129 `is_database_host` also refuses `[999]` (pointing at `.env`), so
+        # Since #129 `database_host_error` also refuses `[999]` (pointing at `.env`), so
         # only the test asserting the bracket-specific sentence sees this check go.
         (f"{_T61}test_postgres_host_brackets_hold_an_ipv6_address_alone[digits]",),
     ),
@@ -11837,12 +11837,12 @@ _URL129 = f"{_T61}test_database_url_refuses_invalid_database_hosts"
 _TRAIL129 = f"{_T61}test_database_url_refuses_trailing_text_after_bracketed_host"
 _QUERY129 = f"{_T61}test_database_url_accepts_query_directly_after_authority"
 _ORDER129 = f"{_T61}test_database_url_port_rule_precedes_host_rule"
-_HELPER129 = f"{_T61}test_is_database_host_refuses_bare_ipv6_when_disallowed_and_stray_brackets"
+_HELPER129 = f"{_T61}test_database_host_error_refuses_bare_ipv6_when_disallowed_and_stray_brackets"
 _MIG129 = f"{_T61}test_migrate_refuses_bad_database_host_and_prints_nothing_of_it"
 _K129 = (
     "test_settings_errors and (invalid_database_hosts or trailing_text_after_bracketed_host "
     "or query_directly_after_authority or port_rule_precedes_host_rule "
-    "or is_database_host_refuses_bare_ipv6 or migrate_refuses_bad_database_host "
+    "or database_host_error_refuses_bare_ipv6 or migrate_refuses_bad_database_host "
     "or quotes_nothing_of_the_value or never_quotes_a_credential or names_only_a_file)"
 )
 CASES += [

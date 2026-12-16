@@ -2475,7 +2475,7 @@ def test_a_trimmed_setting_in_dot_env_is_read_as_the_validator_sees_it(
 #
 # `#110` held `POSTGRES_HOST`'s brackets to an IPv6 address alone, leaving an unbracketed
 # `POSTGRES_HOST` checked only for a colon, and `DATABASE_URL`'s host unchecked by the
-# host grammar altogether. Both now share `hostnames.is_database_host`: a DNS name (labels
+# host grammar altogether. Both now share `hostnames.database_host_error`: a DNS name (labels
 # up to 63 characters, name up to 253, no wildcard, underscores tolerated for container
 # names), an IPv4 address, or an IPv6 address (with an optional `%zone` of up to 63 ASCII
 # name characters; bracketed in `DATABASE_URL`), never unspecified (`0.0.0.0`, `::`), and
@@ -2825,18 +2825,18 @@ def test_unix_socket_path_cannot_round_trip_through_assembled_url_and_is_refused
     assert _pg_rule(RULE_CHARACTER) in str(refused)
 
 
-def test_is_database_host_refuses_bare_ipv6_when_disallowed_and_stray_brackets():
+def test_database_host_error_refuses_bare_ipv6_when_disallowed_and_stray_brackets():
     """Direct check of the helper's `allow_bare_ipv6=False` and malformed-bracket branches."""
     import app.hostnames as hostnames
 
-    checker = getattr(hostnames, "is_database_host", None)
+    checker = getattr(hostnames, "database_host_error", None)
     assert checker is not None
-    assert checker("::1", allow_bare_ipv6=True) is True
-    assert checker("::1", allow_bare_ipv6=False) is False
-    assert checker("[::1]", allow_bare_ipv6=False) is True
-    assert checker("[::11", allow_bare_ipv6=True) is False
-    assert checker("2::1]", allow_bare_ipv6=True) is False
-    assert checker("[::11", allow_bare_ipv6=False) is False
+    assert checker("::1", allow_bare_ipv6=True) is None
+    assert checker("::1", allow_bare_ipv6=False) == "must put an IPv6 address in brackets"
+    assert checker("[::1]", allow_bare_ipv6=False) is None
+    assert checker("[::11", allow_bare_ipv6=True) == RULE_BRACKETS
+    assert checker("2::1]", allow_bare_ipv6=True) == RULE_BRACKETS
+    assert checker("[::11", allow_bare_ipv6=False) == RULE_BRACKETS
 
 
 #: The four acceptance shapes driven through the real `migrate` process for both settings.

@@ -297,8 +297,3 @@ def database_host_error(host: str, *, allow_bare_ipv6: bool = True) -> str | Non
     if _PLAIN_HOSTNAME_RE.fullmatch(normalized) is None:
         return "is not a valid DNS name: labels may not be empty or start or end with a hyphen"
     return None
-
-
-def is_database_host(host: str, *, allow_bare_ipv6: bool = True) -> bool:
-    """Whether `host` is a valid peer host for Postgres (#129)."""
-    return database_host_error(host, allow_bare_ipv6=allow_bare_ipv6) is None
