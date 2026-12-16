@@ -7199,7 +7199,9 @@ CASES += [
         '    if bracketed or "[" in host or "]" in host:\n',
         "    if False:\n",
         _K61,
-        (f"{_FILES61}[postgres-host-brackets]",),
+        # Since #129 `is_database_host` also refuses `[999]` (pointing at `.env`), so
+        # only the test asserting the bracket-specific sentence sees this check go.
+        (f"{_T61}test_postgres_host_brackets_hold_an_ipv6_address_alone[digits]",),
     ),
     (
         "host110-api-postgres-stray-bracket",
@@ -8341,8 +8343,8 @@ CASES += [
     (
         "port127-database-url-brackets-misread",
         _CONFIG61,
-        "            (?:\\[[^/\\?]+\\]|[^/:\\?]+)?\n",
-        "            (?:[^/:\\?]+)?\n",
+        "            (?P<host>\\[[^/\\?]+\\]|[^/:\\?]+)?\n",
+        "            (?P<host>[^/:\\?]+)?\n",
         "five_digits_is_accepted or the_database_url_port_is_the_text",
         (
             f"{_FIVE127}[database_url-v6-00080]",
@@ -11820,6 +11822,240 @@ CASES += [
             f"{_COMMIT237}[asyncio-{point}-{cmd}]"
             for point in ("report", "close")
             for cmd in _WRITERS237
+        ),
+    ),
+]
+
+# #129: an unbracketed POSTGRES_HOST and DATABASE_URL's host are judged by the shared
+# database host grammar (`hostnames.is_database_host`), each refusing in a sentence of its
+# own that quotes nothing and points at `.env`. One mutant for every check, for reading
+# SQLAlchemy's unbracketed `url.host`, for each refusal quoting its value, and for either
+# refusal pointing at `.env.example`.
+_PG129 = f"{_T61}test_postgres_host_refuses_invalid_database_hosts"
+_URL129 = f"{_T61}test_database_url_refuses_invalid_database_hosts"
+_TRAIL129 = f"{_T61}test_database_url_refuses_trailing_text_after_bracketed_host"
+_HELPER129 = f"{_T61}test_is_database_host_refuses_bare_ipv6_when_disallowed_and_stray_brackets"
+_MIG129 = f"{_T61}test_migrate_refuses_bad_database_host_and_prints_nothing_of_it"
+_K129 = (
+    "test_settings_errors and (invalid_database_hosts or trailing_text_after_bracketed_host "
+    "or is_database_host_refuses_bare_ipv6 or migrate_refuses_bad_database_host "
+    "or quotes_nothing_of_the_value or never_quotes_a_credential or names_only_a_file)"
+)
+CASES += [
+    (
+        "dbhost129-postgres-host-unchecked",
+        _CONFIG61,
+        "    if not is_database_host(value):\n",
+        "    if False:\n",
+        _K129,
+        (f"{_PG129}[5000-chars]", f"{_MIG129}[5000-chars-POSTGRES_HOST]"),
+    ),
+    (
+        "dbhost129-database-url-host-unchecked",
+        _CONFIG61,
+        "            host is not None and not is_database_host(host, allow_bare_ipv6=False)\n",
+        "            False\n",
+        _K129,
+        (
+            f"{_URL129}[with-creds-and-port-5000-chars]",
+            f"{_MIG129}[5000-chars-DATABASE_URL]",
+        ),
+    ),
+    (
+        "dbhost129-database-url-trailing-unchecked",
+        _CONFIG61,
+        '        if (rest and not rest.startswith(("/", "?"))) or (\n',
+        "        if False or (\n",
+        _K129,
+        (f"{_TRAIL129}[trailing-text]", f"{_TRAIL129}[trailing-fragment]"),
+    ),
+    (
+        "dbhost129-database-url-reads-unbracketed-host",
+        _CONFIG61,
+        '        host = matched["host"] if matched else None\n',
+        "        host = url.host\n",
+        _K129,
+        (
+            f"{_URL129}[with-creds-and-port-url-bracketed-name]",
+            f"{_URL129}[bare-host-url-bracketed-ipv4]",
+        ),
+    ),
+    (
+        "dbhost129-unclosed-bracket-allowed",
+        _HOSTS110,
+        "        if not bracketed:\n            return False\n",
+        "        if False:\n            return False\n",
+        _K129,
+        (_HELPER129,),
+    ),
+    (
+        "dbhost129-bare-ipv6-in-url-allowed",
+        _HOSTS110,
+        "        if not allow_bare_ipv6:\n            return False\n",
+        "        if False:\n            return False\n",
+        _K129,
+        (_HELPER129,),
+    ),
+    (
+        "dbhost129-ipv6-bracketed-unspecified-unchecked",
+        _HOSTS110,
+        "        address = _ipv6_with_valid_zone(host[1:-1])\n"
+        "        return address is not None and not address.is_unspecified\n",
+        "        address = _ipv6_with_valid_zone(host[1:-1])\n        return address is not None\n",
+        _K129,
+        (
+            f"{_PG129}[ipv6-bracketed-unspecified]",
+            f"{_URL129}[with-creds-and-port-ipv6-bracketed-unspecified]",
+        ),
+    ),
+    (
+        "dbhost129-ipv6-bare-unspecified-unchecked",
+        _HOSTS110,
+        "        address = _ipv6_with_valid_zone(host)\n"
+        "        return address is not None and not address.is_unspecified\n",
+        "        address = _ipv6_with_valid_zone(host)\n        return address is not None\n",
+        _K129,
+        (f"{_PG129}[ipv6-bare-unspecified]",),
+    ),
+    (
+        "dbhost129-ipv6-zone-length-unchecked",
+        _HOSTS110,
+        "        len(address.scope_id) > MAX_LABEL or not _ZONE_ID_RE.fullmatch("
+        "address.scope_id)\n",
+        "        not _ZONE_ID_RE.fullmatch(address.scope_id)\n",
+        _K129,
+        (
+            f"{_PG129}[ipv6-bracketed-zone-64]",
+            f"{_URL129}[with-creds-and-port-ipv6-bracketed-zone-64]",
+        ),
+    ),
+    (
+        "dbhost129-ipv6-zone-alphabet-unchecked",
+        _HOSTS110,
+        "        len(address.scope_id) > MAX_LABEL or not _ZONE_ID_RE.fullmatch("
+        "address.scope_id)\n",
+        "        len(address.scope_id) > MAX_LABEL\n",
+        _K129,
+        (
+            f"{_PG129}[ipv6-bracketed-zone-space]",
+            f"{_URL129}[with-creds-and-port-ipv6-bracketed-zone-bang]",
+        ),
+    ),
+    (
+        "dbhost129-alphabet-unchecked",
+        _HOSTS110,
+        "    if not _PEER_NAME_ALPHABET.fullmatch(host):\n        return False\n",
+        "    if False:\n        return False\n",
+        _K129,
+        (
+            f"{_PG129}[kelvin-sign]",
+            f"{_URL129}[with-creds-and-port-kelvin-sign]",
+        ),
+    ),
+    (
+        "dbhost129-ipv4-unspecified-unchecked",
+        _HOSTS110,
+        '        return not ipv4.is_unspecified and not host.endswith(".")\n',
+        '        return not host.endswith(".")\n',
+        _K129,
+        (
+            f"{_PG129}[ipv4-unspecified]",
+            f"{_URL129}[with-creds-and-port-ipv4-unspecified]",
+        ),
+    ),
+    (
+        "dbhost129-ipv4-trailing-dot-unchecked",
+        _HOSTS110,
+        '        return not ipv4.is_unspecified and not host.endswith(".")\n',
+        "        return not ipv4.is_unspecified\n",
+        _K129,
+        (
+            f"{_PG129}[ipv4-trailing-dot]",
+            f"{_URL129}[with-creds-and-port-ipv4-trailing-dot]",
+        ),
+    ),
+    (
+        "dbhost129-max-name-unchecked",
+        _HOSTS110,
+        "    if len(normalized) > MAX_NAME:\n        return False\n",
+        "    if False:\n        return False\n",
+        _K129,
+        (
+            f"{_PG129}[name-254]",
+            f"{_URL129}[with-creds-and-port-name-254]",
+            f"{_MIG129}[name-254-POSTGRES_HOST]",
+            f"{_MIG129}[name-254-DATABASE_URL]",
+        ),
+    ),
+    (
+        "dbhost129-max-label-unchecked",
+        _HOSTS110,
+        '    if any(len(label) > MAX_LABEL for label in normalized.split(".")):\n'
+        "        return False\n",
+        "    if False:\n        return False\n",
+        _K129,
+        (
+            f"{_PG129}[label-64]",
+            f"{_URL129}[with-creds-and-port-label-64]",
+            f"{_MIG129}[label-64-POSTGRES_HOST]",
+            f"{_MIG129}[label-64-DATABASE_URL]",
+        ),
+    ),
+    (
+        "dbhost129-hostname-shape-unchecked",
+        _HOSTS110,
+        "    return _PLAIN_HOSTNAME_RE.fullmatch(normalized) is not None\n",
+        "    return True\n",
+        _K129,
+        (
+            f"{_PG129}[leading-hyphen]",
+            f"{_URL129}[with-creds-and-port-double-trailing-dot]",
+        ),
+    ),
+    (
+        "dbhost129-echo-postgres-host",
+        _CONFIG61,
+        "        raise ValueError(_POSTGRES_HOST_RULE)\n",
+        '        raise ValueError(f"{_POSTGRES_HOST_RULE} ({value})")\n',
+        _K129,
+        (
+            f"{_PG129}[bang]",
+            f"{_MIG129}[outside-alphabet-POSTGRES_HOST]",
+            f"{_NOTHING61}[postgres-host-grammar]",
+        ),
+    ),
+    (
+        "dbhost129-echo-database-url-host",
+        _CONFIG61,
+        "            raise ValueError(_DATABASE_URL_HOST_RULE)\n",
+        '            raise ValueError(f"{_DATABASE_URL_HOST_RULE} ({host})")\n',
+        _K129,
+        (
+            f"{_URL129}[with-creds-and-port-bang]",
+            f"{_MIG129}[outside-alphabet-DATABASE_URL]",
+            f"{_QUOTES61}[database-url-host-character-key]",
+        ),
+    ),
+    (
+        "dbhost129-postgres-host-points-at-template",
+        _CONFIG61,
+        '    "Fix POSTGRES_HOST in .env."\n',
+        '    "Fix POSTGRES_HOST in .env.example."\n',
+        _K129,
+        (
+            f"{_PG129}[bang]",
+            f"{_FILES61}[postgres-host-grammar]",
+        ),
+    ),
+    (
+        "dbhost129-database-url-host-points-at-template",
+        _CONFIG61,
+        '    "whitespace. Fix DATABASE_URL in .env."\n',
+        '    "whitespace. Fix DATABASE_URL in .env.example."\n',
+        _K129,
+        (
+            f"{_URL129}[with-creds-and-port-bang]",
+            f"{_FILES61}[database-url-host-grammar]",
         ),
     ),
 ]

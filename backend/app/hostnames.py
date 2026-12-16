@@ -62,6 +62,17 @@ MAX_PORT_DIGITS = 5
 #: The rule a port breaks, as every refusal of one states it.
 PORT_RULE = "number from 1 to 65535 in at most five digits"
 
+#: Characters allowed in an unbracketed database host name or IPv4 address (#129): ASCII
+#: letters, digits, dots, hyphens and underscores (container names carry them), matching
+#: the DNS-name half of `_HOST_ENTRY_ALPHABET` with no wildcard, port, brackets, path,
+#: credentials or whitespace.
+_PEER_NAME_ALPHABET = re.compile(r"[A-Za-z0-9._-]+")
+#: A DNS name with no wildcard: labels of letters, digits, hyphens and underscores.
+_PLAIN_HOSTNAME_RE = re.compile(rf"{_LABEL}(?:\.{_LABEL})*")
+#: An IPv6 zone identifier (`%eth0`, `%12`, `%25eth0`): non-empty ASCII name characters,
+#: bounded to `MAX_LABEL`. `IPv6Address` itself admits almost any text after `%`.
+_ZONE_ID_RE = re.compile(r"[A-Za-z0-9._-]+")
+
 
 def normalize_host(host: str) -> str:
     """A Host header, or an allowlist entry, reduced to its comparable form:
@@ -208,3 +219,53 @@ def validate_host_pattern(
     if normalized.startswith("*.") and not allow_wildcard:
         raise ValueError(f"{where} may not be a wildcard")
     return normalized
+
+
+def _ipv6_with_valid_zone(text: str) -> IPv6Address | None:
+    """An IPv6 literal, with an optional `%zone` whose identifier is non-empty ASCII
+    within `MAX_LABEL` characters, or None."""
+    address = _ipv6(text)
+    if address is None:
+        return None
+    if address.scope_id is not None and (
+        len(address.scope_id) > MAX_LABEL or not _ZONE_ID_RE.fullmatch(address.scope_id)
+    ):
+        return None
+    return address
+
+
+def is_database_host(host: str, *, allow_bare_ipv6: bool = True) -> bool:
+    """Whether `host` is a valid peer host for Postgres (#129): a DNS name (labels of at
+    most 63 characters, name of at most 253, no wildcard, underscores tolerated for
+    container names), an IPv4 address, or an IPv6 address (with an optional `%zone`),
+    neither unspecified (`0.0.0.0`, `::`) nor carrying a port, credentials, path or
+    whitespace.
+
+    Brackets hold an IPv6 address alone. With `allow_bare_ipv6=False` (a URL authority),
+    an IPv6 address must be bracketed. A Unix socket path beginning with `/` is refused:
+    `Settings._assemble_database_url` renders a URL string that `make_url` cannot
+    round-trip with a path in the authority, and the packaged stack connects over TCP."""
+    bracketed = host.startswith("[") and host.endswith("]")
+    if bracketed or "[" in host or "]" in host:
+        if not bracketed:
+            return False
+        address = _ipv6_with_valid_zone(host[1:-1])
+        return address is not None and not address.is_unspecified
+    if ":" in host:
+        if not allow_bare_ipv6:
+            return False
+        address = _ipv6_with_valid_zone(host)
+        return address is not None and not address.is_unspecified
+    if not _PEER_NAME_ALPHABET.fullmatch(host):
+        return False
+    # One terminal dot is the DNS root and names the same host; two is not a name.
+    normalized = host.lower().removesuffix(".")
+    ipv4 = _ipv4(normalized)
+    if ipv4 is not None:
+        return not ipv4.is_unspecified and not host.endswith(".")
+    # Measured before the grammar reads it, so no length reaches the expression.
+    if len(normalized) > MAX_NAME:
+        return False
+    if any(len(label) > MAX_LABEL for label in normalized.split(".")):
+        return False
+    return _PLAIN_HOSTNAME_RE.fullmatch(normalized) is not None
