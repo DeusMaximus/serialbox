@@ -39,7 +39,6 @@ import logging
 import os
 import re
 import socket
-import subprocess
 import sys
 import time
 import traceback
@@ -53,6 +52,7 @@ from uvicorn.lifespan import on as uvicorn_lifespan
 from app.auth.principal import Scope
 from app.log_hygiene import PrivateLogRecords
 from tests.conftest import mint_bearer
+from tests.keeper import serving
 
 #: The caller's text in every message: a value nothing the server keeps may hold.
 PLACEHOLDER = "placeholder-credential-value"
@@ -443,35 +443,11 @@ uvicorn.Server(uvicorn.Config(app, http="h11", proxy_headers=False, workers=1)).
 """
 
 
-def _start(script: str, *args: str, log: Path, env: dict[str, str] | None = None):
-    """Start a real uvicorn running `script` on a socket the test bound, everything it
-    writes to `log`. Returns the process and the port."""
-    listener = socket.socket()
-    listener.bind(("127.0.0.1", 0))
-    port = listener.getsockname()[1]
-    with log.open("w") as output:
-        process = subprocess.Popen(
-            [sys.executable, "-c", script, str(listener.fileno()), *args],
-            pass_fds=(listener.fileno(),),
-            stdout=output,
-            stderr=subprocess.STDOUT,
-            env={**os.environ, "AUTH_MODE": "local", **(env or {})},
-            cwd=BACKEND,
-        )
-    listener.close()
-    return process, port
-
-
 def _a_server_that_stops(script: str, *args: str, log: Path) -> int:
     """A real uvicorn running `script` that stops on its own (its startup fails), waited
     for. Returns its exit status; `log` then holds all it wrote."""
-    process, _port = _start(script, *args, log=log)
-    try:
+    with serving(script, *args, log=log) as (process, _port):
         return process.wait(timeout=30)
-    finally:
-        if process.poll() is None:
-            process.kill()
-            process.wait()
 
 
 @contextlib.contextmanager
@@ -479,8 +455,7 @@ def _a_real_server(script: str, *args: str, log: Path, env: dict[str, str] | Non
     """A real uvicorn running `script` on a socket the test bound, everything it writes to
     `log`. Yields the port once the server accepts connections; on the way out the server
     is stopped and waited for, so `log` then holds all it wrote."""
-    process, port = _start(script, *args, log=log, env=env)
-    try:
+    with serving(script, *args, log=log, env=env) as (process, port):
         deadline = time.monotonic() + 20
         while True:
             assert process.poll() is None, log.read_text()
@@ -492,13 +467,6 @@ def _a_real_server(script: str, *args: str, log: Path, env: dict[str, str] | Non
             assert time.monotonic() < deadline, log.read_text()
             time.sleep(0.05)
         yield port
-    finally:
-        process.terminate()
-        try:
-            process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
 
 
 def _get(port: int, path: str) -> int:
