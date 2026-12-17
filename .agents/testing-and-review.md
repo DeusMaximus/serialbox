@@ -801,6 +801,10 @@ of its loop). State the call and the reason in the hand-off entry.
     - PR #243 (#216), one round, GO with two P3s, filed as #244: a mutant that answers every
       startup `ValueError` as a bad worker count survived all 33 new tests, and a rule 20
       sentence said more than the code does.
+    - PR #245 (#129, written by Gemini 4 Neon), two rounds, each GO: two P3s, then nothing.
+      Found by nothing else: refusals that asked for what the value already was (`0.0.0.0`
+      was told to be an IPv4 address), and two decisions about a URL's shape that no test
+      held.
   - **Claude Opus 5.5, high (the implementer's rule-by-rule check of a design),
     2026-11-21:** PR #6, at `1dc04d2`: two P2s and eleven P3s, none declined by the
     author. It tested rows in a database of its own.

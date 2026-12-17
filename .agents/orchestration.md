@@ -149,6 +149,18 @@ in `.agents/testing-and-review.md` → "Which reviewer" once it has one.
 - **Astra's settings:** `t3_thread_launch` with instance `codex`, model
   `gpt-6.3-astra`, option `reasoningEffort: high`. Its brief says not to end the turn
   when the PR opens: its first run here did (#177).
+- **Gemini 4 Neon is on trial and has no seat.** The owner picks its issues.
+  - **Settings:** `t3_thread_launch` with instance `antigravity`, model `gemini-4-neon`,
+    option `thought_level: high`. Its briefed rounds go to GPT-6.1 Sol, and the Codex
+    connector also counts as a read from outside its family.
+  - **#129 (PR #245), 2026-12-17,** a contained settings issue: two rounds, each GO, with
+    two P3s and then none, about level with Opus's PRs of that week. Its claims held up
+    when re-measured, it stayed in scope, and it fixed both P3s in one pass.
+  - **Watch for:** an early hand-back (it ended its turn before CI and the Codex review,
+    though the brief said to wait, citing T3 Code's rule for delegated children: tell it
+    that it is a top-level worker), a local path with a username in its hand-off entry,
+    and loose ends after a fix (a helper with no caller, one unmeasured claim, a result
+    that cited a commit not on the branch). It corrected each when told.
 - **No GPT-6.2 model has a seat,** the owner's decision on 2026-12-14. GPT-6.1 Sol stays
   the reviewer.
 - **Move an issue up to the design seat** when the work is deciding what to build (a
