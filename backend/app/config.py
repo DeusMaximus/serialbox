@@ -14,6 +14,7 @@ from sqlalchemy.exc import ArgumentError
 from app.hostnames import (
     LOOPBACK_HOSTS,
     PORT_RULE,
+    database_host_error,
     is_loopback_host,
     is_port,
     is_unspecified_host,
@@ -242,14 +243,15 @@ def _port_is_valid(parsed: SplitResult) -> bool:
 
 
 #: SQLAlchemy's own pattern for a URL's authority (`sqlalchemy.engine.url._parse_url`),
-#: as far as the port: the text `make_url` hands to `int()`, which reads a sign, an
-#: underscore, a space and any script's digits, and any count of leading zeros (#127).
+#: as far as the port: the host text (with brackets when bracketed, #129) and the port
+#: text `make_url` hands to `int()`, which reads a sign, an underscore, a space and any
+#: script's digits, and any count of leading zeros (#127).
 _DATABASE_URL_PORT = re.compile(
     r"""
         [\w\+]+://
         (?:[^:/]*(?::[^@]*)?@)?
         (?:
-            (?:\[[^/\?]+\]|[^/:\?]+)?
+            (?P<host>\[[^/\?]+\]|[^/:\?]+)?
             (?::(?P<port>[^/\?]*))?
         )?
     """,
@@ -301,6 +303,8 @@ def _database_host(value: str) -> str:
                 "POSTGRES_HOST is a host name or an IP address, without a port — the "
                 "port is POSTGRES_PORT"
             ) from None
+    if error := database_host_error(value):
+        raise ValueError(f"POSTGRES_HOST {error}. Fix POSTGRES_HOST in .env.")
     return host
 
 
@@ -671,11 +675,21 @@ class Settings(BaseSettings):
                 f"DATABASE_URL names a driver this image does not ship — "
                 f"{DATABASE_DRIVER}://user:password@host:port/database"
             )
-        # A port as every setting spells one (#127), judged as SQLAlchemy reads it.
+        # A port as every setting spells one (#127), and the host by the database host
+        # grammar (#129), both judged on the raw authority text SQLAlchemy parsed.
         matched = _DATABASE_URL_PORT.match(value)
         port = matched["port"] if matched else None
         if port and not is_port(port):
             raise ValueError(f"DATABASE_URL has a port that is not a {PORT_RULE}")
+        host = matched["host"] if matched else None
+        rest = value[matched.end() :] if matched else ""
+        if rest and not rest.startswith(("/", "?")):
+            raise ValueError(
+                "DATABASE_URL's host has unexpected text after a bracketed IPv6 address. "
+                "Fix DATABASE_URL in .env."
+            )
+        if host is not None and (error := database_host_error(host, allow_bare_ipv6=False)):
+            raise ValueError(f"DATABASE_URL's host {error}. Fix DATABASE_URL in .env.")
         return value
 
     @field_validator("audit_retention_days", mode="before")

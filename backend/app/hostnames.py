@@ -62,6 +62,17 @@ MAX_PORT_DIGITS = 5
 #: The rule a port breaks, as every refusal of one states it.
 PORT_RULE = "number from 1 to 65535 in at most five digits"
 
+#: Characters allowed in an unbracketed database host name or IPv4 address (#129): ASCII
+#: letters, digits, dots, hyphens and underscores (container names carry them), matching
+#: the DNS-name half of `_HOST_ENTRY_ALPHABET` with no wildcard, port, brackets, path,
+#: credentials or whitespace.
+_PEER_NAME_ALPHABET = re.compile(r"[A-Za-z0-9._-]+")
+#: A DNS name with no wildcard: labels of letters, digits, hyphens and underscores.
+_PLAIN_HOSTNAME_RE = re.compile(rf"{_LABEL}(?:\.{_LABEL})*")
+#: An IPv6 zone identifier (`%eth0`, `%12`, `%25eth0`): non-empty ASCII name characters,
+#: bounded to `MAX_LABEL`. `IPv6Address` itself admits almost any text after `%`.
+_ZONE_ID_RE = re.compile(r"[A-Za-z0-9._-]+")
+
 
 def normalize_host(host: str) -> str:
     """A Host header, or an allowlist entry, reduced to its comparable form:
@@ -208,3 +219,81 @@ def validate_host_pattern(
     if normalized.startswith("*.") and not allow_wildcard:
         raise ValueError(f"{where} may not be a wildcard")
     return normalized
+
+
+def _ipv6_error(text: str, *, bracketed: bool) -> str | None:
+    """Why `text` is not an accepted database IPv6 address, as a rule phrase quoting
+    nothing, or None when it is valid."""
+    address = _ipv6(text)
+    if address is None:
+        return (
+            "holds brackets around something other than an IPv6 address"
+            if bracketed
+            else "is not a valid IPv6 address"
+        )
+    if address.scope_id is not None and (
+        len(address.scope_id) > MAX_LABEL or not _ZONE_ID_RE.fullmatch(address.scope_id)
+    ):
+        return (
+            "has an invalid IPv6 zone identifier: a zone must be 1 to 63 ASCII letters, "
+            "digits, dots, hyphens or underscores"
+        )
+    if address.is_unspecified:
+        return "is an unspecified IP address, which is not accepted as a database host"
+    return None
+
+
+def database_host_error(host: str, *, allow_bare_ipv6: bool = True) -> str | None:
+    """Why `host` is not a valid peer host for Postgres (#129), as a rule phrase quoting
+    nothing, or None when it is accepted: a DNS name (labels of at most 63 characters,
+    name of at most 253, no wildcard, underscores tolerated for container names), an IPv4
+    address (no trailing dot), or an IPv6 address (with an optional `%zone` of 1 to 63
+    ASCII name characters), neither unspecified (`0.0.0.0`, `::`) nor empty, and carrying
+    no port, credentials, path or whitespace.
+
+    Brackets hold an IPv6 address alone. With `allow_bare_ipv6=False` (a URL authority),
+    an IPv6 address must be bracketed. A Unix socket path beginning with `/` is refused:
+    `Settings._assemble_database_url` renders a URL string that `make_url` cannot
+    round-trip with a path in the authority, and the packaged stack connects over TCP."""
+    if not host:
+        return "is empty — set a DNS name, an IPv4 address or an IPv6 address"
+    bracketed = host.startswith("[") and host.endswith("]")
+    if bracketed or "[" in host or "]" in host:
+        if not bracketed:
+            return "holds brackets around something other than an IPv6 address"
+        return _ipv6_error(host[1:-1], bracketed=True)
+    if ":" in host:
+        if not allow_bare_ipv6:
+            return "must put an IPv6 address in brackets"
+        return _ipv6_error(host, bracketed=False)
+    if not _PEER_NAME_ALPHABET.fullmatch(host):
+        return (
+            "holds a character no database host may carry: use only ASCII letters, "
+            "digits, dots, hyphens and underscores (no wildcard, path, credentials or "
+            "whitespace)"
+        )
+    # One terminal dot is the DNS root and names the same host; two is not a name.
+    normalized = host.lower().removesuffix(".")
+    ipv4 = _ipv4(normalized)
+    if ipv4 is not None:
+        if ipv4.is_unspecified:
+            return "is an unspecified IP address, which is not accepted as a database host"
+        if host.endswith("."):
+            return (
+                "is an IPv4 address with a trailing dot, which is not accepted as a database host"
+            )
+        return None
+    # Measured before the grammar reads it, so no length reaches the expression.
+    if len(normalized) > MAX_NAME:
+        return (
+            f"is longer than a DNS name may be: a label of at most {MAX_LABEL} "
+            f"characters, a name of at most {MAX_NAME}"
+        )
+    if any(len(label) > MAX_LABEL for label in normalized.split(".")):
+        return (
+            f"is longer than a DNS name may be: a label of at most {MAX_LABEL} "
+            f"characters, a name of at most {MAX_NAME}"
+        )
+    if _PLAIN_HOSTNAME_RE.fullmatch(normalized) is None:
+        return "is not a valid DNS name: labels may not be empty or start or end with a hyphen"
+    return None

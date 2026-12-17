@@ -187,6 +187,10 @@ STARTUP_REFUSALS = {
     "oidc-issuer-space": {"OIDC_ISSUER": "https://id.example.com\u00a0"},
     "redirect-uris-space": {"MCP_OAUTH_ALLOWED_REDIRECT_URIS": "https://cb.example/*\u3000"},
     "allowed-origins-space": {"ALLOWED_ORIGINS": "\u00a0https://app.example"},
+    # #129: an unbracketed POSTGRES_HOST and DATABASE_URL's host obey the host grammar.
+    "postgres-host-grammar": {"POSTGRES_HOST": "db!host"},
+    "database-url-host-grammar": {"DATABASE_URL": "postgresql+asyncpg://u:pw@db!host:5432/x"},
+    "database-url-host-trailing": {"DATABASE_URL": "postgresql+asyncpg://u:pw@[::1]extra/x"},
 }
 
 #: A file named in prose: the whole path token around a configuration file's suffix,
@@ -447,6 +451,12 @@ MISPLACED = [
     # loader quoted it whole in `migrate`'s output (#110).
     ("database-url-driver-key", {"DATABASE_URL": f"{KEY}://u:pw@db/x"}),
     ("database-url-driver-key-dialect", {"DATABASE_URL": f"postgresql+{KEY}://u:pw@db/x"}),
+    # #129: a key pasted into an unbracketed POSTGRES_HOST or DATABASE_URL's host.
+    ("postgres-host-character-key", {"POSTGRES_HOST": f"{KEY}!db"}),
+    (
+        "database-url-host-character-key",
+        {"DATABASE_URL": f"postgresql+asyncpg://u:pw@{KEY}!db:5432/x"},
+    ),
 ]
 CREDENTIALS += MISPLACED
 
@@ -736,6 +746,14 @@ WHOLE_PROCESS = (
             (
                 "database-url-driver-key-dialect",
                 "DATABASE_URL names a driver this image does not ship",
+            ),
+            (
+                "postgres-host-character-key",
+                "POSTGRES_HOST holds a character no database host may carry",
+            ),
+            (
+                "database-url-host-character-key",
+                "DATABASE_URL's host holds a character no database host may carry",
             ),
         )
     ]
@@ -1054,8 +1072,10 @@ CHILD_ROWS = {
 #: The rows that blank DATABASE_URL, named as literals: the class #178 is about.
 ASSEMBLING = {
     "process-postgres-host-encoded-dsn",
+    "process-postgres-host-character-key",
     "start-refusal-postgres-host-port",
     "start-refusal-postgres-host-brackets",
+    "start-refusal-postgres-host-grammar",
     "start-credential-postgres-host-userinfo",
 }
 
@@ -1214,9 +1234,13 @@ def test_a_name_at_dns_limits_is_accepted(monkeypatch, setting, value):
     ids=["digits", "digits-5000", "name", "ipv4", "empty", "stray-close", "unclosed"],
 )
 def test_postgres_host_brackets_hold_an_ipv6_address_alone(monkeypatch, value):
-    text = str(_refused(monkeypatch, {"POSTGRES_HOST": value}))
-    assert "POSTGRES_HOST holds brackets around something other than an IPv6 address" in text
-    assert "999" not in text
+    refused = _refused(monkeypatch, {"POSTGRES_HOST": value})
+    (error,) = refused.errors(include_input=False)
+    assert (
+        str(error["ctx"]["error"])
+        == "POSTGRES_HOST holds brackets around something other than an IPv6 address"
+    )
+    assert "999" not in str(refused)
 
 
 @pytest.mark.parametrize(
@@ -1226,7 +1250,6 @@ def test_postgres_host_brackets_hold_an_ipv6_address_alone(monkeypatch, value):
         ("[::1]", "[::1]"),
         ("::1", "[::1]"),
         ("[fd00::10]", "[fd00::10]"),
-        ("/var/run/postgresql", "/var/run/postgresql"),
     ],
 )
 def test_postgres_host_keeps_what_it_accepted(monkeypatch, value, host):
@@ -2446,3 +2469,412 @@ def test_a_trimmed_setting_in_dot_env_is_read_as_the_validator_sees_it(
     if isinstance(outcome, int):
         outcome = ("value_error", (TRIM_FIELDS[variable],), _TRIM_RULES[variable].format(n=outcome))
     assert read == outcome
+
+
+# --- #129: an unbracketed POSTGRES_HOST and DATABASE_URL's host obey the host grammar --
+#
+# `#110` held `POSTGRES_HOST`'s brackets to an IPv6 address alone, leaving an unbracketed
+# `POSTGRES_HOST` checked only for a colon, and `DATABASE_URL`'s host unchecked by the
+# host grammar altogether. Both now share `hostnames.database_host_error`: a DNS name (labels
+# up to 63 characters, name up to 253, no wildcard, underscores tolerated for container
+# names), an IPv4 address, or an IPv6 address (with an optional `%zone` of up to 63 ASCII
+# name characters; bracketed in `DATABASE_URL`), never unspecified (`0.0.0.0`, `::`), and
+# never a Unix socket path (which `URL.create` + `make_url` cannot round-trip).
+
+#: Each targeted refusal phrase, written out as a literal.
+RULE_EMPTY = "is empty — set a DNS name, an IPv4 address or an IPv6 address"
+RULE_BRACKETS = "holds brackets around something other than an IPv6 address"
+RULE_TRAILING = "has unexpected text after a bracketed IPv6 address"
+RULE_CHARACTER = (
+    "holds a character no database host may carry: use only ASCII letters, "
+    "digits, dots, hyphens and underscores (no wildcard, path, credentials or whitespace)"
+)
+RULE_LENGTH = (
+    "is longer than a DNS name may be: a label of at most 63 characters, a name of at most 253"
+)
+RULE_DNS_SHAPE = "is not a valid DNS name: labels may not be empty or start or end with a hyphen"
+RULE_UNSPECIFIED = "is an unspecified IP address, which is not accepted as a database host"
+RULE_IPV4_DOT = "is an IPv4 address with a trailing dot, which is not accepted as a database host"
+RULE_ZONE = (
+    "has an invalid IPv6 zone identifier: a zone must be 1 to 63 ASCII letters, "
+    "digits, dots, hyphens or underscores"
+)
+
+
+def _pg_rule(phrase: str) -> str:
+    return f"POSTGRES_HOST {phrase}. Fix POSTGRES_HOST in .env."
+
+
+def _url_rule(phrase: str) -> str:
+    return f"DATABASE_URL's host {phrase}. Fix DATABASE_URL in .env."
+
+
+#: (id, host as written, expected bare host from `make_url`, whether DATABASE_URL takes it).
+#: Bare IPv6 is accepted in POSTGRES_HOST alone; in DATABASE_URL an IPv6 address must be
+#: bracketed (RFC 3986, and SQLAlchemy's `make_url` refuses the unbracketed form).
+DB_HOST_ACCEPTED = [
+    ("compose-service", "db", "db", True),
+    ("underscore-container", "my_db", "my_db", True),
+    ("uppercase", "DB", "DB", True),
+    ("fqdn", "db.example.com", "db.example.com", True),
+    ("fqdn-trailing-dot", "db.example.com.", "db.example.com.", True),
+    ("label-63", LABEL63, LABEL63, True),
+    ("name-253", NAME253, NAME253, True),
+    ("name-253-trailing-dot", NAME253 + ".", NAME253 + ".", True),
+    ("ipv4-loopback", "127.0.0.1", "127.0.0.1", True),
+    ("ipv4-doc", "192.0.2.10", "192.0.2.10", True),
+    ("ipv6-bare-loopback", "::1", "::1", False),
+    ("ipv6-bare-doc", "2001:db8::1", "2001:db8::1", False),
+    ("ipv6-bare-upper", "2001:DB8::1", "2001:DB8::1", False),
+    ("ipv6-bracketed-loopback", "[::1]", "::1", True),
+    ("ipv6-bracketed-doc", "[2001:db8::1]", "2001:db8::1", True),
+    ("ipv6-bare-zone", "fe80::1%eth0", "fe80::1%eth0", False),
+    ("ipv6-bare-zone-numeric", "fe80::1%12", "fe80::1%12", False),
+    ("ipv6-bare-zone-25", "fe80::1%25", "fe80::1%25", False),
+    ("ipv6-bare-zone-63", "fe80::1%" + "z" * 63, "fe80::1%" + "z" * 63, False),
+    ("ipv6-bracketed-zone", "[fe80::1%eth0]", "fe80::1%eth0", True),
+    ("ipv6-bracketed-zone-25", "[fe80::1%25eth0]", "fe80::1%25eth0", True),
+    ("ipv6-bracketed-zone-numeric", "[fe80::1%12]", "fe80::1%12", True),
+    ("ipv6-bracketed-zone-dotted", "[fe80::1%eth0.100]", "fe80::1%eth0.100", True),
+    ("ipv6-bracketed-zone-hyphen-under", "[fe80::1%br-0_1]", "fe80::1%br-0_1", True),
+]
+
+#: (id, host text, rule phrase it breaks, whether POSTGRES_HOST tests it, whether
+#: DATABASE_URL tests it). Items where POSTGRES_HOST hits its own earlier bracket/colon
+#: check, or where a literal `/` or `?` is a URL delimiter in DATABASE_URL, are marked
+#: False on that side and tested by their dedicated rows below.
+DB_HOST_REFUSED = [
+    ("5000-chars", "x" * 5000, RULE_LENGTH, True, True),
+    ("label-64", "a" * 64, RULE_LENGTH, True, True),
+    ("label-64-in-name", f"{'a' * 64}.example.com", RULE_LENGTH, True, True),
+    ("name-254", NAME253 + "f", RULE_LENGTH, True, True),
+    ("bang", f"d!{WORD}", RULE_CHARACTER, True, True),
+    ("inner-space", f"d {WORD}", RULE_CHARACTER, True, True),
+    ("leading-space", " db.example", RULE_CHARACTER, True, True),
+    ("trailing-space", "db.example ", RULE_CHARACTER, True, True),
+    ("unicode-space", "\u00a0db.example", RULE_CHARACTER, True, True),
+    ("trailing-newline", "db.example\n", RULE_CHARACTER, True, True),
+    ("kelvin-sign", "\u212a.example", RULE_CHARACTER, True, True),
+    ("wildcard", "*.example.com", RULE_CHARACTER, True, True),
+    ("bare-wildcard", "*", RULE_CHARACTER, True, True),
+    ("at-without-colon", f"u@{WORD}.example", RULE_CHARACTER, True, True),
+    ("comma", "a.example,b.example", RULE_CHARACTER, True, True),
+    ("percent-in-name", f"{WORD}%2Fx", RULE_CHARACTER, True, True),
+    ("hash", f"db#{WORD}", RULE_CHARACTER, True, True),
+    ("question-mark", f"db?{WORD}", RULE_CHARACTER, True, False),
+    ("slash", f"db/{WORD}", RULE_CHARACTER, True, False),
+    ("unix-socket-path", "/var/run/postgresql", RULE_CHARACTER, True, False),
+    ("empty", "", RULE_EMPTY, True, False),
+    ("bare-dot", ".", RULE_DNS_SHAPE, True, True),
+    ("leading-dot", ".db.example", RULE_DNS_SHAPE, True, True),
+    ("double-trailing-dot", "db.example..", RULE_DNS_SHAPE, True, True),
+    ("empty-label", "db..example", RULE_DNS_SHAPE, True, True),
+    ("leading-hyphen", "-db.example", RULE_DNS_SHAPE, True, True),
+    ("trailing-hyphen", "db-.example", RULE_DNS_SHAPE, True, True),
+    ("ipv4-unspecified", "0.0.0.0", RULE_UNSPECIFIED, True, True),
+    ("ipv4-unspecified-dot", "0.0.0.0.", RULE_UNSPECIFIED, True, True),
+    ("ipv4-trailing-dot", "127.0.0.1.", RULE_IPV4_DOT, True, True),
+    ("ipv6-bare-unspecified", "::", RULE_UNSPECIFIED, True, False),
+    ("ipv6-bare-unspecified-zone", "::%eth0", RULE_UNSPECIFIED, True, False),
+    ("ipv6-bracketed-unspecified", "[::]", RULE_UNSPECIFIED, True, True),
+    ("ipv6-bracketed-unspecified-long", "[0:0:0:0:0:0:0:0]", RULE_UNSPECIFIED, True, True),
+    ("ipv6-bracketed-unspecified-tail", "[::0.0.0.0]", RULE_UNSPECIFIED, True, True),
+    ("ipv6-bracketed-unspecified-mapped", "[::ffff:0.0.0.0]", RULE_UNSPECIFIED, True, True),
+    ("ipv6-bracketed-unspecified-zone", "[::%eth0]", RULE_UNSPECIFIED, True, True),
+    ("ipv6-bare-zone-space", "fe80::1%eth 0", RULE_ZONE, True, False),
+    ("ipv6-bracketed-zone-space", "[fe80::1%eth 0]", RULE_ZONE, True, True),
+    ("ipv6-bracketed-zone-bang", f"[fe80::1%eth!{WORD}]", RULE_ZONE, True, True),
+    ("ipv6-bracketed-zone-64", "[fe80::1%" + "z" * 64 + "]", RULE_ZONE, True, True),
+    ("ipv6-bracketed-zone-newline", "[fe80::1%eth0\n]", RULE_ZONE, True, True),
+    # Bracketed non-IPv6 in DATABASE_URL (POSTGRES_HOST refuses these with its own
+    # bracket sentence, pinned by `test_postgres_host_brackets_hold_an_ipv6_address_alone`).
+    ("url-bracketed-name", "[db]", RULE_BRACKETS, False, True),
+    ("url-bracketed-digits", "[999]", RULE_BRACKETS, False, True),
+    ("url-bracketed-ipv4", "[127.0.0.1]", RULE_BRACKETS, False, True),
+    ("url-empty-brackets", "[]", RULE_BRACKETS, False, True),
+    ("url-stray-close-bracket", "db]", RULE_BRACKETS, False, True),
+    ("url-unclosed-bracket", "[db", RULE_BRACKETS, False, True),
+    ("url-double-brackets", "[[::1]]", RULE_BRACKETS, False, True),
+]
+
+
+def _no_host_quoted(value: str, text: str) -> None:
+    """Neither the whole host nor its distinctive stretches appear in `text`."""
+    assert "input_value" not in text
+    assert "(got " not in text
+    for stretch in (WORD, WORD[:8], WORD[-8:]):
+        assert stretch not in text
+    stripped = value.strip()
+    if len(stripped) > 3:
+        assert stripped not in text
+    if len(stripped) >= 20:
+        assert stripped[:20] not in text
+        assert stripped[-20:] not in text
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [pytest.param(v, e, id=label) for label, v, e, _ in DB_HOST_ACCEPTED],
+)
+def test_postgres_host_accepts_valid_database_hosts(monkeypatch, value, expected):
+    """Valid DNS names at the limits, IPv4, bare and bracketed IPv6, zones and `db` are
+    accepted by POSTGRES_HOST and round-trip through SQLAlchemy's `make_url`."""
+    from sqlalchemy.engine import make_url
+
+    settings = _kept(monkeypatch, {"POSTGRES_HOST": value})
+    assert make_url(settings.database_url).host == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [pytest.param(v, e, id=label) for label, v, e, in_url in DB_HOST_ACCEPTED if in_url],
+)
+@pytest.mark.parametrize(
+    "template",
+    [
+        pytest.param("postgresql+asyncpg://u:pw@{host}:5432/x", id="with-creds-and-port"),
+        pytest.param("postgresql+asyncpg://{host}/x", id="bare-host"),
+    ],
+)
+def test_database_url_accepts_valid_database_hosts(monkeypatch, value, expected, template):
+    """The same valid hosts (with IPv6 bracketed) are accepted in DATABASE_URL, with or
+    without credentials and port."""
+    from sqlalchemy.engine import make_url
+
+    url = template.format(host=value)
+    settings = _kept(monkeypatch, {"DATABASE_URL": url})
+    assert settings.database_url == url
+    assert make_url(settings.database_url).host == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "phrase"),
+    [pytest.param(v, phrase, id=label) for label, v, phrase, on_pg, _ in DB_HOST_REFUSED if on_pg],
+)
+def test_postgres_host_refuses_invalid_database_hosts(monkeypatch, value, phrase):
+    """Each invalid POSTGRES_HOST is refused in words naming the rule it breaks, pointing
+    at `.env` and quoting nothing."""
+    expected = _pg_rule(phrase)
+    refused = _refused(monkeypatch, {"POSTGRES_HOST": value})
+    (error,) = refused.errors(include_input=False)
+    assert error["type"] == "value_error"
+    assert str(error["ctx"]["error"]) == expected
+    text = FOOTER.sub("", str(refused))
+    assert expected in text
+    assert _files_named(text) == {".env"}
+    _no_host_quoted(value, text)
+
+
+@pytest.mark.parametrize(
+    ("value", "phrase", "template"),
+    [
+        pytest.param(v, phrase, tpl, id=f"{tpl_id}-{label}")
+        for label, v, phrase, _, on_url in DB_HOST_REFUSED
+        if on_url
+        for tpl_id, tpl in (
+            ("with-creds-and-port", "postgresql+asyncpg://u:pw@{host}:5432/x"),
+            ("bare-host", "postgresql+asyncpg://{host}/x"),
+        )
+        # In `postgresql+asyncpg://u@host/x`, `u@` is a valid username, not part of the host.
+        if not (tpl_id == "bare-host" and label == "at-without-colon")
+    ],
+)
+def test_database_url_refuses_invalid_database_hosts(monkeypatch, value, phrase, template):
+    """Each invalid DATABASE_URL host (plus bracketed non-IPv6) is refused in words naming
+    the rule it breaks, pointing at `.env` and quoting nothing."""
+    expected = _url_rule(phrase)
+    url = template.format(host=value)
+    refused = _refused(monkeypatch, {"DATABASE_URL": url})
+    (error,) = refused.errors(include_input=False)
+    assert (error["type"], error["loc"]) == ("value_error", ("database_url",))
+    assert str(error["ctx"]["error"]) == expected
+    text = FOOTER.sub("", str(refused))
+    assert expected in text
+    assert _files_named(text) == {".env"}
+    _no_host_quoted(value, text)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        pytest.param(f"postgresql+asyncpg://u:pw@[::1]{WORD}/x", id="trailing-text"),
+        pytest.param(f"postgresql+asyncpg://u:pw@[::1]#{WORD}", id="trailing-fragment"),
+    ],
+)
+def test_database_url_refuses_trailing_text_after_bracketed_host(monkeypatch, url):
+    """SQLAlchemy's `_parse_url` uses `.match()` and silently dropped text right after a
+    closing bracket; DATABASE_URL refuses it in words naming that rule."""
+    expected = _url_rule(RULE_TRAILING)
+    refused = _refused(monkeypatch, {"DATABASE_URL": url})
+    (error,) = refused.errors(include_input=False)
+    assert (error["type"], error["loc"]) == ("value_error", ("database_url",))
+    assert str(error["ctx"]["error"]) == expected
+    text = FOOTER.sub("", str(refused))
+    assert _files_named(text) == {".env"}
+    _no_host_quoted(url, text)
+
+
+@pytest.mark.parametrize(
+    ("url", "expected_host"),
+    [
+        pytest.param(
+            "postgresql+asyncpg://db?application_name=serialbox", "db", id="bare-host-query"
+        ),
+        pytest.param("postgresql+asyncpg://u:pw@db:5432?ssl=require", "db", id="creds-port-query"),
+        pytest.param(
+            "postgresql+asyncpg://u:pw@[::1]?application_name=serialbox",
+            "::1",
+            id="bracketed-v6-query",
+        ),
+    ],
+)
+def test_database_url_accepts_query_directly_after_authority(monkeypatch, url, expected_host):
+    """Round 1 P3-2: a query directly after the authority (no `/database` path) is valid
+    SQLAlchemy syntax and must stay accepted."""
+    from sqlalchemy.engine import make_url
+
+    settings = _kept(monkeypatch, {"DATABASE_URL": url})
+    assert settings.database_url == url
+    assert make_url(settings.database_url).host == expected_host
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        pytest.param("postgresql+asyncpg://u:pw@db!host:000080/x", id="bad-host-and-padded-port"),
+        pytest.param(
+            "postgresql+asyncpg://u:pw@0.0.0.0:65536/x", id="unspecified-host-and-port-65536"
+        ),
+    ],
+)
+def test_database_url_port_rule_precedes_host_rule(monkeypatch, url):
+    """Round 1 P3-2: a URL with both an invalid port and an invalid host gets the port's
+    sentence rather than the host's."""
+    refused = _refused(monkeypatch, {"DATABASE_URL": url})
+    (error,) = refused.errors(include_input=False)
+    assert (error["type"], error["loc"]) == ("value_error", ("database_url",))
+    assert (
+        str(error["ctx"]["error"])
+        == "DATABASE_URL has a port that is not a number from 1 to 65535 in at most five digits"
+    )
+    text = FOOTER.sub("", str(refused))
+    for stretch in ("db!host", "0.0.0.0", "000080", "65536"):
+        assert stretch not in text
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        pytest.param("postgresql+asyncpg://u:pw@::1/x", id="bare-ipv6"),
+        pytest.param("postgresql+asyncpg://u:pw@fe80::1%eth0/x", id="bare-ipv6-zone"),
+    ],
+)
+def test_database_url_refuses_unbracketed_ipv6_as_unreadable_url(monkeypatch, url):
+    """In DATABASE_URL, an unbracketed IPv6 address is refused by SQLAlchemy's parser
+    translation, quoting nothing."""
+    refused = _refused(monkeypatch, {"DATABASE_URL": url})
+    (error,) = refused.errors(include_input=False)
+    assert (error["type"], error["loc"]) == ("value_error", ("database_url",))
+    assert str(error["ctx"]["error"]).startswith("DATABASE_URL is not a URL SQLAlchemy can read")
+    assert "fe80" not in FOOTER.sub("", str(refused))
+
+
+@pytest.mark.parametrize("bad_host", ["x" * 5000, "d!b", "/var/run/postgresql"])
+def test_postgres_host_is_inert_when_database_url_is_set(monkeypatch, bad_host):
+    """State axis: POSTGRES_HOST is only judged when assembling DATABASE_URL; an explicit
+    valid DATABASE_URL leaves a stale or invalid POSTGRES_HOST inert."""
+    explicit = "postgresql+asyncpg://u:pw@db:5432/x"
+    settings = _kept(monkeypatch, {"DATABASE_URL": explicit, "POSTGRES_HOST": bad_host})
+    assert settings.database_url == explicit
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        pytest.param("postgresql+asyncpg:///x", id="empty-authority"),
+        pytest.param("postgresql+asyncpg://u:pw@/x?host=/var/run/postgresql", id="query-socket"),
+    ],
+)
+def test_database_url_with_no_authority_host_is_accepted(monkeypatch, url):
+    """DATABASE_URL with no authority host (e.g. socket or multi-host via `?host=`) stays
+    accepted here; query parameters and PGHOST fallback are #132's scope."""
+    settings = _kept(monkeypatch, {"DATABASE_URL": url})
+    assert settings.database_url == url
+
+
+def test_unix_socket_path_cannot_round_trip_through_assembled_url_and_is_refused(monkeypatch):
+    """Confirming against SQLAlchemy why a Unix socket path in POSTGRES_HOST is refused:
+    `URL.create(..., host='/var/run/postgresql')` renders `@/var/run/postgresql:5432/x`,
+    which `make_url` parses as `host=None, port=None, database='var/run/postgresql:5432/x'`."""
+    from sqlalchemy.engine import URL, make_url
+
+    rendered = URL.create(
+        "postgresql+asyncpg",
+        username="u",
+        password="p",
+        host="/var/run/postgresql",
+        port=5432,
+        database="x",
+    ).render_as_string(hide_password=False)
+    parsed = make_url(rendered)
+    assert parsed.host is None
+    assert parsed.port is None
+    assert parsed.database == "var/run/postgresql:5432/x"
+
+    refused = _refused(monkeypatch, {"POSTGRES_HOST": "/var/run/postgresql"})
+    assert _pg_rule(RULE_CHARACTER) in str(refused)
+
+
+def test_database_host_error_refuses_bare_ipv6_when_disallowed_and_stray_brackets():
+    """Direct check of the helper's `allow_bare_ipv6=False` and malformed-bracket branches."""
+    import app.hostnames as hostnames
+
+    checker = getattr(hostnames, "database_host_error", None)
+    assert checker is not None
+    assert checker("::1", allow_bare_ipv6=True) is None
+    assert checker("::1", allow_bare_ipv6=False) == "must put an IPv6 address in brackets"
+    assert checker("[::1]", allow_bare_ipv6=False) is None
+    assert checker("[::11", allow_bare_ipv6=True) == RULE_BRACKETS
+    assert checker("2::1]", allow_bare_ipv6=True) == RULE_BRACKETS
+    assert checker("[::11", allow_bare_ipv6=False) == RULE_BRACKETS
+
+
+#: The four acceptance shapes driven through the real `migrate` process for both settings.
+MIGRATE_BAD_HOSTS = [
+    ("5000-chars", "x" * 5000, RULE_LENGTH),
+    ("label-64", "a" * 64, RULE_LENGTH),
+    ("name-254", NAME253 + "f", RULE_LENGTH),
+    ("outside-alphabet", f"d!{WORD}", RULE_CHARACTER),
+]
+
+
+@pytest.mark.parametrize("setting", ["POSTGRES_HOST", "DATABASE_URL"])
+@pytest.mark.parametrize(
+    ("label", "bad_host", "phrase"),
+    [pytest.param(lbl, val, phr, id=lbl) for lbl, val, phr in MIGRATE_BAD_HOSTS],
+)
+def test_migrate_refuses_bad_database_host_and_prints_nothing_of_it(
+    setting, label, bad_host, phrase
+):
+    """Acceptance: `migrate`'s output refuses all four shapes, names the setting, the rule
+    it breaks and `.env`, and holds no part of the value."""
+    overrides = (
+        {"POSTGRES_HOST": bad_host}
+        if setting == "POSTGRES_HOST"
+        else {"DATABASE_URL": f"postgresql+asyncpg://u:pw@{bad_host}:5432/x"}
+    )
+    env = {**os.environ, **_child_env(overrides)}
+    assert not reaches_the_configured(env), (setting, label)
+    run = subprocess.run(
+        PROCESSES["migrate"],
+        cwd=ROOT / "backend",
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    output = run.stdout + run.stderr
+    assert run.returncode != 0, output
+    expected = _pg_rule(phrase) if setting == "POSTGRES_HOST" else _url_rule(phrase)
+    assert expected in output
+    _no_host_quoted(bad_host, FOOTER.sub("", output))
