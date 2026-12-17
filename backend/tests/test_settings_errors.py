@@ -191,6 +191,20 @@ STARTUP_REFUSALS = {
     "postgres-host-grammar": {"POSTGRES_HOST": "db!host"},
     "database-url-host-grammar": {"DATABASE_URL": "postgresql+asyncpg://u:pw@db!host:5432/x"},
     "database-url-host-trailing": {"DATABASE_URL": "postgresql+asyncpg://u:pw@[::1]extra/x"},
+    # #132: DATABASE_URL query allowlist, malformed/repeated parameters, and POSTGRES_DB `?`.
+    "database-url-query-malformed": {
+        "DATABASE_URL": "postgresql+asyncpg://u:pw@db:5432/x?placeholder-key"
+    },
+    "database-url-query-unsupported": {
+        "DATABASE_URL": "postgresql+asyncpg://u:pw@db:5432/x?port=placeholder-key"
+    },
+    "database-url-query-repeated": {
+        "DATABASE_URL": "postgresql+asyncpg://u:pw@db:5432/x?ssl=require&ssl=disable"
+    },
+    "database-url-query-value": {
+        "DATABASE_URL": "postgresql+asyncpg://u:pw@db:5432/x?ssl=placeholder-key"
+    },
+    "postgres-db-query": {"POSTGRES_DB": "x?port=placeholder-key"},
 }
 
 #: A file named in prose: the whole path token around a configuration file's suffix,
@@ -457,6 +471,33 @@ MISPLACED = [
         "database-url-host-character-key",
         {"DATABASE_URL": f"postgresql+asyncpg://u:pw@{KEY}!db:5432/x"},
     ),
+    # #132: a key as a query parameter's name, value, malformed entry, repeated value,
+    # or injected through POSTGRES_DB `?`.
+    (
+        "database-url-query-port-key",
+        {"DATABASE_URL": f"postgresql+asyncpg://u:pw@db:5432/x?port={KEY}"},
+    ),
+    (
+        "database-url-query-name-key",
+        {"DATABASE_URL": f"postgresql+asyncpg://u:pw@db:5432/x?{KEY}=1"},
+    ),
+    (
+        "database-url-query-bare-key",
+        {"DATABASE_URL": f"postgresql+asyncpg://u:pw@db:5432/x?{KEY}"},
+    ),
+    (
+        "database-url-query-ssl-key",
+        {"DATABASE_URL": f"postgresql+asyncpg://u:pw@db:5432/x?ssl={KEY}"},
+    ),
+    (
+        "database-url-query-tsa-key",
+        {"DATABASE_URL": f"postgresql+asyncpg://u:pw@db:5432/x?target_session_attrs={KEY}"},
+    ),
+    (
+        "database-url-query-repeated-key",
+        {"DATABASE_URL": f"postgresql+asyncpg://u:pw@db:5432/x?ssl=require&ssl={KEY}"},
+    ),
+    ("postgres-db-query-key", {"POSTGRES_DB": f"x?port={KEY}"}),
 ]
 CREDENTIALS += MISPLACED
 
@@ -718,14 +759,59 @@ _PARSER_WORDS = (
 def _child_env(overrides: dict[str, str]) -> dict[str, str]:
     """The settings a row runs a process that reads them with: every secret the instance
     holds, as `.env` sets it, and the row's. The suite's own database URL stays, so a
-    process that failed to refuse reaches the test database and no other. POSTGRES_HOST is
-    read only with no DATABASE_URL, and then the URL is assembled from POSTGRES_*: its
-    database is the suite's own too, never the configured one's name (#178)."""
+    process that failed to refuse reaches the test database and no other. POSTGRES_HOST
+    and POSTGRES_DB are read only with no DATABASE_URL, and then the URL is assembled
+    from POSTGRES_*: its database is the suite's own too, never the configured one's
+    name (#178)."""
     env = {k: v for k, v in SECRETS.items() if k != "DATABASE_URL"}
     env |= {"POSTGRES_DB": CHOSEN} | overrides
-    if "POSTGRES_HOST" in overrides:
+    if "POSTGRES_HOST" in overrides or "POSTGRES_DB" in overrides:
         env["DATABASE_URL"] = ""
     return env
+
+
+def _child_reaches_configured(env: dict[str, str]) -> bool:
+    """Whether a child started with `env` may reach the configured database.
+
+    Delegates to `tests.child_database.reaches_the_configured` for every row without
+    a query option. For #132's query-refusal rows (whose `DATABASE_URL` carries a
+    query, or whose `POSTGRES_DB` carries `?`), checks that neither the stripped path
+    nor any database-steering query parameter (`database`, `dbname`, `user`, `service`,
+    `servicefile`, `dsn`) names the configured database."""
+    from sqlalchemy.engine import make_url
+    from sqlalchemy.exc import ArgumentError
+
+    from tests.child_database import CONFIGURED
+    from tests.conftest import as_postgres_reads
+
+    def _query_steers(query: dict[str, str | tuple[str, ...]]) -> bool:
+        if any(key in query for key in ("service", "servicefile", "dsn")):
+            return True
+        for key in ("database", "dbname", "user"):
+            val = query.get(key)
+            values = (val,) if isinstance(val, str) else (val or ())
+            if any(as_postgres_reads(v) in CONFIGURED for v in values):
+                return True
+        return False
+
+    raw_url = env.get("DATABASE_URL")
+    if raw_url:
+        try:
+            url = make_url(raw_url)
+        except (ArgumentError, ValueError):
+            return False
+        if url.query:
+            stripped = url.set(query={}).render_as_string(hide_password=False)
+            if reaches_the_configured({**env, "DATABASE_URL": stripped}):
+                return True
+            return _query_steers(dict(url.query))
+    elif raw_url == "" and "?" in env.get("POSTGRES_DB", ""):
+        head, _, _ = env["POSTGRES_DB"].partition("?")
+        if reaches_the_configured({**env, "POSTGRES_DB": head}):
+            return True
+        probe = make_url(f"postgresql+asyncpg://u:p@db:5432/{env['POSTGRES_DB']}")
+        return _query_steers(dict(probe.query))
+    return reaches_the_configured(env)
 
 
 #: (label, settings, what the operator must read, what must be nowhere in the output).
@@ -754,6 +840,34 @@ WHOLE_PROCESS = (
             (
                 "database-url-host-character-key",
                 "DATABASE_URL's host holds a character no database host may carry",
+            ),
+            (
+                "database-url-query-port-key",
+                "DATABASE_URL query parameter 1 is not supported",
+            ),
+            (
+                "database-url-query-name-key",
+                "DATABASE_URL query parameter 1 is not supported",
+            ),
+            (
+                "database-url-query-bare-key",
+                "DATABASE_URL query parameter 1 is not a name=value pair",
+            ),
+            (
+                "database-url-query-ssl-key",
+                "DATABASE_URL query parameter ssl must be one of",
+            ),
+            (
+                "database-url-query-tsa-key",
+                "DATABASE_URL query parameter target_session_attrs must be one of",
+            ),
+            (
+                "database-url-query-repeated-key",
+                "DATABASE_URL query parameter ssl may only appear once",
+            ),
+            (
+                "postgres-db-query-key",
+                "POSTGRES_DB may not contain '?'",
             ),
         )
     ]
@@ -785,7 +899,7 @@ WHOLE_PROCESS = (
 def test_no_process_that_reads_settings_prints_the_key(process, label, overrides, named, absent):
     env = {**os.environ, **_child_env(overrides)}
     # Before the child runs: a refusal that failed to happen reaches no configured name.
-    assert not reaches_the_configured(env), label
+    assert not _child_reaches_configured(env), label
     run = subprocess.run(
         PROCESSES[process],
         cwd=ROOT / "backend",
@@ -951,7 +1065,7 @@ def _start(overrides: dict[str, str]) -> subprocess.CompletedProcess[str]:
     env = {**os.environ, **_child_env(overrides)}
     # Before the api starts: a start that failed to refuse reaches no configured name. A
     # row that would is every start test's error, never a start.
-    assert not reaches_the_configured(env), sorted(overrides)
+    assert not _child_reaches_configured(env), sorted(overrides)
     try:
         return subprocess.run(
             SHIPPED,
@@ -1073,9 +1187,11 @@ CHILD_ROWS = {
 ASSEMBLING = {
     "process-postgres-host-encoded-dsn",
     "process-postgres-host-character-key",
+    "process-postgres-db-query-key",
     "start-refusal-postgres-host-port",
     "start-refusal-postgres-host-brackets",
     "start-refusal-postgres-host-grammar",
+    "start-refusal-postgres-db-query",
     "start-credential-postgres-host-userinfo",
 }
 
@@ -1086,9 +1202,11 @@ def test_a_child_is_handed_a_database_of_the_suites_own(label):
     the configured database goes by, as Postgres reads a name; a child that assembles its
     URL is given the chosen database's name."""
     env = {**os.environ, **_child_env(CHILD_ROWS[label])}
-    assert not reaches_the_configured(env)
+    assert not _child_reaches_configured(env)
     if label in ASSEMBLING:
-        assert env["DATABASE_URL"] == "" and env["POSTGRES_DB"] == CHOSEN
+        assert env["DATABASE_URL"] == ""
+        if "POSTGRES_DB" not in CHILD_ROWS[label]:
+            assert env["POSTGRES_DB"] == CHOSEN
 
 
 def test_the_rows_that_assemble_a_url_are_the_ones_named():
@@ -2638,13 +2756,15 @@ def test_postgres_host_accepts_valid_database_hosts(monkeypatch, value, expected
 )
 def test_database_url_accepts_valid_database_hosts(monkeypatch, value, expected, template):
     """The same valid hosts (with IPv6 bracketed) are accepted in DATABASE_URL, with or
-    without credentials and port."""
+    without credentials and port; an omitted port defaults to 5432 (#132)."""
     from sqlalchemy.engine import make_url
 
     url = template.format(host=value)
+    expected_url = url if ":5432/" in url else f"postgresql+asyncpg://{value}:5432/x"
     settings = _kept(monkeypatch, {"DATABASE_URL": url})
-    assert settings.database_url == url
+    assert settings.database_url == expected_url
     assert make_url(settings.database_url).host == expected
+    assert make_url(settings.database_url).port == 5432
 
 
 @pytest.mark.parametrize(
@@ -2715,27 +2835,39 @@ def test_database_url_refuses_trailing_text_after_bracketed_host(monkeypatch, ur
 
 
 @pytest.mark.parametrize(
-    ("url", "expected_host"),
+    ("url", "expected_url", "expected_host"),
     [
         pytest.param(
-            "postgresql+asyncpg://db?application_name=serialbox", "db", id="bare-host-query"
+            "postgresql+asyncpg://db?ssl=require",
+            "postgresql+asyncpg://db:5432?ssl=require",
+            "db",
+            id="bare-host-query",
         ),
-        pytest.param("postgresql+asyncpg://u:pw@db:5432?ssl=require", "db", id="creds-port-query"),
         pytest.param(
-            "postgresql+asyncpg://u:pw@[::1]?application_name=serialbox",
+            "postgresql+asyncpg://u:pw@db:5432?ssl=require",
+            "postgresql+asyncpg://u:pw@db:5432?ssl=require",
+            "db",
+            id="creds-port-query",
+        ),
+        pytest.param(
+            "postgresql+asyncpg://u:pw@[::1]?target_session_attrs=read-write",
+            "postgresql+asyncpg://u:pw@[::1]:5432?target_session_attrs=read-write",
             "::1",
             id="bracketed-v6-query",
         ),
     ],
 )
-def test_database_url_accepts_query_directly_after_authority(monkeypatch, url, expected_host):
+def test_database_url_accepts_query_directly_after_authority(
+    monkeypatch, url, expected_url, expected_host
+):
     """Round 1 P3-2: a query directly after the authority (no `/database` path) is valid
-    SQLAlchemy syntax and must stay accepted."""
+    SQLAlchemy syntax and must stay accepted (with admitted query parameters, #132)."""
     from sqlalchemy.engine import make_url
 
     settings = _kept(monkeypatch, {"DATABASE_URL": url})
-    assert settings.database_url == url
+    assert settings.database_url == expected_url
     assert make_url(settings.database_url).host == expected_host
+    assert make_url(settings.database_url).port == 5432
 
 
 @pytest.mark.parametrize(
@@ -2792,14 +2924,23 @@ def test_postgres_host_is_inert_when_database_url_is_set(monkeypatch, bad_host):
     "url",
     [
         pytest.param("postgresql+asyncpg:///x", id="empty-authority"),
+        pytest.param("postgresql+asyncpg://u:pw@/x", id="creds-no-host"),
+        pytest.param("postgresql+asyncpg://u:pw@:6000/x", id="port-no-host"),
         pytest.param("postgresql+asyncpg://u:pw@/x?host=/var/run/postgresql", id="query-socket"),
+        pytest.param("postgresql+asyncpg://u:pw@?ssl=require", id="query-no-host"),
     ],
 )
-def test_database_url_with_no_authority_host_is_accepted(monkeypatch, url):
-    """DATABASE_URL with no authority host (e.g. socket or multi-host via `?host=`) stays
-    accepted here; query parameters and PGHOST fallback are #132's scope."""
-    settings = _kept(monkeypatch, {"DATABASE_URL": url})
-    assert settings.database_url == url
+def test_database_url_with_no_authority_host_is_refused(monkeypatch, url):
+    """#132: DATABASE_URL requires an authority host so neither reader falls back to PGHOST
+    or diverges on `@:port/db`."""
+    expected = _url_rule(RULE_EMPTY)
+    refused = _refused(monkeypatch, {"DATABASE_URL": url})
+    (error,) = refused.errors(include_input=False)
+    assert (error["type"], error["loc"]) == ("value_error", ("database_url",))
+    assert str(error["ctx"]["error"]) == expected
+    text = FOOTER.sub("", str(refused))
+    assert _files_named(text) == {".env"}
+    _no_host_quoted(url, text)
 
 
 def test_unix_socket_path_cannot_round_trip_through_assembled_url_and_is_refused(monkeypatch):
@@ -2878,3 +3019,350 @@ def test_migrate_refuses_bad_database_host_and_prints_nothing_of_it(
     expected = _pg_rule(phrase) if setting == "POSTGRES_HOST" else _url_rule(phrase)
     assert expected in output
     _no_host_quoted(bad_host, FOOTER.sub("", output))
+
+
+# --- #132: DATABASE_URL query allowlist, omitted port default, and POSTGRES_DB `?` ------
+#
+# `#132`: DATABASE_URL's raw query string is judged by an allowlist of parameters that mean
+# the same thing in both SQLAlchemy's asyncpg dialect and the MCP OAuth state store (`ssl`
+# and `target_session_attrs`), each at most once with its declared values. Unlisted or
+# malformed parameters are refused by 1-based position (never by name); repeated or invalid
+# listed parameters are refused by declared name, quoting nothing. An omitted authority
+# port defaults to 5432 so neither reader falls back to ambient PGPORT. POSTGRES_DB refuses
+# `?` when assembling DATABASE_URL so a database name cannot inject a query string.
+
+QUERY_MALFORMED = (
+    "DATABASE_URL query parameter {pos} is not a name=value pair. Fix DATABASE_URL in .env."
+)
+QUERY_UNSUPPORTED = (
+    "DATABASE_URL query parameter {pos} is not supported — "
+    "allowed query parameters are ssl, target_session_attrs. Fix DATABASE_URL in .env."
+)
+QUERY_REPEATED = (
+    "DATABASE_URL query parameter {name} may only appear once. Fix DATABASE_URL in .env."
+)
+QUERY_SSL_RULE = (
+    "DATABASE_URL query parameter ssl must be one of "
+    "disable, allow, prefer, require, verify-ca, verify-full. Fix DATABASE_URL in .env."
+)
+QUERY_TSA_RULE = (
+    "DATABASE_URL query parameter target_session_attrs must be one of "
+    "any, primary, standby, prefer-standby, read-write, read-only. Fix DATABASE_URL in .env."
+)
+POSTGRES_DB_QUERY_RULE = (
+    "POSTGRES_DB may not contain '?' — query options belong in DATABASE_URL, "
+    "not POSTGRES_DB. Fix POSTGRES_DB in .env."
+)
+
+
+#: Accepted DATABASE_URL query shapes: no query, every value of each listed parameter,
+#: both parameters together, omitted port defaulting to 5432, and `?` inside password.
+DB_QUERY_ACCEPTED = [
+    ("no-query", "postgresql+asyncpg://u:pw@db:5432/x", "postgresql+asyncpg://u:pw@db:5432/x"),
+    ("ssl-disable", "postgresql+asyncpg://u:pw@db:5432/x?ssl=disable", None),
+    ("ssl-allow", "postgresql+asyncpg://u:pw@db:5432/x?ssl=allow", None),
+    ("ssl-prefer", "postgresql+asyncpg://u:pw@db:5432/x?ssl=prefer", None),
+    ("ssl-require", "postgresql+asyncpg://u:pw@db:5432/x?ssl=require", None),
+    ("ssl-verify-ca", "postgresql+asyncpg://u:pw@db:5432/x?ssl=verify-ca", None),
+    ("ssl-verify-full", "postgresql+asyncpg://u:pw@db:5432/x?ssl=verify-full", None),
+    ("tsa-any", "postgresql+asyncpg://u:pw@db:5432/x?target_session_attrs=any", None),
+    ("tsa-primary", "postgresql+asyncpg://u:pw@db:5432/x?target_session_attrs=primary", None),
+    ("tsa-standby", "postgresql+asyncpg://u:pw@db:5432/x?target_session_attrs=standby", None),
+    (
+        "tsa-prefer-standby",
+        "postgresql+asyncpg://u:pw@db:5432/x?target_session_attrs=prefer-standby",
+        None,
+    ),
+    ("tsa-read-write", "postgresql+asyncpg://u:pw@db:5432/x?target_session_attrs=read-write", None),
+    ("tsa-read-only", "postgresql+asyncpg://u:pw@db:5432/x?target_session_attrs=read-only", None),
+    (
+        "both-ssl-first",
+        "postgresql+asyncpg://u:pw@db:5432/x?ssl=require&target_session_attrs=read-write",
+        None,
+    ),
+    (
+        "both-tsa-first",
+        "postgresql+asyncpg://u:pw@db:5432/x?target_session_attrs=primary&ssl=verify-full",
+        None,
+    ),
+    (
+        "omitted-port-no-query",
+        "postgresql+asyncpg://u:pw@db/x",
+        "postgresql+asyncpg://u:pw@db:5432/x",
+    ),
+    (
+        "omitted-port-with-query",
+        "postgresql+asyncpg://u:pw@db/x?ssl=require",
+        "postgresql+asyncpg://u:pw@db:5432/x?ssl=require",
+    ),
+    (
+        "omitted-port-ipv6-zone",
+        "postgresql+asyncpg://u:pw@[fe80::1%eth0]/x?ssl=prefer",
+        "postgresql+asyncpg://u:pw@[fe80::1%eth0]:5432/x?ssl=prefer",
+    ),
+    (
+        "explicit-nondefault-port",
+        "postgresql+asyncpg://u:pw@db:6543/x?ssl=require",
+        "postgresql+asyncpg://u:pw@db:6543/x?ssl=require",
+    ),
+    (
+        "explicit-padded-five-digit-port",
+        "postgresql+asyncpg://u:pw@db:00080/x?ssl=require",
+        "postgresql+asyncpg://u:pw@db:00080/x?ssl=require",
+    ),
+    (
+        "question-mark-in-password",
+        "postgresql+asyncpg://u:p?w@db:5432/x",
+        "postgresql+asyncpg://u:p?w@db:5432/x",
+    ),
+    (
+        "encoded-question-mark-in-password-with-query",
+        "postgresql+asyncpg://u:p%3Fw@db:5432/x?ssl=require",
+        "postgresql+asyncpg://u:p%3Fw@db:5432/x?ssl=require",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [pytest.param(u, exp or u, id=label) for label, u, exp in DB_QUERY_ACCEPTED],
+)
+def test_database_url_query_accepts_listed_parameters_and_defaults_port(monkeypatch, url, expected):
+    settings = _kept(monkeypatch, {"DATABASE_URL": url})
+    assert settings.database_url == expected
+
+
+#: (id, query suffix, exact expected refusal, forbidden fragments that must never appear).
+DB_QUERY_REFUSED = [
+    # Unlisted parameters (refused by position, never naming the parameter or quoting its value).
+    ("port-key", f"?port={WORD}", QUERY_UNSUPPORTED.format(pos=1), ("port=", WORD)),
+    ("port-padded", "?port=000080", QUERY_UNSUPPORTED.format(pos=1), ("port=", "000080")),
+    ("port-65536", "?port=65536", QUERY_UNSUPPORTED.format(pos=1), ("port=", "65536")),
+    ("host-padded", "?host=x:000080", QUERY_UNSUPPORTED.format(pos=1), ("host", "000080")),
+    ("host-65536", "?host=x:65536", QUERY_UNSUPPORTED.format(pos=1), ("host", "65536")),
+    (
+        "host-repeated",
+        "?host=a:5432&host=b:5433",
+        QUERY_UNSUPPORTED.format(pos=1),
+        ("host", "5432", "5433"),
+    ),
+    ("sslmode", "?sslmode=require", QUERY_UNSUPPORTED.format(pos=1), ("sslmode", "require")),
+    (
+        "application-name",
+        "?application_name=serialbox",
+        QUERY_UNSUPPORTED.format(pos=1),
+        ("application_name", "serialbox"),
+    ),
+    (
+        "prepared-statement-cache-size",
+        f"?prepared_statement_cache_size={WORD}",
+        QUERY_UNSUPPORTED.format(pos=1),
+        ("prepared_statement_cache_size", WORD),
+    ),
+    (
+        "command-timeout",
+        f"?command_timeout={WORD}",
+        QUERY_UNSUPPORTED.format(pos=1),
+        ("command_timeout", WORD),
+    ),
+    ("database", "?database=other", QUERY_UNSUPPORTED.format(pos=1), ("database=", "other")),
+    ("dbname", "?dbname=other", QUERY_UNSUPPORTED.format(pos=1), ("dbname", "other")),
+    ("user", "?user=other", QUERY_UNSUPPORTED.format(pos=1), ("user", "other")),
+    ("password", f"?password={WORD}", QUERY_UNSUPPORTED.format(pos=1), ("password", WORD)),
+    ("dsn", f"?dsn={WORD}", QUERY_UNSUPPORTED.format(pos=1), ("dsn", WORD)),
+    ("direct-tls", "?direct_tls=true", QUERY_UNSUPPORTED.format(pos=1), ("direct_tls", "true")),
+    ("timeout", "?timeout=5", QUERY_UNSUPPORTED.format(pos=1), ("timeout",)),
+    (
+        "statement-cache-size",
+        "?statement_cache_size=0",
+        QUERY_UNSUPPORTED.format(pos=1),
+        ("cache",),
+    ),
+    ("passfile", "?passfile=/tmp/pgpass", QUERY_UNSUPPORTED.format(pos=1), ("passfile", "pgpass")),
+    ("service", "?service=myservice", QUERY_UNSUPPORTED.format(pos=1), ("service", "myservice")),
+    ("krbsrvname", "?krbsrvname=postgres", QUERY_UNSUPPORTED.format(pos=1), ("krbsrvname",)),
+    ("gsslib", "?gsslib=gssapi", QUERY_UNSUPPORTED.format(pos=1), ("gsslib", "gssapi")),
+    ("key-as-name", f"?{WORD}=1", QUERY_UNSUPPORTED.format(pos=1), (WORD,)),
+    (
+        "second-position-unsupported",
+        f"?ssl=require&{WORD}=1",
+        QUERY_UNSUPPORTED.format(pos=2),
+        (WORD,),
+    ),
+    (
+        "second-position-port",
+        "?ssl=require&port=5432",
+        QUERY_UNSUPPORTED.format(pos=2),
+        ("port=", "5432"),
+    ),
+    ("encoded-name", "?%73%73%6c=require", QUERY_UNSUPPORTED.format(pos=1), ("%73",)),
+    # Malformed query syntax (refused by position, quoting nothing).
+    ("trailing-qmark", "?", QUERY_MALFORMED.format(pos=1), ()),
+    ("leading-amp", "?&ssl=require", QUERY_MALFORMED.format(pos=1), ()),
+    ("trailing-amp", "?ssl=require&", QUERY_MALFORMED.format(pos=2), ()),
+    (
+        "double-amp",
+        "?ssl=require&&target_session_attrs=any",
+        QUERY_MALFORMED.format(pos=2),
+        (),
+    ),
+    ("bare-ssl", "?ssl", QUERY_MALFORMED.format(pos=1), ()),
+    ("bare-key", f"?{WORD}", QUERY_MALFORMED.format(pos=1), (WORD,)),
+    ("empty-name", f"?={WORD}", QUERY_MALFORMED.format(pos=1), (WORD,)),
+    ("second-position-bare-key", f"?ssl=require&{WORD}", QUERY_MALFORMED.format(pos=2), (WORD,)),
+    ("second-position-empty-name", f"?ssl=require&={WORD}", QUERY_MALFORMED.format(pos=2), (WORD,)),
+    # Repeated listed parameters (refused by declared name, quoting nothing).
+    ("repeated-ssl", "?ssl=require&ssl=disable", QUERY_REPEATED.format(name="ssl"), ("disable",)),
+    ("repeated-ssl-same", "?ssl=require&ssl=require", QUERY_REPEATED.format(name="ssl"), ()),
+    ("repeated-ssl-key", f"?ssl=require&ssl={WORD}", QUERY_REPEATED.format(name="ssl"), (WORD,)),
+    ("repeated-ssl-empty", "?ssl=require&ssl=", QUERY_REPEATED.format(name="ssl"), ()),
+    (
+        "repeated-tsa",
+        "?target_session_attrs=any&target_session_attrs=primary",
+        QUERY_REPEATED.format(name="target_session_attrs"),
+        ("primary",),
+    ),
+    (
+        "repeated-tsa-key",
+        f"?target_session_attrs=any&target_session_attrs={WORD}",
+        QUERY_REPEATED.format(name="target_session_attrs"),
+        (WORD,),
+    ),
+    # Invalid values for `ssl` (refused by declared name `ssl`, quoting nothing).
+    ("ssl-empty", "?ssl=", QUERY_SSL_RULE, ()),
+    ("ssl-uppercase", "?ssl=REQUIRE", QUERY_SSL_RULE, ("REQUIRE",)),
+    ("ssl-underscore-ca", "?ssl=verify_ca", QUERY_SSL_RULE, ("verify_ca",)),
+    ("ssl-underscore-full", "?ssl=verify_full", QUERY_SSL_RULE, ("verify_full",)),
+    ("ssl-method-parse", "?ssl=parse", QUERY_SSL_RULE, ("parse",)),
+    ("ssl-dunder", "?ssl=__class__", QUERY_SSL_RULE, ("__class__",)),
+    ("ssl-bool-true", "?ssl=true", QUERY_SSL_RULE, ("true",)),
+    ("ssl-fragment", "?ssl=require#frag", QUERY_SSL_RULE, ("frag",)),
+    ("ssl-newline", "?ssl=require\n", QUERY_SSL_RULE, ()),
+    ("ssl-newline-smuggle", f"?ssl=require\n&port={WORD}", QUERY_SSL_RULE, (WORD,)),
+    ("ssl-semicolon", f"?ssl=require;port={WORD}", QUERY_SSL_RULE, (WORD,)),
+    ("ssl-encoded-value", "?ssl=%72%65%71%75%69%72%65", QUERY_SSL_RULE, ("%72",)),
+    ("ssl-leading-space", "?ssl= require", QUERY_SSL_RULE, ()),
+    ("ssl-key", f"?ssl={WORD}", QUERY_SSL_RULE, (WORD,)),
+    # Invalid values for `target_session_attrs` (refused by declared name, quoting nothing).
+    ("tsa-empty", "?target_session_attrs=", QUERY_TSA_RULE, ()),
+    ("tsa-uppercase", "?target_session_attrs=ANY", QUERY_TSA_RULE, ("ANY",)),
+    ("tsa-underscore", "?target_session_attrs=read_write", QUERY_TSA_RULE, ("read_write",)),
+    ("tsa-fragment", "?target_session_attrs=primary#frag", QUERY_TSA_RULE, ("frag",)),
+    ("tsa-newline", "?target_session_attrs=primary\n", QUERY_TSA_RULE, ()),
+    ("tsa-encoded-value", "?target_session_attrs=%61%6e%79", QUERY_TSA_RULE, ("%61",)),
+    ("tsa-leading-space", "?target_session_attrs= any", QUERY_TSA_RULE, ()),
+    ("tsa-key", f"?target_session_attrs={WORD}", QUERY_TSA_RULE, (WORD,)),
+]
+
+
+@pytest.mark.parametrize(
+    ("query", "expected", "forbidden"),
+    [pytest.param(q, exp, forb, id=label) for label, q, exp, forb in DB_QUERY_REFUSED],
+)
+def test_database_url_query_refuses_disallowed_parameters_and_values(
+    monkeypatch, query, expected, forbidden
+):
+    url = f"postgresql+asyncpg://u:pw@db:5432/x{query}"
+    refused = _refused(monkeypatch, {"DATABASE_URL": url})
+    (error,) = refused.errors(include_input=False)
+    assert (error["type"], error["loc"]) == ("value_error", ("database_url",))
+    assert str(error["ctx"]["error"]) == expected
+    text = FOOTER.sub("", str(refused))
+    assert expected in text
+    assert _files_named(text) == {".env"}
+    assert "input_value" not in text and "(got " not in text
+    for fragment in forbidden:
+        assert fragment not in text
+    for stretch in (WORD, WORD[:8], WORD[-8:]):
+        assert stretch not in text
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        pytest.param(
+            "postgresql+asyncpg://u:pw@:000080/x?port=bad",
+            "DATABASE_URL has a port that is not a number from 1 to 65535 in at most five digits",
+            id="port-before-host-and-query",
+        ),
+        pytest.param(
+            "postgresql+asyncpg://u:pw@/x?port=bad",
+            _url_rule(RULE_EMPTY),
+            id="empty-host-before-query",
+        ),
+        pytest.param(
+            "postgresql+asyncpg://u:pw@db!host:5432/x?port=bad",
+            _url_rule(RULE_CHARACTER),
+            id="bad-host-before-query",
+        ),
+    ],
+)
+def test_database_url_authority_checks_precede_query_checks(monkeypatch, url, expected):
+    """Port and host checks speak before the query check when both are invalid."""
+    refused = _refused(monkeypatch, {"DATABASE_URL": url})
+    (error,) = refused.errors(include_input=False)
+    assert (error["type"], error["loc"]) == ("value_error", ("database_url",))
+    assert str(error["ctx"]["error"]) == expected
+
+
+@pytest.mark.parametrize(
+    "bad_db",
+    [
+        pytest.param("x?port=placeholder-key", id="port-placeholder"),
+        pytest.param(f"x?port={WORD}", id="port-word"),
+        pytest.param("x?host=y:000080", id="host-padded-port"),
+        pytest.param("?", id="bare-qmark"),
+    ],
+)
+def test_postgres_db_refuses_question_mark_when_assembling_url(monkeypatch, bad_db):
+    """#132 sweep: SQLAlchemy's `URL.render_as_string` does not percent-encode `database`,
+    so `?` in POSTGRES_DB injected a query string into the assembled URL."""
+    refused = _refused(monkeypatch, {"POSTGRES_DB": bad_db})
+    (error,) = refused.errors(include_input=False)
+    assert error["type"] == "value_error"
+    assert str(error["ctx"]["error"]) == POSTGRES_DB_QUERY_RULE
+    text = FOOTER.sub("", str(refused))
+    assert _files_named(text) == {".env"}
+    assert "input_value" not in text
+    assert "placeholder-key" not in text
+    assert "000080" not in text
+    for stretch in (WORD, WORD[:8], WORD[-8:]):
+        assert stretch not in text
+
+
+def test_postgres_db_question_mark_is_inert_when_database_url_is_set(monkeypatch):
+    """State axis: POSTGRES_DB is only checked when assembling DATABASE_URL."""
+    explicit = "postgresql+asyncpg://u:pw@db:5432/x"
+    settings = _kept(monkeypatch, {"DATABASE_URL": explicit, "POSTGRES_DB": "x?port=bad"})
+    assert settings.database_url == explicit
+
+
+async def test_live_engine_and_oauth_state_store_connect_with_admitted_query_and_bad_pgport(
+    monkeypatch,
+):
+    """End-to-end against real Postgres 16: with `?ssl=disable&target_session_attrs=read-write`
+    and a malformed `PGPORT` in the environment, both SQLAlchemy's engine and
+    `OAuthStateStore` connect cleanly and run a read-only query."""
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    from app.auth.mcp_oauth_state import OAuthStateStore, asyncpg_dsn
+
+    base = os.environ["DATABASE_URL"]
+    url_with_query = f"{base}?ssl=disable&target_session_attrs=read-write"
+    monkeypatch.setenv("PGPORT", "placeholder-key")
+    settings = Settings(_env_file=None, database_url=url_with_query)
+
+    engine = create_async_engine(settings.database_url, poolclass=NullPool)
+    try:
+        async with engine.connect() as conn:
+            assert await conn.scalar(text("SELECT 1")) == 1
+    finally:
+        await engine.dispose()
+
+    store = OAuthStateStore(url=asyncpg_dsn(settings.database_url), table_name="mcp_oauth_state")
+    try:
+        assert await store.count_live("mcp-oauth-proxy-clients") == 0
+    finally:
+        await store.close()

@@ -696,41 +696,34 @@ def test_sessions_steered_during_a_test_are_refused_before_the_tables_are_cleane
 
 
 def _steered(url: URL, option: str) -> URL:
-    """`url` with one query option, each aimed at the stand-in's server, its database or
-    its user, or a driver setting that steers nothing."""
+    """`url` with one query option that `Settings` admits (#132), so the URL reaches
+    `conftest.py`'s own query-option guard."""
     value = {
-        "database": STANDIN.database,
-        "host": STANDIN.host or "127.0.0.1",
-        "port": str(STANDIN.port or 5432),
-        "user": STANDIN.username or "postgres",
-        "prepared_statement_cache_size": "100",
+        "ssl": "disable",
+        "target_session_attrs": "any",
     }[option]
     return url.update_query_dict({option: value})
 
 
-@pytest.mark.parametrize(
-    "option", ["database", "host", "port", "user", "prepared_statement_cache_size"]
-)
+@pytest.mark.parametrize("option", ["ssl", "target_session_attrs"])
 def test_a_test_database_url_with_a_query_option_changes_nothing(tmp_path, standin, option):
     """`TEST_DATABASE_URL` names a database of its own in its path and carries a query
-    option. SQLAlchemy hands the query to the driver, where `?database=` reaches the
-    stand-in whatever the path says; every option is refused alike, before the test
-    database is created."""
+    option `Settings` admits. Every query option is refused alike by `conftest.py`,
+    before the test database is created."""
     run, output = _session(tmp_path, standin, module=None, test_database=_steered(INNER, option))
     _refused(run, output, CARRIES_AN_OPTION)
     _left_alone(standin, INNER)
 
 
 def test_a_configured_url_with_a_query_option_changes_nothing(tmp_path, standin):
-    """The configured URL names a decoy in its path and steers to the stand-in in its
-    query, and `TEST_DATABASE_URL` names the stand-in. The names differ as text, so only
-    the configured URL's option shows what it reaches."""
-    configured = _steered(DECOY, "database")
+    """The configured URL carries an admitted query option while `TEST_DATABASE_URL` names
+    a separate database; `conftest.py` still refuses before creating or migrating."""
+    configured = _steered(DECOY, "ssl")
     run, output = _session(
-        tmp_path, standin, module=None, test_database=STANDIN, configured=configured
+        tmp_path, standin, module=None, test_database=INNER, configured=configured
     )
     _refused(run, output, CARRIES_AN_OPTION)
-    _left_alone(standin, DECOY)
+    _left_alone(standin, DECOY, INNER)
 
 
 @pytest.mark.parametrize("given", ["test_database_url", "no_test_database_url"])

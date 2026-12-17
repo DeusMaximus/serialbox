@@ -19,19 +19,32 @@ and writes the DDL without connecting.
 
 from __future__ import annotations
 
+import asyncio
+import datetime as dt
+import inspect
 import json
 import os
 import subprocess
 import sys
 from pathlib import Path
 
+import asyncpg
 import pytest
-from asyncpg.connect_utils import _parse_connect_dsn_and_args
+from asyncpg.connect_utils import (
+    SessionAttribute,
+    SSLMode,
+    _parse_connect_arguments,
+    _parse_connect_dsn_and_args,
+)
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
 from pydantic import ValidationError
 from sqlalchemy.dialects.postgresql.asyncpg import dialect as asyncpg_dialect
 from sqlalchemy.engine import make_url
 
-from app.auth.mcp_oauth_state import asyncpg_dsn
+from app.auth.mcp_oauth_state import OAuthStateStore, asyncpg_dsn
 from app.config import Settings
 from tests.child_database import reaches_the_configured
 
@@ -251,3 +264,194 @@ def test_alembic_reads_the_url_it_was_given(tmp_path, setting, host, user, passw
     assert make_url(seen["assembled"]).host == host
     assert seen["offline"] == seen["assembled"]
     assert seen["online"] == seen["assembled"]
+
+
+# --- #132: query allowlist and port parity across the engine and the state store --------
+
+
+def _engine_reads(database_url: str):
+    """What SQLAlchemy's asyncpg dialect hands `asyncpg.connect`, parsed by asyncpg."""
+    args, kw = asyncpg_dialect().create_connect_args(make_url(database_url))
+    kw = dict(kw)
+    kw.pop("async_fallback", False)
+    kw.pop("async_creator_fn", None)
+    kw.pop("prepared_statement_cache_size", 100)
+    kw.pop("prepared_statement_name_func", None)
+    bound = inspect.signature(asyncpg.connect).bind(*args, **kw)
+    bound.apply_defaults()
+    arguments = {
+        k: v
+        for k, v in bound.arguments.items()
+        if k not in {"loop", "timeout", "connection_class", "record_class"}
+    }
+    return _parse_connect_arguments(**arguments)
+
+
+def _store_reads(database_url: str):
+    """What `OAuthStateStore._create_pool` hands `asyncpg.create_pool`, parsed by asyncpg."""
+    dsn = asyncpg_dsn(database_url)
+    port = make_url(dsn).port
+    bound = inspect.signature(asyncpg.connect).bind(dsn, port=port)
+    bound.apply_defaults()
+    arguments = {
+        k: v
+        for k, v in bound.arguments.items()
+        if k not in {"loop", "timeout", "connection_class", "record_class"}
+    }
+    return _parse_connect_arguments(**arguments)
+
+
+@pytest.fixture(scope="module")
+def dummy_ca_cert(tmp_path_factory) -> Path:
+    """A self-signed PEM certificate so asyncpg's `verify-ca` and `verify-full` modes
+    load a root CA and can be compared across both readers."""
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "serialbox-test-ca.invalid")])
+    now = dt.datetime.now(dt.UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - dt.timedelta(days=1))
+        .not_valid_after(now + dt.timedelta(days=1))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    path = tmp_path_factory.mktemp("ca") / "root.crt"
+    path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    return path
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        ("disable", SSLMode.disable),
+        ("allow", SSLMode.allow),
+        ("prefer", SSLMode.prefer),
+        ("require", SSLMode.require),
+        ("verify-ca", SSLMode.verify_ca),
+        ("verify-full", SSLMode.verify_full),
+    ],
+)
+def test_engine_and_state_store_agree_on_every_ssl_mode(monkeypatch, dummy_ca_cert, mode, expected):
+    """Every admitted `ssl` value produces the same `SSLMode` and no stray server settings
+    in both the engine and the MCP OAuth state store (`asyncpg_dsn` maps `ssl` -> `sslmode`)."""
+    monkeypatch.setenv("PGSSLROOTCERT", str(dummy_ca_cert))
+    url = f"postgresql+asyncpg://u:p@db.example:5433/d?ssl={mode}"
+    settings = Settings(_env_file=None, database_url=url)
+
+    eng_addrs, eng_params, _ = _engine_reads(settings.database_url)
+    st_addrs, st_params, _ = _store_reads(settings.database_url)
+
+    assert eng_addrs == st_addrs == [("db.example", 5433)]
+    assert eng_params.sslmode == st_params.sslmode == expected
+    assert eng_params.server_settings is None
+    assert st_params.server_settings is None
+    assert "sslmode=" in asyncpg_dsn(settings.database_url)
+    assert "ssl=" not in asyncpg_dsn(settings.database_url)
+
+
+@pytest.mark.parametrize(
+    ("attr", "expected"),
+    [
+        ("any", SessionAttribute.any),
+        ("primary", SessionAttribute.primary),
+        ("standby", SessionAttribute.standby),
+        ("prefer-standby", SessionAttribute.prefer_standby),
+        ("read-write", SessionAttribute.read_write),
+        ("read-only", SessionAttribute.read_only),
+    ],
+)
+def test_engine_and_state_store_agree_on_every_target_session_attrs(attr, expected):
+    """Every admitted `target_session_attrs` value produces the same `SessionAttribute` and
+    no server settings in both readers."""
+    url = f"postgresql+asyncpg://u:p@db.example:5433/d?target_session_attrs={attr}"
+    settings = Settings(_env_file=None, database_url=url)
+
+    eng_addrs, eng_params, _ = _engine_reads(settings.database_url)
+    st_addrs, st_params, _ = _store_reads(settings.database_url)
+
+    assert eng_addrs == st_addrs == [("db.example", 5433)]
+    assert eng_params.target_session_attrs == st_params.target_session_attrs == expected
+    assert eng_params.server_settings is None
+    assert st_params.server_settings is None
+
+
+def test_engine_and_state_store_agree_on_combined_query_with_ipv6_zone_and_default_port():
+    """Both admitted query parameters together, with a bracketed IPv6 zone and omitted port."""
+    url = "postgresql+asyncpg://u:p@[fe80::1%eth0]/d?ssl=require&target_session_attrs=read-write"
+    settings = Settings(_env_file=None, database_url=url)
+    assert settings.database_url == (
+        "postgresql+asyncpg://u:p@[fe80::1%eth0]:5432/d?ssl=require&target_session_attrs=read-write"
+    )
+
+    eng_addrs, eng_params, _ = _engine_reads(settings.database_url)
+    st_addrs, st_params, _ = _store_reads(settings.database_url)
+
+    assert eng_addrs == st_addrs == [("fe80::1%eth0", 5432)]
+    assert eng_params.sslmode == st_params.sslmode == SSLMode.require
+    assert (
+        eng_params.target_session_attrs
+        == st_params.target_session_attrs
+        == (SessionAttribute.read_write)
+    )
+    assert eng_params.server_settings is None
+    assert st_params.server_settings is None
+
+
+@pytest.mark.parametrize(
+    ("env_var", "env_val"),
+    [
+        ("PGPORT", "000080"),
+        ("PGPORT", "placeholder-key"),
+        ("PGPORT", "65536"),
+        ("PGHOST", "other:000080"),
+        ("PGHOST", "other:placeholder-key"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("url", "expected_port"),
+    [
+        ("postgresql+asyncpg://u:p@db.example/d", 5432),
+        ("postgresql+asyncpg://u:p@db.example:6543/d", 6543),
+    ],
+    ids=["omitted-port", "explicit-port"],
+)
+def test_neither_reader_falls_back_to_pghost_or_pgport(
+    monkeypatch, env_var, env_val, url, expected_port
+):
+    """An omitted port defaults to 5432 in `Settings`, and the state store passes the URL's
+    port to `asyncpg.create_pool`, so ambient `PGHOST` and `PGPORT` (padded or non-integer)
+    neither override the port nor raise a `ValueError` quoting the value."""
+    monkeypatch.setenv(env_var, env_val)
+    settings = Settings(_env_file=None, database_url=url)
+
+    eng_addrs, _, _ = _engine_reads(settings.database_url)
+    st_addrs, _, _ = _store_reads(settings.database_url)
+
+    assert eng_addrs == st_addrs == [("db.example", expected_port)]
+
+
+def test_oauth_state_store_create_pool_passes_explicit_port(monkeypatch):
+    """`OAuthStateStore._create_pool` passes `port=<url.port>` to `asyncpg.create_pool` so
+    asyncpg's `_parse_hostlist` never evaluates `PGPORT` with `int()`."""
+    captured: dict[str, object] = {}
+
+    async def fake_create_pool(dsn, **kwargs):
+        captured["dsn"] = dsn
+        captured["kwargs"] = kwargs
+        return object()
+
+    monkeypatch.setattr(asyncpg, "create_pool", fake_create_pool)
+    monkeypatch.setenv("PGPORT", "placeholder-key")
+
+    settings = Settings(
+        _env_file=None, database_url="postgresql+asyncpg://u:p@db.example:6543/d?ssl=require"
+    )
+    store = OAuthStateStore(url=asyncpg_dsn(settings.database_url), table_name="mcp_oauth_state")
+    asyncio.run(store._create_pool())
+
+    assert captured["dsn"] == "postgresql://u:p@db.example:6543/d?sslmode=require"
+    assert captured["kwargs"]["port"] == 6543

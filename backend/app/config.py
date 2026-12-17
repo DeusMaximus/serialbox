@@ -184,6 +184,26 @@ def allowed_host_entries(value: str) -> list[str]:
 #: Any other name reaches SQLAlchemy's plugin loader, whose refusal quotes it whole.
 DATABASE_DRIVER = "postgresql+asyncpg"
 
+#: The standard Postgres TCP port, supplied when DATABASE_URL omits one so neither
+#: SQLAlchemy nor asyncpg falls back to ambient PGPORT (#132).
+DEFAULT_POSTGRES_PORT = 5432
+
+#: The query parameters DATABASE_URL admits, each with its exact allowed values (#132).
+#: Every admitted parameter means the same thing to SQLAlchemy's asyncpg dialect (the
+#: engine and Alembic) and to the MCP OAuth state store (`asyncpg_dsn` maps `ssl` to
+#: `sslmode`, and `target_session_attrs` is native to both).
+DATABASE_URL_QUERY_PARAMS: dict[str, tuple[str, ...]] = {
+    "ssl": ("disable", "allow", "prefer", "require", "verify-ca", "verify-full"),
+    "target_session_attrs": (
+        "any",
+        "primary",
+        "standby",
+        "prefer-standby",
+        "read-write",
+        "read-only",
+    ),
+}
+
 
 def _origin_authority(value: str) -> str | None:
     """The text between an http(s) origin's `scheme://` and its end, as it was written,
@@ -306,6 +326,59 @@ def _database_host(value: str) -> str:
     if error := database_host_error(value):
         raise ValueError(f"POSTGRES_HOST {error}. Fix POSTGRES_HOST in .env.")
     return host
+
+
+def _database_name(value: str) -> str:
+    """POSTGRES_DB as a database name that cannot inject a query string into the
+    assembled URL (#132). SQLAlchemy's `URL.render_as_string` does not percent-encode
+    the database path, so a `?` in POSTGRES_DB reaches `make_url` as a query string
+    and bypasses `_validate_database_url`."""
+    if "?" in value:
+        raise ValueError(
+            "POSTGRES_DB may not contain '?' — query options belong in DATABASE_URL, "
+            "not POSTGRES_DB. Fix POSTGRES_DB in .env."
+        )
+    return value
+
+
+def _validate_database_url_query(rest: str) -> None:
+    """Judge DATABASE_URL's raw query string against `DATABASE_URL_QUERY_PARAMS` (#132).
+
+    Judged on the raw substring after `?` rather than SQLAlchemy's `url.query`:
+    `make_url` drops empty/valueless fields (`?ssl=`, `?placeholder-key`), percent-decodes
+    names and values, and stops at a newline. An unlisted or malformed parameter is refused
+    by its 1-based position (never by its name, which is operator text); a repeated or
+    invalid listed parameter is refused by its declared name, quoting nothing (rule 20)."""
+    _, has_query, raw_query = rest.partition("?")
+    if not has_query:
+        return
+    seen: set[str] = set()
+    for position, part in enumerate(raw_query.split("&"), start=1):
+        name, has_eq, param_value = part.partition("=")
+        if not has_eq or not name:
+            raise ValueError(
+                f"DATABASE_URL query parameter {position} is not a name=value pair. "
+                "Fix DATABASE_URL in .env."
+            )
+        allowed_values = DATABASE_URL_QUERY_PARAMS.get(name)
+        if allowed_values is None:
+            allowed_names = ", ".join(DATABASE_URL_QUERY_PARAMS)
+            raise ValueError(
+                f"DATABASE_URL query parameter {position} is not supported — "
+                f"allowed query parameters are {allowed_names}. Fix DATABASE_URL in .env."
+            )
+        if name in seen:
+            raise ValueError(
+                f"DATABASE_URL query parameter {name} may only appear once. "
+                "Fix DATABASE_URL in .env."
+            )
+        seen.add(name)
+        if param_value not in allowed_values:
+            choices = ", ".join(allowed_values)
+            raise ValueError(
+                f"DATABASE_URL query parameter {name} must be one of {choices}. "
+                "Fix DATABASE_URL in .env."
+            )
 
 
 # Anchored on this file, not the working directory: `uv run uvicorn` from
@@ -688,8 +761,12 @@ class Settings(BaseSettings):
                 "DATABASE_URL's host has unexpected text after a bracketed IPv6 address. "
                 "Fix DATABASE_URL in .env."
             )
-        if host is not None and (error := database_host_error(host, allow_bare_ipv6=False)):
+        if error := database_host_error(host or "", allow_bare_ipv6=False):
             raise ValueError(f"DATABASE_URL's host {error}. Fix DATABASE_URL in .env.")
+        _validate_database_url_query(rest)
+        if not port and matched is not None:
+            at = matched.end("host")
+            value = f"{value[:at]}:{DEFAULT_POSTGRES_PORT}{value[at:]}"
         return value
 
     @field_validator("audit_retention_days", mode="before")
@@ -783,7 +860,7 @@ class Settings(BaseSettings):
                 password=self.postgres_password,
                 host=_database_host(self.postgres_host),
                 port=self.postgres_port,
-                database=self.postgres_db,
+                database=_database_name(self.postgres_db),
             ).render_as_string(hide_password=False)
         return self
 

@@ -528,8 +528,15 @@ mechanism.
     conversion's own message (`urlsplit`'s, `ipaddress`'s, SQLAlchemy's URL parser's, a
     port's, `int()`'s past its digit limit) can say what it could not read, so every
     failure of a conversion a validator makes is translated to the server's sentence
-    and never kept or chained (#61). A file a refusal points at is one a release bundle's operator has:
-    `.env`.
+    and never kept or chained (#61). `DATABASE_URL` requires a host, defaults an omitted
+    authority port to 5432 so neither the engine nor the MCP OAuth state store falls back
+    to `PGHOST` or `PGPORT` (the store also passes the URL's port to `asyncpg.create_pool`,
+    since asyncpg's hostlist parser otherwise reads `PGPORT` even when the DSN carries a
+    port), and admits only the `ssl` and `target_session_attrs` query parameters, each at
+    most once with its declared values (`asyncpg_dsn` rewrites `ssl` to `sslmode`),
+    refusing any other or malformed parameter by position and quoting nothing; `POSTGRES_DB`
+    refuses `?` when assembling the URL (#132). A file a refusal points at is one a release
+    bundle's operator has: `.env`.
 
     **What uvicorn reads from the environment** (#217, `app/launch.py`). uvicorn's command
     line reads each option it is not given from a variable named `UVICORN_` and the

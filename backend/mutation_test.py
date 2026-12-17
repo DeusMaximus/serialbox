@@ -8554,10 +8554,7 @@ CASES += [
         "    if _CHOSEN_URL.query or _configured_url.query:\n",
         "    if _configured_url.query:\n",
         "suite_database and test_database_url_with_a_query",
-        tuple(
-            f"{_OPTION170}[{option}]"
-            for option in ("database", "host", "port", "user", "prepared_statement_cache_size")
-        ),
+        tuple(f"{_OPTION170}[{option}]" for option in ("ssl", "target_session_attrs")),
     ),
     (
         "guard170-configured-option-unchecked",
@@ -11857,8 +11854,7 @@ CASES += [
     (
         "dbhost129-database-url-host-unchecked",
         _CONFIG61,
-        "        if host is not None and (error := database_host_error("
-        "host, allow_bare_ipv6=False)):\n",
+        '        if error := database_host_error(host or "", allow_bare_ipv6=False):\n',
         "        if False:\n",
         _K129,
         (
@@ -11896,8 +11892,7 @@ CASES += [
         'address. "\n'
         '                "Fix DATABASE_URL in .env."\n'
         "            )\n"
-        "        if host is not None and (error := database_host_error("
-        "host, allow_bare_ipv6=False)):\n"
+        '        if error := database_host_error(host or "", allow_bare_ipv6=False):\n'
         "            raise ValueError(f\"DATABASE_URL's host {error}. "
         'Fix DATABASE_URL in .env.")\n',
         '        host = matched["host"] if matched else None\n'
@@ -11908,8 +11903,7 @@ CASES += [
         'address. "\n'
         '                "Fix DATABASE_URL in .env."\n'
         "            )\n"
-        "        if host is not None and (error := database_host_error("
-        "host, allow_bare_ipv6=False)):\n"
+        '        if error := database_host_error(host or "", allow_bare_ipv6=False):\n'
         "            raise ValueError(f\"DATABASE_URL's host {error}. "
         'Fix DATABASE_URL in .env.")\n'
         '        port = matched["port"] if matched else None\n'
@@ -12162,12 +12156,278 @@ CASES += [
     (
         "dbhost129-database-url-trailing-points-at-template",
         _CONFIG61,
+        "                \"DATABASE_URL's host has unexpected text after a bracketed IPv6 "
+        'address. "\n'
         '                "Fix DATABASE_URL in .env."\n',
+        "                \"DATABASE_URL's host has unexpected text after a bracketed IPv6 "
+        'address. "\n'
         '                "Fix DATABASE_URL in .env.example."\n',
         _K129,
         (
             f"{_TRAIL129}[trailing-text]",
             f"{_FILES61}[database-url-host-trailing]",
+        ),
+    ),
+]
+
+# #132: DATABASE_URL query allowlist, required authority host, default port 5432,
+# POSTGRES_DB `?` refusal, and engine/state-store parity (`asyncpg_dsn` `ssl` -> `sslmode`
+# and `OAuthStateStore._create_pool` passing `port=`). One mutant for the allowlist, each
+# parameter's rule, malformed and repeated checks, each refusal quoting its value or name,
+# `.env.example`, required host, default port, POSTGRES_DB `?`, and each state-store bridge.
+_STATE132 = ROOT / "app/auth/mcp_oauth_state.py"
+_QACC132 = f"{_T61}test_database_url_query_accepts_listed_parameters_and_defaults_port"
+_QREF132 = f"{_T61}test_database_url_query_refuses_disallowed_parameters_and_values"
+_NOHOST132 = f"{_T61}test_database_url_with_no_authority_host_is_refused"
+_PGDB132 = f"{_T61}test_postgres_db_refuses_question_mark_when_assembling_url"
+_CRED132 = f"{_T61}test_a_startup_refusal_never_quotes_a_credential"
+_LIVE132 = (
+    f"{_T61}test_live_engine_and_oauth_state_store_connect_with_admitted_query_and_bad_pgport"
+)
+_URL132 = "tests/test_database_url.py::"
+_K132 = (
+    "(test_settings_errors and (database_url_query or no_authority_host "
+    "or postgres_db_refuses_question_mark or quotes_nothing_of_the_value "
+    "or never_quotes_a_credential or names_only_a_file "
+    "or live_engine_and_oauth_state_store)) "
+    "or (test_database_url and (agree_on_every or combined_query "
+    "or falls_back_to_pghost_or_pgport or create_pool_passes_explicit_port))"
+)
+CASES += [
+    (
+        "dbquery132-query-unchecked",
+        _CONFIG61,
+        "        _validate_database_url_query(rest)\n",
+        "        pass\n",
+        _K132,
+        (f"{_QREF132}[port-key]", f"{_QREF132}[ssl-key]"),
+    ),
+    (
+        "dbquery132-raw-query-skipped",
+        _CONFIG61,
+        "    if not has_query:\n        return\n",
+        "    if True:\n        return\n",
+        _K132,
+        (f"{_QREF132}[port-key]", f"{_QREF132}[trailing-qmark]"),
+    ),
+    (
+        "dbquery132-malformed-unchecked",
+        _CONFIG61,
+        "        if not has_eq or not name:\n",
+        "        if False:\n",
+        _K132,
+        (f"{_QREF132}[bare-key]", f"{_QREF132}[empty-name]"),
+    ),
+    (
+        "dbquery132-empty-name-allowed",
+        _CONFIG61,
+        "        if not has_eq or not name:\n",
+        "        if not has_eq:\n",
+        _K132,
+        (f"{_QREF132}[empty-name]", f"{_QREF132}[second-position-empty-name]"),
+    ),
+    (
+        "dbquery132-missing-eq-allowed",
+        _CONFIG61,
+        "        if not has_eq or not name:\n",
+        "        if not name:\n",
+        _K132,
+        (f"{_QREF132}[bare-ssl]", f"{_QREF132}[bare-key]"),
+    ),
+    (
+        "dbquery132-allowlist-unchecked",
+        _CONFIG61,
+        "        if allowed_values is None:\n"
+        '            allowed_names = ", ".join(DATABASE_URL_QUERY_PARAMS)\n'
+        "            raise ValueError(\n"
+        '                f"DATABASE_URL query parameter {position} is not supported — "\n'
+        '                f"allowed query parameters are {allowed_names}. '
+        'Fix DATABASE_URL in .env."\n'
+        "            )\n",
+        "        if allowed_values is None:\n            continue\n",
+        _K132,
+        (f"{_QREF132}[port-key]", f"{_QREF132}[key-as-name]"),
+    ),
+    (
+        "dbquery132-allowlist-adds-port",
+        _CONFIG61,
+        '    "ssl": ("disable", "allow", "prefer", "require", "verify-ca", "verify-full"),\n',
+        '    "port": ("000080", "5432"),\n'
+        '    "ssl": ("disable", "allow", "prefer", "require", "verify-ca", "verify-full"),\n',
+        _K132,
+        (f"{_QREF132}[port-padded]", f"{_QREF132}[second-position-port]"),
+    ),
+    (
+        "dbquery132-allowlist-adds-host",
+        _CONFIG61,
+        '    "ssl": ("disable", "allow", "prefer", "require", "verify-ca", "verify-full"),\n',
+        '    "host": ("x:000080",),\n'
+        '    "ssl": ("disable", "allow", "prefer", "require", "verify-ca", "verify-full"),\n',
+        _K132,
+        (f"{_QREF132}[host-padded]",),
+    ),
+    (
+        "dbquery132-repeated-unchecked",
+        _CONFIG61,
+        "        if name in seen:\n",
+        "        if False:\n",
+        _K132,
+        (f"{_QREF132}[repeated-ssl]", f"{_QREF132}[repeated-tsa]"),
+    ),
+    (
+        "dbquery132-value-rule-unchecked",
+        _CONFIG61,
+        "        if param_value not in allowed_values:\n",
+        "        if False:\n",
+        _K132,
+        (f"{_QREF132}[ssl-key]", f"{_QREF132}[tsa-key]"),
+    ),
+    (
+        "dbquery132-ssl-admits-underscore",
+        _CONFIG61,
+        '    "ssl": ("disable", "allow", "prefer", "require", "verify-ca", "verify-full"),\n',
+        '    "ssl": (\n'
+        '        "disable", "allow", "prefer", "require", "verify-ca", "verify-full", '
+        '"verify_full",\n'
+        "    ),\n",
+        _K132,
+        (f"{_QREF132}[ssl-underscore-full]",),
+    ),
+    (
+        "dbquery132-ssl-drops-require",
+        _CONFIG61,
+        '    "ssl": ("disable", "allow", "prefer", "require", "verify-ca", "verify-full"),\n',
+        '    "ssl": ("disable", "allow", "prefer", "verify-ca", "verify-full"),\n',
+        _K132,
+        (
+            f"{_QACC132}[ssl-require]",
+            f"{_URL132}test_engine_and_state_store_agree_on_every_ssl_mode[require-3]",
+        ),
+    ),
+    (
+        "dbquery132-tsa-admits-underscore",
+        _CONFIG61,
+        '        "read-write",\n        "read-only",\n',
+        '        "read-write",\n        "read_write",\n        "read-only",\n',
+        _K132,
+        (f"{_QREF132}[tsa-underscore]",),
+    ),
+    (
+        "dbquery132-tsa-drops-read-write",
+        _CONFIG61,
+        '        "read-write",\n        "read-only",\n',
+        '        "read-only",\n',
+        _K132,
+        (
+            f"{_QACC132}[tsa-read-write]",
+            f"{_URL132}test_engine_and_state_store_agree_on_every_target_session_attrs"
+            "[read-write-read-write]",
+        ),
+    ),
+    (
+        "dbquery132-malformed-quotes-part",
+        _CONFIG61,
+        '                f"DATABASE_URL query parameter {position} is not a name=value pair. "\n',
+        '                f"DATABASE_URL query parameter {position} ({part}) "\n'
+        '                "is not a name=value pair. "\n',
+        _K132,
+        (f"{_QREF132}[bare-key]", f"{_CRED132}[database-url-query-bare-key]"),
+    ),
+    (
+        "dbquery132-unsupported-quotes-name",
+        _CONFIG61,
+        '                f"DATABASE_URL query parameter {position} is not supported — "\n',
+        '                f"DATABASE_URL query parameter {position} ({name}) is not supported — "\n',
+        _K132,
+        (f"{_QREF132}[key-as-name]", f"{_CRED132}[database-url-query-name-key]"),
+    ),
+    (
+        "dbquery132-repeated-quotes-value",
+        _CONFIG61,
+        '                f"DATABASE_URL query parameter {name} may only appear once. "\n',
+        '                f"DATABASE_URL query parameter {name} ({param_value}) "\n'
+        '                "may only appear once. "\n',
+        _K132,
+        (f"{_QREF132}[repeated-ssl-key]", f"{_CRED132}[database-url-query-repeated-key]"),
+    ),
+    (
+        "dbquery132-value-quotes-value",
+        _CONFIG61,
+        '                f"DATABASE_URL query parameter {name} must be one of {choices}. "\n',
+        '                f"DATABASE_URL query parameter {name} ({param_value}) "\n'
+        '                f"must be one of {choices}. "\n',
+        _K132,
+        (f"{_QREF132}[ssl-key]", f"{_QREF132}[tsa-key]"),
+    ),
+    (
+        "dbquery132-postgres-db-quotes-value",
+        _CONFIG61,
+        "            \"POSTGRES_DB may not contain '?' — query options belong in "
+        'DATABASE_URL, "\n',
+        "            f\"POSTGRES_DB ({value}) may not contain '?' — query options belong in "
+        'DATABASE_URL, "\n',
+        _K132,
+        (f"{_PGDB132}[port-word]", f"{_CRED132}[postgres-db-query-key]"),
+    ),
+    (
+        "dbquery132-query-points-at-template",
+        _CONFIG61,
+        '                f"allowed query parameters are {allowed_names}. '
+        'Fix DATABASE_URL in .env."\n',
+        '                f"allowed query parameters are {allowed_names}. "\n'
+        '                "Fix DATABASE_URL in .env.example."\n',
+        _K132,
+        (f"{_QREF132}[port-key]", f"{_FILES61}[database-url-query-unsupported]"),
+    ),
+    (
+        "dbquery132-empty-host-allowed",
+        _CONFIG61,
+        '        if error := database_host_error(host or "", allow_bare_ipv6=False):\n',
+        "        if host is not None and (error := database_host_error("
+        "host, allow_bare_ipv6=False)):\n",
+        _K132,
+        (f"{_NOHOST132}[empty-authority]", f"{_NOHOST132}[port-no-host]"),
+    ),
+    (
+        "dbquery132-omitted-port-not-defaulted",
+        _CONFIG61,
+        "        if not port and matched is not None:\n",
+        "        if False:\n",
+        _K132,
+        (
+            f"{_QACC132}[omitted-port-no-query]",
+            f"{_URL132}test_neither_reader_falls_back_to_pghost_or_pgport"
+            "[omitted-port-PGPORT-000080]",
+        ),
+    ),
+    (
+        "dbquery132-postgres-db-qmark-unchecked",
+        _CONFIG61,
+        '    if "?" in value:\n',
+        "    if False:\n",
+        _K132,
+        (f"{_PGDB132}[port-placeholder]", f"{_PGDB132}[host-padded-port]"),
+    ),
+    (
+        "dbquery132-asyncpg-dsn-ssl-unmapped",
+        _STATE132,
+        '    if "ssl" in url.query:\n',
+        "    if False:\n",
+        _K132,
+        (
+            f"{_URL132}test_engine_and_state_store_agree_on_every_ssl_mode[require-3]",
+            _LIVE132,
+        ),
+    ),
+    (
+        "dbquery132-store-pool-omits-port",
+        _STATE132,
+        "            port=port,\n",
+        "            port=None,\n",
+        _K132,
+        (
+            f"{_URL132}test_oauth_state_store_create_pool_passes_explicit_port",
+            _LIVE132,
         ),
     ),
 ]
