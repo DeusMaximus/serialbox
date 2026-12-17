@@ -21,6 +21,7 @@ import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, SupportsFloat
+from urllib.parse import quote
 
 import asyncpg
 from cryptography.fernet import Fernet
@@ -157,7 +158,17 @@ class OAuthStateStore(PostgreSQLStore):
 
     async def _create_pool(self) -> asyncpg.Pool:
         assert self._url is not None
-        return await asyncpg.create_pool(self._url, min_size=1, max_size=STATE_STORE_POOL_SIZE)
+        # Pass the URL's explicit port as a keyword argument too (#132): asyncpg's
+        # `_parse_hostlist` reads ambient `PGPORT` and hands it to `int()` whenever the
+        # `port` kwarg is None, even when the DSN authority already carries `:port`, so a
+        # malformed `PGPORT` would raise `ValueError` quoting it in the store alone.
+        port = make_url(self._url).port
+        return await asyncpg.create_pool(
+            self._url,
+            port=port,
+            min_size=1,
+            max_size=STATE_STORE_POOL_SIZE,
+        )
 
     # A client names the keys it asks about (`client_id`, a code, a transaction), and
     # a NUL in one was a 500 from Postgres on anonymous routes (upstream #346). No row can have
@@ -259,10 +270,33 @@ def asyncpg_dsn(database_url: str) -> str:
     resolver as `fe80::1` and a control character (upstream #299). Every `%` is encoded,
     an explicit DATABASE_URL's included, so the store reads exactly the host the
     engine reads. An RFC 6874 `%25` in an explicit URL is a zone beginning `25` to
-    both, and is never decoded first: that would break a real zone `%25`."""
+    both, and is never decoded first: that would break a real zone `%25`.
+
+    SQLAlchemy's `make_url` does not percent-decode the database path and does not
+    treat `#` as a fragment or strip tabs/newlines, whereas asyncpg's DSN parser
+    passes the DSN through `urllib.parse.urlparse` and `unquote`: a `#` in the
+    database name dropped the entire query (`ssl`, `target_session_attrs`), `%XX`
+    was decoded, and `\\t`/`\\r`/`\\n` were stripped. Percent-encoding the database
+    path (`quote(url.database, safe="")`) preserves both the database name and the
+    query identically across both readers; an empty database (`""`, trailing `/` with
+    no name) is cleared to `None` so asyncpg applies the same fallback SQLAlchemy's
+    `translate_connect_args` does (#132).
+
+    SQLAlchemy's asyncpg dialect takes `ssl` in the URL query and hands it to
+    `asyncpg.connect(ssl=…)`, while asyncpg's own DSN parser reads `sslmode` and sends
+    `ssl` to Postgres as a server setting, which Postgres refuses (#132). Rewrite `ssl`
+    to `sslmode` here so both readers negotiate the same TLS mode."""
     url = make_url(database_url).set(drivername="postgresql")
     if url.host and "%" in url.host:
         url = url.set(host=url.host.replace("%", "%25"))
+    if url.database:
+        url = url.set(database=quote(url.database, safe=""))
+    elif url.database == "":
+        url = url._replace(database=None)
+    if "ssl" in url.query:
+        query = dict(url.query)
+        query["sslmode"] = query.pop("ssl")
+        url = url.set(query=query)
     return url.render_as_string(hide_password=False)
 
 

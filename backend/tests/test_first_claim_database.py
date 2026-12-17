@@ -324,7 +324,7 @@ def test_a_short_configured_name_gives_the_spec_that_name_with_first_claim(throw
 @pytest.mark.parametrize(
     "configured",
     [
-        _render(DECOY.set(query={"database": SHORT.database})),
+        _render(DECOY.set(query={"ssl": "disable"})),
         _render(DECOY._replace(database=None)),
     ],
     ids=["query_option", "no_database"],
