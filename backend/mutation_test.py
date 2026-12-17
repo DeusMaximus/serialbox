@@ -12808,6 +12808,148 @@ CASES += [
     ),
 ]
 
+# Briefed round 1 of #250, finding 3: the order of the issuer's checks, the issuer
+# compared by string with the provider's document, and every C0 control and DEL in the
+# path, each of which a mutant changed without a test failing. Held by
+# tests/test_settings_errors.py's two-fault rows, its 33 path controls and its near
+# issuers.
+_FIRST128 = f"{_T61}test_an_issuer_with_two_faults_is_refused_by_the_first_check"
+_C0128 = f"{_T61}test_every_c0_control_and_del_in_the_path_is_refused"
+_NEAR128 = f"{_T61}test_a_discovery_document_naming_a_near_issuer_is_refused"
+_K128F3 = (
+    "test_settings_errors and (two_faults or c0_control_and_del or near_issuer "
+    "or judged_as_written or discovery_url_fetched or dot_segment_is_fetched)"
+)
+_CREDENTIALS128 = (
+    '        if "@" in parsed.netloc:\n'
+    '            raise ValueError("OIDC_ISSUER carries no credentials")\n'
+)
+_PORT128 = (
+    "        if not _port_is_valid(parsed):\n"
+    '            raise ValueError("OIDC_ISSUER has an invalid port")\n'
+)
+_QUERY_CHECK128 = (
+    '        if "?" in value or "#" in value:\n'
+    '            raise ValueError("OIDC_ISSUER carries no query or fragment")\n'
+)
+_LOOPBACK128 = (
+    '        if parsed.scheme == "http" and not is_loopback_host(parsed.hostname):\n'
+    '            raise ValueError("OIDC_ISSUER must be https unless the provider is on loopback")\n'
+)
+_PATH_CHECK128 = (
+    "        # What is left of a control is in the path, which is otherwise free (#128).\n"
+    "        if _URL_CONTROL.search(value):\n"
+    "            raise ValueError(\n"
+    '                "OIDC_ISSUER\'s path holds a control character (a tab or a line break "'
+    '"among "\n'
+    '                "them), which no URL carries"\n'
+    "            )\n"
+)
+_QUERY_COMMENT128 = (
+    "        # An empty one too (#128): `https://id.example.com?` has no query to `urlsplit`,\n"
+    "        # and the discovery URL built from it (`…?/.well-known/…`) puts the document's\n"
+    "        # path in a query.\n"
+)
+_HOST_COMMENT128 = (
+    "        # The value as written is what is kept, compared by string with every stored\n"
+    "        # binding and the provider's own document (#101), and fetched: so the scheme, the\n"
+    "        # host and the path are judged as written, after #61's refusals, whose sentences\n"
+    "        # and order are unchanged (#128). `urlsplit` drops a tab, a carriage return and a\n"
+    "        # newline anywhere and the controls in front of the scheme before it reads, so\n"
+    "        # the host it reports, and the scheme, are not always the text that was written.\n"
+)
+_TO_HOST128 = _HOST_COMMENT128 + _SCHEME128 + _HOST_CALL128
+CASES += [
+    (
+        "issuer128-port-before-credentials",
+        _CONFIG61,
+        _CREDENTIALS128 + _PORT128,
+        _PORT128 + _CREDENTIALS128,
+        _K128F3,
+        (f"{_FIRST128}[credentials-before-port]",),
+    ),
+    (
+        "issuer128-query-before-port",
+        _CONFIG61,
+        _PORT128 + _QUERY_COMMENT128 + _QUERY_CHECK128,
+        _QUERY_COMMENT128 + _QUERY_CHECK128 + _PORT128,
+        _K128F3,
+        (f"{_FIRST128}[port-before-query]",),
+    ),
+    (
+        "issuer128-loopback-before-query",
+        _CONFIG61,
+        _QUERY_CHECK128 + _LOOPBACK128,
+        _LOOPBACK128 + _QUERY_CHECK128,
+        _K128F3,
+        (f"{_FIRST128}[query-before-loopback]",),
+    ),
+    (
+        "issuer128-host-before-loopback",
+        _CONFIG61,
+        _LOOPBACK128 + _TO_HOST128,
+        _TO_HOST128 + _LOOPBACK128,
+        _K128F3,
+        (f"{_FIRST128}[loopback-before-host]",),
+    ),
+    (
+        "issuer128-path-before-host",
+        _CONFIG61,
+        _SCHEME128,
+        _PATH_CHECK128 + _SCHEME128,
+        _K128F3,
+        (f"{_FIRST128}[host-before-path]", f"{_FIRST128}[wildcard-before-path]"),
+    ),
+    (
+        "issuer128-path-control-misses-unit-separator",
+        _CONFIG61,
+        '_URL_CONTROL = re.compile(r"[\\x00-\\x1f\\x7f]")\n',
+        '_URL_CONTROL = re.compile(r"[\\x00-\\x1e\\x7f]")\n',
+        _K128F3,
+        (f"{_C0128}[x1f]",),
+    ),
+    (
+        "issuer128-path-control-misses-nul",
+        _CONFIG61,
+        '_URL_CONTROL = re.compile(r"[\\x00-\\x1f\\x7f]")\n',
+        '_URL_CONTROL = re.compile(r"[\\x01-\\x1f\\x7f]")\n',
+        _K128F3,
+        (f"{_C0128}[x00]",),
+    ),
+    (
+        "issuer128-path-control-unit-separator-dropped",
+        _CONFIG61,
+        "        if _URL_CONTROL.search(value):\n",
+        '        if _URL_CONTROL.search(value.replace("\\x1f", "")):\n',
+        _K128F3,
+        (f"{_C0128}[x1f]",),
+    ),
+    (
+        "issuer128-document-issuer-slash-forgiven",
+        _OIDC,
+        "            if issuer != self.issuer:\n",
+        '            if str(issuer).rstrip("/") != self.issuer.rstrip("/"):\n',
+        _K128F3,
+        (f"{_NEAR128}[gains-a-slash]", f"{_NEAR128}[loses-a-slash]"),
+    ),
+    (
+        "issuer128-document-issuer-case-forgiven",
+        _OIDC,
+        "            if issuer != self.issuer:\n",
+        "            if str(issuer).lower() != self.issuer.lower():\n",
+        _K128F3,
+        (f"{_NEAR128}[case]",),
+    ),
+    (
+        "issuer128-document-issuer-compared-as-fetched",
+        _OIDC,
+        "            if issuer != self.issuer:\n",
+        "            if issuer != str(httpx.URL(self.issuer)):\n",
+        _K128F3,
+        (f"{_NEAR128}[dot-segments-resolved]",),
+    ),
+]
+
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.
 TEST_FILES = ["tests"]

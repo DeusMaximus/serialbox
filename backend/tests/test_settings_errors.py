@@ -3810,3 +3810,148 @@ async def test_the_discovery_url_fetched_is_the_issuer_as_judged(monkeypatch, va
     assert request.url.raw_host.decode("ascii") == host
     assert request.url.path.endswith("/.well-known/openid-configuration")
     assert metadata.issuer == kept
+
+
+#: (label, a value two of the issuer's checks refuse, the sentence of the one that runs
+#: first). The checks run in one order: credentials, the port, a query or fragment, plain
+#: http off loopback, the host grammar, a control in the path. Each row pairs two checks,
+#: so a swap of any two that are next to each other changes a row's sentence (briefed
+#: round 1 of #250, finding 3: the swap of the first two changed none of the rows above).
+ISSUERS_PRECEDENCE128 = [
+    (
+        "credentials-before-port",
+        "https://user@id.example.com:bad?",
+        "OIDC_ISSUER carries no credentials",
+    ),
+    (
+        "credentials-before-query",
+        "https://u@id.example.com?x",
+        "OIDC_ISSUER carries no credentials",
+    ),
+    (
+        "credentials-before-host",
+        "https://u@id.exa\tmple.com",
+        "OIDC_ISSUER carries no credentials",
+    ),
+    (
+        "credentials-before-path",
+        "https://u@id.example.com/a\x01",
+        "OIDC_ISSUER carries no credentials",
+    ),
+    ("port-before-query", "https://id.example.com:bad?", "OIDC_ISSUER has an invalid port"),
+    ("port-before-path", "https://id.example.com:0/a\x01", "OIDC_ISSUER has an invalid port"),
+    ("query-before-loopback", "http://id.example.com?", _QUERY128),
+    ("query-before-path", "https://id.example.com/re\x01alm?", _QUERY128),
+    (
+        "loopback-before-host",
+        "http://*.example.com",
+        "OIDC_ISSUER must be https unless the provider is on loopback",
+    ),
+    ("host-before-path", "https://id ex.example.com/re\talm", _HOST_CHARACTER128),
+    ("wildcard-before-path", "https://*.example.com/a\x01", f"{_HOST128} may not be a wildcard"),
+]
+
+
+@pytest.mark.parametrize(
+    ("value", "rule"),
+    [pytest.param(value, rule, id=label) for label, value, rule in ISSUERS_PRECEDENCE128],
+)
+def test_an_issuer_with_two_faults_is_refused_by_the_first_check(monkeypatch, value, rule):
+    refused = _refused(monkeypatch, {"OIDC_ISSUER": value})
+    (error,) = refused.errors(include_input=False)
+    assert error["loc"] == ("oidc_issuer",)
+    assert error["msg"].startswith(f"Value error, {rule}"), error["msg"]
+
+
+@pytest.mark.parametrize(
+    "control",
+    [pytest.param(chr(n), id=f"x{n:02x}") for n in [*range(0x20), 0x7F]],
+)
+def test_every_c0_control_and_del_in_the_path_is_refused(monkeypatch, control):
+    """All 33, each alone inside a path (briefed round 1 of #250, finding 3: a check
+    that missed `\\x1f` passed every row above). NUL cannot be put in the environment,
+    so it alone is handed to `Settings` as an argument: the validator is the same."""
+    value = f"https://id.example.com/re{control}alm"
+    for key, setting in SECRETS.items():
+        monkeypatch.setenv(key, setting)
+    with pytest.raises(ValidationError) as refused:
+        if control == "\x00":
+            Settings(_env_file=None, oidc_issuer=value)
+        else:
+            monkeypatch.setenv("OIDC_ISSUER", value)
+            Settings(_env_file=None)
+    (error,) = refused.value.errors(include_input=False)
+    assert error["loc"] == ("oidc_issuer",)
+    assert error["msg"].startswith(f"Value error, {_PATH128}"), error["msg"]
+
+
+async def _discover128(monkeypatch, configured: str, named: str):
+    """The provider's metadata for `configured`, from a document naming `named` as its
+    issuer, and the one request it sent."""
+    import httpx
+
+    from app.services.oidc import OidcProvider
+
+    settings = _issuer_settings(monkeypatch, configured)
+    fetched: list[httpx.Request] = []
+
+    def provider(request: httpx.Request) -> httpx.Response:
+        fetched.append(request)
+        endpoint = "https://id.example.com/endpoint"
+        return httpx.Response(
+            200,
+            json={
+                "issuer": named,
+                "authorization_endpoint": endpoint,
+                "token_endpoint": endpoint,
+                "jwks_uri": endpoint,
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
+        oidc = OidcProvider.from_settings(settings, http_client=client)
+        assert oidc is not None
+        try:
+            return await oidc.metadata(), fetched
+        except Exception as exc:
+            return exc, fetched
+
+
+#: (label, the issuer configured, the issuer a document names). Each pair differs only
+#: in a way a reader might call the same issuer, and the issuer is compared by string
+#: (OpenID Connect Discovery §4.3; #101), so each document is refused.
+NEAR_ISSUERS128 = [
+    ("gains-a-slash", "https://id.example.com/realm", "https://id.example.com/realm/"),
+    ("loses-a-slash", "https://id.example.com/", "https://id.example.com"),
+    ("case", "https://id.example.com", "https://ID.example.com"),
+    ("default-port", "https://id.example.com", "https://id.example.com:443"),
+    ("dot-segments-resolved", "https://id.example.com/a/../b", "https://id.example.com/b"),
+]
+
+
+@pytest.mark.parametrize(
+    ("configured", "named"),
+    [pytest.param(configured, named, id=label) for label, configured, named in NEAR_ISSUERS128],
+)
+async def test_a_discovery_document_naming_a_near_issuer_is_refused(monkeypatch, configured, named):
+    """Briefed round 1 of #250, finding 3: a comparison after `rstrip("/")` passed every
+    test before this one."""
+    from app import error_codes
+    from app.exceptions import UnavailableError
+
+    outcome, fetched = await _discover128(monkeypatch, configured, named)
+    assert len(fetched) == 1
+    assert isinstance(outcome, UnavailableError), outcome
+    assert outcome.code == error_codes.AUTH_OIDC_PROVIDER_UNAVAILABLE
+    assert "does not name OIDC_ISSUER as its issuer" in str(outcome)
+
+
+async def test_a_dot_segment_is_fetched_resolved_and_compared_as_written(monkeypatch):
+    """The issuer keeps a dot segment as written, httpx resolves it in the URL it sends,
+    and the document is compared with the text as written: one naming that text is
+    believed, one naming the resolved path is refused (the row above). Measured by
+    briefed round 1 of #250, after the coverage record."""
+    configured = "https://id.example.com/a/../b"
+    metadata, (request,) = await _discover128(monkeypatch, configured, configured)
+    assert request.url.raw_path == b"/b/.well-known/openid-configuration"
+    assert metadata.issuer == configured
