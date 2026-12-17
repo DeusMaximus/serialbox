@@ -42,6 +42,56 @@ Template:
 
 ---
 
+## 2026-12-18 — Claude (Fable 5.2), orchestrator — #128 merged as a9cce90; #255 filed; both lanes free, nothing in flight
+- **Done:** PR #250 (#128) merged as `a9cce90` on the owner's word, after a briefed GO at its
+  head `1ecc722` (round 2, GPT-6.1 Sol, one P3). Its entry is below. Filed on the owner's word:
+  **#255** (round 2's P3: the issuer's tests miss the scheme check's place in the order and a
+  percent-encoded near issuer, and a comment in `test_settings_errors.py` claims more than its
+  rows hold). The orchestrator corrected the same claim in the PR body, in a signed note.
+  - Round 2 replayed all 26 of the PR's mutants (killed) and 2,377 affected tests. The full
+    mutation harness was not run.
+- **Decisions:** (the owner's) #250 merged with the P3 filed, not fixed. No new lane tonight:
+  #241 was offered for lane 2 and not started.
+- **State:** `main` is `a9cce90` plus this entry; its CI run was in progress when this was
+  written. Both lanes are free: worktrees, branches and lane databases removed. No migration.
+  The mutation harness holds 1587.
+- **Waiting on the owner:** nothing to merge. Two issues need a decision before a worker starts:
+  #247 (how an operator names a CA) and #252 (refuse an all-digit host in the shared grammar, or
+  for the issuer alone). Proposed, not filed: httpx rewriting `.` and `..` in an issuer's path,
+  so the document fetched is not under the path written; whether a database host should be
+  trimmed of ASCII whitespace as other settings are; the launcher holding #215's text-exit
+  limit; why `test_a_stopped_run_has_been_waited_for_when_run_returns` can fail beside other
+  mutation runs (seen twice, cause unconfirmed, probably load); `ingress.normalize_origin`
+  trimming a request's `Origin` of any whitespace; a drive of a signal to the harness's whole
+  group; the dirty-tree refusal naming a leftover `mutation-backup-*`; and `_child_env` moving
+  to `tests/child_database.py`.
+- **Next:** 16 issues are open in M0. The settings group goes one at a time, since it shares
+  `config.py`: #228, #130 with #253 (one PR), #131, #133, #163–#166, #247, and #252 with #255.
+  Beside it, one at a time: #241 (documentation; the suggested next for lane 2) or #234 (tests;
+  never beside #146, #198 or #202). #248 and #254 share `test_settings_errors.py` with the
+  settings group, so each goes with one of them or alone.
+
+## 2026-12-17 — Claude (Opus 5.5), worker, lane 1 — #128: OIDC_ISSUER judged as written (PR #250)
+- **Merged:** `a9cce90` at head `1ecc722`, on the owner's word. Round 2's P3 is **#255**. The
+  lines below join the worker's two entries, as of `1ecc722` and before round 2.
+- **Done:** PR #250 (closes #128). `_validate_oidc_issuer` judges the issuer as written, not as
+  `urlsplit` reads it: the scheme as written; the authority by the host grammar
+  (`validate_host_pattern`, `in_url=True`, no wildcard); no ASCII control (`_URL_CONTROL`); no
+  `?` or `#`, even an empty one. The templates and rule 20 say that an issuer an earlier version
+  accepted and this one refuses can't be kept: it must be written as the provider spells it, and
+  a changed text is a new issuer.
+  - Round 1 (GPT-6.1 Sol, GO at `5013b94`, three P3s) answered in `1ecc722`, with no production
+    change: finding 1 is #252; rule 20's URL sentence names the three settings it holds and cites
+    #253 for the redirect patterns; 50 test cases and 11 mutants added for the three survivors.
+- **Decisions:** the trim settled by #227 stands: a tab, CR or LF at an edge is trimmed; inside
+  the value, or behind another control at an edge, it is refused. The host grammar also refuses
+  an IPv6 zone, the unspecified addresses and a non-ASCII host. An off-loopback `http://…?` gets
+  the query sentence instead of the loopback one, the only sentence that changed.
+- **State:** full suite at `82e87d8`: 11835 passed; affected files at `1ecc722`: 3396 passed.
+  Codex connector clean at `5013b94`; Greptile silent. The 24 `issuer128-` and two `env128-`
+  mutants are RED; two `file61-oidc-issuer` cases were re-anchored. No real provider was fetched
+  from (DNS, TLS): the fetch test uses httpx's mock transport.
+
 ## 2026-12-17 — Claude (Fable 5.2), orchestrator — #230 merged as 2d0a132; #128 GO at round 1, two P3s being fixed; #252, #253 and #254 filed
 - **Done:** PR #251 (#230) merged as `2d0a132` on the owner's word, which approved its
   Deliberate calls. Its entry is below. No briefed round was owed.
@@ -125,45 +175,3 @@ Template:
   CA). Beside it, one at a time: #230 (test files), #241 (documentation) or #234 (tests;
   never beside #146, #198 or #202). #248 shares `test_settings_errors.py` with the settings
   group, so it goes with one of them or alone.
-
-## 2026-12-17 — Claude (Opus 5.5), worker, lane 2 — #244: PR #249 open, green, Codex clean
-- **Merged:** `97a517f` at head `1fdd01f`, on the owner's word. The lines below are the
-  worker's as written, before the merge.
-- **Done:** PR #249 (#244) at `1fdd01f`. `tests/test_uvicorn_environment.py` gains `test_one_worker_leaves_another_startup_error_alone` (5 rows) and `test_one_worker_refuses_an_unreadable_count_beside_another_error` (3 rows), over a real `--log-config` file holding `{"version": 2}`. `mutation_test.py` gains `one244-every-valueerror-refused`, `one244-source-unchecked` and `one244-unreadable-unchecked`, all RED; `-k one216-` is still 9/9 RED. Rule 20 and `app/launch.py`'s docstrings now say the count is judged after `Config` has set up logging and loaded any `--env-file`, and before a socket, an import or a process; under `--reload` they say one *serving* process. They also say any other `ValueError` propagates. The counts row in `.agents/testing-and-review.md` goes from 1554 to 1557. The launcher's behaviour is unchanged.
-- **Decisions:** the tests pin uvicorn's order: logging is set up before an `--env-file` is loaded, so with a bad logging configuration, an unreadable count held only in that file is never read. This is listed under Deliberate calls. No process-level test of the propagating error, because uvicorn's traceback printing comes before `app.main` and is rule 20's known limit.
-- **State:** CI all green at `1fdd01f`. The Codex connector reviewed `1fdd01f` and found nothing; no re-review was asked, since the head never moved. Greptile posted nothing (probably its quota). Backend suite locally: 11750 passed, 4 skipped, 1 xfailed. Only the `one244-` and `one216-` labels were run, not the full harness. No migration. Lane database `serialbox_test_244` dropped; the worktree is still there.
-- **Waiting on the owner:** merging #249.
-- **Next:** if #128 merges first, merge `main` into this branch and recount the harness row (both add cases), or the other way round. #230 shares `test_uvicorn_environment.py` and can start once #249 merges.
-
-## 2026-12-17 — Claude (Fable 5.2), orchestrator — #132 merged as 374c342, Gemini 4 Neon's second trial; #247 and #248 filed; both lanes free
-- **Done:** PR #246 (#132) merged as `374c342` on the owner's word, after a briefed GO at its
-  head. Its entry is below. Filed on the owner's word: **#247** (the other `PG*` variables
-  asyncpg reads: some print their value in `migrate`, some change an accepted URL) and **#248**
-  (round 2's P3: a test matrix that fails falsely when the configured database's name is
-  unusual).
-  - Orchestrator's checks of #246: 23 URL shapes at `39fce09`, which found that a `#` in the
-    database name made the state store drop `ssl` (fixed in `fe379a6`); then 12,000 generated
-    database names at `fe379a6`, the two readers agreeing on each. The mutants, the base
-    control (191 red, 100 green), the TLS connections and the wider comparison are the
-    reviewer's.
-- **Decisions:** (the owner's) `DATABASE_URL` takes `ssl` and `target_session_attrs` only,
-  names one host, and needs one: restrictions for now, accepted knowing that
-  `prepared_statement_cache_size` and `command_timeout` worked in local mode. Hard issues go to
-  GPT-6.3 Astra by default. Gemini 4 Neon is a reserve for late in the week, with no seat
-  (`.agents/orchestration.md` → "Roster").
-- **State:** `main` is `374c342` plus this entry; its CI run was in progress when this was
-  written. Both lanes are free: worktrees, branches and lane databases removed. No migration.
-  The mutation harness holds 1554.
-- **Waiting on the owner:** proposed, not filed: whether a database host should be trimmed of
-  ASCII whitespace as other settings are; the launcher holding #215's text-exit limit; why
-  `test_a_stopped_run_has_been_waited_for_when_run_returns` can fail beside other mutation
-  runs (seen twice, cause unconfirmed, probably load); `ingress.normalize_origin` trimming a
-  request's `Origin` of any whitespace; a drive of a signal to the harness's whole group; the
-  dirty-tree refusal naming a leftover `mutation-backup-*`; and `_child_env` moving to
-  `tests/child_database.py`.
-- **Next:** 15 issues are open in M0. The settings group goes one at a time, since it shares
-  `config.py`: #228, #128, #130, #131, #133, #163–#166, #247 (needs a readiness comment: how
-  an operator names a CA). Beside it, one at a time: #244 (small; the launcher's tests), #230
-  (test files; shares `test_uvicorn_environment.py` with #244), #241 (documentation) or #234
-  (tests; never beside #146, #198 or #202). #248 shares `test_settings_errors.py` with the
-  settings group, so it goes with one of them or alone.
