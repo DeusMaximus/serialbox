@@ -12184,12 +12184,13 @@ _CRED132 = f"{_T61}test_a_startup_refusal_never_quotes_a_credential"
 _LIVE132 = (
     f"{_T61}test_live_engine_and_oauth_state_store_connect_with_admitted_query_and_bad_pgport"
 )
+_GUARD132 = f"{_T61}test_child_reaches_configured_catches_steering_queries"
 _URL132 = "tests/test_database_url.py::"
 _K132 = (
     "(test_settings_errors and (database_url_query or no_authority_host "
     "or postgres_db_refuses_question_mark or quotes_nothing_of_the_value "
     "or never_quotes_a_credential or names_only_a_file "
-    "or live_engine_and_oauth_state_store)) "
+    "or live_engine_and_oauth_state_store or child_reaches_configured_catches_steering_queries)) "
     "or (test_database_url and (agree_on_every or combined_query "
     "or special_database_names or falls_back_to_pghost_or_pgport "
     "or create_pool_passes_explicit_port))"
@@ -12457,6 +12458,74 @@ CASES += [
         (
             f"{_URL132}test_oauth_state_store_create_pool_passes_explicit_port",
             _LIVE132,
+        ),
+    ),
+    # Round-1 P3: every branch of `_child_reaches_configured` in `tests/test_settings_errors.py`.
+    (
+        "dbquery132-child-guard-conservative-keys-unchecked",
+        _ROWS178,
+        '        if any(key in query for key in ("service", "servicefile", "dsn")):\n',
+        "        if False:\n",
+        _K132,
+        (
+            f"{_GUARD132}[url-service-query]",
+            f"{_GUARD132}[url-servicefile-query]",
+            f"{_GUARD132}[url-dsn-query]",
+            f"{_GUARD132}[pgdb-service-query]",
+        ),
+    ),
+    (
+        "dbquery132-child-guard-steering-names-unchecked",
+        _ROWS178,
+        "            if any(as_postgres_reads(v) in CONFIGURED for v in values):\n",
+        "            if False:\n",
+        _K132,
+        (
+            f"{_GUARD132}[url-configured-database-query]",
+            f"{_GUARD132}[url-repeated-database-configured-second]",
+            f"{_GUARD132}[url-encoded-database-value]",
+            f"{_GUARD132}[pgdb-configured-database-query]",
+        ),
+    ),
+    (
+        "dbquery132-child-guard-url-path-unchecked",
+        _ROWS178,
+        '            if reaches_the_configured({**env, "DATABASE_URL": stripped}):\n',
+        "            if False:\n",
+        _K132,
+        (f"{_GUARD132}[url-configured-path-harmless-query]",),
+    ),
+    (
+        "dbquery132-child-guard-url-query-unchecked",
+        _ROWS178,
+        "            return _query_steers(dict(url.query))\n",
+        "            return False\n",
+        _K132,
+        (
+            f"{_GUARD132}[url-configured-database-query]",
+            f"{_GUARD132}[url-service-query]",
+        ),
+    ),
+    (
+        "dbquery132-child-guard-postgres-db-head-unchecked",
+        _ROWS178,
+        '        if reaches_the_configured({**env, "POSTGRES_DB": head}):\n',
+        "        if False:\n",
+        _K132,
+        (
+            f"{_GUARD132}[pgdb-configured-head-harmless-query]",
+            f"{_GUARD132}[pgdb-empty-head-configured-user]",
+        ),
+    ),
+    (
+        "dbquery132-child-guard-postgres-db-query-unchecked",
+        _ROWS178,
+        "        return _query_steers(dict(probe.query))\n",
+        "        return False\n",
+        _K132,
+        (
+            f"{_GUARD132}[pgdb-configured-database-query]",
+            f"{_GUARD132}[pgdb-service-query]",
         ),
     ),
 ]

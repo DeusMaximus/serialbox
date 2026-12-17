@@ -3366,3 +3366,234 @@ async def test_live_engine_and_oauth_state_store_connect_with_admitted_query_and
         assert await store.count_live("mcp-oauth-proxy-clients") == 0
     finally:
         await store.close()
+
+
+# --- #132 round-1 P3: direct matrix holding `_child_reaches_configured` ----------------
+#
+# `_child_reaches_configured` lets `#132`'s query-refusal rows run their child processes
+# without relaxing `tests/child_database.py`'s conservative contract (#178). These rows
+# assert the helper's boolean directly — no subprocess, no connection, and independent of
+# `Settings` refusing any query so the guard holds on unfixed `main` too.
+
+from tests.child_database import CONFIGURED as _CHILD_CONFIGURED  # noqa: E402
+from tests.conftest import _configured_url as _CHILD_CONFIGURED_URL  # noqa: E402
+from tests.conftest import as_postgres_reads as _CHILD_AS_PG  # noqa: E402
+
+_GUARD_BASE = "postgresql+asyncpg://u:p@db.example:5432/"
+_GUARD_CONFIGURED = _CHILD_CONFIGURED_URL.database
+_GUARD_OTHER = "serialbox_132_child_guard_other"
+_GUARD_ENCODED = f"%{ord(_GUARD_CONFIGURED[0]):02x}{_GUARD_CONFIGURED[1:]}"
+assert _GUARD_CONFIGURED and _CHILD_AS_PG(_GUARD_CONFIGURED) in _CHILD_CONFIGURED
+assert _CHILD_AS_PG(_GUARD_OTHER) not in _CHILD_CONFIGURED
+
+CHILD_QUERY_GUARD_ROWS = [
+    # Explicit DATABASE_URL carrying a query.
+    (
+        "url-safe-port-query",
+        {"DATABASE_URL": f"{_GUARD_BASE}{_GUARD_OTHER}?port=placeholder-key"},
+        False,
+    ),
+    ("url-safe-ssl-query", {"DATABASE_URL": f"{_GUARD_BASE}{_GUARD_OTHER}?ssl=disable"}, False),
+    (
+        "url-safe-database-query",
+        {"DATABASE_URL": f"{_GUARD_BASE}{_GUARD_OTHER}?database={_GUARD_OTHER}"},
+        False,
+    ),
+    (
+        "url-safe-dbname-query",
+        {"DATABASE_URL": f"{_GUARD_BASE}{_GUARD_OTHER}?dbname={_GUARD_OTHER}"},
+        False,
+    ),
+    (
+        "url-safe-user-query",
+        {"DATABASE_URL": f"{_GUARD_BASE}{_GUARD_OTHER}?user={_GUARD_OTHER}"},
+        False,
+    ),
+    (
+        "url-configured-path-harmless-query",
+        {"DATABASE_URL": f"{_GUARD_BASE}{_GUARD_CONFIGURED}?ssl=disable"},
+        True,
+    ),
+    (
+        "url-configured-database-query",
+        {"DATABASE_URL": f"{_GUARD_BASE}{_GUARD_OTHER}?database={_GUARD_CONFIGURED}"},
+        True,
+    ),
+    (
+        "url-configured-dbname-query",
+        {"DATABASE_URL": f"{_GUARD_BASE}{_GUARD_OTHER}?dbname={_GUARD_CONFIGURED}"},
+        True,
+    ),
+    (
+        "url-configured-user-query",
+        {"DATABASE_URL": f"{_GUARD_BASE}{_GUARD_OTHER}?user={_GUARD_CONFIGURED}"},
+        True,
+    ),
+    (
+        "url-repeated-database-configured-second",
+        {
+            "DATABASE_URL": (
+                f"{_GUARD_BASE}{_GUARD_OTHER}?database={_GUARD_OTHER}&database={_GUARD_CONFIGURED}"
+            )
+        },
+        True,
+    ),
+    (
+        "url-repeated-database-configured-first",
+        {
+            "DATABASE_URL": (
+                f"{_GUARD_BASE}{_GUARD_OTHER}?database={_GUARD_CONFIGURED}&database={_GUARD_OTHER}"
+            )
+        },
+        True,
+    ),
+    (
+        "url-repeated-dbname-configured",
+        {
+            "DATABASE_URL": (
+                f"{_GUARD_BASE}{_GUARD_OTHER}?dbname={_GUARD_OTHER}&dbname={_GUARD_CONFIGURED}"
+            )
+        },
+        True,
+    ),
+    (
+        "url-repeated-user-configured",
+        {
+            "DATABASE_URL": (
+                f"{_GUARD_BASE}{_GUARD_OTHER}?user={_GUARD_OTHER}&user={_GUARD_CONFIGURED}"
+            )
+        },
+        True,
+    ),
+    (
+        "url-encoded-database-value",
+        {"DATABASE_URL": f"{_GUARD_BASE}{_GUARD_OTHER}?database={_GUARD_ENCODED}"},
+        True,
+    ),
+    (
+        "url-encoded-database-key",
+        {"DATABASE_URL": f"{_GUARD_BASE}{_GUARD_OTHER}?%64atabase={_GUARD_CONFIGURED}"},
+        True,
+    ),
+    ("url-service-query", {"DATABASE_URL": f"{_GUARD_BASE}{_GUARD_OTHER}?service=prod"}, True),
+    (
+        "url-servicefile-query",
+        {"DATABASE_URL": f"{_GUARD_BASE}{_GUARD_OTHER}?servicefile=/tmp/pg_service.conf"},
+        True,
+    ),
+    (
+        "url-dsn-query",
+        {
+            "DATABASE_URL": f"{_GUARD_BASE}{_GUARD_OTHER}?dsn=postgresql://u:p@db:5432/{_GUARD_OTHER}"
+        },
+        True,
+    ),
+    ("url-unreadable", {"DATABASE_URL": "not a url"}, False),
+    (
+        "url-unreadable-port",
+        {"DATABASE_URL": f"postgresql+asyncpg://u:p@db:port/{_GUARD_CONFIGURED}"},
+        False,
+    ),
+    # Assembled POSTGRES_DB carrying `?` (DATABASE_URL blank).
+    (
+        "pgdb-safe-port-query",
+        {"DATABASE_URL": "", "POSTGRES_DB": f"{_GUARD_OTHER}?port=placeholder-key"},
+        False,
+    ),
+    (
+        "pgdb-safe-database-query",
+        {"DATABASE_URL": "", "POSTGRES_DB": f"{_GUARD_OTHER}?database={_GUARD_OTHER}"},
+        False,
+    ),
+    (
+        "pgdb-configured-head-harmless-query",
+        {"DATABASE_URL": "", "POSTGRES_DB": f"{_GUARD_CONFIGURED}?port=placeholder-key"},
+        True,
+    ),
+    (
+        "pgdb-empty-head-configured-user",
+        {
+            "DATABASE_URL": "",
+            "POSTGRES_DB": "?port=placeholder-key",
+            "POSTGRES_USER": _GUARD_CONFIGURED,
+        },
+        True,
+    ),
+    (
+        "pgdb-configured-database-query",
+        {"DATABASE_URL": "", "POSTGRES_DB": f"{_GUARD_OTHER}?database={_GUARD_CONFIGURED}"},
+        True,
+    ),
+    (
+        "pgdb-configured-dbname-query",
+        {"DATABASE_URL": "", "POSTGRES_DB": f"{_GUARD_OTHER}?dbname={_GUARD_CONFIGURED}"},
+        True,
+    ),
+    (
+        "pgdb-configured-user-query",
+        {"DATABASE_URL": "", "POSTGRES_DB": f"{_GUARD_OTHER}?user={_GUARD_CONFIGURED}"},
+        True,
+    ),
+    (
+        "pgdb-repeated-database-configured",
+        {
+            "DATABASE_URL": "",
+            "POSTGRES_DB": f"{_GUARD_OTHER}?database={_GUARD_OTHER}&database={_GUARD_CONFIGURED}",
+        },
+        True,
+    ),
+    (
+        "pgdb-repeated-dbname-configured",
+        {
+            "DATABASE_URL": "",
+            "POSTGRES_DB": f"{_GUARD_OTHER}?dbname={_GUARD_OTHER}&dbname={_GUARD_CONFIGURED}",
+        },
+        True,
+    ),
+    (
+        "pgdb-encoded-database-value",
+        {"DATABASE_URL": "", "POSTGRES_DB": f"{_GUARD_OTHER}?database={_GUARD_ENCODED}"},
+        True,
+    ),
+    (
+        "pgdb-encoded-database-key",
+        {"DATABASE_URL": "", "POSTGRES_DB": f"{_GUARD_OTHER}?%64atabase={_GUARD_CONFIGURED}"},
+        True,
+    ),
+    (
+        "pgdb-service-query",
+        {"DATABASE_URL": "", "POSTGRES_DB": f"{_GUARD_OTHER}?service=prod"},
+        True,
+    ),
+    (
+        "pgdb-servicefile-query",
+        {"DATABASE_URL": "", "POSTGRES_DB": f"{_GUARD_OTHER}?servicefile=/tmp/pg_service.conf"},
+        True,
+    ),
+    (
+        "pgdb-dsn-query",
+        {
+            "DATABASE_URL": "",
+            "POSTGRES_DB": f"{_GUARD_OTHER}?dsn=postgresql://u:p@db:5432/{_GUARD_OTHER}",
+        },
+        True,
+    ),
+    # Non-query delegation to `tests/child_database.py`.
+    ("plain-url-configured", {"DATABASE_URL": f"{_GUARD_BASE}{_GUARD_CONFIGURED}"}, True),
+    ("plain-url-safe", {"DATABASE_URL": f"{_GUARD_BASE}{_GUARD_OTHER}"}, False),
+    ("plain-pgdb-configured", {"DATABASE_URL": "", "POSTGRES_DB": _GUARD_CONFIGURED}, True),
+    ("plain-pgdb-safe", {"DATABASE_URL": "", "POSTGRES_DB": _GUARD_OTHER}, False),
+    ("no-database-url", {}, True),
+]
+
+
+@pytest.mark.parametrize(
+    ("env", "reaches"),
+    [pytest.param(env, reaches, id=label) for label, env, reaches in CHILD_QUERY_GUARD_ROWS],
+)
+def test_child_reaches_configured_catches_steering_queries(env, reaches):
+    """Round-1 P3: `_child_reaches_configured` flags every configured-database path or
+    steering query parameter (`database`, `dbname`, `user`, repeated, encoded, `service`,
+    `servicefile`, `dsn`) across explicit `DATABASE_URL` and `POSTGRES_DB` without
+    launching a child process or connecting."""
+    assert _child_reaches_configured(env) is reaches
