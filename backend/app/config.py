@@ -217,6 +217,22 @@ def _origin_authority(value: str) -> str | None:
     return rest.rstrip("/")
 
 
+def _url_authority(value: str) -> str | None:
+    """An http(s) URL's authority as it was written (#128): `_origin_authority`'s text up
+    to the first `/`, `?` or `#`, where a path, a query or a fragment begins, or None when
+    the value does not start with `http://` or `https://`. An issuer may have a path, so
+    the host grammar is handed the authority alone, never `urlsplit`'s reading of it."""
+    rest = _origin_authority(value)
+    return None if rest is None else re.split(r"[/?#]", rest, maxsplit=1)[0]
+
+
+#: What no URL the server fetches may hold (#128): ASCII's controls, a tab, a carriage
+#: return and a newline among them, and DEL. httpx refuses each in any part of a URL, so
+#: an issuer whose path held one was accepted at start and its discovery document could
+#: never be fetched; and `urlsplit` drops a tab, a carriage return and a newline anywhere.
+_URL_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
 #: WEB_PORT's one refusal, for every way its value fails (#61), and POSTGRES_PORT's (#127).
 _WEB_PORT_RULE = f"WEB_PORT is a port {PORT_RULE}"
 _POSTGRES_PORT_RULE = f"POSTGRES_PORT is a port {PORT_RULE}"
@@ -622,10 +638,31 @@ class Settings(BaseSettings):
             raise ValueError("OIDC_ISSUER carries no credentials")
         if not _port_is_valid(parsed):
             raise ValueError("OIDC_ISSUER has an invalid port")
-        if parsed.query or parsed.fragment:
+        # An empty one too (#128): `https://id.example.com?` has no query to `urlsplit`,
+        # and the discovery URL built from it (`…?/.well-known/…`) puts the document's
+        # path in a query.
+        if "?" in value or "#" in value:
             raise ValueError("OIDC_ISSUER carries no query or fragment")
         if parsed.scheme == "http" and not is_loopback_host(parsed.hostname):
             raise ValueError("OIDC_ISSUER must be https unless the provider is on loopback")
+        # The value as written is what is kept, compared by string with every stored
+        # binding and the provider's own document (#101), and fetched: so the scheme, the
+        # host and the path are judged as written, after #61's refusals, whose sentences
+        # and order are unchanged (#128). `urlsplit` drops a tab, a carriage return and a
+        # newline anywhere and the controls in front of the scheme before it reads, so
+        # the host it reports, and the scheme, are not always the text that was written.
+        authority = _url_authority(value)
+        if authority is None:
+            raise ValueError(refusal)
+        validate_host_pattern(
+            authority, where="OIDC_ISSUER's host", allow_wildcard=False, in_url=True
+        )
+        # What is left of a control is in the path, which is otherwise free (#128).
+        if _URL_CONTROL.search(value):
+            raise ValueError(
+                "OIDC_ISSUER's path holds a control character (a tab or a line break among "
+                "them), which no URL carries"
+            )
         return value
 
     @field_validator("mcp_oauth_signing_key")

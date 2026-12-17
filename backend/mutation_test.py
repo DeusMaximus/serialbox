@@ -12530,6 +12530,170 @@ CASES += [
     ),
 ]
 
+# --- #128: OIDC_ISSUER is judged as written: its scheme as written, its authority by the
+# host grammar (`in_url`), its path for the controls httpx refuses, and no `?` or `#`, not
+# even an empty one, after #61's refusals. Held by tests/test_settings_errors.py: the
+# refused rows, the ordinary issuers kept as written, the discovery URL the provider
+# fetches, and the quote-nothing checks over the new refusals; and the templates' sentence
+# by tests/test_release_artifacts.py. One mutant for each place the issuer is judged or
+# kept, and one for each new refusal quoting its value.
+_JUDGED128 = f"{_T61}test_an_issuer_is_judged_as_written"
+_KEPT128 = f"{_T61}test_an_ordinary_issuer_is_accepted_and_kept_as_written"
+_FETCHED128 = f"{_T61}test_the_discovery_url_fetched_is_the_issuer_as_judged"
+_K128 = (
+    "test_settings_errors and (judged_as_written or kept_as_written "
+    "or discovery_url_fetched or quotes_nothing_of_the_value or never_quotes_a_credential)"
+)
+_HOST_CALL128 = (
+    "        validate_host_pattern(\n"
+    '            authority, where="OIDC_ISSUER\'s host", allow_wildcard=False, in_url=True\n'
+    "        )\n"
+)
+_SCHEME128 = (
+    "        authority = _url_authority(value)\n"
+    "        if authority is None:\n"
+    "            raise ValueError(refusal)\n"
+)
+_PATH_RAISE128 = '                "them), which no URL carries"\n            )\n'
+CASES += [
+    (
+        "issuer128-host-unjudged",
+        _CONFIG61,
+        _HOST_CALL128,
+        "",
+        _K128,
+        (f"{_JUDGED128}[tab-in-host]", f"{_JUDGED128}[wildcard]"),
+    ),
+    (
+        "issuer128-judges-urlsplits-host",
+        _CONFIG61,
+        _HOST_CALL128,
+        _HOST_CALL128.replace("authority, where", "parsed.hostname, where"),
+        _K128,
+        (f"{_JUDGED128}[tab-in-host]", f"{_JUDGED128}[empty-port]"),
+    ),
+    (
+        "issuer128-host-wildcard-admitted",
+        _CONFIG61,
+        _HOST_CALL128,
+        _HOST_CALL128.replace("allow_wildcard=False", "allow_wildcard=True"),
+        _K128,
+        (f"{_JUDGED128}[wildcard]",),
+    ),
+    (
+        "issuer128-authority-takes-the-path",
+        _CONFIG61,
+        '    return None if rest is None else re.split(r"[/?#]", rest, maxsplit=1)[0]\n',
+        "    return rest\n",
+        _K128,
+        (f"{_KEPT128}[realm]", f"{_FETCHED128}[realm]"),
+    ),
+    (
+        "issuer128-scheme-as-urlsplit-reads-it",
+        _CONFIG61,
+        _SCHEME128,
+        "        authority = _url_authority(value) or parsed.netloc\n",
+        _K128,
+        (f"{_JUDGED128}[c0-before-scheme]", f"{_JUDGED128}[tab-in-scheme]"),
+    ),
+    (
+        "issuer128-path-unjudged",
+        _CONFIG61,
+        "        if _URL_CONTROL.search(value):\n",
+        "        if False:\n",
+        _K128,
+        (f"{_JUDGED128}[tab-in-path]", f"{_JUDGED128}[c0-in-path]"),
+    ),
+    (
+        "issuer128-path-dropped-characters-only",
+        _CONFIG61,
+        '_URL_CONTROL = re.compile(r"[\\x00-\\x1f\\x7f]")\n',
+        '_URL_CONTROL = re.compile(r"[\\t\\r\\n]")\n',
+        _K128,
+        (f"{_JUDGED128}[c0-in-path]", f"{_JUDGED128}[del-in-path]"),
+    ),
+    (
+        "issuer128-empty-query-admitted",
+        _CONFIG61,
+        '        if "?" in value or "#" in value:\n',
+        "        if parsed.query or parsed.fragment:\n",
+        _K128,
+        (f"{_JUDGED128}[empty-query]", f"{_JUDGED128}[empty-fragment]"),
+    ),
+    (
+        "issuer128-kept-as-urlsplit-reads-it",
+        _CONFIG61,
+        _PATH_RAISE128 + "        return value\n",
+        _PATH_RAISE128 + "        return parsed.geturl()\n",
+        _K128,
+        (f"{_KEPT128}[upper-case]", f"{_FETCHED128}[upper-case]"),
+    ),
+    (
+        "issuer128-discovery-url-normalised",
+        ROOT / "app/services/oidc.py",
+        '        return self.issuer.rstrip("/") + _DISCOVERY\n',
+        '        return self.issuer.rstrip("/").lower() + _DISCOVERY\n',
+        _K128,
+        (f"{_FETCHED128}[upper-case]",),
+    ),
+    # Each new refusal quoting its value.
+    (
+        "issuer128-echo-scheme",
+        _CONFIG61,
+        _SCHEME128,
+        _SCHEME128.replace("ValueError(refusal)", 'ValueError(f"{refusal}, not {value}")'),
+        _K128,
+        (
+            f"{_NOTHING61}[oidc-issuer-scheme-as-written]",
+            f"{_QUOTES61}[oidc-issuer-c0-before-scheme]",
+        ),
+    ),
+    (
+        "issuer128-echo-host",
+        _CONFIG61,
+        _HOST_CALL128,
+        _HOST_CALL128.replace(
+            'where="OIDC_ISSUER\'s host"', 'where=f"OIDC_ISSUER\'s host {value}"'
+        ),
+        _K128,
+        (
+            f"{_NOTHING61}[oidc-issuer-host-grammar]",
+            f"{_QUOTES61}[oidc-issuer-tab-in-host]",
+            f"{_JUDGED128}[wildcard]",
+        ),
+    ),
+    (
+        "issuer128-echo-path",
+        _CONFIG61,
+        '                "them), which no URL carries"\n',
+        '                f"them), which no URL carries: {value}"\n',
+        _K128,
+        (
+            f"{_NOTHING61}[oidc-issuer-path-control]",
+            f"{_QUOTES61}[oidc-issuer-tab-in-path]",
+        ),
+    ),
+    # The templates' sentence on an issuer an earlier version accepted.
+    (
+        "env128-source-earlier-version-dropped",
+        _SOURCE_ENV,
+        " A value an earlier version accepted and this one refuses (a\n"
+        "# control character, a wildcard or non-ASCII host, an IPv6 zone) cannot be kept:\n"
+        "# written as the provider spells it, a changed text is a new issuer, as below.",
+        "",
+        f"{_WARNED} and OIDC_ISSUER and source",
+    ),
+    (
+        "env128-release-earlier-version-dropped",
+        _RELEASE_ENV,
+        "# A value an earlier version accepted and this one refuses (a control character, a\n"
+        "# wildcard or non-ASCII host, an IPv6 zone) cannot be kept: written as the provider\n"
+        "# spells it, a changed text is a new issuer.\n",
+        "",
+        f"{_WARNED} and OIDC_ISSUER and bundle",
+    ),
+]
+
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.
 TEST_FILES = ["tests"]

@@ -205,6 +205,11 @@ STARTUP_REFUSALS = {
         "DATABASE_URL": "postgresql+asyncpg://u:pw@db:5432/x?ssl=placeholder-key"
     },
     "postgres-db-query": {"POSTGRES_DB": "x?port=placeholder-key"},
+    # #128: the issuer's scheme, host and path are judged as written, after #61's
+    # refusals. The host is the issue's own reproduction.
+    "oidc-issuer-scheme-as-written": {"OIDC_ISSUER": "\x01https://id.example.com"},
+    "oidc-issuer-host-grammar": {"OIDC_ISSUER": "https://x.home\t.arpa"},
+    "oidc-issuer-path-control": {"OIDC_ISSUER": "https://id.example.com/re\talm"},
 }
 
 #: A file named in prose: the whole path token around a configuration file's suffix,
@@ -371,6 +376,12 @@ CREDENTIALS = [
     # and the web image's startup script quoted it when it refused it.
     ("trusted-proxies-zone", {"TRUSTED_PROXIES": f"10.0.0.1,fe80::1%{WORD}"}),
     ("web-port-userinfo", {"WEB_PORT": f"u:{WORD}@8080"}),
+    # #128: the issuer's own new refusals, each reached with the credential in the value.
+    ("oidc-issuer-c0-before-scheme", {"OIDC_ISSUER": f"\x01https://{WORD}.example"}),
+    ("oidc-issuer-tab-in-host", {"OIDC_ISSUER": f"https://{WORD}\t.example"}),
+    ("oidc-issuer-wildcard-host", {"OIDC_ISSUER": f"https://*.{WORD}.example"}),
+    ("oidc-issuer-tab-in-path", {"OIDC_ISSUER": f"https://id.example.com/{WORD}\t/x"}),
+    ("oidc-issuer-empty-query", {"OIDC_ISSUER": f"https://id.example.com/{WORD}?"}),
     ("auth-mode-userinfo", {"AUTH_MODE": f"u:{WORD}@oidc"}),
 ]
 
@@ -3597,3 +3608,205 @@ def test_child_reaches_configured_catches_steering_queries(env, reaches):
     `servicefile`, `dsn`) across explicit `DATABASE_URL` and `POSTGRES_DB` without
     launching a child process or connecting."""
     assert _child_reaches_configured(env) is reaches
+
+
+# --- #128: OIDC_ISSUER is judged as written ---------------------------------------------
+#
+# `urlsplit` drops a tab, a carriage return and a newline anywhere in a value, and the
+# controls before its scheme, before it reads: so the host #61's checks approved was not
+# always the text written, and the text written is what is kept, compared by string with
+# every binding and with the provider's document (#101), and fetched. The issuer's scheme
+# is judged as written, its authority by the host grammar (`in_url`, as PUBLIC_BASE_URL's
+# since #110), its path for the controls httpx refuses, after #61's refusals, whose
+# sentences and order are unchanged. ASCII's six whitespace characters at either edge are
+# trimmed (#227), and the trimmed text is what is judged and kept.
+
+_HOST128 = "OIDC_ISSUER's host"
+_HOST_CHARACTER128 = f"{_HOST128} holds a character no host does"
+_NOT_A_URL128 = "OIDC_ISSUER must be an absolute http:// or https:// URL"
+_PATH128 = "OIDC_ISSUER's path holds a control character"
+_QUERY128 = "OIDC_ISSUER carries no query or fragment"
+
+#: (label, value, the sentence that must speak). Literal: nothing the code computes
+#: decides a row. The dropped characters in each part, then the narrowings the host
+#: grammar brings beyond them, each accepted by `main` before #128.
+ISSUERS_REFUSED128 = [
+    # A tab, a carriage return and a newline in the host, in the path, inside the scheme
+    # and its separator, and behind another control at an edge, where no trim reaches it.
+    ("tab-in-host", "https://x.home\t.arpa", _HOST_CHARACTER128),
+    ("cr-in-host", "https://id.exa\rmple.com", _HOST_CHARACTER128),
+    ("lf-in-host", "https://id.exa\nmple.com", _HOST_CHARACTER128),
+    ("tab-ending-host", "https://id.example.com\t/realm", _HOST_CHARACTER128),
+    ("tab-in-path", "https://id.example.com/re\talm", _PATH128),
+    ("cr-in-path", "https://id.example.com/re\ralm", _PATH128),
+    ("lf-in-path", "https://id.example.com/realm\n/x", _PATH128),
+    ("tab-in-scheme", "ht\ttps://id.example.com", _NOT_A_URL128),
+    ("tab-in-separator", "https:/\t/id.example.com", _NOT_A_URL128),
+    ("c0-then-tab-before-scheme", "\x01\thttps://id.example.com", _NOT_A_URL128),
+    ("c0-then-lf-before-scheme", "\x01\nhttps://id.example.com", _NOT_A_URL128),
+    ("tab-after-c0-at-the-end", "https://id.example.com/realm\t\x01", _PATH128),
+    # Another control: before the scheme, after the host, in the path.
+    ("c0-before-scheme", "\x01https://id.example.com", _NOT_A_URL128),
+    ("c0-after-host", "https://id.example.com\x01", _HOST_CHARACTER128),
+    ("c0-in-path", "https://id.example.com/re\x01alm", _PATH128),
+    ("del-in-path", "https://id.example.com/re\x7falm", _PATH128),
+    # The grammar's narrowings.
+    ("space-in-host", "https://id ex.example.com", _HOST_CHARACTER128),
+    ("wildcard", "https://*.example.com", f"{_HOST128} may not be a wildcard"),
+    ("bang", "https://d!b.example.com", _HOST_CHARACTER128),
+    ("backslash", "https://id.example.com\\realm", _HOST_CHARACTER128),
+    ("non-ascii", "https://id\u00e9.example.com", _HOST_CHARACTER128),
+    ("ipv6-zone", "https://[fe80::1%25eth0]", _HOST_CHARACTER128),
+    (
+        "long-label",
+        f"https://{'a' * 64}.example.com",
+        f"{_HOST128} is longer than a DNS name may be",
+    ),
+    ("unspecified-v4", "https://0.0.0.0", f"{_HOST128} is an unspecified address"),
+    ("unspecified-v6", "https://[::]", f"{_HOST128} is an unspecified address"),
+    ("empty-port", "https://id.example.com:", f"{_HOST128} has a port that is not a"),
+    ("two-dots", "https://id.example.com..", f"{_HOST128} is not a host name"),
+    ("leading-dot", "https://.id.example.com", f"{_HOST128} is not a host name"),
+    ("leading-hyphen", "https://-id.example.com", f"{_HOST128} is not a host name"),
+    # An empty query or fragment: `urlsplit` reads none, and the discovery URL built
+    # after it would put the document's path in a query.
+    ("empty-query", "https://id.example.com?", _QUERY128),
+    ("empty-fragment", "https://id.example.com#", _QUERY128),
+    ("empty-query-after-path", "https://id.example.com/realm?", _QUERY128),
+]
+
+
+@pytest.mark.parametrize(
+    ("value", "rule"),
+    [pytest.param(value, rule, id=label) for label, value, rule in ISSUERS_REFUSED128],
+)
+def test_an_issuer_is_judged_as_written(monkeypatch, value, rule):
+    """Each accepted by `main` (#128). The issuer's own rule speaks, alone, as a value
+    error of the server's, and the refusal quotes nothing of the value: the host
+    grammar's sentences name `OIDC_ISSUER's host`, never the host."""
+    refused = _refused(monkeypatch, {"OIDC_ISSUER": value})
+    (error,) = refused.errors(include_input=False)
+    assert error["loc"] == ("oidc_issuer",)
+    assert error["msg"].startswith(f"Value error, {rule}"), error["msg"]
+    text = FOOTER.sub("", str(refused))
+    for stretch in (value, value.strip(), value[:12], value[-8:]):
+        if len(stretch.strip()) > 3 and stretch not in ("https://", "http://"):
+            assert stretch not in text
+
+
+#: (label, the value as an operator writes it, the issuer kept, the host httpx fetches
+#: from). Ordinary issuers, each accepted before #128 and after it, kept exactly as
+#: written, trimmed of ASCII's six whitespace characters at the edges and nothing else.
+ISSUERS_KEPT128 = [
+    ("bare", "https://id.example.com", "https://id.example.com", "id.example.com"),
+    ("trailing-slash", "https://id.example.com/", "https://id.example.com/", "id.example.com"),
+    (
+        "realm",
+        "https://id.example.com/realms/x",
+        "https://id.example.com/realms/x",
+        "id.example.com",
+    ),
+    ("upper-case", "HTTPS://ID.Example.COM", "HTTPS://ID.Example.COM", "id.example.com"),
+    ("default-port", "https://id.example.com:443", "https://id.example.com:443", "id.example.com"),
+    (
+        "other-port",
+        "https://id.example.com:8443/r",
+        "https://id.example.com:8443/r",
+        "id.example.com",
+    ),
+    ("root-dot", "https://id.example.com.", "https://id.example.com.", "id.example.com."),
+    ("underscore", "https://my_idp", "https://my_idp", "my_idp"),
+    (
+        "punycode",
+        "https://xn--bcher-kva.example",
+        "https://xn--bcher-kva.example",
+        "xn--bcher-kva.example",
+    ),
+    ("ipv4", "https://192.0.2.10/realm", "https://192.0.2.10/realm", "192.0.2.10"),
+    ("ipv6", "https://[2001:db8::10]:8443", "https://[2001:db8::10]:8443", "2001:db8::10"),
+    ("loopback-name", "http://localhost:8080", "http://localhost:8080", "localhost"),
+    ("loopback-v4", "http://127.0.0.1:8080/r", "http://127.0.0.1:8080/r", "127.0.0.1"),
+    ("loopback-v6", "http://[::1]:8080", "http://[::1]:8080", "::1"),
+    (
+        "at-in-path",
+        "https://id.example.com/realms/a@example.com",
+        "https://id.example.com/realms/a@example.com",
+        "id.example.com",
+    ),
+    # The path is otherwise free: a space in it is the operator's to write (#128).
+    (
+        "space-in-path",
+        "https://id.example.com/re alm",
+        "https://id.example.com/re alm",
+        "id.example.com",
+    ),
+    # ASCII's six at the edges are trimmed (#227), a tab, a carriage return and a
+    # newline among them, and the trimmed text is what is judged and kept.
+    ("tab-before", "\thttps://id.example.com", "https://id.example.com", "id.example.com"),
+    (
+        "lf-after",
+        "https://id.example.com/realm\r\n",
+        "https://id.example.com/realm",
+        "id.example.com",
+    ),
+    ("tab-after-slash", "https://id.example.com/\t", "https://id.example.com/", "id.example.com"),
+]
+_KEPT128 = [
+    pytest.param(value, kept, host, id=label) for label, value, kept, host in ISSUERS_KEPT128
+]
+
+
+def _issuer_settings(monkeypatch, value: str) -> Settings:
+    for key, setting in {
+        **SECRETS,
+        **OIDC,
+        "OIDC_ISSUER": value,
+        "PUBLIC_BASE_URL": "https://serialbox.example",
+    }.items():
+        monkeypatch.setenv(key, setting)
+    return Settings(_env_file=None)
+
+
+@pytest.mark.parametrize(("value", "kept", "host"), _KEPT128)
+def test_an_ordinary_issuer_is_accepted_and_kept_as_written(monkeypatch, value, kept, host):
+    assert _issuer_settings(monkeypatch, value).oidc_issuer == kept
+
+
+@pytest.mark.parametrize(("value", "kept", "host"), _KEPT128)
+async def test_the_discovery_url_fetched_is_the_issuer_as_judged(monkeypatch, value, kept, host):
+    """The discovery URL is built from exactly the text that was judged and kept (#128):
+    the provider fetches `<issuer>/.well-known/openid-configuration` from the host the
+    grammar judged, and the document naming that text as its issuer is believed. Read
+    from httpx's own request, so the URL compared is the one the transport was handed."""
+    import httpx
+
+    from app.services.oidc import OidcProvider
+
+    settings = _issuer_settings(monkeypatch, value)
+    fetched: list[httpx.Request] = []
+
+    def provider(request: httpx.Request) -> httpx.Response:
+        fetched.append(request)
+        endpoint = "https://id.example.com/endpoint"
+        return httpx.Response(
+            200,
+            json={
+                "issuer": kept,
+                "authorization_endpoint": endpoint,
+                "token_endpoint": endpoint,
+                "jwks_uri": endpoint,
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
+        oidc = OidcProvider.from_settings(settings, http_client=client)
+        assert oidc is not None
+        assert oidc.issuer == settings.oidc_issuer == kept
+        assert oidc.discovery_url == kept.rstrip("/") + "/.well-known/openid-configuration"
+        metadata = await oidc.metadata()
+    (request,) = fetched
+    assert request.url == httpx.URL(oidc.discovery_url)
+    # `raw_host`, the bytes sent: `host` decodes an IDNA name back to Unicode.
+    assert request.url.raw_host.decode("ascii") == host
+    assert request.url.path.endswith("/.well-known/openid-configuration")
+    assert metadata.issuer == kept
