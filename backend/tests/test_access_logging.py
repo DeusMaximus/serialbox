@@ -1,43 +1,30 @@
 """T10 at uvicorn's real access logger, absent under ASGITransport (upstream #193/#192)."""
 
 import http.client
-import os
 import socket
-import subprocess
-import sys
 import time
-from pathlib import Path
 
 import pytest
 
+from tests.keeper import serving
+
 #: A path no route has, chosen by the caller.
 CHOSEN_PATH = "/integration-caller-chosen-path"
+
+#: The app under uvicorn, on the socket `serving` hands it, with the parser named after it.
+SERVE = (
+    "import socket,sys,uvicorn; "
+    "sock=socket.socket(fileno=int(sys.argv[1])); "
+    "uvicorn.Server(uvicorn.Config('app.main:app', http=sys.argv[2], "
+    "proxy_headers=False, workers=1)).run(sockets=[sock])"
+)
 
 
 @pytest.mark.parametrize("protocol", ["h11", "httptools"])
 def test_access_logs_keep_requests_without_oauth_query_credentials(tmp_path, protocol):
     """Both shipped HTTP parsers emit useful access records after app startup,
     but callback/query credentials never enter those records."""
-    listener = socket.socket()
-    listener.bind(("127.0.0.1", 0))
-    port = listener.getsockname()[1]
     logfile = tmp_path / "uvicorn.log"
-    script = (
-        "import socket,sys,uvicorn; "
-        "sock=socket.socket(fileno=int(sys.argv[1])); "
-        "uvicorn.Server(uvicorn.Config('app.main:app', http=sys.argv[2], "
-        "proxy_headers=False, workers=1)).run(sockets=[sock])"
-    )
-    with logfile.open("w") as output:
-        process = subprocess.Popen(
-            [sys.executable, "-c", script, str(listener.fileno()), protocol],
-            pass_fds=(listener.fileno(),),
-            stdout=output,
-            stderr=subprocess.STDOUT,
-            env={**os.environ, "AUTH_MODE": "local"},
-            cwd=Path(__file__).resolve().parents[1],
-        )
-    listener.close()
 
     def request(path):
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
@@ -49,7 +36,7 @@ def test_access_logs_keep_requests_without_oauth_query_credentials(tmp_path, pro
         finally:
             conn.close()
 
-    try:
+    with serving(SERVE, protocol, log=logfile) as (process, port):
         deadline = time.monotonic() + 20
         while True:
             assert process.poll() is None, logfile.read_text()
@@ -68,13 +55,6 @@ def test_access_logs_keep_requests_without_oauth_query_credentials(tmp_path, pro
         # A path the caller chose is kept: the access log's declared exception (rule 20,
         # the owner's answer on #34). Its query is not.
         assert request(CHOSEN_PATH + "?code=" + marker) == 401
-    finally:
-        process.terminate()
-        try:
-            process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
     logged = logfile.read_text()
     for path in (*paths, CHOSEN_PATH):
         assert f'"GET {path} HTTP/1.1"' in logged, logged
@@ -108,26 +88,7 @@ def test_access_records_name_only_a_declared_method(tmp_path, protocol):
     hostile-Host requests `tests/test_request_methods.py` drives in process. A declared
     verb is named; any other method the parser admits is `undeclared`; the text sent is
     nowhere in the log."""
-    listener = socket.socket()
-    listener.bind(("127.0.0.1", 0))
-    port = listener.getsockname()[1]
     logfile = tmp_path / "uvicorn.log"
-    script = (
-        "import socket,sys,uvicorn; "
-        "sock=socket.socket(fileno=int(sys.argv[1])); "
-        "uvicorn.Server(uvicorn.Config('app.main:app', http=sys.argv[2], "
-        "proxy_headers=False, workers=1)).run(sockets=[sock])"
-    )
-    with logfile.open("w") as output:
-        process = subprocess.Popen(
-            [sys.executable, "-c", script, str(listener.fileno()), protocol],
-            pass_fds=(listener.fileno(),),
-            stdout=output,
-            stderr=subprocess.STDOUT,
-            env={**os.environ, "AUTH_MODE": "local"},
-            cwd=Path(__file__).resolve().parents[1],
-        )
-    listener.close()
 
     def raw(method: str, host: str) -> bytes:
         with socket.create_connection(("127.0.0.1", port), timeout=2) as conn:
@@ -139,7 +100,7 @@ def test_access_records_name_only_a_declared_method(tmp_path, protocol):
                 chunks.append(chunk)
         return b"".join(chunks)
 
-    try:
+    with serving(SERVE, protocol, log=logfile) as (process, port):
         deadline = time.monotonic() + 20
         while True:
             assert process.poll() is None, logfile.read_text()
@@ -152,13 +113,6 @@ def test_access_records_name_only_a_declared_method(tmp_path, protocol):
             time.sleep(0.05)
         for method, _ in WIRE_METHODS:
             raw(method, "evil.example")
-    finally:
-        process.terminate()
-        try:
-            process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
     logged = logfile.read_text()
     records = [line for line in logged.splitlines() if '"' in line and " /meta HTTP/1.1" in line]
     expected = [kept[protocol] for _, kept in WIRE_METHODS if kept[protocol] is not None]

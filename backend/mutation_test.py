@@ -10560,6 +10560,8 @@ CASES += [
 # limit, and by the stop test: no lifeline, the lifeline's kill reaching the supervisor
 # alone and not its children, the keeper ending at the stop's SIGTERM before the
 # supervisor has stopped, threads a ^C waits for, and a supervisor in the runner's session.
+# The keeper is `tests/keeper.py`'s since #230, which moved it there.
+_KEEPER_FILE = ROOT / "tests/keeper.py"
 _ENDS222 = _OUTSIDE + "test_a_runner_s_supervisors_go_with_it_however_it_ends"
 _EACH222 = (f"{_ENDS222}[SIGTERM]", f"{_ENDS222}[SIGINT]", f"{_ENDS222}[limit]")
 _K222 = "go_with_it or stop_ends"
@@ -10567,7 +10569,7 @@ CASES += [
     # #222's defect: nothing ends the supervisor when the runner goes without a `finally`.
     (
         "orphan222-no-lifeline",
-        _OUTSIDE_FILE,
+        _KEEPER_FILE,
         '    "threading.Thread(target=lifeline, daemon=True).start()\\n"\n',
         "",
         _K222,
@@ -10576,7 +10578,7 @@ CASES += [
     # The lifeline kills the supervisor alone: its children live on in the group.
     (
         "orphan222-supervisor-alone",
-        _OUTSIDE_FILE,
+        _KEEPER_FILE,
         '    "    os.killpg(os.getpid(), signal.SIGKILL)\\n"\n',
         '    "    server.kill()\\n"\n',
         _K222,
@@ -10586,7 +10588,7 @@ CASES += [
     # still stopping.
     (
         "orphan222-keeper-ends-at-sigterm",
-        _OUTSIDE_FILE,
+        _KEEPER_FILE,
         '    "signal.signal(signal.SIGTERM, lambda *_: None)\\n"\n',
         "",
         _K222,
@@ -10604,13 +10606,84 @@ CASES += [
     # The supervisor in the runner's own session: no group of its own to end it by.
     (
         "orphan222-runner-s-session",
-        _OUTSIDE_FILE,
-        "        stderr=stderr,\n        start_new_session=True,\n    )\n    try:\n",
-        "        stderr=stderr,\n    )\n    try:\n",
+        _KEEPER_FILE,
+        "        start_new_session=True,\n",
+        "",
         _K222,
         _EACH222,
     ),
 ]
+
+# --- #230: a process a test starts that does not end on its own outlives a runner sent
+# SIGTERM alone, unless the keeper leads it. Held by #222's drive, whose runner also holds
+# up a server `serving` started and a command `without_a_terminal` started, and which
+# reads every process descending from the runner: each started bare, the base's way (a
+# server in the runner's group, a command in a session of its own), and the keeper's two
+# new arguments dropped, held by a real server's test and by the prompt's.
+_TYPED230 = "tests/test_recovery_stdin.py::test_a_typed_password_that_cannot_be_read_is_refused"
+CASES += [
+    # A real server in the runner's own group, stopped by nothing a SIGTERM leaves.
+    (
+        "orphan230-served-bare",
+        _KEEPER_FILE,
+        """        supervised(
+            command,
+            {**os.environ, "AUTH_MODE": "local", **(env or {})},
+            output,
+            output,
+            pass_fds=[listener.fileno()],
+        ) as process,
+""",
+        """        contextlib.nullcontext(
+            subprocess.Popen(
+                command,
+                env={**os.environ, "AUTH_MODE": "local", **(env or {})},
+                stdout=output,
+                stderr=output,
+                cwd=BACKEND,
+                pass_fds=[listener.fileno()],
+            )
+        ) as process,
+""",
+        "go_with_it",
+        _EACH222,
+    ),
+    # A command with no terminal in a session of its own, which no kill of the runner's
+    # group reaches and nothing else stops.
+    (
+        "orphan230-no-terminal-bare",
+        _KEEPER_FILE,
+        "        with supervised(command, env, out, err, cwd, stdin=source.fileno()) as process:\n",
+        "        with contextlib.nullcontext(subprocess.Popen(command, env=env, cwd=cwd, "
+        "stdin=source, stdout=out, stderr=err, start_new_session=True)) as process:\n",
+        "go_with_it",
+        _EACH222,
+    ),
+    # The keeper hands its command none of the descriptors it was given to keep: the
+    # socket the test bound is closed in the server.
+    (
+        "orphan230-keeper-keeps-no-socket",
+        _KEEPER_FILE,
+        "    \"    pass_fds=[int(fd) for fd in kept.split(',') if fd],\\n\"\n",
+        "",
+        "access_logs_keep_requests",
+        (
+            "tests/test_access_logging.py::"
+            "test_access_logs_keep_requests_without_oauth_query_credentials[h11]",
+        ),
+    ),
+    # The keeper's command reads `/dev/null`, not what the test gave it: the password
+    # typed is never read.
+    (
+        "orphan230-keeper-gives-no-stdin",
+        _KEEPER_FILE,
+        '    "    stdin=int(given) if given else subprocess.DEVNULL,\\n"\n',
+        '    "    stdin=subprocess.DEVNULL,\\n"\n',
+        "typed_password_that_cannot_be_read",
+        (f"{_TYPED230}[asyncio-non-ascii-strict]",),
+    ),
+]
+
 
 # --- #153: what an accepted `prune-audit --older-than-days` becomes. Held by the
 # accepted values on `recovery`'s pinned clock, each parsed and each carried through

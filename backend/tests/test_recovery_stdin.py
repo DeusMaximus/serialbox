@@ -32,6 +32,7 @@ from app.auth import credentials
 from app.auth.setup_token import setup_token_state
 from app.db import get_sessionmaker
 from app.models import Credential
+from tests.keeper import without_a_terminal
 from tests.oidc_fake import ORIGIN
 from tests.test_sign_in_changes import _local_start, _what_recovery_writes
 
@@ -212,21 +213,23 @@ UNDECODABLE_ROWS = [
 UNSAID = ("0xff", "\\xff", "0xc3", "0xed", "position", "Unicode", "codec", "Traceback")
 
 
-def _piped_bytes(argv: list[str], stdin: bytes, stream: str, **options) -> tuple[int, str, str]:
+def _piped_bytes(
+    argv: list[str], stdin: bytes, stream: str, *, terminal: bool = True
+) -> tuple[int, str, str]:
     """`_recovery` with `stdin` as raw bytes and the interpreter's standard streams opened
-    with `stream` (`PYTHONIOENCODING`), the locale's own say taken away."""
+    with `stream` (`PYTHONIOENCODING`), the locale's own say taken away. With `terminal`
+    false it runs with no controlling terminal, as `without_a_terminal` runs it (#230)."""
     environment = {**os.environ, "AUTH_MODE": "local", "PYTHONIOENCODING": stream}
     environment.pop("PYTHONUTF8", None)
-    run = subprocess.run(
-        [sys.executable, "-m", "app.auth.recovery", *argv],
-        cwd=BACKEND,
-        env=environment,
-        input=stdin,
-        capture_output=True,
-        timeout=120,
-        **options,
-    )
-    return run.returncode, run.stdout.decode(), run.stderr.decode("utf-8", "backslashreplace")
+    command = [sys.executable, "-m", "app.auth.recovery", *argv]
+    if terminal:
+        run = subprocess.run(
+            command, cwd=BACKEND, env=environment, input=stdin, capture_output=True, timeout=120
+        )
+        code, out, err = run.returncode, run.stdout, run.stderr
+    else:
+        code, out, err = without_a_terminal(command, environment, stdin, timeout=120)
+    return code, out.decode(), err.decode("utf-8", "backslashreplace")
 
 
 @pytest.mark.parametrize("state", ["claimed", "unclaimed"])
@@ -281,7 +284,7 @@ _AT_CONFIRMATION = {"strict": "New password: ", "surrogateescape": "Confirm pass
     ids=["invalid-start-byte", "latin-1", "unreadable-confirmation", "non-ascii"],
 )
 async def test_a_typed_password_that_cannot_be_read_is_refused(stream, typed, stored, refused_at):
-    """The prompt, with no terminal to open (a new session has none), reads standard
+    """The prompt, with no terminal to open (`without_a_terminal`), reads standard
     input, as `getpass` falls back to: what it cannot read as text, strictly or kept as a
     lone surrogate, at either prompt, is refused in the server's sentence, exit 1,
     nothing written. What it can is the password, typed twice."""
@@ -289,11 +292,7 @@ async def test_a_typed_password_that_cannot_be_read_is_refused(stream, typed, st
     before = await _what_recovery_writes()
 
     code, out, err = await asyncio.to_thread(
-        _piped_bytes,
-        ["reset-password"],
-        typed,
-        STREAMS[stream],
-        start_new_session=True,
+        _piped_bytes, ["reset-password"], typed, STREAMS[stream], terminal=False
     )
 
     if stored is None:
