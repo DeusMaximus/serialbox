@@ -5257,10 +5257,9 @@ CASES += [
         '        if "@" in parsed.netloc:\n            raise ValueError("OIDC_ISSUER carries',
         '        if parsed.username:\n            raise ValueError("OIDC_ISSUER carries',
         _K61,
-        (
-            f"{_QUOTES61}[oidc-issuer-password-alone]",
-            f"{_REFUSED61}[OIDC_ISSUER-https://:pw@id.example.com]",
-        ),
+        # Since #128 the host grammar also refuses the `@`, quoting nothing, so only the
+        # test that asks which rule spoke can see this check go.
+        (f"{_REFUSED61}[OIDC_ISSUER-https://:pw@id.example.com]",),
     ),
     (
         "file61-allowed-origins-password-alone",
@@ -5288,11 +5287,12 @@ CASES += [
         '            raise ValueError("OIDC_ISSUER has an invalid port")\n',
         "",
         _K61,
+        # Since #128 the host grammar also refuses the port, in its own sentence, naming no
+        # file, so only the tests that ask which rule spoke can see this check go.
         (
             f"{_MALFORMED61}[slash]",
             f"{_MALFORMED61}[question-mark]",
             f"{_MALFORMED61}[hash]",
-            f"{_FILES61}[oidc-issuer-port]",
         ),
     ),
     # A list refusal without the entry's position.
