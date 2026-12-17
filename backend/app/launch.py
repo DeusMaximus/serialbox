@@ -28,12 +28,17 @@ app is refused dies with 1, so each child writes its refusal again and again for
 as the parent runs. So this module refuses, before uvicorn binds a
 socket, imports the app or starts a process, the start of any supervisor of more than one
 worker, in the server's sentence and quoting nothing of the count. It judges the count
-uvicorn resolves, at the one place where uvicorn has resolved it and done nothing else:
-the `Config` that uvicorn's `run` builds, from `--workers` or, when that is not given,
-`WEB_CONCURRENCY`, which `Config` reads with `int()` after loading any `--env-file`. A
-`WEB_CONCURRENCY` that `int()` cannot read, which `Config` would raise with its value in
-the message, is refused the same way. Under `--reload` uvicorn ignores a worker count,
-with its own warning, and runs one process: that start is not refused. The image's
+uvicorn resolves, where uvicorn has resolved it: the `Config` that uvicorn's `run` builds,
+from `--workers` or, when that is not given, `WEB_CONCURRENCY`, which `Config` reads with
+`int()`. By then `Config` has set up logging and loaded any `--env-file`, writing its own
+line that it is loading one; no socket is bound, no app imported and no process started
+(#244). A `WEB_CONCURRENCY` that `int()` cannot read, which `Config` would raise with its
+value in the message, is refused the same way, even where `Config` failed first on
+something else. Any other `ValueError` of `Config`'s, an invalid logging configuration
+among them, is uvicorn's and propagates as it would: refusing it as the count would tell
+the operator the wrong thing. Under `--reload` uvicorn ignores a worker count, with its
+own warning, and runs one serving process (the reloader and its child are two processes):
+that start is not refused. The image's
 command passes `--workers 1`, which `WEB_CONCURRENCY` cannot override, so its start is
 the same as before.
 
@@ -159,10 +164,13 @@ def _unreadable(value: str | None) -> bool:
 def one_worker(build: Callable[..., Config]) -> Callable[..., Config]:
     """`build`, uvicorn's `Config`, refusing a configuration under which uvicorn's `run`
     would start its supervisor of more than one worker: a resolved count above one, not
-    under `--reload`, which ignores it. A `WEB_CONCURRENCY` that `Config`'s `int()`
-    refuses, read only when the command line gave no count and only after `Config` has
-    loaded any `--env-file`, is refused in place of `Config`'s `ValueError`. What it
-    returns is `build`'s own object, so nothing downstream sees another type."""
+    under `--reload`, which ignores it. When `Config` raises a `ValueError`, a
+    `WEB_CONCURRENCY` in the environment that `int()` refuses, judged only when the command
+    line gave no count, is refused in its place, whichever failure `Config` met first; any
+    other `ValueError` propagates as uvicorn raised it (#244). `Config` sets up logging
+    before it loads an `--env-file`, so where logging fails, a count only the file holds
+    is never read and logging's error propagates. What it returns is `build`'s own object,
+    so nothing downstream sees another type."""
 
     def config(*args: Any, **kwargs: Any) -> Config:
         source = "WEB_CONCURRENCY" if kwargs.get("workers") is None else "--workers"
