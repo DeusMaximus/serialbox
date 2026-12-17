@@ -11173,6 +11173,47 @@ CASES += [
     ),
 ]
 
+# --- #244: the launcher's `Config` leaves a `ValueError` other than the count's alone.
+# Held by tests/test_uvicorn_environment.py's rows over a real invalid logging
+# configuration: the translation made to refuse on every `ValueError`, without asking
+# where the count came from, and without asking whether the count is unreadable.
+_OTHER244 = _UE216 + "test_one_worker_leaves_another_startup_error_alone"
+_TRANSLATED244 = (
+    '            if source == "WEB_CONCURRENCY"'
+    ' and _unreadable(os.environ.get("WEB_CONCURRENCY")):\n'
+)
+_K244 = "test_uvicorn_environment and one_worker"
+CASES += [
+    (
+        "one244-every-valueerror-refused",
+        _LAUNCH217,
+        _TRANSLATED244,
+        "            if True:\n",
+        _K244,
+        (
+            f"{_OTHER244}[web-concurrency-absent]",
+            f"{_OTHER244}[web-concurrency-1]",
+            f"{_OTHER244}[workers-1-beside-unreadable]",
+        ),
+    ),
+    (
+        "one244-source-unchecked",
+        _LAUNCH217,
+        _TRANSLATED244,
+        '            if _unreadable(os.environ.get("WEB_CONCURRENCY")):\n',
+        _K244,
+        (f"{_OTHER244}[workers-1-beside-unreadable]",),
+    ),
+    (
+        "one244-unreadable-unchecked",
+        _LAUNCH217,
+        _TRANSLATED244,
+        '            if source == "WEB_CONCURRENCY":\n',
+        _K244,
+        (f"{_OTHER244}[web-concurrency-absent]", f"{_OTHER244}[web-concurrency-2]"),
+    ),
+]
+
 # #227: AUTH_MODE, OIDC_ISSUER, MCP_OAUTH_SIGNING_KEY and `split_csv` (ALLOWED_ORIGINS and
 # MCP_OAUTH_ALLOWED_REDIRECT_URIS, judged and read through it) trim ASCII's six, and the
 # three URL settings refuse any other space at an edge in their own sentence. A case for

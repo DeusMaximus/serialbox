@@ -29,7 +29,9 @@ otherwise runs uvicorn's command line with the arguments it was given.
   supervisor of more than one worker, from `--workers` or `WEB_CONCURRENCY` (the
   environment's or an `--env-file`'s), and a `WEB_CONCURRENCY` uvicorn's `int()` cannot
   read, quoting nothing of either; a count under `--reload`, which uvicorn ignores, is not
-  refused. Each value swept against uvicorn's own `Config` in the launcher's process; each
+  refused. Any other `ValueError` of `Config`'s, a real invalid logging configuration's,
+  propagates as uvicorn raised it, unless `WEB_CONCURRENCY` is unreadable beside it (#244).
+  Each value swept against uvicorn's own `Config` in the launcher's process; each
   starter under `--workers 2` or `WEB_CONCURRENCY=2` as a process, refused once with the
   parent gone; the image's command with `WEB_CONCURRENCY` set, refused and serving as
   before; and the control, a direct `uvicorn` restarting a refused child for as long as
@@ -677,6 +679,111 @@ def test_one_worker_reads_an_env_file_s_count_as_uvicorn_does(
         launch.one_worker(Config)("app.main:app", **kwargs)
     assert stopped.value.code == 1
     assert capsys.readouterr().err == WORKERS_HEADING + WORKERS_REFUSED[expected]
+
+
+#: A logging configuration `logging.config.dictConfig` refuses with a `ValueError` of its
+#: own, `Unsupported version: 2`, before it changes anything (#244).
+BAD_LOG_CONFIG = {"version": 2}
+BAD_LOG_CONFIG_ERROR = "Unsupported version: 2"
+
+#: (`--workers`, `WEB_CONCURRENCY` in the environment or `None` for absent, one in an
+#: `--env-file` or `None` for no file) beside the bad logging configuration, where the
+#: count's refusal must not speak: no count at all, a readable one of one and of two,
+#: `--workers 1` given beside an unreadable one, which `Config` never reads, and an
+#: unreadable one only the file holds, which `Config` never loads, since it sets up logging
+#: first.
+OTHER_ERROR_ROWS: dict[str, tuple[int | None, str | None, str | None]] = {
+    "web-concurrency-absent": (None, None, None),
+    "web-concurrency-1": (None, "1", None),
+    "web-concurrency-2": (None, "2", None),
+    "workers-1-beside-unreadable": (1, PLACEHOLDER, None),
+    "unreadable-in-env-file-only": (None, None, PLACEHOLDER),
+}
+
+
+def _bad_log_config(directory: Path) -> str:
+    """A `--log-config` file in `directory` holding `BAD_LOG_CONFIG`, named `.json` so
+    `Config` reads it with `dictConfig`."""
+    path = directory / "logging.json"
+    path.write_text(json.dumps(BAD_LOG_CONFIG))
+    return str(path)
+
+
+def _raised_in_dict_config(error: BaseException) -> None:
+    """`error` is `dictConfig`'s own: a `ValueError` with its own message, raised in
+    `logging.config`, reached through uvicorn's `Config.configure_logging`."""
+    import logging.config
+    import traceback
+
+    import uvicorn.config
+
+    assert type(error) is ValueError
+    assert str(error) == BAD_LOG_CONFIG_ERROR
+    frames = traceback.extract_tb(error.__traceback__)
+    assert Path(frames[-1].filename) == Path(logging.config.__file__)
+    assert frames[-1].name == "configure"
+    assert any(
+        Path(frame.filename) == Path(uvicorn.config.__file__) and frame.name == "configure_logging"
+        for frame in frames
+    )
+
+
+@pytest.mark.parametrize("row", list(OTHER_ERROR_ROWS))
+def test_one_worker_leaves_another_startup_error_alone(
+    row, monkeypatch, capsys, tmp_path, uvicorn_logging
+):
+    """A `ValueError` `Config` raises for anything but an unreadable count is uvicorn's,
+    and the launcher's `Config` lets it through as uvicorn raised it: an invalid logging
+    configuration ends the start with logging's own error, never with the worker count's
+    refusal, which would tell the operator their count is unreadable (#244). uvicorn's own
+    `Config` raises the same error for the row, the control."""
+    from uvicorn.config import Config
+
+    workers, in_environment, in_file = OTHER_ERROR_ROWS[row]
+    # Set, then removed, so that anything `load_dotenv` writes is removed after the test.
+    monkeypatch.setenv("WEB_CONCURRENCY", "1")
+    monkeypatch.delenv("WEB_CONCURRENCY")
+    if in_environment is not None:
+        monkeypatch.setenv("WEB_CONCURRENCY", in_environment)
+    kwargs: dict[str, object] = {"workers": workers, "log_config": _bad_log_config(tmp_path)}
+    if in_file is not None:
+        env_file = tmp_path / "workers.env"
+        env_file.write_text(f"WEB_CONCURRENCY={in_file}\n")
+        kwargs["env_file"] = str(env_file)
+    with pytest.raises(ValueError) as own:
+        Config("app.main:app", **kwargs)
+    _raised_in_dict_config(own.value)
+    with pytest.raises(ValueError) as launched:
+        _launch().one_worker(Config)("app.main:app", **kwargs)
+    _raised_in_dict_config(launched.value)
+    assert os.environ.get("WEB_CONCURRENCY") == in_environment
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize(
+    "value", ["", PLACEHOLDER, PAST_DIGIT_LIMIT], ids=["empty", "placeholder", "past-digit-limit"]
+)
+def test_one_worker_refuses_an_unreadable_count_beside_another_error(
+    value, monkeypatch, capsys, tmp_path, uvicorn_logging
+):
+    """With both the logging configuration and `WEB_CONCURRENCY` unreadable, the
+    count's refusal is what is written, with the status 1 and nothing of the value, as it
+    is with the count alone: `Config` fails first on logging (the control, uvicorn's own
+    `Config`, raises logging's error), and the launcher refuses the count in its place, so
+    the operator is never shown the value (#244)."""
+    from uvicorn.config import Config
+
+    monkeypatch.setenv("WEB_CONCURRENCY", value)
+    kwargs = {"workers": None, "log_config": _bad_log_config(tmp_path)}
+    with pytest.raises(ValueError) as own:
+        Config("app.main:app", **kwargs)
+    _raised_in_dict_config(own.value)
+    with pytest.raises(SystemExit) as stopped:
+        _launch().one_worker(Config)("app.main:app", **kwargs)
+    assert stopped.value.code == 1
+    err = capsys.readouterr().err
+    assert err == WORKERS_HEADING + WORKERS_REFUSED["unread"]
+    assert PLACEHOLDER not in err and "9999" not in err
 
 
 def test_the_launcher_runs_uvicorn_with_the_one_worker_config(monkeypatch, capsys, uvicorn_logging):
