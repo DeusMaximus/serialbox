@@ -322,6 +322,9 @@ WARNED_IN_BOTH_TEMPLATES = {
     ),
     "OIDC_ISSUER": (
         "exactly as the provider's discovery document spells it",
+        # #128: what an issuer an earlier version accepted and this one refuses needs.
+        "A value an earlier version accepted and this one refuses",
+        "cannot be kept: written as the provider spells it, a changed text is a new issuer",
         "next sign-in is refused",
         "signs out every browser session and unlinks every MCP client the old issuer opened",
         "not revoked at the old provider",

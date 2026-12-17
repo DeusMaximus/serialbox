@@ -537,8 +537,16 @@ mechanism.
     percent-encodes the database path so `#`, `%`, tabs and newlines reach both readers
     alike without dropping the query, and clears an empty database path to `None`),
     refusing any other or malformed parameter by position and quoting nothing; `POSTGRES_DB`
-    refuses `?` when assembling the URL (#132). A file a refusal points at is one a release
-    bundle's operator has: `.env`.
+    refuses `?` when assembling the URL (#132). `PUBLIC_BASE_URL`, each `ALLOWED_ORIGINS`
+    entry (#110) and `OIDC_ISSUER` (#128, after #61's refusals) are judged as written,
+    never as `urlsplit` reads them, which drops a tab, a carriage return and a newline
+    anywhere and the controls before the scheme: the scheme as written, and the authority
+    by the host grammar. `MCP_OAUTH_ALLOWED_REDIRECT_URIS` is not yet: its patterns are
+    read by `urlsplit` and matched by FastMCP's `urlparse`, which drop the same characters
+    (#253). An issuer's path holds no ASCII control, which httpx refuses in
+    the discovery URL, and the issuer holds no `?` or `#`, not even an empty one, since the
+    discovery URL is the issuer as kept with the document's path after it. A file a
+    refusal points at is one a release bundle's operator has: `.env`.
 
     **What uvicorn reads from the environment** (#217, `app/launch.py`). uvicorn's command
     line reads each option it is not given from a variable named `UVICORN_` and the

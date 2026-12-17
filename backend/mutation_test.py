@@ -5257,10 +5257,9 @@ CASES += [
         '        if "@" in parsed.netloc:\n            raise ValueError("OIDC_ISSUER carries',
         '        if parsed.username:\n            raise ValueError("OIDC_ISSUER carries',
         _K61,
-        (
-            f"{_QUOTES61}[oidc-issuer-password-alone]",
-            f"{_REFUSED61}[OIDC_ISSUER-https://:pw@id.example.com]",
-        ),
+        # Since #128 the host grammar also refuses the `@`, quoting nothing, so only the
+        # test that asks which rule spoke can see this check go.
+        (f"{_REFUSED61}[OIDC_ISSUER-https://:pw@id.example.com]",),
     ),
     (
         "file61-allowed-origins-password-alone",
@@ -5288,11 +5287,12 @@ CASES += [
         '            raise ValueError("OIDC_ISSUER has an invalid port")\n',
         "",
         _K61,
+        # Since #128 the host grammar also refuses the port, in its own sentence, naming no
+        # file, so only the tests that ask which rule spoke can see this check go.
         (
             f"{_MALFORMED61}[slash]",
             f"{_MALFORMED61}[question-mark]",
             f"{_MALFORMED61}[hash]",
-            f"{_FILES61}[oidc-issuer-port]",
         ),
     ),
     # A list refusal without the entry's position.
@@ -12641,6 +12641,312 @@ CASES += [
             f"{_GUARD132}[pgdb-configured-database-query]",
             f"{_GUARD132}[pgdb-service-query]",
         ),
+    ),
+]
+
+# --- #128: OIDC_ISSUER is judged as written: its scheme as written, its authority by the
+# host grammar (`in_url`), its path for the controls httpx refuses, and no `?` or `#`, not
+# even an empty one, after #61's refusals. Held by tests/test_settings_errors.py: the
+# refused rows, the ordinary issuers kept as written, the discovery URL the provider
+# fetches, and the quote-nothing checks over the new refusals; and the templates' sentence
+# by tests/test_release_artifacts.py. One mutant for each place the issuer is judged or
+# kept, and one for each new refusal quoting its value.
+_JUDGED128 = f"{_T61}test_an_issuer_is_judged_as_written"
+_KEPT128 = f"{_T61}test_an_ordinary_issuer_is_accepted_and_kept_as_written"
+_FETCHED128 = f"{_T61}test_the_discovery_url_fetched_is_the_issuer_as_judged"
+_K128 = (
+    "test_settings_errors and (judged_as_written or kept_as_written "
+    "or discovery_url_fetched or quotes_nothing_of_the_value or never_quotes_a_credential)"
+)
+_HOST_CALL128 = (
+    "        validate_host_pattern(\n"
+    '            authority, where="OIDC_ISSUER\'s host", allow_wildcard=False, in_url=True\n'
+    "        )\n"
+)
+_SCHEME128 = (
+    "        authority = _url_authority(value)\n"
+    "        if authority is None:\n"
+    "            raise ValueError(refusal)\n"
+)
+_PATH_RAISE128 = '                "them), which no URL carries"\n            )\n'
+CASES += [
+    (
+        "issuer128-host-unjudged",
+        _CONFIG61,
+        _HOST_CALL128,
+        "",
+        _K128,
+        (f"{_JUDGED128}[tab-in-host]", f"{_JUDGED128}[wildcard]"),
+    ),
+    (
+        "issuer128-judges-urlsplits-host",
+        _CONFIG61,
+        _HOST_CALL128,
+        _HOST_CALL128.replace("authority, where", "parsed.hostname, where"),
+        _K128,
+        (f"{_JUDGED128}[tab-in-host]", f"{_JUDGED128}[empty-port]"),
+    ),
+    (
+        "issuer128-host-wildcard-admitted",
+        _CONFIG61,
+        _HOST_CALL128,
+        _HOST_CALL128.replace("allow_wildcard=False", "allow_wildcard=True"),
+        _K128,
+        (f"{_JUDGED128}[wildcard]",),
+    ),
+    (
+        "issuer128-authority-takes-the-path",
+        _CONFIG61,
+        '    return None if rest is None else re.split(r"[/?#]", rest, maxsplit=1)[0]\n',
+        "    return rest\n",
+        _K128,
+        (f"{_KEPT128}[realm]", f"{_FETCHED128}[realm]"),
+    ),
+    (
+        "issuer128-scheme-as-urlsplit-reads-it",
+        _CONFIG61,
+        _SCHEME128,
+        "        authority = _url_authority(value) or parsed.netloc\n",
+        _K128,
+        (f"{_JUDGED128}[c0-before-scheme]", f"{_JUDGED128}[tab-in-scheme]"),
+    ),
+    (
+        "issuer128-path-unjudged",
+        _CONFIG61,
+        "        if _URL_CONTROL.search(value):\n",
+        "        if False:\n",
+        _K128,
+        (f"{_JUDGED128}[tab-in-path]", f"{_JUDGED128}[c0-in-path]"),
+    ),
+    (
+        "issuer128-path-dropped-characters-only",
+        _CONFIG61,
+        '_URL_CONTROL = re.compile(r"[\\x00-\\x1f\\x7f]")\n',
+        '_URL_CONTROL = re.compile(r"[\\t\\r\\n]")\n',
+        _K128,
+        (f"{_JUDGED128}[c0-in-path]", f"{_JUDGED128}[del-in-path]"),
+    ),
+    (
+        "issuer128-empty-query-admitted",
+        _CONFIG61,
+        '        if "?" in value or "#" in value:\n',
+        "        if parsed.query or parsed.fragment:\n",
+        _K128,
+        (f"{_JUDGED128}[empty-query]", f"{_JUDGED128}[empty-fragment]"),
+    ),
+    (
+        "issuer128-kept-as-urlsplit-reads-it",
+        _CONFIG61,
+        _PATH_RAISE128 + "        return value\n",
+        _PATH_RAISE128 + "        return parsed.geturl()\n",
+        _K128,
+        (f"{_KEPT128}[upper-case]", f"{_FETCHED128}[upper-case]"),
+    ),
+    (
+        "issuer128-discovery-url-normalised",
+        ROOT / "app/services/oidc.py",
+        '        return self.issuer.rstrip("/") + _DISCOVERY\n',
+        '        return self.issuer.rstrip("/").lower() + _DISCOVERY\n',
+        _K128,
+        (f"{_FETCHED128}[upper-case]",),
+    ),
+    # Each new refusal quoting its value.
+    (
+        "issuer128-echo-scheme",
+        _CONFIG61,
+        _SCHEME128,
+        _SCHEME128.replace("ValueError(refusal)", 'ValueError(f"{refusal}, not {value}")'),
+        _K128,
+        (
+            f"{_NOTHING61}[oidc-issuer-scheme-as-written]",
+            f"{_QUOTES61}[oidc-issuer-c0-before-scheme]",
+        ),
+    ),
+    (
+        "issuer128-echo-host",
+        _CONFIG61,
+        _HOST_CALL128,
+        _HOST_CALL128.replace(
+            'where="OIDC_ISSUER\'s host"', 'where=f"OIDC_ISSUER\'s host {value}"'
+        ),
+        _K128,
+        (
+            f"{_NOTHING61}[oidc-issuer-host-grammar]",
+            f"{_QUOTES61}[oidc-issuer-tab-in-host]",
+            f"{_JUDGED128}[wildcard]",
+        ),
+    ),
+    (
+        "issuer128-echo-path",
+        _CONFIG61,
+        '                "them), which no URL carries"\n',
+        '                f"them), which no URL carries: {value}"\n',
+        _K128,
+        (
+            f"{_NOTHING61}[oidc-issuer-path-control]",
+            f"{_QUOTES61}[oidc-issuer-tab-in-path]",
+        ),
+    ),
+    # The templates' sentence on an issuer an earlier version accepted.
+    (
+        "env128-source-earlier-version-dropped",
+        _SOURCE_ENV,
+        " A value an earlier version accepted and this one refuses (a\n"
+        "# control character, a wildcard or non-ASCII host, an IPv6 zone) cannot be kept:\n"
+        "# written as the provider spells it, a changed text is a new issuer, as below.",
+        "",
+        f"{_WARNED} and OIDC_ISSUER and source",
+    ),
+    (
+        "env128-release-earlier-version-dropped",
+        _RELEASE_ENV,
+        "# A value an earlier version accepted and this one refuses (a control character, a\n"
+        "# wildcard or non-ASCII host, an IPv6 zone) cannot be kept: written as the provider\n"
+        "# spells it, a changed text is a new issuer.\n",
+        "",
+        f"{_WARNED} and OIDC_ISSUER and bundle",
+    ),
+]
+
+# Briefed round 1 of #250, finding 3: the order of the issuer's checks, the issuer
+# compared by string with the provider's document, and every C0 control and DEL in the
+# path, each of which a mutant changed without a test failing. Held by
+# tests/test_settings_errors.py's two-fault rows, its 33 path controls and its near
+# issuers.
+_FIRST128 = f"{_T61}test_an_issuer_with_two_faults_is_refused_by_the_first_check"
+_C0128 = f"{_T61}test_every_c0_control_and_del_in_the_path_is_refused"
+_NEAR128 = f"{_T61}test_a_discovery_document_naming_a_near_issuer_is_refused"
+_K128F3 = (
+    "test_settings_errors and (two_faults or c0_control_and_del or near_issuer "
+    "or judged_as_written or discovery_url_fetched or dot_segment_is_fetched)"
+)
+_CREDENTIALS128 = (
+    '        if "@" in parsed.netloc:\n'
+    '            raise ValueError("OIDC_ISSUER carries no credentials")\n'
+)
+_PORT128 = (
+    "        if not _port_is_valid(parsed):\n"
+    '            raise ValueError("OIDC_ISSUER has an invalid port")\n'
+)
+_QUERY_CHECK128 = (
+    '        if "?" in value or "#" in value:\n'
+    '            raise ValueError("OIDC_ISSUER carries no query or fragment")\n'
+)
+_LOOPBACK128 = (
+    '        if parsed.scheme == "http" and not is_loopback_host(parsed.hostname):\n'
+    '            raise ValueError("OIDC_ISSUER must be https unless the provider is on loopback")\n'
+)
+_PATH_CHECK128 = (
+    "        # What is left of a control is in the path, which is otherwise free (#128).\n"
+    "        if _URL_CONTROL.search(value):\n"
+    "            raise ValueError(\n"
+    '                "OIDC_ISSUER\'s path holds a control character (a tab or a line break "'
+    '"among "\n'
+    '                "them), which no URL carries"\n'
+    "            )\n"
+)
+_QUERY_COMMENT128 = (
+    "        # An empty one too (#128): `https://id.example.com?` has no query to `urlsplit`,\n"
+    "        # and the discovery URL built from it (`…?/.well-known/…`) puts the document's\n"
+    "        # path in a query.\n"
+)
+_HOST_COMMENT128 = (
+    "        # The value as written is what is kept, compared by string with every stored\n"
+    "        # binding and the provider's own document (#101), and fetched: so the scheme, the\n"
+    "        # host and the path are judged as written, after #61's refusals, whose sentences\n"
+    "        # and order are unchanged (#128). `urlsplit` drops a tab, a carriage return and a\n"
+    "        # newline anywhere and the controls in front of the scheme before it reads, so\n"
+    "        # the host it reports, and the scheme, are not always the text that was written.\n"
+)
+_TO_HOST128 = _HOST_COMMENT128 + _SCHEME128 + _HOST_CALL128
+CASES += [
+    (
+        "issuer128-port-before-credentials",
+        _CONFIG61,
+        _CREDENTIALS128 + _PORT128,
+        _PORT128 + _CREDENTIALS128,
+        _K128F3,
+        (f"{_FIRST128}[credentials-before-port]",),
+    ),
+    (
+        "issuer128-query-before-port",
+        _CONFIG61,
+        _PORT128 + _QUERY_COMMENT128 + _QUERY_CHECK128,
+        _QUERY_COMMENT128 + _QUERY_CHECK128 + _PORT128,
+        _K128F3,
+        (f"{_FIRST128}[port-before-query]",),
+    ),
+    (
+        "issuer128-loopback-before-query",
+        _CONFIG61,
+        _QUERY_CHECK128 + _LOOPBACK128,
+        _LOOPBACK128 + _QUERY_CHECK128,
+        _K128F3,
+        (f"{_FIRST128}[query-before-loopback]",),
+    ),
+    (
+        "issuer128-host-before-loopback",
+        _CONFIG61,
+        _LOOPBACK128 + _TO_HOST128,
+        _TO_HOST128 + _LOOPBACK128,
+        _K128F3,
+        (f"{_FIRST128}[loopback-before-host]",),
+    ),
+    (
+        "issuer128-path-before-host",
+        _CONFIG61,
+        _SCHEME128,
+        _PATH_CHECK128 + _SCHEME128,
+        _K128F3,
+        (f"{_FIRST128}[host-before-path]", f"{_FIRST128}[wildcard-before-path]"),
+    ),
+    (
+        "issuer128-path-control-misses-unit-separator",
+        _CONFIG61,
+        '_URL_CONTROL = re.compile(r"[\\x00-\\x1f\\x7f]")\n',
+        '_URL_CONTROL = re.compile(r"[\\x00-\\x1e\\x7f]")\n',
+        _K128F3,
+        (f"{_C0128}[x1f]",),
+    ),
+    (
+        "issuer128-path-control-misses-nul",
+        _CONFIG61,
+        '_URL_CONTROL = re.compile(r"[\\x00-\\x1f\\x7f]")\n',
+        '_URL_CONTROL = re.compile(r"[\\x01-\\x1f\\x7f]")\n',
+        _K128F3,
+        (f"{_C0128}[x00]",),
+    ),
+    (
+        "issuer128-path-control-unit-separator-dropped",
+        _CONFIG61,
+        "        if _URL_CONTROL.search(value):\n",
+        '        if _URL_CONTROL.search(value.replace("\\x1f", "")):\n',
+        _K128F3,
+        (f"{_C0128}[x1f]",),
+    ),
+    (
+        "issuer128-document-issuer-slash-forgiven",
+        _OIDC,
+        "            if issuer != self.issuer:\n",
+        '            if str(issuer).rstrip("/") != self.issuer.rstrip("/"):\n',
+        _K128F3,
+        (f"{_NEAR128}[gains-a-slash]", f"{_NEAR128}[loses-a-slash]"),
+    ),
+    (
+        "issuer128-document-issuer-case-forgiven",
+        _OIDC,
+        "            if issuer != self.issuer:\n",
+        "            if str(issuer).lower() != self.issuer.lower():\n",
+        _K128F3,
+        (f"{_NEAR128}[case]",),
+    ),
+    (
+        "issuer128-document-issuer-compared-as-fetched",
+        _OIDC,
+        "            if issuer != self.issuer:\n",
+        "            if issuer != str(httpx.URL(self.issuer)):\n",
+        _K128F3,
+        (f"{_NEAR128}[dot-segments-resolved]",),
     ),
 ]
 
