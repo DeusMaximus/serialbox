@@ -560,12 +560,16 @@ mechanism.
     launcher refuses the start of a supervisor of more than one worker, in a startup
     refusal's shape: the server's heading, the count's source (`--workers`, or
     `WEB_CONCURRENCY`, the environment's or an `--env-file`'s), its remedy, nothing of the
-    count, the status 1. It judges the count where uvicorn's `run` has resolved it and done
-    nothing else, in the `Config` it builds, before a socket is bound, the app imported or
-    a process started, so the start is refused once and the parent ends. A
-    `WEB_CONCURRENCY` uvicorn's `int()` cannot read, which `Config` would raise with the
-    value in its message, is refused the same way. A count under `--reload`, which uvicorn
-    ignores with its own warning, running one process, is not refused. The image's
+    count, the status 1. It judges the count where uvicorn's `run` has resolved it, in the
+    `Config` it builds: after `Config` has set up logging and loaded any `--env-file`
+    (uvicorn's line that it is loading one is written first), and before a socket is bound,
+    the app imported or a process started, so the start is refused once and the parent
+    ends (#244). A `WEB_CONCURRENCY` uvicorn's `int()` cannot read, which `Config` would
+    raise with the value in its message, is refused the same way, even where `Config`
+    failed first on something else. Any other failure of `Config`'s, an invalid logging
+    configuration among them, is uvicorn's and propagates as it would. A count under
+    `--reload`, which uvicorn ignores with its own warning, running one serving process
+    (the reloader and its child are two processes), is not refused. The image's
     `--workers 1` wins over `WEB_CONCURRENCY`, so its start, refused or not, is as before;
     the development command and the others below, which pass no count, are refused a
     `WEB_CONCURRENCY` above one. The development command, Playwright's,
