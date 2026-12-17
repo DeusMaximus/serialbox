@@ -26,14 +26,10 @@ import concurrent.futures
 import gc
 import json
 import logging
-import os
 import socket
-import subprocess
-import sys
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import httpx
 import httpx2
@@ -45,6 +41,7 @@ from sqlalchemy.exc import DBAPIError, StatementError
 from app.db import get_engine, get_sessionmaker
 from app.log_hygiene import PrivateLogRecords
 from app.models import PersonalAccessToken
+from tests.keeper import serving
 from tests.oidc_fake import FakeIdp
 from tests.test_mcp_oauth import CIMD_CB, _bind_administrator, _pkce, authorize, oauth_app
 from tests.test_mcp_oauth_clients import ASSERTION_TYPE, TOKEN_URL, assertion, browser_leg
@@ -520,27 +517,14 @@ def test_a_route_s_unexpected_exception_keeps_its_frames_and_type(tmp_path, prot
     text in its message is a 500, and `uvicorn.error`'s "Exception in ASGI application"
     keeps the traceback's frames (the route's own among them) and the type, never the
     message."""
-    listener = socket.socket()
-    listener.bind(("127.0.0.1", 0))
-    port = listener.getsockname()[1]
     logfile = tmp_path / "uvicorn.log"
-    with logfile.open("w") as output:
-        process = subprocess.Popen(
-            [sys.executable, "-c", ROUTE_SCRIPT, str(listener.fileno()), protocol, PLACEHOLDER],
-            pass_fds=(listener.fileno(),),
-            stdout=output,
-            stderr=subprocess.STDOUT,
-            env={**os.environ, "AUTH_MODE": "local"},
-            cwd=Path(__file__).resolve().parents[1],
-        )
-    listener.close()
 
     def status() -> int:
         with socket.create_connection(("127.0.0.1", port), timeout=2) as conn:
             conn.sendall(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
             return int(conn.recv(65536).split(b" ", 2)[1])
 
-    try:
+    with serving(ROUTE_SCRIPT, protocol, PLACEHOLDER, log=logfile) as (process, port):
         deadline = time.monotonic() + 20
         while True:
             assert process.poll() is None, logfile.read_text()
@@ -551,13 +535,6 @@ def test_a_route_s_unexpected_exception_keeps_its_frames_and_type(tmp_path, prot
                 pass
             assert time.monotonic() < deadline, logfile.read_text()
             time.sleep(0.05)
-    finally:
-        process.terminate()
-        try:
-            process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
     logged = logfile.read_text()
     assert answered == 500, logged
     assert "Exception in ASGI application" in logged, logged

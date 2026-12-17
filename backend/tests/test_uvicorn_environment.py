@@ -49,9 +49,9 @@ import importlib
 import json
 import logging
 import os
-import signal
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from types import ModuleType
@@ -63,7 +63,8 @@ from click.core import ParameterSource
 from uvicorn.main import main as uvicorn_main
 
 from tests.child_database import reaches_the_configured
-from tests.test_outside_logging import SPAWNED_SETTINGS_RECORD, _supervised
+from tests.keeper import supervised
+from tests.test_outside_logging import SPAWNED_SETTINGS_RECORD
 from tests.test_settings_errors import _child_env
 
 PLACEHOLDER = "placeholder-credential-value"
@@ -379,28 +380,23 @@ def _env(extra: dict[str, str]) -> dict[str, str]:
 def _run(argv: list[str], name: str | None, value: str = "", cwd: Path = BACKEND) -> Ran:
     """`python argv` from `cwd`, with `name` set to `value` (when named) and no other
     `UVICORN_` variable, against the suite's own database were it to get as far as
-    connecting. A run still going after 20 seconds is serving: its process group is
-    stopped, a reloader's child with it, and its status is `None`."""
+    connecting, `supervised` (#230): a mutant that lets a start through leaves it serving,
+    and it goes with the runner however the runner ends. A run still going after 20
+    seconds is serving: its process group is stopped, a reloader's child with it, and its
+    status is `None`."""
     env = _env({})
     if name is not None:
         env[name] = value
     assert not reaches_the_configured(env)
-    process = subprocess.Popen(
-        [sys.executable, *argv],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        cwd=cwd,
-        env=env,
-        start_new_session=True,
-    )
-    try:
-        out, err = process.communicate(timeout=20)
-        return Ran(process.returncode, out, err)
-    except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
-        out, err = process.communicate()
-        return Ran(None, out, err)
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        with supervised([sys.executable, *argv], env, out, err, cwd=cwd) as process:
+            try:
+                status = process.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                status = None
+        out.seek(0)
+        err.seek(0)
+        return Ran(status, out.read().decode(), err.read().decode())
 
 
 def _image_args_on_loopback() -> list[str]:
@@ -858,7 +854,7 @@ def _until(
     cwd: Path = BACKEND,
     limit: float = 20,
 ) -> Ran:
-    """`python argv` from `cwd` with `_env(extra)`, under `_supervised` (#222), until
+    """`python argv` from `cwd` with `_env(extra)`, under `supervised` (#222), until
     `done(stderr)` holds, the process ends or `limit` seconds pass: its status when it
     ended (`None` when it was still running as the wait ended) and what it wrote. Its
     group is stopped after, so a supervisor a mutant starts goes with it, and with the
@@ -867,7 +863,7 @@ def _until(
     with (
         out.open("ab") as stdout,
         err.open("ab") as stderr,
-        _supervised([sys.executable, *argv], _env(extra), stdout, stderr, cwd=cwd) as process,
+        supervised([sys.executable, *argv], _env(extra), stdout, stderr, cwd=cwd) as process,
     ):
         deadline = time.monotonic() + limit
         while not done(err.read_text()) and process.poll() is None and time.monotonic() < deadline:

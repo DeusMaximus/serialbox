@@ -45,10 +45,10 @@ import sys
 import threading
 import time
 import types
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import IO, NamedTuple
+from typing import NamedTuple
 
 import pytest
 
@@ -56,6 +56,7 @@ import mutation_test
 from app import log_hygiene
 from app.log_hygiene import PrivateLogRecords
 from tests.child_database import reaches_the_configured
+from tests.keeper import serving, supervised, without_a_terminal
 from tests.test_settings_errors import _child_env
 
 #: The caller's text in every row: a value nothing the server keeps may hold.
@@ -757,67 +758,6 @@ _CHILD_END = re.compile(
 )
 
 
-#: What a supervisor runs under (#222): the leader of a process group of its own, in a
-#: session of its own, which starts the command it is given in that group and ends when it
-#: ends. Its standard input is the read end of a pipe whose write end the runner alone
-#: holds, so the kernel closes it when the runner goes, however it goes: an exit, a ^C,
-#: SIGTERM, which ends a process without running a `finally`, or SIGKILL, which the
-#: mutation harness sends a run's session at its limit and which cannot reach a group in
-#: another session. Then the keeper kills the group it leads, the supervisor and every
-#: child it started, and itself; it names the group by its own id, so the kill reaches
-#: that group or none. SIGTERM, which the runner's own stop sends the whole group, it
-#: outlasts until the supervisor has stopped, so the runner's wait ends when the supervisor
-#: has written its last. It ends with the command's status, so a command that ends on its
-#: own is read as it ended (#216). `-I`: the row's environment is the supervisor's, and
-#: the keeper reads none of it.
-KEEPER = (
-    "import os, signal, subprocess, sys, threading\n"
-    "signal.signal(signal.SIGTERM, lambda *_: None)\n"
-    "server = subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL)\n"
-    "def lifeline():\n"
-    "    while os.read(0, 512):\n"
-    "        pass\n"
-    "    os.killpg(os.getpid(), signal.SIGKILL)\n"
-    "threading.Thread(target=lifeline, daemon=True).start()\n"
-    "sys.exit(server.wait())\n"
-)
-
-
-@contextlib.contextmanager
-def _supervised(
-    command: list[str],
-    env: dict[str, str],
-    stdout: IO[bytes],
-    stderr: IO[bytes],
-    cwd: Path = BACKEND,
-) -> Iterator[subprocess.Popen[bytes]]:
-    """`command` under `KEEPER`, in a session of its own, from `cwd`, until the block
-    ends; the process given is the keeper. Then its group is stopped whole: SIGTERM, and
-    SIGKILL if it has not ended 15 seconds later. A `finally` runs only when Python
-    unwinds; whatever ends the runner without unwinding it ends the group through the
-    keeper's lifeline."""
-    process = subprocess.Popen(
-        [sys.executable, "-I", "-c", KEEPER, *command],
-        cwd=cwd,
-        env=env,
-        stdin=subprocess.PIPE,
-        stdout=stdout,
-        stderr=stderr,
-        start_new_session=True,
-    )
-    try:
-        yield process
-    finally:
-        if process.poll() is None:
-            os.killpg(process.pid, signal.SIGTERM)
-        try:
-            process.wait(timeout=15)
-        except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
-            process.wait()
-        process.stdin.close()
-
-
 def _at_once[K, V](calls: dict[K, Callable[[], V]]) -> dict[K, V]:
     """What each call returned, each run on a thread of its own, all at a time; the first
     call, in `calls`' order, that raised raises here. The threads are daemons (#222): a ^C,
@@ -849,7 +789,7 @@ def _spawned(
 ) -> tuple[str, str, dict[str, str]]:
     """Both streams of uvicorn in `shape`, read once every child it starts at once has
     written what it ends with, or after 90 seconds. Then its process group is stopped
-    (`_supervised`): the parent never exits on its own, since it restarts a child that
+    (`supervised`): the parent never exits on its own, since it restarts a child that
     dies (`--workers`) or waits for a change (`--reload`). With `exit_code` (Python
     source), each child exits with it while `app.main` imports `EXITING_TARGET`, and the
     run also waits until each child it starts at once (`SpawnProcess-1` to `-N`, a restart
@@ -882,7 +822,7 @@ def _spawned(
     with (
         out.open("ab") as stdout,  # appended: two children write
         err.open("ab") as stderr,
-        _supervised(command, env, stdout, stderr) as process,
+        supervised(command, env, stdout, stderr) as process,
     ):
         deadline = time.monotonic() + 90
         while (
@@ -979,10 +919,37 @@ def test_a_spawned_child_s_text_exit_is_printed_as_its_text(spawned_runs, shape)
 #: children with it, for as long as the run that started it waits.
 STALL = "__import__('time').sleep(3600)"
 
+#: What a runner also holds up, beside the supervisors (#230): a server `serving` started,
+#: listening on the socket it was handed, and a command `without_a_terminal` started, each
+#: of which says it is up by writing the file its last argument names and then sleeps for
+#: an hour. Each is the keeper and the one process it started.
+UNSPAWNED: dict[str, str] = {
+    "served": "import socket, sys, time\n"
+    "socket.socket(fileno=int(sys.argv[1])).listen()\n"
+    "open(sys.argv[2], 'w').close()\n"
+    "time.sleep(3600)\n",
+    "no terminal": "import sys, time\nopen(sys.argv[1], 'w').close()\ntime.sleep(3600)\n",
+}
+
+
+def _held_up(row: str, root: Path) -> None:
+    """`UNSPAWNED`'s `row`, up until it ends or for 90 seconds, as `_spawned` waits; it
+    says it is up in `root / row`."""
+    script, up = UNSPAWNED[row], str(root / row)
+    if row == "served":
+        with serving(script, up, log=root / "served.log") as (process, _port):
+            deadline = time.monotonic() + 90
+            while process.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.2)
+        return
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        without_a_terminal([sys.executable, "-c", script, up], dict(os.environ), b"", timeout=90)
+
+
 #: A runner's one test, in a directory of its own (`{root}`): a supervisor of each shape,
 #: started through `_spawned` and `_at_once` as `spawned_runs` starts them, each child held
-#: at `STALL`, so the test waits on them for `_spawned`'s 90 seconds. It writes the
-#: runner's process id first. The runner inherits the suite's own database as
+#: at `STALL`, and each of `UNSPAWNED` (#230), so the test waits on them for 90 seconds. It
+#: writes the runner's process id first. The runner inherits the suite's own database as
 #: `DATABASE_URL`, which the suite's conftest set; the probe names it as a session of its
 #: own is told it, so the conftest it imports reads the configured database from `.env`
 #: again and the children's guard (`tests/child_database.py`) holds. Nothing in it
@@ -1001,8 +968,11 @@ def test_supervisors_up():
     for shape in rows.SPAWNED:
         (ROOT / shape).mkdir()
     rows._at_once({{
-        shape: functools.partial(rows._spawned, shape, {{}}, ROOT / shape, rows.STALL)
-        for shape in rows.SPAWNED
+        **{{
+            shape: functools.partial(rows._spawned, shape, {{}}, ROOT / shape, rows.STALL)
+            for shape in rows.SPAWNED
+        }},
+        **{{row: functools.partial(rows._held_up, row, ROOT) for row in rows.UNSPAWNED}},
     }})
 """
 
@@ -1061,21 +1031,44 @@ class Ended(NamedTuple):
     ended: str
     #: What was left of each group, read until none was left or for 10 seconds.
     after: dict[int, list[int]]
+    #: Every process descending from the runner as it was ended that had not ended by
+    #: then, whatever its group or its session (#230): a process the runner started bare
+    #: is in no group a process the runner started leads.
+    strays: list[int]
     #: Everything the runner wrote, for a failure's message.
     output: str
 
 
+def _descendants(pid: int) -> set[int]:
+    """Every process descending from `pid` that has not ended."""
+    rows = _processes()
+    found: set[int] = set()
+    frontier = {pid}
+    while frontier:
+        frontier = {child for child, parent, _g, _s in rows if parent in frontier} - found
+        found |= frontier
+    return {child for child, _p, _g, state in rows if child in found and not state.startswith("Z")}
+
+
+def _still_up(pids: set[int]) -> list[int]:
+    """Those of `pids` that have not ended."""
+    rows = _processes()
+    return sorted(pid for pid, _p, _g, state in rows if pid in pids and not state.startswith("Z"))
+
+
 def _end_a_runner(ending: str, root: Path) -> Ended:
     """A runner of `RUNNER_PROBE`, ended by `ending` once every supervisor it started is
-    up and every child each started at once has said it reached the stall. The runner is
-    in this run's own group, never a session of its own, so a kill of this run reaches it;
-    the harness's run is `run()`'s, which stops it. Whatever is left goes when this ends:
-    the runner, and each group it started, stopped only while it has a process, so its id
-    is still its own (#222)."""
+    up, every child each started at once has said it reached the stall and each of
+    `UNSPAWNED` has said it is up. The runner is in this run's own group, never a session
+    of its own, so a kill of this run reaches it; the harness's run is `run()`'s, which
+    stops it. Whatever is left goes when this ends: the runner, each group it started,
+    stopped only while it has a process, so its id is still its own (#222), and each
+    process descending from it that is still up (#230)."""
     (root / "test_probe.py").write_text(RUNNER_PROBE.format(backend=str(BACKEND), root=str(root)))
     runner = thread = None
     outcome: dict[str, mutation_test.Outcome] = {}
     groups: list[int] = []
+    descendants: set[int] = set()
     if ending == "limit":
         thread = threading.Thread(
             target=lambda: outcome.update(
@@ -1101,7 +1094,7 @@ def _end_a_runner(ending: str, root: Path) -> Ended:
     children = {
         shape: [root / shape / "reached" / f"SpawnProcess-{n}" for n in range(1, count + 1)]
         for shape, (_flags, count) in SPAWNED.items()
-    }
+    } | {row: [root / row] for row in UNSPAWNED}
     try:
         deadline = time.monotonic() + 60
         while not all(path.exists() for paths in children.values() for path in paths):
@@ -1118,6 +1111,7 @@ def _end_a_runner(ending: str, root: Path) -> Ended:
                 for child, parent, group, _state in _processes()
                 if parent == pid and child == group
             ]
+            descendants = _descendants(pid)
         before = _alive(groups)
         if thread:
             thread.join()
@@ -1130,10 +1124,10 @@ def _end_a_runner(ending: str, root: Path) -> Ended:
             except subprocess.TimeoutExpired:
                 ended = "still running 20 seconds later"
         deadline = time.monotonic() + 10
-        after = _alive(groups)
-        while any(after.values()) and time.monotonic() < deadline:
+        after, strays = _alive(groups), _still_up(descendants)
+        while (any(after.values()) or strays) and time.monotonic() < deadline:
             time.sleep(0.1)
-            after = _alive(groups)
+            after, strays = _alive(groups), _still_up(descendants)
     finally:
         for group in groups:
             # A group whose last process ended since it was read: gone, or, on macOS,
@@ -1141,15 +1135,18 @@ def _end_a_runner(ending: str, root: Path) -> Ended:
             if _alive([group])[group]:
                 with contextlib.suppress(ProcessLookupError, PermissionError):
                     os.killpg(group, signal.SIGKILL)
+        for stray in _still_up(descendants):
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.kill(stray, signal.SIGKILL)
         if runner is not None:
             runner.kill()
             runner.wait()
         if thread is not None:
             thread.join()
     files = [root / "output"] if runner else []
-    files += sorted(root.glob("*/stderr"))
+    files += [*sorted(root.glob("*/stderr")), root / "served.log"]
     output = "\n".join(f"{path}:\n{path.read_text()}" for path in files if path.exists())
-    return Ended(before, ended, after, output)
+    return Ended(before, ended, after, strays, output)
 
 
 @pytest.fixture(scope="module")
@@ -1167,18 +1164,23 @@ def ended_runners(tmp_path_factory) -> dict[str, Ended]:
 @pytest.mark.skipif(shutil.which("ps") is None, reason="no `ps` to list a group's processes")
 @pytest.mark.parametrize("ending", list(ENDINGS))
 def test_a_runner_s_supervisors_go_with_it_however_it_ends(ended_runners, ending):
-    """A runner ended while a supervisor of each shape is up, by SIGTERM, by an interrupt
-    while `_at_once`'s threads wait, or by the mutation harness's limit, leaves no process
-    of any group it started (#222). Each supervisor was up as the runner ended: a group of
-    its own, led by a process the runner started, with the supervisor and its children in
-    it. The runner ended as `ENDINGS` has it: a runner that waits on its threads after an
+    """A runner ended while a supervisor of each shape, a server and a command with no
+    terminal are up, by SIGTERM, by an interrupt while `_at_once`'s threads wait, or by
+    the mutation harness's limit, leaves no process of any group it started (#222) and no
+    process descending from it (#230). Each was up as the runner ended: a group of its
+    own, led by a process the runner started, the keeper, with what it started in it.
+    The runner ended as `ENDINGS` has it: a runner that waits on its threads after an
     interrupt is still running when it should have ended."""
-    before, ended, after, output = ended_runners[ending]
-    assert len(before) == len(SPAWNED), (before, output)
-    # The keeper, the supervisor and at least one child: what the group holds once up.
-    assert all(len(processes) >= 3 for processes in before.values()), (before, output)
+    before, ended, after, strays, output = ended_runners[ending]
+    assert len(before) == len(SPAWNED) + len(UNSPAWNED), (before, output)
+    # What a group holds once up: the keeper and its one process for each of `UNSPAWNED`;
+    # the keeper, the supervisor and at least one child for each of `SPAWNED`.
+    sizes = sorted(len(processes) for processes in before.values())
+    assert sizes[: len(UNSPAWNED)] == [2] * len(UNSPAWNED), (before, output)
+    assert all(size >= 3 for size in sizes[len(UNSPAWNED) :]), (before, output)
     assert ended == ENDINGS[ending], output
     assert after == {group: [] for group in before}, (after, output)
+    assert strays == [], (strays, output)
 
 
 #: A supervisor that takes a second to stop once it is asked, and says when it is up and
@@ -1197,7 +1199,7 @@ SLOW_TO_STOP = (
 
 @pytest.mark.skipif(shutil.which("ps") is None, reason="no `ps` to list a group's processes")
 def test_the_runner_s_stop_ends_once_the_supervisor_has_stopped(tmp_path):
-    """`_supervised`'s own stop sends the group SIGTERM, which the keeper outlasts: the
+    """`supervised`'s own stop sends the group SIGTERM, which the keeper outlasts: the
     block ends once the supervisor has stopped and written its last, and nothing of its
     group is left (#222). A keeper that ended at the signal would end the wait at once,
     with the supervisor still stopping."""
@@ -1206,7 +1208,7 @@ def test_the_runner_s_stop_ends_once_the_supervisor_has_stopped(tmp_path):
     with (
         out.open("wb") as stdout,
         err.open("wb") as stderr,
-        _supervised(command, dict(os.environ), stdout, stderr) as process,
+        supervised(command, dict(os.environ), stdout, stderr) as process,
     ):
         deadline = time.monotonic() + 30
         while out.read_text() != "up\n" and time.monotonic() < deadline:
@@ -1217,6 +1219,113 @@ def test_the_runner_s_stop_ends_once_the_supervisor_has_stopped(tmp_path):
     while _alive([group])[group] and time.monotonic() < deadline:
         time.sleep(0.1)
     assert (written, left) == ("up\nstopped\n", []), err.read_text()
+
+
+# --- what a test starts that it does not wait for in the same call (#93, #222, #230) ----
+
+#: Every call in a test module that starts a process without waiting for it to end, or
+#: starts one in a session or a process group of its own, by module and function, with
+#: what it calls and the options it passes. Literal, the sweep's list (#230). Each is:
+#: the keeper, which leads a session of its own and ends its group when the runner goes
+#: (`tests/keeper.py`); the runner the #222 test ends, and the harness and the sleeping
+#: children `tests/test_mutation_verdict.py` drives, each in the test's own group, each
+#: ending on its own, at most 90 seconds after the test that started it has gone. Every
+#: other process a test starts is waited for by the call that starts it (`subprocess.run`
+#: and its kin, each ending on its own), or is started through the keeper: `serving`,
+#: `without_a_terminal`, `supervised`.
+STARTS_UNWAITED: dict[tuple[str, str], list[str]] = {
+    ("tests/keeper.py", "supervised"): ["subprocess.Popen", "start_new_session"],
+    ("tests/test_mutation_verdict.py", "_stop_the_harness"): ["subprocess.Popen"],
+    (
+        "tests/test_mutation_verdict.py",
+        "test_a_process_reaped_while_its_stat_file_is_read_has_ended",
+    ): ["subprocess.Popen"],
+    (
+        "tests/test_mutation_verdict.py",
+        "test_a_read_that_answers_esrch_is_a_process_that_has_ended",
+    ): ["subprocess.Popen"],
+    ("tests/test_outside_logging.py", "_end_a_runner"): ["subprocess.Popen"],
+}
+
+#: What starts a process without waiting for it, or puts one in a session or a group of
+#: its own: the calls, by their last name, and the options.
+_UNWAITED_CALLS = {
+    "Popen",
+    "create_subprocess_exec",
+    "create_subprocess_shell",
+    "fork",
+    "forkpty",
+    "posix_spawn",
+    "posix_spawnp",
+    "setpgid",
+    "setpgrp",
+    "setsid",
+    "Process",
+}
+_UNWAITED_OPTIONS = {"preexec_fn", "process_group", "start_new_session"}
+
+
+def _starts_unwaited(source: str) -> dict[str, list[str]]:
+    """Each function of `source` (`<module>` for its top level) that makes a call of
+    `_UNWAITED_CALLS` or passes an option of `_UNWAITED_OPTIONS`, with the calls, as
+    written, and the options, in order of their first appearance."""
+    found: dict[str, list[str]] = {}
+
+    def visit(node: ast.AST, where: str) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef):
+                visit(child, child.name)
+                continue
+            if isinstance(child, ast.Call):
+                name = getattr(child.func, "attr", getattr(child.func, "id", None))
+                marks = [ast.unparse(child.func)] if name in _UNWAITED_CALLS else []
+                marks += [k.arg for k in child.keywords if k.arg in _UNWAITED_OPTIONS]
+                for mark in marks:
+                    if mark not in found.setdefault(where, []):
+                        found[where].append(mark)
+            visit(child, where)
+
+    visit(ast.parse(source), "<module>")
+    return {where: marks for where, marks in found.items() if marks}
+
+
+def test_a_test_starts_a_process_it_does_not_wait_for_only_where_the_sweep_says():
+    """The sweep's list (#230), held: a process a test starts and does not wait for in
+    the same call outlives a SIGTERM to the runner unless the keeper leads it, and one in
+    a session or a group of its own outlives the harness's kill of the run's group too
+    (#93). Every such start in a test module is one `STARTS_UNWAITED` names, and each it
+    names is still there, so a new one is a change to this list, made where its reason
+    is written."""
+    found = {
+        (path.relative_to(BACKEND).as_posix(), where): marks
+        for path in sorted((BACKEND / "tests").rglob("*.py"))
+        for where, marks in _starts_unwaited(path.read_text()).items()
+    }
+    assert found == STARTS_UNWAITED
+
+
+@pytest.mark.parametrize(
+    ("source", "found"),
+    [
+        ("import subprocess\nsubprocess.Popen(['true'])\n", {"<module>": ["subprocess.Popen"]}),
+        (
+            "async def f():\n    await asyncio.create_subprocess_exec('true')\n",
+            {"f": ["asyncio.create_subprocess_exec"]},
+        ),
+        (
+            "def f():\n    subprocess.run(['true'], start_new_session=True)\n",
+            {"f": ["start_new_session"]},
+        ),
+        ("def f():\n    def g():\n        os.setsid()\n", {"g": ["os.setsid"]}),
+        ("def f():\n    subprocess.run(['true'], timeout=5)\n", {}),
+        ("SCRIPT = 'import subprocess; subprocess.Popen([])'\n", {}),
+    ],
+    ids=["popen", "asyncio", "session-option", "nested", "waited-for", "in-a-string"],
+)
+def test_the_sweep_sees_each_start_it_lists(source, found):
+    """The control: the scan finds each kind of start, in the function that makes it, and
+    neither a call that waits nor a script's text a child runs."""
+    assert _starts_unwaited(source) == found
 
 
 #: A process `multiprocessing` starts that imports one module and nothing else: the
@@ -1514,44 +1623,24 @@ def test_under_a_real_server_a_route_s_thread_warning_and_finaliser_keep_no_mess
 ):
     """The api process as uvicorn runs it: what a route sets off outside a request's
     own exception (a thread's death, a warning, a finaliser) keeps frames and types."""
-    listener = socket.socket()
-    listener.bind(("127.0.0.1", 0))
-    port = listener.getsockname()[1]
     logfile = tmp_path / "uvicorn.log"
-    with logfile.open("w") as output:
-        process = subprocess.Popen(
-            [sys.executable, "-c", ROUTE_SCRIPT, str(listener.fileno()), PLACEHOLDER],
-            pass_fds=(listener.fileno(),),
-            stdout=output,
-            stderr=subprocess.STDOUT,
-            env={**os.environ, "AUTH_MODE": "local"},
-            cwd=BACKEND,
-        )
-    listener.close()
 
-    def status() -> int:
+    def status(port: int) -> int:
         with socket.create_connection(("127.0.0.1", port), timeout=2) as conn:
             conn.sendall(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
             return int(conn.recv(65536).split(b" ", 2)[1])
 
-    try:
+    with serving(ROUTE_SCRIPT, PLACEHOLDER, log=logfile) as (process, port):
         deadline = time.monotonic() + 20
         while True:
             assert process.poll() is None, logfile.read_text()
             try:
-                answered = status()
+                answered = status(port)
                 break
             except OSError:
                 pass
             assert time.monotonic() < deadline, logfile.read_text()
             time.sleep(0.05)
-    finally:
-        process.terminate()
-        try:
-            process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
     logged = logfile.read_text()
     assert answered == 200, logged
     assert "Exception in thread importer\n" in logged, logged
