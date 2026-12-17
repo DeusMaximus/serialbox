@@ -139,9 +139,9 @@ in `.agents/testing-and-review.md` → "Which reviewer" once it has one.
   mechanism with several writers, a concurrency or ordering defect, a class sweep
   across layers, work the default implementer's PR has already struggled with. It is
   meant to be in Fable's league, so it isn't spent on routine issues for their own
-  sake. Usage counts too: the Claude allowance runs short by the end of a week and the
-  Codex one doesn't, so when a hard issue could go to either, and when Claude usage is
-  tight, lean to Astra. Its briefed rounds still cost Opus.
+  sake. **A hard issue goes to Astra by default,** not only when Claude usage is tight
+  (the owner's decision, 2026-12-17): the Claude allowance runs short by the end of a
+  week and the Codex one doesn't. Its briefed rounds still cost Opus.
 - **UI design stays with Claude models** until Astra has a record there: a screen, a
   component, `docs/design.md`, anything whose work is how the interface looks or
   behaves. Backend work behind a screen can be Astra's. The owner lifts this, not the
@@ -149,18 +149,32 @@ in `.agents/testing-and-review.md` → "Which reviewer" once it has one.
 - **Astra's settings:** `t3_thread_launch` with instance `codex`, model
   `gpt-6.3-astra`, option `reasoningEffort: high`. Its brief says not to end the turn
   when the PR opens: its first run here did (#177).
-- **Gemini 4 Neon is on trial and has no seat.** The owner picks its issues.
+- **Gemini 4 Neon is a reserve and has no seat** (the owner's decision, 2026-12-17, after
+  two trials). It is for late in the week, when the Claude allowance runs short, and it
+  starts on the owner's word.
+  - **Give it** a contained backend issue whose whole context is in the repository or on
+    GitHub. It cannot read the owner's notes kept elsewhere, as the Claude and Codex seats
+    can: put what an issue needs from them in the brief, and nothing private on GitHub.
+    Nobody has tried it on concurrency, a migration or UI.
+  - **Its allowance is small.** The two trials together used about a fifth of a week's, so
+    count on about a tenth for an issue of their size.
   - **Settings:** `t3_thread_launch` with instance `antigravity`, model `gemini-4-neon`,
     option `thought_level: high`. Its briefed rounds go to GPT-6.1 Sol, and the Codex
     connector also counts as a read from outside its family.
   - **#129 (PR #245), 2026-12-17,** a contained settings issue: two rounds, each GO, with
     two P3s and then none, about level with Opus's PRs of that week. Its claims held up
     when re-measured, it stayed in scope, and it fixed both P3s in one pass.
+  - **#132 (PR #246), 2026-12-17,** two libraries reading one URL: two rounds, each GO, with
+    one P3 each, both about a test helper. It found by itself that `POSTGRES_DB` could leak a
+    key the same way, and this time waited for CI before handing back. It missed what a
+    difference it had noticed cost: a `#` in the database name also dropped the URL's TLS
+    mode in one reader, which the orchestrator found.
   - **Watch for:** an early hand-back (it ended its turn before CI and the Codex review,
-    though the brief said to wait, citing T3 Code's rule for delegated children: tell it
-    that it is a top-level worker), a local path with a username in its hand-off entry,
-    and loose ends after a fix (a helper with no caller, one unmeasured claim, a result
-    that cited a commit not on the branch). It corrected each when told.
+    though the brief said to wait, citing T3 Code's rule for delegated children: the brief
+    says that it is a top-level worker, which worked for #132), a local path
+    with a username in its hand-off entry, and loose ends after a fix (a helper with no
+    caller, one unmeasured claim, a result that cited a commit not on the branch). It
+    corrected each when told.
 - **No GPT-6.2 model has a seat,** the owner's decision on 2026-12-14. GPT-6.1 Sol stays
   the reviewer.
 - **Move an issue up to the design seat** when the work is deciding what to build (a

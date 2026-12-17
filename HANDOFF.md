@@ -42,6 +42,47 @@ Template:
 
 ---
 
+## 2026-12-17 — Claude (Fable 5.2), orchestrator — #132 merged as 374c342, Gemini 4 Neon's second trial; #247 and #248 filed; both lanes free
+- **Done:** PR #246 (#132) merged as `374c342` on the owner's word, after a briefed GO at its
+  head. Its entry is below. Filed on the owner's word: **#247** (the other `PG*` variables
+  asyncpg reads: some print their value in `migrate`, some change an accepted URL) and **#248**
+  (round 2's P3: a test matrix that fails falsely when the configured database's name is
+  unusual).
+  - Orchestrator's checks of #246: 23 URL shapes at `39fce09`, which found that a `#` in the
+    database name made the state store drop `ssl` (fixed in `fe379a6`); then 12,000 generated
+    database names at `fe379a6`, the two readers agreeing on each. The mutants, the base
+    control (191 red, 100 green), the TLS connections and the wider comparison are the
+    reviewer's.
+- **Decisions:** (the owner's) `DATABASE_URL` takes `ssl` and `target_session_attrs` only,
+  names one host, and needs one: restrictions for now, accepted knowing that
+  `prepared_statement_cache_size` and `command_timeout` worked in local mode. Hard issues go to
+  GPT-6.3 Astra by default. Gemini 4 Neon is a reserve for late in the week, with no seat
+  (`.agents/orchestration.md` → "Roster").
+- **State:** `main` is `374c342` plus this entry; its CI run was in progress when this was
+  written. Both lanes are free: worktrees, branches and lane databases removed. No migration.
+  The mutation harness holds 1554.
+- **Waiting on the owner:** proposed, not filed: whether a database host should be trimmed of
+  ASCII whitespace as other settings are; the launcher holding #215's text-exit limit; why
+  `test_a_stopped_run_has_been_waited_for_when_run_returns` can fail beside other mutation
+  runs (seen twice, cause unconfirmed, probably load); `ingress.normalize_origin` trimming a
+  request's `Origin` of any whitespace; a drive of a signal to the harness's whole group; the
+  dirty-tree refusal naming a leftover `mutation-backup-*`; and `_child_env` moving to
+  `tests/child_database.py`.
+- **Next:** 15 issues are open in M0. The settings group goes one at a time, since it shares
+  `config.py`: #228, #128, #130, #131, #133, #163–#166, #247 (needs a readiness comment: how
+  an operator names a CA). Beside it, one at a time: #244 (small; the launcher's tests), #230
+  (test files; shares `test_uvicorn_environment.py` with #244), #241 (documentation) or #234
+  (tests; never beside #146, #198 or #202). #248 shares `test_settings_errors.py` with the
+  settings group, so it goes with one of them or alone.
+
+## 2026-12-17 — Antigravity (Gemini 4 Neon) — #132 DATABASE_URL query validation, port fallbacks, and briefed round 1 P3 fix (PR #246)
+- **Done:** Implemented #132 on branch `132-database-url-query` (PR #246, head `fb5701e`). `Settings` now validates `DATABASE_URL`'s raw query string against the admitted two-parameter allowlist (`ssl`, `target_session_attrs`), requires an authority host via `database_host_error`, defaults an omitted authority port to `:5432` (blocking `PGHOST`/`PGPORT` fallbacks), and refuses `?` in `POSTGRES_DB`. `asyncpg_dsn` in `backend/app/auth/mcp_oauth_state.py` maps `ssl` to `sslmode`, percent-encodes `url.database` so `#`/`%`/control characters do not drop the query or diverge from SQLAlchemy, and clears empty `""` paths; `OAuthStateStore._create_pool` passes `port=make_url(self._url).port`. Updated `.env.example`, `AGENTS.md` (rule 20), tests, and `backend/mutation_test.py` (33 `dbquery132-*` cases, 1,554 total; `.agents/testing-and-review.md` counts updated). Fixed briefed round 1's P3 (`fb5701e`, no `backend/app/` changes) by adding a 39-row direct matrix for `_child_reaches_configured` in `backend/tests/test_settings_errors.py` plus 6 tracked `dbquery132-child-guard-*` mutants.
+  - **Merged:** `374c342` at head `fb5701e`, on the owner's word. Briefed round 2 (GPT-6.1 Sol) GO at `fb5701e` with one P3, filed as **#248**. The `PG*` follow-up is **#247**. The lines below are the worker's as written, before round 2.
+- **Decisions:** Deliberate calls 1 and 2 recorded as owner-approved restrictions (2026-12-17): no `prepared_statement_cache_size` or `command_timeout`, no multi-host URL, and authority host required (Sol confirmed `prepared_statement_cache_size=0` turns off SQLAlchemy's own prepared-object cache and PgBouncer is untested). Ambient `PG*` variables beyond `PGHOST`/`PGPORT` stay out of scope for #132 (follow-up being filed by the orchestrator).
+- **State:** PR #246 open against `main` at `fb5701e`; all 10 CI checks green; `HANDOFF.md` untouched on branch. Codex connector clean on `39fce09` (pass 1) and `fe379a6` (pass 2); Greptile silent; briefed round 1 (GPT-6.1 Sol) GO at `fe379a6` with one P3 now fixed and answered. Local checks at `fb5701e`: `ruff` clean, `tests/test_settings_errors.py` + `tests/test_mutation_anchors.py` 1,955 passed, 6/6 new `dbquery132-child-guard-*` mutants RED (40/40 RED across all touched labels).
+- **Waiting on the owner:** Merge after short briefed round 2 covers `fb5701e`.
+- **Next:** Orchestrator runs short briefed round 2 on `fb5701e` and hands PR #246 to the owner for merge.
+
 ## 2026-12-17 — Claude (Fable 5.2), orchestrator — #129 merged as d09abd0, Gemini 4 Neon's trial; #132 goes to Neon in lane 1
 - **Done:** PR #245 (#129) merged as `d09abd0` on the owner's word, after a briefed GO at its
   head. It was a trial of Gemini 4 Neon as implementer, asked for by the owner; the record is
@@ -119,47 +160,3 @@ Template:
   `config.py`: #228, #128–#133, #163–#166. Beside it, one at a time: #244 (small; the
   launcher's tests), #230 (test files; shares `test_uvicorn_environment.py` with #244),
   #241 (documentation) or #234 (tests; never beside #146, #198 or #202).
-
-## 2026-12-15 — Claude (Opus 5.5) — #216 the API's command runs one worker
-- **Done:** PR #243 (closes #216). `backend/app/launch.py` swaps uvicorn's `Config` for a
-  wrapper while uvicorn's command line runs. It refuses, before any bind, import or process,
-  more than one worker (from `--workers` or `WEB_CONCURRENCY`, the environment's or an
-  `--env-file`'s) and a `WEB_CONCURRENCY` that `int()` cannot read. The refusal is the
-  server's sentence, never quotes the count and exits 1. 33 new tests, 9 `one216-` mutants.
-  - CI's part 4 failed at `499c361`: `test_deployment_hygiene.py`'s worker-count test left
-    uvicorn's handlers on a closed `capsys` stream. Fixed in both directions in `3f14900`.
-  - **Merged:** `4780577` at head `f1635d9`, on the owner's word. The Codex connector's one
-    pass (`499c361`) found nothing; Greptile silent; the briefed round is in the entry above.
-- **Decisions:** the refusal lives in `Config`, not in a click callback or `app.main`. A
-  direct `uvicorn app.main:app` is declared a known limit, pinned by a test. `--reload` with
-  a count is not refused. A count is judged by uvicorn's `int()`. The `SPAWNED` `[workers]`
-  rows still start `-m uvicorn`, and `KEEPER` exits with its command's status.
-- **State:** all ten CI checks green at `f1635d9`. Full backend suite 11,149 passed at
-  `ee504e5`, before `main` was taken in; e2e 25 passed; packaged stack checked and removed.
-- **Waiting on the owner:** nothing for #216.
-- **Next:** #244.
-
-## 2026-12-15 — Claude (Opus 5.5) — #240 recovery input and output encoding
-- **Done:** PR #242 (closes #240).
-  - `--password-stdin` reads its first line as bytes and takes it as UTF-8; a line that is
-    not is refused in a fixed sentence, exit 1, nothing written. The prompt refuses text it
-    cannot read, at either prompt. Standard output escapes a character its encoding cannot
-    hold. The OIDC next step is ASCII, so a committed rebind is reported on an ASCII stdout.
-  - A stored-state failure after a commit says the commit once, first. A test holds that a
-    released savepoint is no commit. Rule 20 gains "What the recovery command reads and
-    prints". 73 new process cases, 12 `recovery240-` mutants; the harness holds 1486.
-  - **Merged:** `2db02c3` at head `70a15d0`, on the owner's word. The Codex connector's one
-    pass (`fae39fa`) found nothing; Greptile silent. Briefed round 1 (GPT-6.1 Sol) GO at
-    `fae39fa` with two P3s, both fixed in the PR on the owner's word; round 2 GO at `70a15d0`
-    with one P3, two wrong examples in rule 20's delivery limit, deleted on `main` in this
-    entry's commit, on the owner's word. No follow-up filed.
-  - Orchestrator's checks, base `b229a45` against `fae39fa`: an undecodable piped password,
-    `list-principals` and an OIDC `rebind-oidc` on an ASCII stdout (base: exit 1, empty
-    stdout, the binding cleared and three events written; head: the report, exit 0). At the
-    head, the prompt through a pseudo-terminal. The 12 mutants and the base control (51 red,
-    22 green) are the reviewer's measurements, not repeated.
-- **Decisions:** (the owner's) a piped password is UTF-8 whatever the locale, so a Latin-1
-  file a Latin-1 host accepted before is refused.
-- **State:** all ten CI checks green at `70a15d0`. No migration. Lane 1 is free.
-- **Waiting on the owner:** nothing for #240.
-- **Next:** PR #243 (#216) takes `main` in, recounts the harness, then its briefed round.

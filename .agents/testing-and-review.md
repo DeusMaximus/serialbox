@@ -805,6 +805,10 @@ of its loop). State the call and the reason in the hand-off entry.
       Found by nothing else: refusals that asked for what the value already was (`0.0.0.0`
       was told to be an IPv4 address), and two decisions about a URL's shape that no test
       held.
+    - PR #246 (#132, written by Gemini 4 Neon), two rounds, each GO with one P3. It made the
+      TLS connections the author had not, against a Postgres of its own. Found by nothing
+      else: a guard that keeps tests off the configured database, held by no test; then that
+      the tests written for it fail falsely when that database's name is unusual (#248).
   - **Claude Opus 5.5, high (the implementer's rule-by-rule check of a design),
     2026-11-21:** PR #6, at `1dc04d2`: two P2s and eleven P3s, none declined by the
     author. It tested rows in a database of its own.
