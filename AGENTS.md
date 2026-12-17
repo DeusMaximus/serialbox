@@ -533,7 +533,9 @@ mechanism.
     to `PGHOST` or `PGPORT` (the store also passes the URL's port to `asyncpg.create_pool`,
     since asyncpg's hostlist parser otherwise reads `PGPORT` even when the DSN carries a
     port), and admits only the `ssl` and `target_session_attrs` query parameters, each at
-    most once with its declared values (`asyncpg_dsn` rewrites `ssl` to `sslmode`),
+    most once with its declared values (`asyncpg_dsn` rewrites `ssl` to `sslmode`,
+    percent-encodes the database path so `#`, `%`, tabs and newlines reach both readers
+    alike without dropping the query, and clears an empty database path to `None`),
     refusing any other or malformed parameter by position and quoting nothing; `POSTGRES_DB`
     refuses `?` when assembling the URL (#132). A file a refusal points at is one a release
     bundle's operator has: `.env`.

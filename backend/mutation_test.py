@@ -12191,7 +12191,8 @@ _K132 = (
     "or never_quotes_a_credential or names_only_a_file "
     "or live_engine_and_oauth_state_store)) "
     "or (test_database_url and (agree_on_every or combined_query "
-    "or falls_back_to_pghost_or_pgport or create_pool_passes_explicit_port))"
+    "or special_database_names or falls_back_to_pghost_or_pgport "
+    "or create_pool_passes_explicit_port))"
 )
 CASES += [
     (
@@ -12417,6 +12418,34 @@ CASES += [
         (
             f"{_URL132}test_engine_and_state_store_agree_on_every_ssl_mode[require-3]",
             _LIVE132,
+        ),
+    ),
+    (
+        "dbquery132-asyncpg-dsn-database-unquoted",
+        _STATE132,
+        '    if url.database:\n        url = url.set(database=quote(url.database, safe=""))\n',
+        "    if False:\n        pass\n",
+        _K132,
+        (
+            f"{_URL132}test_engine_and_state_store_agree_on_special_database_names_in_database_url"
+            "[ssl-require-and-primary-hash]",
+            f"{_URL132}test_engine_and_state_store_agree_on_special_database_names_in_database_url"
+            "[ssl-require-and-primary-percent-20]",
+            f"{_URL132}test_engine_and_state_store_agree_on_special_database_names_in_postgres_db"
+            "[newline]",
+        ),
+    ),
+    (
+        "dbquery132-asyncpg-dsn-empty-database-kept",
+        _STATE132,
+        '    elif url.database == "":\n        url = url._replace(database=None)\n',
+        "    elif False:\n        pass\n",
+        _K132,
+        (
+            f"{_URL132}test_engine_and_state_store_agree_on_special_database_names_in_database_url"
+            "[ssl-require-and-primary-empty]",
+            f"{_URL132}test_engine_and_state_store_agree_on_special_database_names_in_postgres_db"
+            "[empty]",
         ),
     ),
     (

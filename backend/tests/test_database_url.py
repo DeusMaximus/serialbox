@@ -455,3 +455,110 @@ def test_oauth_state_store_create_pool_passes_explicit_port(monkeypatch):
 
     assert captured["dsn"] == "postgresql://u:p@db.example:6543/d?sslmode=require"
     assert captured["kwargs"]["port"] == 6543
+
+
+#: Database names whose characters SQLAlchemy's `make_url` and asyncpg's `urlparse`/`unquote`
+#: read differently unless `asyncpg_dsn` encodes the database path (and clears empty `""`):
+#: `#` turned the query into a fragment (silently dropping `ssl` and `target_session_attrs`),
+#: `%XX` was percent-decoded, `\t`/`\r`/`\n` and edge C0 controls/spaces were stripped by
+#: `urlparse`, and a trailing `/` (`""`) stayed `""` in asyncpg where SQLAlchemy fell back to
+#: the user name.
+SPECIAL_DATABASE_NAMES = [
+    ("hash", "x#f"),
+    ("hash-only", "#"),
+    ("percent-20", "x%20y"),
+    ("percent-25", "x%25y"),
+    ("newline", "x\ny"),
+    ("carriage-return", "x\ry"),
+    ("tab", "x\ty"),
+    ("trailing-newline", "x\n"),
+    ("leading-space", " x"),
+    ("trailing-space", "x "),
+    ("edge-controls", "\x01x\x1f"),
+    ("semicolon", "x;p"),
+    ("slash", "a/b"),
+    ("leading-slash", "/leading"),
+    ("unicode", "café"),
+    ("empty", ""),
+]
+
+
+@pytest.mark.parametrize(
+    "db_name",
+    [pytest.param(name, id=label) for label, name in SPECIAL_DATABASE_NAMES],
+)
+@pytest.mark.parametrize(
+    ("query", "expected_ssl", "expected_tsa"),
+    [
+        pytest.param(
+            "?ssl=require&target_session_attrs=primary",
+            SSLMode.require,
+            SessionAttribute.primary,
+            id="ssl-require-and-primary",
+        ),
+        pytest.param(
+            "?ssl=disable",
+            SSLMode.disable,
+            SessionAttribute.any,
+            id="ssl-disable",
+        ),
+        pytest.param(
+            "",
+            SSLMode.prefer,
+            SessionAttribute.any,
+            id="no-query",
+        ),
+    ],
+)
+def test_engine_and_state_store_agree_on_special_database_names_in_database_url(
+    monkeypatch, db_name, query, expected_ssl, expected_tsa
+):
+    """For every database name `Settings` accepts in `DATABASE_URL` (including `#`, `%XX`,
+    `\\t`, `\\r`, `\\n`, edge controls/spaces, `/`, `;`, Unicode, and empty `""`), both
+    readers resolve the exact same database name, TLS mode, and `target_session_attrs`."""
+    monkeypatch.delenv("PGDATABASE", raising=False)
+    url = f"postgresql+asyncpg://u:p@db.example:5433/{db_name}{query}"
+    settings = Settings(_env_file=None, database_url=url)
+
+    eng_addrs, eng_params, _ = _engine_reads(settings.database_url)
+    st_addrs, st_params, _ = _store_reads(settings.database_url)
+
+    expected_db = db_name if db_name else "u"
+    assert eng_addrs == st_addrs == [("db.example", 5433)]
+    assert eng_params.database == st_params.database == expected_db
+    assert eng_params.sslmode == st_params.sslmode == expected_ssl
+    assert eng_params.target_session_attrs == st_params.target_session_attrs == expected_tsa
+    assert eng_params.server_settings is None
+    assert st_params.server_settings is None
+
+
+@pytest.mark.parametrize(
+    "db_name",
+    [pytest.param(name, id=label) for label, name in SPECIAL_DATABASE_NAMES],
+)
+def test_engine_and_state_store_agree_on_special_database_names_in_postgres_db(
+    monkeypatch, db_name
+):
+    """The same special database names assembled from `POSTGRES_DB` resolve to the exact
+    same database name, TLS mode, and `target_session_attrs` in both readers."""
+    monkeypatch.delenv("PGDATABASE", raising=False)
+    settings = Settings(
+        _env_file=None,
+        database_url="",
+        postgres_host="127.0.0.1",
+        postgres_port=PORT,
+        postgres_user="serialbox",
+        postgres_password="serialbox",
+        postgres_db=db_name,
+    )
+
+    eng_addrs, eng_params, _ = _engine_reads(settings.database_url)
+    st_addrs, st_params, _ = _store_reads(settings.database_url)
+
+    expected_db = db_name if db_name else "serialbox"
+    assert eng_addrs == st_addrs == [("127.0.0.1", PORT)]
+    assert eng_params.database == st_params.database == expected_db
+    assert eng_params.sslmode == st_params.sslmode == SSLMode.prefer
+    assert eng_params.target_session_attrs == st_params.target_session_attrs == SessionAttribute.any
+    assert eng_params.server_settings is None
+    assert st_params.server_settings is None
