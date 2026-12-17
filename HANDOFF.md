@@ -42,6 +42,56 @@ Template:
 
 ---
 
+## 2026-12-17 — Claude (Fable 5.2), orchestrator — #230 merged as 2d0a132; #128 GO at round 1, two P3s being fixed; #252, #253 and #254 filed
+- **Done:** PR #251 (#230) merged as `2d0a132` on the owner's word, which approved its
+  Deliberate calls. Its entry is below. No briefed round was owed.
+  - Orchestrator's checks of #251: two real-server tests whose runner was sent SIGTERM, then
+    SIGKILL: each left its server running on `1ab9d9b` (4 of 4) and nothing at `4bc3b73` (0
+    of 4). The six changed test files and the anchors test: 610 passed at `4bc3b73`. The
+    harness cases (9 of 9) are the worker's run.
+  - PR #250 (#128), briefed round 1 (GPT-6.1 Sol): GO at `5013b94` with three P3s. The
+    orchestrator compared `1ab9d9b` with `5013b94` over 40,000 generated issuers: none refused
+    before is accepted now, and each of the 1,167 both accept is kept as written.
+  - Filed on the owner's word: **#252** (an all-digit host that is no IPv4 address is accepted
+    as the issuer and stops the start), **#253** (a redirect pattern with a tab in its host
+    allows another host; with #130, one PR) and **#254** (two settings tests' API starts
+    outlive a stopped runner if the refusal breaks).
+- **Decisions:** (the owner's) every issuer value #128 newly refuses is approved: control
+  characters, wildcards, punctuation and spaces in the host, accented names not written as
+  `xn--`, IPv6 zones, the unspecified addresses, malformed or overlong names, an empty port,
+  and an empty `?` or `#`. Round 1's findings 2 (rule 20's sentence too wide) and 3 (three
+  surviving mutants) are fixed in #250, not filed.
+- **State:** `main` is `2d0a132` plus this entry; its CI run was in progress when this was
+  written. #230's worktree, branch and lane databases are removed. No migration. The mutation
+  harness holds 1561. **In flight:** #128, lane 1, Claude Opus 5.5, PR #250: taking `main` in
+  and fixing the two findings. It owns `config.py`, `test_settings_errors.py` and
+  `test_release_artifacts.py`. Lane 2 is free.
+- **Waiting on the owner:** the merge of #250, once a short round 2 is GO. Proposed, not
+  filed: httpx rewriting `.` and `..` in an issuer's path, so the document fetched is not
+  under the path written; whether a database host should be trimmed of ASCII whitespace as
+  other settings are; the launcher holding #215's text-exit limit; why
+  `test_a_stopped_run_has_been_waited_for_when_run_returns` can fail beside other mutation
+  runs (seen twice, cause unconfirmed, probably load); `ingress.normalize_origin` trimming a
+  request's `Origin` of any whitespace; a drive of a signal to the harness's whole group; the
+  dirty-tree refusal naming a leftover `mutation-backup-*`; and `_child_env` moving to
+  `tests/child_database.py`.
+- **Next:** round 2 on #250, on its new commits only. 16 issues are open in M0, #128
+  included. The settings group goes one at a time after it, since it shares `config.py`:
+  #228, #130 with #253, #131, #133, #163–#166, #247 (needs a readiness comment: how an
+  operator names a CA), #252 (needs one: the shared grammar's rule or the issuer's alone).
+  Beside it, one at a time: #241 (documentation) or #234 (tests; never beside #146, #198 or
+  #202). #248 and #254 share `test_settings_errors.py` with the settings group, so each goes
+  with one of them or alone.
+
+## 2026-12-17 — Claude (Opus 5.5), worker, lane 2 — #230: PR #251 open, green, Codex clean
+- **Merged:** `2d0a132` at head `4bc3b73`, on the owner's word. The `test_settings_errors.py`
+  sibling is **#254**. The lines below are the worker's as written, before the merge.
+- **Done:** PR #251 (closes #230) at head `4bc3b73`. New `backend/tests/keeper.py`: `KEEPER` and `supervised` moved out of `test_outside_logging.py`; the keeper takes a stdin descriptor and descriptors to keep; `serving` and `without_a_terminal` added. The five real-server tests (`test_access_logging.py` ×2, `test_library_records.py`, `test_kept_exceptions.py`'s two helpers, `test_outside_logging.py`'s) use `serving`; `test_uvicorn_environment.py`'s `_run` uses `supervised`; `test_recovery_stdin.py`'s no-terminal run uses `without_a_terminal`. #222's drive also holds a served server and a no-terminal command, and asserts no descendant of the runner survives. `STARTS_UNWAITED` plus an AST scan of `tests/` holds the sweep's list. The procedure document's #93 paragraph and counts row, and `AGENTS.md`'s Layout `tests/` line, are updated.
+- **Decisions:** the recovery prompt's test moves under the keeper although its command ends on its own (deliberate call 1), so the rule keeps one exception. `serving` yields at once, and each test keeps its own readiness wait.
+- **State:** CI green at `4bc3b73`; Codex connector one pass, no findings, at the current head; Greptile silent. Mutation harness at 1561 cases (+4 `orphan230-`); `-k orphan2` 9/9 killed. Reproduction before and after for every server-starting test is in the PR body. Lane databases `serialbox_test_230` and `_p1`–`_p5` are dropped. No migration. Worktree is clean; `.env` in it is a gitignored copy.
+- **Waiting on the owner:** the merge of #251 and its deliberate calls. Not filed: the `test_settings_errors.py` sibling (`_start`, `PROCESSES["api"]`, held by #128's lane), and a way to keep a plain `subprocess.run` that a mutant makes serve from outliving the runner.
+- **Next:** if #128 merges first, #251 takes `main` in with a merge commit and recounts the harness by counting its cases (both add cases and change the counts row in `.agents/testing-and-review.md`).
+
 ## 2026-12-17 — Claude (Fable 5.2), orchestrator — #244 merged as 97a517f; #128 in flight in lane 1
 - **Done:** PR #249 (#244) merged as `97a517f` on the owner's word, which approved its
   Deliberate calls. Its entry is below. No briefed round was owed.
@@ -117,44 +167,3 @@ Template:
   (test files; shares `test_uvicorn_environment.py` with #244), #241 (documentation) or #234
   (tests; never beside #146, #198 or #202). #248 shares `test_settings_errors.py` with the
   settings group, so it goes with one of them or alone.
-
-## 2026-12-17 — Antigravity (Gemini 4 Neon) — #132 DATABASE_URL query validation, port fallbacks, and briefed round 1 P3 fix (PR #246)
-- **Done:** Implemented #132 on branch `132-database-url-query` (PR #246, head `fb5701e`). `Settings` now validates `DATABASE_URL`'s raw query string against the admitted two-parameter allowlist (`ssl`, `target_session_attrs`), requires an authority host via `database_host_error`, defaults an omitted authority port to `:5432` (blocking `PGHOST`/`PGPORT` fallbacks), and refuses `?` in `POSTGRES_DB`. `asyncpg_dsn` in `backend/app/auth/mcp_oauth_state.py` maps `ssl` to `sslmode`, percent-encodes `url.database` so `#`/`%`/control characters do not drop the query or diverge from SQLAlchemy, and clears empty `""` paths; `OAuthStateStore._create_pool` passes `port=make_url(self._url).port`. Updated `.env.example`, `AGENTS.md` (rule 20), tests, and `backend/mutation_test.py` (33 `dbquery132-*` cases, 1,554 total; `.agents/testing-and-review.md` counts updated). Fixed briefed round 1's P3 (`fb5701e`, no `backend/app/` changes) by adding a 39-row direct matrix for `_child_reaches_configured` in `backend/tests/test_settings_errors.py` plus 6 tracked `dbquery132-child-guard-*` mutants.
-  - **Merged:** `374c342` at head `fb5701e`, on the owner's word. Briefed round 2 (GPT-6.1 Sol) GO at `fb5701e` with one P3, filed as **#248**. The `PG*` follow-up is **#247**. The lines below are the worker's as written, before round 2.
-- **Decisions:** Deliberate calls 1 and 2 recorded as owner-approved restrictions (2026-12-17): no `prepared_statement_cache_size` or `command_timeout`, no multi-host URL, and authority host required (Sol confirmed `prepared_statement_cache_size=0` turns off SQLAlchemy's own prepared-object cache and PgBouncer is untested). Ambient `PG*` variables beyond `PGHOST`/`PGPORT` stay out of scope for #132 (follow-up being filed by the orchestrator).
-- **State:** PR #246 open against `main` at `fb5701e`; all 10 CI checks green; `HANDOFF.md` untouched on branch. Codex connector clean on `39fce09` (pass 1) and `fe379a6` (pass 2); Greptile silent; briefed round 1 (GPT-6.1 Sol) GO at `fe379a6` with one P3 now fixed and answered. Local checks at `fb5701e`: `ruff` clean, `tests/test_settings_errors.py` + `tests/test_mutation_anchors.py` 1,955 passed, 6/6 new `dbquery132-child-guard-*` mutants RED (40/40 RED across all touched labels).
-- **Waiting on the owner:** Merge after short briefed round 2 covers `fb5701e`.
-- **Next:** Orchestrator runs short briefed round 2 on `fb5701e` and hands PR #246 to the owner for merge.
-
-## 2026-12-17 — Claude (Fable 5.2), orchestrator — #129 merged as d09abd0, Gemini 4 Neon's trial; #132 goes to Neon in lane 1
-- **Done:** PR #245 (#129) merged as `d09abd0` on the owner's word, after a briefed GO at its
-  head. It was a trial of Gemini 4 Neon as implementer, asked for by the owner; the record is
-  in `.agents/orchestration.md` → "Roster". Its entry is below.
-  - Orchestrator's checks of #245, base `6f8fa6f` against the branch: overlong, misshapen and
-    limit-length hosts, IPv4, IPv6 and zones through both settings; and 6,000 generated hosts,
-    whose verdicts no commit after the first changed. The mutants (29 of 29) and the base
-    control (137 red, 70 green) at `e3d2a40` are the reviewer's.
-  - Measured on `d09abd0` for #132, with the connection arguments intercepted: the engine and
-    the MCP OAuth state store read one `DATABASE_URL` differently. The store ignores a query
-    `host` or `port` the authority already gives, and sends most of the engine's own
-    parameters to Postgres as server settings. With a port and no host, the engine tries the
-    local sockets and `localhost`, and the store an empty host.
-- **Decisions:** (the owner's) `0.0.0.0` and the other unspecified addresses stay refused as a
-  database host. #132 is Neon's second trial. Neon has no seat.
-- **State:** `main` is `d09abd0` plus this entry; its CI run was in progress when this was
-  written. #129's worktree, branch and lane database are removed. No migration. The mutation
-  harness holds 1521. **In flight:** #132, lane 1, Gemini 4 Neon, launched from this entry's
-  commit. It owns `config.py`'s `DATABASE_URL` validator, `test_settings_errors.py` and
-  `auth/mcp_oauth_state.py`'s `asyncpg_dsn`. Lane 2 is free.
-- **Waiting on the owner:** proposed, not filed: whether a database host should be trimmed of
-  ASCII whitespace as other settings are; the launcher holding #215's text-exit limit; why
-  `test_a_stopped_run_has_been_waited_for_when_run_returns` can fail beside other mutation
-  runs (seen twice, cause unconfirmed, probably load); `ingress.normalize_origin` trimming a
-  request's `Origin` of any whitespace; a drive of a signal to the harness's whole group; the
-  dirty-tree refusal naming a leftover `mutation-backup-*`; and `_child_env` moving to
-  `tests/child_database.py`.
-- **Next:** #132's PR owes a briefed round (GPT-6.1 Sol). 14 issues are open in M0, #132
-  included. The rest of the settings group waits for it, since they share `config.py`: #228,
-  #128, #130, #131, #133, #163–#166. Beside it, one at a time: #244 (small; the launcher's
-  tests), #230 (test files; shares `test_uvicorn_environment.py` with #244), #241
-  (documentation) or #234 (tests; never beside #146, #198 or #202).
