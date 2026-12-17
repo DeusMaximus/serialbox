@@ -42,6 +42,49 @@ Template:
 
 ---
 
+## 2026-12-17 — Claude (Fable 5.2), orchestrator — #244 merged as 97a517f; #128 in flight in lane 1
+- **Done:** PR #249 (#244) merged as `97a517f` on the owner's word, which approved its
+  Deliberate calls. Its entry is below. No briefed round was owed.
+  - Orchestrator's checks of #249 at `1fdd01f`: `app/launch.py` is `main`'s apart from its
+    docstrings; a launcher that refuses every `ValueError` fails five of the new tests while
+    the 30 `one_worker` tests already on `main` stay green; and the real command, as a
+    process, ends in logging's own error for a bad logging configuration and in the count's
+    refusal, quoting nothing, when the count is unreadable too. The harness cases (3 of 3
+    `one244-`, 9 of 9 `one216-`) and the full backend suite are the worker's runs.
+- **Decisions:** (the owner's) #128 and #244 ran side by side, both by Claude Opus 5.5.
+- **State:** `main` is `97a517f` plus this entry; its CI run was in progress when this was
+  written. #244's worktree, branch and lane database are removed. No migration. The mutation
+  harness holds 1557. **In flight:** #128, lane 1, Claude Opus 5.5, branch
+  `128-oidc-issuer-host-grammar`, no PR yet. It owns `config.py`'s `OIDC_ISSUER` validator and
+  its tests, must take `main` in with a merge commit, and recounts the harness. Lane 2 is
+  free.
+- **Waiting on the owner:** nothing to merge. #128 will refuse issuer values accepted today,
+  measured on `b3055ef`: a wildcard host, punctuation such as `!` in a host, a label over 63
+  characters, the unspecified addresses (`0.0.0.0`, `[::]`), accented names not written as
+  `xn--`, IPv6 zones and a space in the host. The owner approves those narrowings, or not, at
+  its merge. Proposed, not filed: whether a database host should be trimmed of ASCII
+  whitespace as other settings are; the launcher holding #215's text-exit limit; why
+  `test_a_stopped_run_has_been_waited_for_when_run_returns` can fail beside other mutation
+  runs (seen twice, cause unconfirmed, probably load); `ingress.normalize_origin` trimming a
+  request's `Origin` of any whitespace; a drive of a signal to the harness's whole group; the
+  dirty-tree refusal naming a leftover `mutation-backup-*`; and `_child_env` moving to
+  `tests/child_database.py`.
+- **Next:** #128's PR owes a briefed round (GPT-6.1 Sol). 14 issues are open in M0, #128
+  included. The settings group goes one at a time after it, since it shares `config.py`:
+  #228, #130, #131, #133, #163–#166, #247 (needs a readiness comment: how an operator names a
+  CA). Beside it, one at a time: #230 (test files), #241 (documentation) or #234 (tests;
+  never beside #146, #198 or #202). #248 shares `test_settings_errors.py` with the settings
+  group, so it goes with one of them or alone.
+
+## 2026-12-17 — Claude (Opus 5.5), worker, lane 2 — #244: PR #249 open, green, Codex clean
+- **Merged:** `97a517f` at head `1fdd01f`, on the owner's word. The lines below are the
+  worker's as written, before the merge.
+- **Done:** PR #249 (#244) at `1fdd01f`. `tests/test_uvicorn_environment.py` gains `test_one_worker_leaves_another_startup_error_alone` (5 rows) and `test_one_worker_refuses_an_unreadable_count_beside_another_error` (3 rows), over a real `--log-config` file holding `{"version": 2}`. `mutation_test.py` gains `one244-every-valueerror-refused`, `one244-source-unchecked` and `one244-unreadable-unchecked`, all RED; `-k one216-` is still 9/9 RED. Rule 20 and `app/launch.py`'s docstrings now say the count is judged after `Config` has set up logging and loaded any `--env-file`, and before a socket, an import or a process; under `--reload` they say one *serving* process. They also say any other `ValueError` propagates. The counts row in `.agents/testing-and-review.md` goes from 1554 to 1557. The launcher's behaviour is unchanged.
+- **Decisions:** the tests pin uvicorn's order: logging is set up before an `--env-file` is loaded, so with a bad logging configuration, an unreadable count held only in that file is never read. This is listed under Deliberate calls. No process-level test of the propagating error, because uvicorn's traceback printing comes before `app.main` and is rule 20's known limit.
+- **State:** CI all green at `1fdd01f`. The Codex connector reviewed `1fdd01f` and found nothing; no re-review was asked, since the head never moved. Greptile posted nothing (probably its quota). Backend suite locally: 11750 passed, 4 skipped, 1 xfailed. Only the `one244-` and `one216-` labels were run, not the full harness. No migration. Lane database `serialbox_test_244` dropped; the worktree is still there.
+- **Waiting on the owner:** merging #249.
+- **Next:** if #128 merges first, merge `main` into this branch and recount the harness row (both add cases), or the other way round. #230 shares `test_uvicorn_environment.py` and can start once #249 merges.
+
 ## 2026-12-17 — Claude (Fable 5.2), orchestrator — #132 merged as 374c342, Gemini 4 Neon's second trial; #247 and #248 filed; both lanes free
 - **Done:** PR #246 (#132) merged as `374c342` on the owner's word, after a briefed GO at its
   head. Its entry is below. Filed on the owner's word: **#247** (the other `PG*` variables
@@ -115,48 +158,3 @@ Template:
   #128, #130, #131, #133, #163–#166. Beside it, one at a time: #244 (small; the launcher's
   tests), #230 (test files; shares `test_uvicorn_environment.py` with #244), #241
   (documentation) or #234 (tests; never beside #146, #198 or #202).
-
-## 2026-12-17 — Gemini 4 Neon (Google) — #129 judge POSTGRES_HOST and DATABASE_URL's host by the host grammar
-- **Done:** PR #245 (closes #129), head `e3d2a40` (`50242a2`, `2893fcb`, `e3d2a40`).
-  - Added `database_host_error` and `_ipv6_error` in `backend/app/hostnames.py` without changing `validate_host_pattern`, ingress, or the web image's startup script.
-  - Wired `database_host_error` into `_database_host` and `_validate_database_url` in `backend/app/config.py`, capturing `(?P<host>...)` in `_DATABASE_URL_PORT` so bracketed non-IPv6 hosts and trailing text after `]` are refused, while preserving port-before-host precedence, queries directly after the authority, and the existing `POSTGRES_HOST` bracket and colon sentences and order. Every refusal names the specific rule broken, quotes nothing, and points at `.env`.
-  - Documented the host rule on `POSTGRES_HOST` and `DATABASE_URL` in `.env.example` (`release.env.example` unchanged per `LEFT_OUT_OF_THE_RELEASE_TEMPLATE`).
-  - Added 207 `#129` tests (including round 1's P3-1 targeted rule assertions and P3-2 regressions for a query directly after the authority and port-before-host precedence), plus `STARTUP_REFUSALS`, `MISPLACED`, `WHOLE_PROCESS`, and `ASSEMBLING` rows in `backend/tests/test_settings_errors.py`, tightened `test_postgres_host_brackets_hold_an_ipv6_address_alone` to assert the exact bracket sentence, and removed `/var/run/postgresql` from `test_postgres_host_keeps_what_it_accepted`.
-  - Added 26 `dbhost129-` cases and re-anchored `host110-api-postgres-brackets-unchecked` and `port127-database-url-brackets-misread` in `backend/mutation_test.py`; updated the harness count to 1521 in `.agents/testing-and-review.md`.
-  - Briefed round 1 (GPT-6.1 Sol) was GO at `50242a2` with two P3s; both fixed in `2893fcb`, unused `is_database_host` removed in `e3d2a40`.
-  - **Merged:** `d09abd0` at head `e3d2a40`, on the owner's word. The Codex connector's one pass (`50242a2`) found nothing; Greptile silent. Briefed round 2 (GPT-6.1 Sol) GO at `e3d2a40` with no finding. No follow-up filed. The lines below are the worker's as written, before round 2.
-- **Decisions:** Unix socket paths starting with `/` are refused (confirmed `URL.create(..., host="/var/run/postgresql")` renders `@/var/run/postgresql:5432/x`, which `make_url` parses as `host=None, port=None, database="var/run/postgresql:5432/x"`; `%2F` is not decoded by SQLAlchemy; packaged Compose runs over TCP). Unspecified addresses (`0.0.0.0`, `::`, `::%eth0`, `::ffff:0.0.0.0`) are refused as a deliberate portability policy confirmed by the owner. IPv4 with a trailing dot (`127.0.0.1.`) and blank `POSTGRES_HOST` (`""`) are refused. IPv6 zones stay accepted, bounded to ASCII `[A-Za-z0-9._-]+` up to 63 chars. `DATABASE_URL` with no authority host (`///x`, `?host=...`) stays accepted for #132.
-- **State:** All 10 CI checks green at `e3d2a40`. Mutation harness at `e3d2a40`: 29/29 RED (`26 dbhost129-`, `host110-api-postgres-brackets-unchecked`, `host110-api-postgres-stray-bracket`, `port127-database-url-brackets-misread`), and `test_mutation_anchors.py` green across all 1,521 cases. Affected five-file suite at `2893fcb`: `6564 passed`; full backend suite at `50242a2`: `11445 passed, 4 skipped, 1 xfailed`; negative control on `6f8fa6f`: `137 red / 70 green`. No migration. Lane 1 DB `serialbox_test_129` still present in case round 2 needs a fix.
-- **Waiting on the owner:** Briefed round 2 on `e3d2a40` and merge of PR #245.
-- **Next:** Briefed round 2 on PR #245 at `e3d2a40`, then merge and lane cleanup (`serialbox_test_129` and worktree removal).
-
-## 2026-12-15 — Claude (Fable 5.2), orchestrator — #237, #217, #240 and #216 merged; #240, #241 and #244 filed; both lanes free
-- **Done:** four PRs merged on the owner's word, each after a briefed GO at its head: #238
-  (#237, `3e76824`), #239 (#217, `cd0d364`), #242 (#240, `2db02c3`) and #243 (#216,
-  `4780577`). Their entries are below or archived.
-  - **#243's briefed round 1** (GPT-6.1 Sol): GO at `f1635d9` with two P3s, filed together as
-    **#244** (no test holds that another `ValueError` from `Config` propagates; rule 20 and
-    the launcher's docstring overstate where the count is judged). Two places added by
-    comment to #230's sweep.
-  - Orchestrator's checks of #243, as processes, `89a1a98` against `f1635d9`: `--workers 2`
-    with a refused setting (base: still up at 35 seconds with 14 records; head: one refusal,
-    exit 1), `--workers 2` and `WEB_CONCURRENCY=2` alone, an unreadable `WEB_CONCURRENCY`
-    (base quotes it, head does not), and the image's arguments and `--reload --workers 2`,
-    both unchanged. The mutants and the base control (30 red, 3 green) are the reviewer's.
-- **Decisions:** (the owner's) P3s on #242 were fixed in the PR, those on #243 filed. A piped
-  recovery password is UTF-8 whatever the locale.
-- **State:** `main` is `4780577` plus this entry; its CI run was in progress when this was
-  written. Both lanes are free: worktrees, branches and lane databases removed, no test
-  process or `mutation-backup-*` left. The dev database is unchanged (`audit_log`'s file last
-  modified 2026-12-10 06:46 UTC). No migration. The mutation harness holds 1495.
-- **Waiting on the owner:** nothing in flight. Proposed, not filed: the launcher holding
-  #215's text-exit limit; why
-  `test_a_stopped_run_has_been_waited_for_when_run_returns` can fail beside other mutation
-  runs (seen twice, cause unconfirmed, probably load); and from earlier sessions,
-  `ingress.normalize_origin` trimming a request's `Origin` of any whitespace, a drive of a
-  signal to the harness's whole group, the dirty-tree refusal naming a leftover
-  `mutation-backup-*`, and `_child_env` moving to `tests/child_database.py`.
-- **Next:** 15 issues are open in M0. The settings group goes one at a time, since it shares
-  `config.py`: #228, #128–#133, #163–#166. Beside it, one at a time: #244 (small; the
-  launcher's tests), #230 (test files; shares `test_uvicorn_environment.py` with #244),
-  #241 (documentation) or #234 (tests; never beside #146, #198 or #202).
