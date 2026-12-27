@@ -381,6 +381,7 @@ async def test_tag_boundaries(api):
     for tag in ("a/b", "a\\b", ".", "..", str(uuid4()), "a\nb"):
         _refused(await api.post("/items", json={**DEVICE, "asset_tag": tag}), 422, "asset_tag")
     assert (await api.get("/items/a%00b")).status_code == 422
+    _refused(await api.patch(SETTINGS, json={"asset_tag_next": 2**63 - 1}), 422, "asset_tag_next")
     assert await _get(api, SETTINGS) == config
     await _patch(api, SETTINGS, asset_tag_digits=1, asset_tag_next=2**63 - 2)
     assert (await _new(api))["asset_tag"] == str(2**63 - 2)
@@ -674,3 +675,59 @@ async def test_item_pat(anon_client):
     assert await _get(anon_client, "/items/00001") == item
     assert (await anon_client.post("/items", json=DEVICE)).status_code == 403
     assert (await anon_client.patch("/items/00001", json={"notes": "text"})).status_code == 403
+
+
+@pytest.mark.parametrize(
+    "collection",
+    ["items", "people", "parties", "places", "categories", "products", "product-slots"],
+)
+async def test_rename_needs_a_new_name(api, collection):
+    if collection == "items":
+        row = await _new(api, name="First")
+    else:
+        row = await _create(api, collection)
+    path = f"/{collection}/{row['id']}"
+    count = len(await _rows(AuditLog))
+    for value in (None, "", " \t "):
+        _refused(await api.patch(path, json={"rename": value}), 422, "rename", "blank")
+    _refused(await api.patch(path, json={"rename": "Next", "name": "Also"}), 422, "rename")
+    assert await _get(api, path) == row
+    assert len(await _rows(AuditLog)) == count
+    assert (await _patch(api, path, rename="  Next  "))["name"] == "Next"
+    assert not await _rows(Correction)
+
+
+@pytest.mark.parametrize("digits", [12, 1])
+async def test_tag_sequence_avoids_uuids(api, digits):
+    config = await _get(api, SETTINGS)
+    [section] = config["sections"]
+    prefix = "aaaaaaaa-aaaa-aaaa-aaaa-"
+    # Either immediately or as the number grows, this would produce a UUID.
+    refused = await api.patch(
+        SETTINGS,
+        json={
+            "asset_tag_prefix": prefix,
+            "asset_tag_digits": digits,
+            "asset_tag_next": 1,
+            "section": {**section, "asset_tags_in_use": False},
+        },
+    )
+    _refused(refused, 422, "asset_tag_prefix", "UUID")
+    assert await _get(api, SETTINGS) == config
+    assert not await _rows(AuditLog)
+    assert (await _new(api))["asset_tag"] == "00001"
+
+    # A longer suffix is safe. Resetting just the counter would make it unsafe.
+    long = 10**12
+    saved = await _patch(api, SETTINGS, asset_tag_prefix=prefix, asset_tag_next=long)
+    _refused(await api.patch(SETTINGS, json={"asset_tag_next": 1}), 422, "asset_tag_prefix")
+    assert await _get(api, SETTINGS) == saved
+    assert (await _new(api))["asset_tag"] == prefix + str(long)
+
+    # The prefix can already contain part of the final group.
+    saved = await _patch(
+        api, SETTINGS, asset_tag_prefix=prefix + "A" * 10, asset_tag_digits=3, asset_tag_next=9
+    )
+    _refused(await api.patch(SETTINGS, json={"asset_tag_digits": 1}), 422, "asset_tag_prefix")
+    assert await _get(api, SETTINGS) == saved
+    assert (await _new(api))["asset_tag"] == prefix + "A" * 10 + "009"

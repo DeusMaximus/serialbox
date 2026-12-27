@@ -53,6 +53,12 @@ def _segment(value, field):
         _invalid(field, "asset_tag must be a single path segment distinct from a UUID.")
 
 
+def _candidate(prefix, digits, number):
+    if number >= 2**63 - 1:
+        _invalid("asset_tag_next", "asset_tag_next has no room for the next number.")
+    return prefix + str(number).zfill(digits)
+
+
 async def configure(op: Operation, payload: schema.EditTags):
     if not op.principal.has_scope(Scope.ADMIN):
         raise ForbiddenError("Administrator access is required.", code=error_codes.AUTH_FORBIDDEN)
@@ -62,7 +68,20 @@ async def configure(op: Operation, payload: schema.EditTags):
             _invalid(key, f"{key} cannot be null.")
     if values.get("asset_tag_prefix"):
         _segment(values["asset_tag_prefix"], "asset_tag_prefix")
-    await op.update(await settings(op.session, op.principal), **values)
+    config = await settings(op.session, op.principal)
+    if {"asset_tag_prefix", "asset_tag_digits", "asset_tag_next"}.intersection(
+        values
+    ) or values.get("asset_tag_auto"):
+        first = _candidate(
+            values.get("asset_tag_prefix", config.asset_tag_prefix),
+            values.get("asset_tag_digits", config.asset_tag_digits),
+            values.get("asset_tag_next", config.asset_tag_next),
+        )
+        # Decimal digits cannot supply a hyphen. If the sequence ever spells a UUID,
+        # its prefix already contains all four and only the last group can grow.
+        if _ID.fullmatch(first.ljust(36, "0")):
+            _invalid("asset_tag_prefix", "asset_tag_prefix must not generate a UUID.")
+    await op.update(config, **values)
     if payload.section:
         section = await _one(
             op.session,
@@ -143,9 +162,7 @@ async def assign(op: Operation, item, category, section, payload, *, creating):
     else:
         number = config.asset_tag_next
         while True:
-            if number >= 2**63 - 1:
-                _invalid("asset_tag_next", "asset_tag_next has no room for the next number.")
-            tag = config.asset_tag_prefix + str(number).zfill(config.asset_tag_digits)
+            tag = _candidate(config.asset_tag_prefix, config.asset_tag_digits, number)
             _segment(tag, "asset_tag")
             if not await _lookup(op.session, op.principal, tag):
                 break

@@ -20,7 +20,7 @@ from app.models import (
 from app.schemas import items as schema
 from app.services import asset_tags, audit_log, visibility
 from app.services.operations import Dates, Operation
-from app.services.records import _day, _invalid, _missing, _one
+from app.services.records import _check_rename, _day, _invalid, _missing, _one
 
 _SYSTEMS = {"device", "assembly"}
 _FACTS = ("manufactured", "original_purchase")
@@ -304,10 +304,9 @@ async def edit(op: Operation, reference, payload: schema.EditItem):
         key in values and getattr(item, key) is not None and getattr(item, key) != values[key]
         for key in ("name", "serial", "product_id")
     )
+    _check_rename(payload)
     if "rename" in payload.model_fields_set:
-        if "name" in values:
-            _invalid("rename", "Supply either name for a correction or rename for a new name.")
-        values["name"] = payload.rename or None
+        values["name"] = payload.rename
     change = await op.update(item, **values)
     if correction:
         op.writes.append(

@@ -13358,6 +13358,27 @@ CASES += [
             "test_placement_intervals",
         ),
         (
+            "rename",
+            _ITEMS259,
+            "_check_rename(payload)",
+            "pass",
+            "test_rename_needs_a_new_name",
+        ),
+        (
+            "uuid",
+            _TAGS259,
+            'if _ID.fullmatch(first.ljust(36, "0")):',
+            "if False:",
+            "test_tag_sequence_avoids_uuids",
+        ),
+        (
+            "uuid-growth",
+            _TAGS259,
+            'if _ID.fullmatch(first.ljust(36, "0")):',
+            "if _ID.fullmatch(first):",
+            "test_tag_sequence_avoids_uuids",
+        ),
+        (
             "first-entry",
             _ITEMS259,
             "key in values and getattr(item, key) is not None "
