@@ -16,12 +16,13 @@ an unclaimed instance.
   and the browser session the claim opens. The recovery claim is `host`, with neither.
 - **One operation has one actor:** the membership's row carries the same
   `operation_id`, source, principal and credential as the claim's `tenant_settings`
-  row, and the claim writes no other audit row.
+  row and its person's (#26, `test_claim_person.py`), and the claim writes no other
+  audit row.
 - **Nothing else writes one:** a refused claim, a claim on a claimed instance, an
   OIDC rebind of the existing administrator, a recovery reset on a claimed instance
   and a sign-in.
 - **Nothing of it outlives a claim that fails after it was written:** a fault once
-  both audit rows are flushed leaves no membership, no audit row, no session and the
+  the claim's audit rows are flushed leaves no membership, no audit row, no session and the
   currency as it was, on each path.
 
 Every test has a second tenant holding a membership of its own, written before the
@@ -135,16 +136,16 @@ def _the_membership_create(row: AuditLog, membership: Membership) -> None:
 
 
 def _one_operation(rows: list[AuditLog]) -> tuple[AuditLog, AuditLog]:
-    """A claim's audit rows: the settings row and the membership's, and no other,
-    sharing one operation and one actor. Returns them in that order."""
+    """A claim's audit rows: the settings row, the membership's and its person's
+    (#26), and no other, sharing one operation and one actor. Returns the first two."""
     by_type = {row.entity_type: row for row in rows}
-    assert len(rows) == 2 and set(by_type) == {"tenant_settings", "membership"}, [
+    assert len(rows) == 3 and set(by_type) == {"tenant_settings", "membership", "people"}, [
         (row.entity_type, row.action) for row in rows
     ]
     settings, membership = by_type["tenant_settings"], by_type["membership"]
-    assert membership.operation_id == settings.operation_id
-    who = ("source", "principal_id", "credential_kind", "credential_id")
-    assert [getattr(membership, k) for k in who] == [getattr(settings, k) for k in who]
+    who = ("operation_id", "source", "principal_id", "credential_kind", "credential_id")
+    for other in (membership, by_type["people"]):
+        assert [getattr(other, k) for k in who] == [getattr(settings, k) for k in who]
     return settings, membership
 
 
@@ -278,7 +279,7 @@ async def test_a_rebind_and_a_sign_in_record_no_membership():
         async with fresh_browser(live) as third:
             assert _auth_error(await _sign_in(fake, third)) is None
     assert [row.id for row in await _membership_rows()] == [first.id]
-    assert len(await _every_audit_row()) == 2
+    assert len(await _every_audit_row()) == 3
 
 
 async def test_a_recovery_reset_on_a_claimed_instance_records_no_membership(anon_client):
@@ -298,7 +299,7 @@ async def test_a_recovery_reset_on_a_claimed_instance_records_no_membership(anon
         )
         assert signed_in.status_code == 200, signed_in.text
     assert [row.id for row in await _membership_rows()] == [first.id]
-    assert len(await _every_audit_row()) == 2
+    assert len(await _every_audit_row()) == 3
 
 
 # --- a claim that fails after its rows are written -------------------------------------
@@ -310,17 +311,18 @@ class _Fault(Exception):
 
 @pytest.fixture
 def fault_after_both_rows(monkeypatch) -> list[int]:
-    """The claim's next security event, once its session holds both audit rows,
-    raises instead of writing. Every claim path writes one after recording them
-    (`auth.setup_claimed`, `auth.recovery_run`, or a revocation on the way to it), so
-    the fault lands after the two rows are flushed and before the commit. Returns
-    the counts seen when it fired: a probe that never fired proves nothing."""
+    """The claim's next security event, once its session holds the claim's three audit
+    rows (the settings', the membership's and the person's), raises instead of
+    writing. Every claim path writes one after recording them (`auth.setup_claimed`,
+    `auth.recovery_run`, or a revocation on the way to it), so the fault lands after
+    the rows are flushed and before the commit. Returns the counts seen when it fired:
+    a probe that never fired proves nothing."""
     fired: list[int] = []
     original = audit.record_event
 
     async def record_event(session, *args, **kwargs):
         rows = (await session.execute(select(AuditLog))).scalars().all()
-        if len(rows) == 2:
+        if len(rows) == 3:
             fired.append(len(rows))
             raise _Fault
         return await original(session, *args, **kwargs)
@@ -346,7 +348,7 @@ async def test_a_setup_claim_that_fails_after_its_rows_keeps_none(
         "/auth/setup", json=_setup_body(_issue_setup_token()), headers=ORIGIN
     )
     assert resp.status_code == 500, resp.text
-    assert fault_after_both_rows == [2]
+    assert fault_after_both_rows == [3]
     await _nothing_was_kept(default, other)
 
 
@@ -357,7 +359,7 @@ async def test_a_recovery_claim_that_fails_after_its_rows_keeps_none(fault_after
             await recovery_reset_password(
                 session, password=PASSWORD, login_name="admin", reference_currency="EUR"
             )
-    assert fault_after_both_rows == [2]
+    assert fault_after_both_rows == [3]
     await _nothing_was_kept(default, other)
 
 
@@ -368,5 +370,5 @@ async def test_a_provider_claim_that_fails_after_its_rows_keeps_none(fault_after
         token = _issue_oidc_setup_token(live)
         with contextlib.suppress(_Fault):
             await _sign_in(fake, browser, setup_token=token)
-    assert fault_after_both_rows == [2]
+    assert fault_after_both_rows == [3]
     await _nothing_was_kept(default, other)

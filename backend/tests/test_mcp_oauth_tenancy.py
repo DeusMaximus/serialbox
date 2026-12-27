@@ -54,10 +54,10 @@ from app.auth.mcp_oauth_state import (
 from app.config import Settings
 from app.db import get_sessionmaker
 from app.main import create_app
-from app.models import Membership, PrincipalRecord, Role, Tenant
+from app.models import PrincipalRecord, Role, Tenant
 from app.services import audit, tenancy
 from app.services import oidc as oidc_module
-from tests.conftest import give_reference_currency, second_tenant
+from tests.conftest import drop_membership, give_reference_currency, second_tenant
 from tests.oidc_fake import (
     CLIENT_SECRET,
     ISSUER,
@@ -284,7 +284,7 @@ async def test_every_grant_ending_records_the_principal_and_tenant_it_was_issued
 
 async def _lose_membership(principal_id: uuid.UUID) -> None:
     async with get_sessionmaker()() as session:
-        await session.execute(delete(Membership).where(Membership.principal_id == principal_id))
+        await drop_membership(session, principal_id)
         await session.commit()
 
 

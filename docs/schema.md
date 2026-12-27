@@ -477,14 +477,15 @@ the form below.
   creates it with a generated id.
 - **A principal** is a sign-in, and belongs to the instance. It holds no role.
 - **A membership** is a principal's role in a tenant: administrator or user. Claiming
-  an unclaimed instance creates the first principal and its administrator membership
-  in the default tenant, in one transaction under the write gate. The same transaction
-  writes the tenant's reference currency, which whoever claims chooses
-  ([`tenant_settings`](#tenant_settings)). "Administrator" is
-  never a row with a fixed id, and no code asks for "the administrator".
+  an unclaimed instance creates the first principal, its administrator membership and
+  the membership's person in the default tenant, in one transaction under the write
+  gate. The same transaction writes the tenant's reference currency, which whoever
+  claims chooses ([`tenant_settings`](#tenant_settings)). "Administrator" is never a
+  row with a fixed id, and no code asks for "the administrator".
 - **A person** (`people`, in [Reference records](#reference-records)) is a tenant
   record: an owner, an assignee, a secondary user. A person is linked to a membership
-  only if they sign in, and every membership has a person.
+  only if they sign in, and every membership has a person, created with it
+  ([Whose is it?](#ownership-assignment-support-and-roles), #26).
 - **A credential, a session, a personal access token and an MCP grant each belong to
   one principal.** A request resolves to a principal, and the principal's one
   membership gives its tenant and its role.
@@ -526,7 +527,7 @@ Keys and constraints, beyond the standard ones:
 
 #### `membership`
 
-*Tenant-owned.* A principal's role in a tenant. Claiming the instance creates the first principal and its administrator membership in the default tenant, in one transaction. As built by the starter template, plus the composite key target.
+*Tenant-owned.* A principal's role in a tenant. Claiming the instance creates the first principal, its administrator membership and the membership's person in the default tenant, in one transaction. As built by the starter template, plus the composite key target.
 
 | Column | Type | Null | Meaning, and what a null means |
 | --- | --- | --- | --- |
@@ -2854,9 +2855,26 @@ to the person linked to the membership that is acting. There is no "the administ
 to default to, and no owner is ever invented:
 
 - **Every membership has a person.** The operation that creates a membership creates
-  or links its person in the same transaction. For the first one that is claiming the
-  instance, which the starter template builds without a person because it has no
-  `people` table. M1 adds the person to it.
+  or links its person in the same transaction. One path writes a membership
+  (`tenancy.create_principal`), and it creates the person, linked by
+  `people.membership_id` in the membership's tenant, and holds the tenant to S12
+  before it returns ([The invariants](#the-invariants)). Its one caller so far is a
+  first claim, on all three of its paths: the setup form, the first provider sign-in
+  in OIDC mode and `recovery reset-password` on an unclaimed instance (#26). Linking a
+  person who already exists is M1's, with the operation that adds a user.
+- **A membership's person is named as the interface names its principal:** the
+  provider's display name in OIDC mode (the first of `email`, `name` and
+  `preferred_username` the provider sends), else the sign-in name, both as stored.
+  A principal with neither, bound at a provider that sends none of the three, gives
+  its person the name of its role (`Administrator` for a claim's), because
+  `people.name` is never null. The name is the person's from then on: a later change to the principal's
+  display name does not rename the person, and renaming the person changes no sign-in.
+- **An instance claimed before #26** has an administrator membership with no person.
+  Nothing writes one for it: no migration derives a person, because rule 17 covers no
+  data migration that derives records, and the instance is pre-alpha, with no release
+  to carry it. S12's query reports the membership, and `create_principal` refuses to
+  give that tenant another membership, naming S12. Such a database is dropped and
+  claimed again, as a database stamped with the starter template's revision is.
 - **An operation with no acting person** (scheduled work, which has no principal) must
   be given an owner, and is refused with the field named if it is not. In practice
   scheduled work opens drafts, and the person who confirms a draft is the default
@@ -3907,9 +3925,10 @@ Indexes: `ix_audit_log_recorded` (`tenant_id`, `recorded_at`); `ix_audit_log_ent
   credential) is M1's to settle, with the changeset writer.
 - **One operation has one actor.** Every audit row one operation writes carries the
   same source, principal and credential, as it carries the same `operation_id`. A
-  first claim writes two such rows: its update of the tenant's settings (the
-  reference currency, #58) and the creation of the administrator's membership (#70),
-  a create with the membership's whole row after.
+  first claim writes three such rows: its update of the tenant's settings (the
+  reference currency, #58), the creation of the administrator's membership (#70) and
+  the creation of the membership's person (#26), each create with its row's whole
+  image after.
 - **A claim made through a request is `ui`:** the setup form's route, and the
   provider's callback in OIDC mode. Its credential is the browser session the claim
   itself opens, so the principal and its first credential are created by the write

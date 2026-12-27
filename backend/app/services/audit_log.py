@@ -4,12 +4,12 @@
 and after. It is not the security-event log (`app.services.audit` writes that one,
 for sign-in tables and instance settings) and not the event table.
 
-#58 built it for one row, the reference currency a first claim chooses, and #70 added
-the membership the same claim creates. It is no larger than those two rows need. An
-operation hands it each row it wrote (a `Write`: a create or an update, with its
-images), and `record` writes them under one actor and one `operation_id`, in the
-caller's transaction. M1's operations extend it (a delete, a changeset's rows) as
-they arrive.
+#58 built it for one row, the reference currency a first claim chooses, #70 added
+the membership the same claim creates, and #26 the membership's person. It is no
+larger than those three rows need. An operation hands it each row it wrote (a `Write`:
+a create or an update, with its images), and `record` writes them under one actor and
+one `operation_id`, in the caller's transaction. M1's operations extend it (a
+delete, a changeset's rows) as they arrive.
 
 A claim writes its rows before it knows who wrote them: the principal and the session
 it opens are created by the claim itself. So it holds each row as a `Write` and

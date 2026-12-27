@@ -804,7 +804,7 @@ async def complete_login(
             display_name=display_name,
         )
         target = created.principal
-        claimed = (chosen, created.membership)
+        claimed = (chosen, created.membership, created.person)
     else:
         candidates = await unbound_administrators(session)
         if len(candidates) != 1:
@@ -842,8 +842,8 @@ async def _open_session(
 ) -> str:
     """A fresh OIDC-mode session for `principal`, audited as `event` with the
     tenant its membership names; committed. `claimed` is what a first claim wrote,
-    the reference currency and the membership: their audit rows name the principal
-    and this session, as one operation (rule 17), in the same transaction."""
+    the reference currency, the membership and its person: their audit rows name the
+    principal and this session, as one operation (rule 17), in the same transaction."""
     raw, session_row = auth_service.new_session_row(
         now, principal_id=principal.id, auth_mode=AuthMode.OIDC
     )

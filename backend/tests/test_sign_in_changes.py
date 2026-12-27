@@ -121,7 +121,7 @@ from app.services.auth import RecoveryError
 from app.services.oidc import CallbackError
 from app.services.write_gate import acquire_write_gate
 from tests.child_database import CHOSEN, reaches_the_configured
-from tests.conftest import claim_principal, mint_bearer, second_tenant
+from tests.conftest import claim_principal, drop_membership, mint_bearer, second_tenant
 from tests.oidc_fake import (
     BASE,
     CLIENT_ID,
@@ -1205,9 +1205,7 @@ async def _principal(
                 )
             )
         if role == "none":
-            await session.execute(
-                sa_text("DELETE FROM membership WHERE principal_id = :id"), {"id": principal_id}
-            )
+            await drop_membership(session, principal_id)
         _, row = auth_service.new_session_row(
             datetime.now(UTC), principal_id=principal_id, auth_mode=AuthMode(mode)
         )
