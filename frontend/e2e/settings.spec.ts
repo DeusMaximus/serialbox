@@ -80,7 +80,7 @@ async function rendered(page: Page, iso: string, dateStyle: string): Promise<str
   );
 }
 
-test("Settings is in the top bar and its sections navigate", async ({ page }) => {
+test("Settings is in the menu and its sections navigate", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("link", { name: "Settings" }).click();
   await expect(page).toHaveURL(/\/settings\/language$/);

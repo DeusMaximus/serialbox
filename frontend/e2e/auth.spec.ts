@@ -42,7 +42,7 @@ test("a signed-out browser must sign in, and sign out really ends the session", 
   await page.getByLabel("Password").fill(ADMIN_PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
-  // The top bar says who is signed in, as the server lowercased the name.
+  // The menu says who is signed in, as the server lowercased the name.
   await expect(page.getByTestId("identity")).toHaveText(ADMIN_LOGIN_NAME.toLowerCase());
 
   // A cookie-borne write through the SPA: the session works, CSRF token and all.

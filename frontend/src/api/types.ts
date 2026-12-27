@@ -104,3 +104,243 @@ export interface AccessTokenCreate {
 export interface AccessTokenMinted extends AccessToken {
   token: string;
 }
+
+/* ---------------------------------------------------------------------------
+ * Reference records (#258): `backend/app/schemas/records.py`, under `/api`.
+ * Identifiers are UUIDs, timestamps ISO 8601 instants, and a calendar day
+ * (`YYYY-MM-DD`) is a day, never an instant. A null is "not recorded" (rule 6).
+ * ------------------------------------------------------------------------- */
+
+/** The REST collections, as the paths spell them. */
+export type RecordCollection =
+  | "people"
+  | "places"
+  | "parties"
+  | "categories"
+  | "products"
+  | "product-slots"
+  | "product-fields";
+
+/** The columns every reference record carries. Archived is hidden from pickers
+ *  and default lists, never gone (rule 10). */
+export interface RecordBase {
+  id: string;
+  archived_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** `GET` on a collection. Advance `offset` by `limit` while `has_more`. */
+export interface RecordPage<T> {
+  items: T[];
+  offset: number;
+  limit: number;
+  has_more: boolean;
+}
+
+export interface RecordListQuery {
+  /** 0 through 2147483647. Default 0. */
+  offset?: number;
+  /** 1 through 100. Default 50. */
+  limit?: number;
+  /** Default false: archived records are left out. */
+  include_archived?: boolean;
+}
+
+/** Every edit takes these. `name` corrects a name that was recorded wrongly and
+ *  needs `reason`; `rename` gives the record a new name and needs none. At most
+ *  one of the two. `reason` is required, nonblank, whenever the edit changes or
+ *  clears a recorded identity fact (a name through `name`, a place's kind, a
+ *  product's model number or manufacturer, a slot's type); a first entry where
+ *  nothing was recorded needs none. `archived` true archives, false restores. */
+export interface RecordEdit {
+  name?: string;
+  rename?: string;
+  reason?: string;
+  archived?: boolean;
+}
+
+export interface Person extends RecordBase {
+  name: string;
+  /** The membership this person signs in with. Null: no sign-in. */
+  membership_id: string | null;
+  notes: string | null;
+}
+
+export interface PersonCreate {
+  name: string;
+  notes?: string | null;
+}
+
+export interface PersonEdit extends RecordEdit {
+  notes?: string | null;
+}
+
+/** The server's place kinds, in its order. A runtime list so the catalogue
+ *  test can drive every label. */
+export const PLACE_KINDS = ["site", "room", "rack", "shelf", "box", "other"] as const;
+
+export type PlaceKind = (typeof PLACE_KINDS)[number];
+
+export interface Place extends RecordBase {
+  name: string;
+  kind: PlaceKind;
+  /** The place this one is in. Null: a top-level place. */
+  parent_id: string | null;
+  notes: string | null;
+}
+
+export interface PlaceCreate {
+  name: string;
+  kind: PlaceKind;
+  parent_id?: string | null;
+  notes?: string | null;
+}
+
+export interface PlaceEdit extends RecordEdit {
+  kind?: PlaceKind;
+  parent_id?: string | null;
+  notes?: string | null;
+}
+
+/** A seller, a marketplace, a manufacturer, a coverage provider or a claim
+ *  counterparty: one record, because one business is often several. */
+export interface Party extends RecordBase {
+  name: string;
+  url: string | null;
+  notes: string | null;
+}
+
+export interface PartyCreate {
+  name: string;
+  url?: string | null;
+  notes?: string | null;
+}
+
+export interface PartyEdit extends RecordEdit {
+  url?: string | null;
+  notes?: string | null;
+}
+
+export interface Category extends RecordBase {
+  name: string;
+  section_id: string;
+  /** Null: the category has no say, and its section's setting decides. */
+  asset_tags_in_use: boolean | null;
+}
+
+export interface CategoryCreate {
+  name: string;
+  /** Omitted: the caller's Devices section. */
+  section_id?: string;
+  asset_tags_in_use?: boolean | null;
+}
+
+export interface CategoryEdit extends RecordEdit {
+  asset_tags_in_use?: boolean | null;
+}
+
+export const FIELD_TYPES = ["text", "number", "yes_no", "date", "select"] as const;
+
+export type FieldType = (typeof FIELD_TYPES)[number];
+
+/** A product specification's definition. */
+export interface ProductField extends RecordBase {
+  key: string;
+  label: string;
+  description: string;
+  data_type: FieldType;
+  unit: string | null;
+  options: string[] | null;
+}
+
+export interface ProductFieldCreate {
+  key: string;
+  label: string;
+  description: string;
+  data_type: FieldType;
+  unit?: string | null;
+  options?: string[] | null;
+}
+
+/** One value for a product, in the column its field's type names. A number is
+ *  plain decimal text, so the digits entered are the digits kept. */
+export interface Specification {
+  field_id: string;
+  value_text?: string | null;
+  value_number?: string | null;
+  value_unit?: string | null;
+  value_bool?: boolean | null;
+  value_date?: string | null;
+}
+
+export interface StoredSpecification {
+  field_id: string;
+  data_type: FieldType;
+  value_text: string | null;
+  value_number: string | null;
+  value_unit: string | null;
+  value_bool: boolean | null;
+  value_date: string | null;
+}
+
+/** How much is known of a dated fact: a day, a range, or nothing. */
+export type DatePrecision = "unknown" | "approximate" | "exact";
+
+export interface Product extends RecordBase {
+  name: string;
+  model_number: string | null;
+  manufacturer_party_id: string | null;
+  default_category_id: string | null;
+  /** End of life: one day (exact), a range (approximate), or nulls (unknown). */
+  end_of_life_on: string | null;
+  end_of_life_on_latest: string | null;
+  end_of_life_precision: DatePrecision;
+  notes: string | null;
+  specifications: StoredSpecification[];
+}
+
+/** Shared by create and edit. End of life is sent whole: `end_of_life_on`
+ *  alone is one day, with `end_of_life_on_latest` a range, both null unknown.
+ *  Omit both to leave it alone. */
+export interface ProductDetails {
+  model_number?: string | null;
+  manufacturer_party_id?: string | null;
+  default_category_id?: string | null;
+  end_of_life_on?: string | null;
+  end_of_life_on_latest?: string | null;
+  notes?: string | null;
+  /** Up to 100 distinct fields; omitted fields stay as they are. */
+  specifications?: Specification[];
+}
+
+export interface ProductCreate extends ProductDetails {
+  name: string;
+}
+
+export interface ProductEdit extends RecordEdit, ProductDetails {}
+
+/** One bay, port or socket a product can take. */
+export interface ProductSlot extends RecordBase {
+  name: string;
+  product_id: string;
+  /** A free-text type key such as `m2-2280`. Null: untyped. */
+  slot_type: string | null;
+  sort_order: number;
+}
+
+export interface ProductSlotCreate {
+  name: string;
+  product_id: string;
+  slot_type?: string | null;
+  sort_order?: number;
+}
+
+export interface ProductSlotEdit extends RecordEdit {
+  slot_type?: string | null;
+  sort_order?: number;
+}
+
+export interface ProductSlotListQuery extends RecordListQuery {
+  product_id?: string;
+}

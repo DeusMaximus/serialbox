@@ -24,6 +24,24 @@ export function serviceStrip(raw: string): string {
   return raw.replace(SURROUNDING_WHITESPACE, "");
 }
 
+/** The characters a reference-record request model strips from either end
+ *  (`str_strip_whitespace` on `Input` in `backend/app/schemas/records.py`).
+ *  pydantic's core trims Unicode's White_Space property, measured over every
+ *  code point: Python's `str.strip()` set without U+001C–U+001F, which it
+ *  keeps. Against `String.prototype.trim()` it strips U+0085 and keeps U+FEFF. */
+const RECORD_WHITESPACE =
+  "\\t\\n\\v\\f\\r\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+const SURROUNDING_RECORD_WHITESPACE = new RegExp(
+  `^[${RECORD_WHITESPACE}]+|[${RECORD_WHITESPACE}]+$`,
+  "g",
+);
+
+/** A reference record's text field as its request model reads it: stripped of
+ *  White_Space at either end, nothing else changed. */
+export function recordStrip(raw: string): string {
+  return raw.replace(SURROUNDING_RECORD_WHITESPACE, "");
+}
+
 /** `len(value)`, as the service would compute it: code points. A lone
  *  surrogate counts as one, as it does in Python. */
 export function serviceLength(value: string): number {
