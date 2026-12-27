@@ -165,6 +165,10 @@ async def amended(
         )
     if write.action != "update" or write.before is None or write.after is None:
         raise ValueError("An amendment requires an update with both images")
+    if write.entity_type == "items":
+        if item_id is not None and item_id != write.entity_id:
+            raise ValueError("An item amendment's item_id must match its entity_id")
+        item_id = write.entity_id
     correction = Correction(
         tenant_id=write.tenant_id,
         operation_id=operation_id,

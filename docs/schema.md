@@ -1855,8 +1855,11 @@ identity fact, after it is confirmed:
 - any row of the correctable tables: `items`, `item_slots`, `asset_tags`, `events`, `installations`, `placements`, `links`, `lineage`, `ownerships`, `assignments`, `support_periods`, `role_periods`, `disposals`, `acquisitions`, `acquisition_lines`, `acquisition_line_items`, `coverages`, `coverage_items`, `coverage_usage_limits`, `cases`, `claims`, `case_entries`, `case_costs`, `external_references`, `people`, `places`, `parties`, `products`, `categories`, `product_slots`;
 - within `items`, `products`, `parties`, `people`, `places`, `categories` and `product_slots`: identity fields only
   (a serial, a product, a model number, a name that was wrong, and an item's form:
-  [A form never changes](#a-form-never-changes)). A rename, a note or a
-  preference is an ordinary audited update.
+  [A form never changes](#a-form-never-changes)). Changing or clearing a recorded
+  identity fact is a correction. Where null means no fact was recorded, filling
+  it in for the first time is an ordinary audited update. This includes an item's
+  serial, a product's model number or manufacturer, and a slot's type. A rename,
+  a note or a preference is also an ordinary audited update.
 
 **What a correction cannot remove.** An item, product, party, acquisition, person or
 place that anything refers to: the foreign keys refuse it. A `removed` correction

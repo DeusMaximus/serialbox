@@ -8,10 +8,11 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 import pytest
+from fastapi import FastAPI
 from sqlalchemy import event, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import Scope, administrator
-from app.auth.registry import build_route_index, iter_effective_routes
+from app.auth import Scope, administrator, registry
 from app.auth.resolver import INJECTED_PRINCIPAL_ATTR
 from app.db import get_engine, get_sessionmaker, session_scope
 from app.main import app
@@ -24,8 +25,10 @@ from app.models import (
     Section,
     Session,
 )
+from app.services import audit_log
 from app.services.write_gate import acquire_write_gate
 from tests.conftest import claim_principal, mint_bearer, second_tenant
+from tests.db_rows import Rows, database
 from tests.test_auth_tokens import _claim
 
 pytestmark = pytest.mark.anyio
@@ -386,16 +389,40 @@ async def test_two_tenants(writer, admin):
     assert len(await _rows(AuditLog, tenant_id=admin.tenant_id)) == 8
 
 
+def _read_and_write_routes(application):
+    index = registry.build_route_index(application)
+    return {
+        (method, route.path): route.tags
+        for route in index.routes
+        if index.policy_for(route.endpoint).family in (4, 5)
+        for method in route.methods
+    }
+
+
+async def test_walk_includes_another_collection_tag(monkeypatch):
+    probe = FastAPI(openapi_url=None)
+    monkeypatch.setattr(registry, "_COLLECTION_TAGS", registry._COLLECTION_TAGS | {"another"})
+
+    @probe.get("/another", tags=["another"])
+    async def read():
+        pass
+
+    @probe.post("/another", tags=["another"])
+    async def write():
+        pass
+
+    assert set(_read_and_write_routes(probe)) == {("GET", "/another"), ("POST", "/another")}
+
+
 async def test_every_registered_inventory_read_is_scoped_and_writes_take_the_gate_first(
     writer, monkeypatch
 ):
-    index = build_route_index(app)
-    routes = {
-        (next(iter(r.methods)), r.path)
-        for r in iter_effective_routes(app)
-        if "references" in r.tags and index.policy_for(r.endpoint).family in (4, 5)
-    }
-    assert len(routes) == 26
+    routes = _read_and_write_routes(app)
+    # These two family-4 reads describe the instance. Neither reads inventory.
+    instance = {("GET", "/meta"), ("GET", "/settings")}
+    assert {tag for key, tags in routes.items() if key not in instance for tag in tags} == (
+        registry._COLLECTION_TAGS
+    )
     from app.services import visibility
 
     original = visibility.visible
@@ -424,13 +451,21 @@ async def test_every_registered_inventory_read_is_scoped_and_writes_take_the_gat
             for sql, mark in statements:
                 assert not re.search(r"(UPDATE|DELETE FROM) (audit_log|corrections)\b", sql)
                 if sql.startswith("SELECT") and "pg_advisory_xact_lock" not in sql:
-                    assert mark and f"FROM {mark}" in sql, sql
+                    if (method, path) == ("GET", "/settings"):
+                        assert "FROM instance_settings" in sql, sql
+                    else:
+                        assert mark and f"FROM {mark}" in sql, sql
                     reads.append(mark)
-            assert reads
+            if (method, path) == ("GET", "/meta"):
+                assert not reads
+            else:
+                assert reads
             locks = [i for i, (sql, _) in enumerate(statements) if "pg_advisory_xact_lock" in sql]
             assert locks == ([] if method == "GET" else [0])
             return reply.json()
 
+        for method, path in sorted(instance):
+            await drive(method, path)
         field = await drive(
             "POST",
             "/product-fields",
@@ -459,7 +494,7 @@ async def test_every_registered_inventory_read_is_scoped_and_writes_take_the_gat
             await drive("PATCH", detail, dict(name="Fixed", reason="Typo"), record_id=row["id"])
     finally:
         event.remove(engine, "before_cursor_execute", observe)
-    assert seen == routes
+    assert seen == routes.keys()
 
 
 async def test_paging_and_archived_names(writer):
@@ -497,22 +532,88 @@ async def test_paging_and_archived_names(writer):
     ] == party
 
 
-async def test_identity_fields_and_preferences(writer):
-    maker = await _create(writer, "parties")
+@pytest.mark.parametrize("field", ["model_number", "manufacturer_party_id", "slot_type"])
+async def test_identity_fields_and_preferences(writer, field):
     model = await _create(writer, "products")
-    slot = await _post(writer, "product-slots", product_id=model["id"], name="Port")
-    place = await _create(writer, "places")
-    for path, field, value in [
-        ("/products/" + model["id"], "model_number", "M1"),
-        ("/products/" + model["id"], "manufacturer_party_id", maker["id"]),
-        ("/product-slots/" + slot["id"], "slot_type", "socket"),
-        ("/places/" + place["id"], "kind", "box"),
-    ]:
-        _refused(await writer.patch(path, json={field: value}), 422, "reason")
-        assert (await _patch(writer, path, reason="Typo", **{field: value}))[field] == value
-        await _patch(writer, path, **{field: value})
     path = "/products/" + model["id"]
-    _refused(await writer.patch(path, json={"model_number": None}), 422, "reason")
+    first, second = "M1", "M2"
+    if field == "manufacturer_party_id":
+        first = (await _create(writer, "parties", "Maker A"))["id"]
+        second = (await _create(writer, "parties", "Maker B"))["id"]
+    if field == "slot_type":
+        slot = await _post(writer, "product-slots", product_id=model["id"], name="Port")
+        path = "/product-slots/" + slot["id"]
+        first, second = "socket", "bay"
+
+    original = await _get(writer, path)
+    key = UUID(original["id"])
+    assert original[field] is None
+    filled = await _patch(writer, path, **{field: first})
+    assert filled[field] == first
+    assert await _patch(writer, path, **{field: first}) == filled
+    assert not await _rows(Correction)
+    [entry] = await _rows(AuditLog, entity_id=key, action="update")
+    assert entry.before[field] is None and entry.after[field] == first
+
+    for previous, value in ((first, second), (second, None)):
+        _refused(await writer.patch(path, json={field: value}), 422, "reason")
+        assert (await _get(writer, path))[field] == previous
+        assert (await _patch(writer, path, reason="Typo", **{field: value}))[field] == value
+        [change] = [
+            c for c in await _rows(Correction, entity_id=key) if c.before[field] == previous
+        ]
+        assert change.kind == "amended" and change.after[field] == value
+        [audit] = await _rows(AuditLog, entity_id=key, operation_id=change.operation_id)
+        assert (audit.before, audit.after) == (change.before, change.after)
+
+    # An optional reason does not turn a first entry into a correction either.
+    await _patch(writer, path, reason="Recorded later", **{field: first})
+    assert (await _get(writer, path))[field] == first
+    assert len(await _rows(Correction)) == 2
+    assert len(await _rows(AuditLog, entity_id=key, action="update")) == 4
+
+
+@pytest.mark.parametrize("link", ["omitted", "same", "different"])
+async def test_item_amendment_names_the_item_itself(link):
+    async with (
+        database() as conn,
+        AsyncSession(bind=conn, join_transaction_mode="create_savepoint") as session,
+    ):
+        rows = await Rows.default(conn)
+        item_id = (await rows.add("items"))["id"]
+        change = audit_log.updated(
+            tenant_id=rows.tenant_id,
+            entity_type="items",
+            entity_id=item_id,
+            before={"serial": "A"},
+            after={"serial": "B"},
+            summary="Item updated",
+        )
+        operation = uuid4()
+        if link == "different":
+            with pytest.raises(ValueError, match="item_id"):
+                await audit_log.amended(
+                    session, change, operation_id=operation, reason="Typo", item_id=uuid4()
+                )
+            assert await session.scalar(select(Correction)) is None
+            return
+        kwargs = {} if link == "omitted" else {"item_id": item_id}
+        write = await audit_log.amended(
+            session, change, operation_id=operation, reason="Typo", **kwargs
+        )
+        stored = await session.get(Correction, write.entity_id)
+        assert stored.item_id == stored.entity_id == item_id
+        assert write.after["item_id"] == str(item_id)
+
+
+async def test_place_kind_and_preferences(writer):
+    place = await _create(writer, "places")
+    path = "/places/" + place["id"]
+    _refused(await writer.patch(path, json={"kind": "box"}), 422, "reason")
+    assert (await _patch(writer, path, reason="Typo", kind="box"))["kind"] == "box"
+    await _patch(writer, path, kind="box")
+    model = await _create(writer, "products")
+    path = "/products/" + model["id"]
     _refused(await writer.patch(path, json={"rename": "A", "name": "B"}), 422, "rename")
     category = await _create(writer, "categories")
     for flag in (False, True, None):
@@ -522,7 +623,7 @@ async def test_identity_fields_and_preferences(writer):
     await _patch(writer, path, notes="  note  ", default_category_id=category["id"])
     assert (await _get(writer, path))["notes"] == "note"
     assert (await _patch(writer, path, notes="  "))["notes"] is None
-    assert len(await _rows(Correction)) == 4
+    assert len(await _rows(Correction)) == 1
 
 
 async def test_exact_approximate_and_unknown(writer):

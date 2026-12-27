@@ -306,7 +306,8 @@ async def write(
         _invalid("rename", "Supply either name for a correction or rename for a new name.")
     await _prepare(session, principal, model, row, values)
     correction = row is not None and any(
-        getattr(row, field) != values[field] for field in _IDENTITY.intersection(values)
+        getattr(row, field) is not None and getattr(row, field) != values[field]
+        for field in _IDENTITY.intersection(values)
     )
     if "rename" in values:
         values["name"] = values.pop("rename")

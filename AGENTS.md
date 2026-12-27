@@ -124,9 +124,10 @@ mechanism.
 4. **History is fact.** An item, product, supplier or acquisition that history
    references can be retired or corrected, never deleted. A correction is recorded as
    a correction, never as an event. A draft changeset isn't history yet: until it's
-   confirmed, it and everything in it can be discarded completely. Use
-   `audit_log.amended` for corrections with both images (#258). (brief → *Rules*,
-   4; *Data entry through MCP*.)
+   confirmed, it and everything in it can be discarded completely. Filling in an
+   unknown identity fact is an ordinary audited update. Changing or clearing a
+   recorded identity fact uses `audit_log.amended` with both images (#258).
+   (brief → *Rules*, 4; *Data entry through MCP*.)
    *Prevents:* a delete that orphans history; a correction that reads as something
    that happened to the hardware.
 5. **Every event has two dates:** when it happened (`occurred_at`: exact,
