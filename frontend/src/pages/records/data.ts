@@ -6,7 +6,8 @@ import { ApiError, listAll, recordKeys, records, type RecordKind } from "../../a
 import type { RecordBase, RecordEdit, RecordListQuery, RecordPage } from "../../api/types";
 import i18n from "../../i18n";
 import { fieldLabel } from "../../lib/labels";
-import { characters, MAX_NAME_LENGTH } from "../../lib/records";
+import { characters, MAX_NAME_LENGTH, stored } from "../../lib/records";
+import { serviceStrip } from "../../lib/serviceText";
 
 /** What every reference-record screen shares besides its components: reading a
  *  collection or one record, what a write leaves in the cache, the form rules
@@ -115,13 +116,13 @@ export function refusalMessage(error: unknown): string {
   return error.message;
 }
 
-/** The name rule the server holds: required once stripped, and at most 200
- *  characters. */
+/** The name rule the server holds: required once stripped as the request
+ *  model strips (`stored`), and at most 200 characters of what is left. */
 export function nameRules() {
   return {
     validate: (value: string) => {
-      const text = value.trim();
-      if (text === "") return i18n.t("validation.nameRequired");
+      const text = stored(value);
+      if (text === null) return i18n.t("validation.nameRequired");
       if (characters(text) > MAX_NAME_LENGTH) {
         return i18n.t("validation.nameTooLong", { max: MAX_NAME_LENGTH });
       }
@@ -131,11 +132,20 @@ export function nameRules() {
 }
 
 /** The reason's rule: nonblank whenever the edit corrects something, and
- *  nothing asked otherwise. */
+ *  nothing asked otherwise. Blank as the service judges it: `reason.strip()`
+ *  in `audit_log.amended`, Python's set (`serviceStrip`), which also counts
+ *  U+001C–U+001F as blank where the request model keeps them. */
 export function reasonRules(corrections: string[]) {
   return {
     validate: (value: string) =>
-      corrections.length === 0 || value.trim() !== "" || i18n.t("records.refusal.reasonRequired"),
+      corrections.length === 0 ||
+      serviceStrip(value) !== "" ||
+      i18n.t("records.refusal.reasonRequired"),
   };
+}
+
+/** The reason as it is sent: stripped as the request model strips it. */
+export function reasonText(value: string): string {
+  return stored(value) ?? "";
 }
 

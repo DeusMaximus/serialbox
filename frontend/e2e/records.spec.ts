@@ -8,7 +8,7 @@
  * Reference records are never deleted (rule 4), so what a test adds it
  * archives as it ends, under a name no other run shares.
  */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 
 import { ADMIN_LOGIN_NAME, ADMIN_PASSWORD, apiContext } from "./api";
 
@@ -431,6 +431,193 @@ test.describe("a form against what happens around it", () => {
       await api.dispose();
     }
   });
+});
+
+test.describe("text the server keeps as it was sent", () => {
+  // Stored text the API accepts and the browser's trim() would rewrite: a
+  // byte-order mark the request model keeps, a line break a textarea reads
+  // back differently. A field the person did not touch is never sent.
+  test("untouched notes with a byte-order mark are not sent with a rename", async ({ page }) => {
+    const api = await apiContext();
+    const name = `E2E Morgan ${Date.now()}`;
+    const created: { collection: string; id: string }[] = [];
+    try {
+      const person = (await (
+        await api.post("/people", { data: { name, notes: "\uFEFFkeep note" } })
+      ).json()) as { id: string; notes: string };
+      created.push({ collection: "people", id: person.id });
+      expect(person.notes).toBe("\uFEFFkeep note");
+      await page.goto(`/people/${person.id}/edit`);
+      await page.getByLabel("Name").fill(`${name} renamed`);
+      await page.getByLabel("It has a new name").check();
+      const sent = page.waitForRequest((request) => request.method() === "PATCH");
+      await page.getByRole("button", { name: "Save changes" }).click();
+      expect((await sent).postDataJSON()).toEqual({ rename: `${name} renamed` });
+      await expect(page.getByRole("heading", { level: 1, name: `${name} renamed` })).toBeVisible();
+      const after = (await (await api.get(`/people/${person.id}`)).json()) as { notes: string };
+      expect(after.notes).toBe("\uFEFFkeep note");
+    } finally {
+      await archiveAll(created);
+      await api.dispose();
+    }
+  });
+
+  test("an untouched model number with a byte-order mark asks for no correction", async ({ page }) => {
+    const api = await apiContext();
+    const created: { collection: string; id: string }[] = [];
+    try {
+      const product = (await (
+        await api.post("/products", {
+          data: { name: `E2E modem ${Date.now()}`, model_number: "\uFEFFMODEL" },
+        })
+      ).json()) as { id: string; model_number: string };
+      created.push({ collection: "products", id: product.id });
+      expect(product.model_number).toBe("\uFEFFMODEL");
+      await page.goto(`/products/${product.id}/edit`);
+      await page.getByLabel("Notes").fill("Bought second-hand.");
+      await expect(page.getByLabel("Why is this a correction?")).toHaveCount(0);
+      const sent = page.waitForRequest((request) => request.method() === "PATCH");
+      await page.getByRole("button", { name: "Save changes" }).click();
+      expect((await sent).postDataJSON()).toEqual({ notes: "Bought second-hand." });
+      await expect(page.getByText("Bought second-hand.")).toBeVisible();
+      const after = (await (await api.get(`/products/${product.id}`)).json()) as {
+        model_number: string;
+        notes: string;
+      };
+      expect(after.model_number).toBe("\uFEFFMODEL");
+      expect(after.notes).toBe("Bought second-hand.");
+    } finally {
+      await archiveAll(created);
+      await api.dispose();
+    }
+  });
+
+  test("untouched notes over two lines are not sent with a rename", async ({ page }) => {
+    // A textarea reads a stored CRLF back as LF: the form compares the notes it
+    // opened with, so leaving them sends nothing.
+    const api = await apiContext();
+    const name = `E2E Avery ${Date.now()}`;
+    const created: { collection: string; id: string }[] = [];
+    try {
+      const person = (await (
+        await api.post("/people", { data: { name, notes: "line one\r\nline two" } })
+      ).json()) as { id: string };
+      created.push({ collection: "people", id: person.id });
+      await page.goto(`/people/${person.id}/edit`);
+      await page.getByLabel("Name").fill(`${name} renamed`);
+      await page.getByLabel("It has a new name").check();
+      const sent = page.waitForRequest((request) => request.method() === "PATCH");
+      await page.getByRole("button", { name: "Save changes" }).click();
+      expect((await sent).postDataJSON()).toEqual({ rename: `${name} renamed` });
+      const after = (await (await api.get(`/people/${person.id}`)).json()) as { notes: string };
+      expect(after.notes).toBe("line one\r\nline two");
+    } finally {
+      await archiveAll(created);
+      await api.dispose();
+    }
+  });
+});
+
+test.describe("a product's slots before they are read", () => {
+  test("no slot is added until the slots are read, and a draft outlives a failed read", async ({
+    page,
+  }) => {
+    const api = await apiContext();
+    const stamp = String(Date.now());
+    const created: { collection: string; id: string }[] = [];
+    try {
+      const product = (await (
+        await api.post("/products", { data: { name: `E2E shelf unit ${stamp}` } })
+      ).json()) as { id: string };
+      created.push({ collection: "products", id: product.id });
+      const existing = (await (
+        await api.post("/product-slots", {
+          data: { name: "Bay 1", product_id: product.id, sort_order: 9 },
+        })
+      ).json()) as { id: string };
+      created.push({ collection: "product-slots", id: existing.id });
+      const slotsRead = /\/product-slots\?/;
+      const refuse = (route: Route) =>
+        route.request().method() === "GET"
+          ? route.fulfill({ status: 503, json: { detail: "unavailable" } })
+          : route.fallback();
+
+      // Unread: the refusal is said and no slot can be added.
+      await page.route(slotsRead, refuse);
+      await page.goto(`/products/${product.id}`);
+      await expect(page.getByRole("alert")).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Add a slot" })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Add slot" })).toHaveCount(0);
+
+      // Read: the add form appears. A draft, then a read that fails.
+      await page.unroute(slotsRead);
+      await page.reload();
+      await expect(page.getByTestId("slot-list")).toContainText("Bay 1");
+      const name = page.getByRole("textbox", { name: "Name" });
+      await name.fill("Bay 2");
+      await page.route(slotsRead, refuse);
+      await page.waitForTimeout(5_500);
+      const failed = page.waitForResponse(
+        (response) => slotsRead.test(response.url()) && response.status() === 503,
+      );
+      await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+      await failed;
+      await expect(page.getByRole("alert")).toBeVisible();
+      await expect(name).toHaveValue("Bay 2");
+
+      // The draft is added after every slot read.
+      await page.unroute(slotsRead);
+      const sent = page.waitForRequest(
+        (request) => request.method() === "POST" && request.url().includes("/product-slots"),
+      );
+      await page.getByRole("button", { name: "Add slot" }).click();
+      const body = (await sent).postDataJSON() as { name: string; sort_order: number };
+      expect(body).toMatchObject({ name: "Bay 2", sort_order: 10 });
+      await expect(page.getByTestId("slot-list")).toContainText("Bay 2");
+      const slots = (await (
+        await api.get(`/product-slots?product_id=${product.id}&include_archived=true`)
+      ).json()) as { items: { id: string; name: string; sort_order: number }[] };
+      for (const slot of slots.items) {
+        if (slot.id !== existing.id) created.push({ collection: "product-slots", id: slot.id });
+      }
+      expect(slots.items.map((slot) => [slot.name, slot.sort_order])).toEqual([
+        ["Bay 1", 9],
+        ["Bay 2", 10],
+      ]);
+    } finally {
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+      await archiveAll(created);
+      await api.dispose();
+    }
+  });
+});
+
+test.describe("the phone's menu by keyboard", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("Escape closes the menu and hands focus back to the Menu button", async ({ page }) => {
+    await page.goto("/");
+    const menu = page.getByRole("button", { name: "Menu" });
+    await menu.focus();
+    await page.keyboard.press("Enter");
+    await expect(menu).toHaveAttribute("aria-expanded", "true");
+    const home = page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Home" });
+    await home.focus();
+    await expect(home).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByRole("navigation", { name: "Main" })).toBeHidden();
+    await expect(menu).toBeFocused();
+  });
+});
+
+test("at a desktop's width Escape in the menu leaves focus where it was", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  const people = page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "People" });
+  await people.focus();
+  await page.keyboard.press("Escape");
+  await expect(people).toBeFocused();
 });
 
 test("the menu's Records group collapses, and stays collapsed after a reload", async ({ page }) => {

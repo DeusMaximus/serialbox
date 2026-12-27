@@ -31,6 +31,7 @@ import {
 import {
   nameRules,
   reasonRules,
+  reasonText,
   recordSaved,
   refusalMessage,
   useNavigateWhileShown,
@@ -257,8 +258,9 @@ function PlaceForm({
     parent_id: values.parent_id || null,
     notes: stored(values.notes),
   };
-  const nameChanged = place !== null && after.name !== null && after.name !== place.name;
   const plan = place ? planEdit(place, after, nameChange ?? "rename") : null;
+  // Compared as the server would store it, as every other field is.
+  const nameChanged = after.name !== null && (plan?.nameChanged ?? false);
   const corrections = plan?.corrections ?? [];
 
   const onSubmit = handleSubmit(async (form) => {
@@ -274,7 +276,7 @@ function PlaceForm({
           navigate(`/locations/${place.id}`);
           return;
         }
-        const body = corrections.length ? { ...plan.body, reason: form.reason.trim() } : plan.body;
+        const body = corrections.length ? { ...plan.body, reason: reasonText(form.reason) } : plan.body;
         saved = await records.places.update(place.id, body);
       } else {
         saved = await records.places.create({

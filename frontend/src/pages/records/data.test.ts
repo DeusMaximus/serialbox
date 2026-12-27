@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { ApiError } from "../../api/client";
 import i18n from "../../i18n";
-import { refusalMessage } from "./data";
+import { nameRules, reasonRules, reasonText, refusalMessage } from "./data";
 
 /** A reference route's refusal said in the person's terms. The bodies are the
  *  shapes `backend/app/services/records.py` and `audit_log.amended` send: a
@@ -55,5 +55,49 @@ describe("refusalMessage", () => {
 
   it("a failure that is no response says the request failed", () => {
     expect(refusalMessage(new TypeError("Failed to fetch"))).toBe(i18n.t("common.requestFailed"));
+  });
+});
+
+/** The form rules restate the server's judgement of text, so they read it the
+ *  way the server does: the name and the reason after the request model's
+ *  strip, the reason's blankness as `audit_log.amended` judges it. */
+describe("the name and reason rules", () => {
+  const name = (value: string) => nameRules().validate(value);
+  const reason = (value: string) => reasonRules(["model_number"]).validate(value);
+
+  it.each([
+    ["", false],
+    ["   ", false],
+    ["\x85\u3000", false],
+    ["\uFEFF", true],
+    ["\x1c", true],
+    ["Sam", true],
+    [` ${"a".repeat(200)}\x85`, true],
+    ["a".repeat(201), false],
+    ["😀".repeat(200), true],
+  ])("a name of %j is accepted: %s", (value, accepted) => {
+    expect(name(value) === true).toBe(accepted);
+  });
+
+  it.each([
+    ["", false],
+    ["\x85 ", false],
+    // The request model keeps U+001C–U+001F; `reason.strip()` then finds the
+    // reason blank, so the form refuses it before the server does.
+    ["\x1c\x1f", false],
+    // A byte-order mark survives both, so the server accepts it as a reason.
+    ["\uFEFF", true],
+    ["Read off the label wrongly.", true],
+  ])("a reason of %j is accepted: %s", (value, accepted) => {
+    expect(reason(value) === true).toBe(accepted);
+  });
+
+  it("no reason is asked when nothing is corrected", () => {
+    expect(reasonRules([]).validate("")).toBe(true);
+  });
+
+  it("the reason is sent as the request model would keep it", () => {
+    expect(reasonText(" \x85Read wrongly.\u3000")).toBe("Read wrongly.");
+    expect(reasonText("\uFEFFRead wrongly.")).toBe("\uFEFFRead wrongly.");
   });
 });

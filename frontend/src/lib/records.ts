@@ -1,4 +1,5 @@
 import type { Place, Product } from "../api/types";
+import { recordStrip } from "./serviceText";
 
 /** What the reference-record screens decide before they send anything (#258's
  *  conventions, `docs/m1.md` → *Shared service and REST conventions*). Pure, so
@@ -8,11 +9,13 @@ import type { Place, Product } from "../api/types";
  *  `backend/app/schemas/records.py`: `max_length=200` on the stripped text). */
 export const MAX_NAME_LENGTH = 200;
 
-/** A text field as the server will store it: stripped, and blank meaning not
- *  recorded. The server strips and turns "" into null itself; doing the same
- *  here is what lets the form tell an unchanged field from a changed one. */
+/** A text field as the server will store it: stripped as the request model
+ *  strips (`recordStrip`, not `trim()`, whose set is not the server's), and
+ *  blank meaning not recorded, as the service turns "" into null. `planEdit`
+ *  applies it to both sides, so a field compares by what the server would
+ *  store, never by how its stored text happens to be spelled. */
 export function stored(value: string | null | undefined): string | null {
-  const text = (value ?? "").trim();
+  const text = recordStrip(value ?? "");
   return text === "" ? null : text;
 }
 
@@ -44,11 +47,18 @@ export interface EditPlan {
   /** The identity facts this edit corrects, in the order the form gave them.
    *  Non-empty means the edit needs a reason. */
   corrections: string[];
+  /** Whether the name changed: the form then asks whether it is a new name or
+   *  a correction. */
+  nameChanged: boolean;
 }
 
-/** The PATCH an edit form sends. `before` is the record as read; `after` the
- *  form's values, already through `stored`. A field whose value did not change
- *  is left out, so an edit never rewrites what it did not touch. */
+/** The PATCH an edit form sends. `before` is the record the form opened with;
+ *  `after` the form's values, already through `stored`. A text field is
+ *  compared under `stored` on both sides, so a field the person did not change
+ *  is left out whatever its stored text looks like (a leading U+FEFF, an edge
+ *  the server would strip): an edit never rewrites what it did not touch. Its
+ *  previous value counts as recorded as the server counts it, by the stored
+ *  value being there at all. */
 export function planEdit(
   before: object,
   after: Record<string, string | number | boolean | null>,
@@ -56,10 +66,13 @@ export function planEdit(
 ): EditPlan {
   const body: Record<string, unknown> = {};
   const corrections: string[] = [];
+  let nameChanged = false;
   for (const [field, value] of Object.entries(after)) {
-    const previous = (before as Record<string, unknown>)[field] ?? null;
+    const recorded = (before as Record<string, unknown>)[field] ?? null;
+    const previous = typeof recorded === "string" ? stored(recorded) : recorded;
     if (previous === value) continue;
     if (field === "name") {
+      nameChanged = true;
       if (nameChange === "rename") {
         body.rename = value;
       } else {
@@ -69,9 +82,9 @@ export function planEdit(
       continue;
     }
     body[field] = value;
-    if (IDENTITY_FIELDS.has(field) && previous !== null) corrections.push(field);
+    if (IDENTITY_FIELDS.has(field) && recorded !== null) corrections.push(field);
   }
-  return { body, corrections };
+  return { body, corrections, nameChanged };
 }
 
 /** Every place's path, from the top place down to itself: "Home › Garage ›

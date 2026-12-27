@@ -24,6 +24,7 @@ import {
 import {
   nameRules,
   reasonRules,
+  reasonText,
   recordSaved,
   refusalMessage,
   useNavigateWhileShown,
@@ -166,8 +167,9 @@ function SupplierForm({ party: opened }: { party: Party | null }) {
   });
   const values = watch();
   const after = { name: stored(values.name), url: stored(values.url), notes: stored(values.notes) };
-  const nameChanged = party !== null && after.name !== null && after.name !== party.name;
   const plan = party ? planEdit(party, after, nameChange ?? "rename") : null;
+  // Compared as the server would store it, as every other field is.
+  const nameChanged = after.name !== null && (plan?.nameChanged ?? false);
   const corrections = plan?.corrections ?? [];
 
   const onSubmit = handleSubmit(async (form) => {
@@ -183,7 +185,7 @@ function SupplierForm({ party: opened }: { party: Party | null }) {
           navigate(`/suppliers/${party.id}`);
           return;
         }
-        const body = corrections.length ? { ...plan.body, reason: form.reason.trim() } : plan.body;
+        const body = corrections.length ? { ...plan.body, reason: reasonText(form.reason) } : plan.body;
         saved = await records.parties.update(party.id, body);
       } else {
         saved = await records.parties.create({

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, Menu, X } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 
@@ -37,6 +37,7 @@ export function Layout() {
   const menuId = useId();
   const [open, setOpen] = useState(false);
   const location = useLocation();
+  const menuButton = useRef<HTMLButtonElement>(null);
   // A phone's menu closes once it has taken you somewhere.
   useEffect(() => setOpen(false), [location.pathname]);
 
@@ -45,6 +46,7 @@ export function Layout() {
       <div className="flex items-center justify-between gap-3 border-b border-border bg-surface px-4 py-2 md:hidden">
         <Wordmark />
         <button
+          ref={menuButton}
           type="button"
           aria-expanded={open}
           aria-controls={menuId}
@@ -61,7 +63,13 @@ export function Layout() {
       <aside
         id={menuId}
         onKeyDown={(event) => {
-          if (event.key === "Escape") setOpen(false);
+          // Escape closes a phone's menu and hands focus back to the button that
+          // opened it: what had focus is now hidden. At a desktop's width the
+          // menu stays and the button is hidden, so focus stays where it is.
+          if (event.key === "Escape") {
+            setOpen(false);
+            menuButton.current?.focus();
+          }
         }}
         className={`${open ? "flex" : "hidden"} flex-col gap-4 border-b border-border bg-surface px-3 py-4 md:sticky md:top-0 md:flex md:h-dvh md:w-60 md:shrink-0 md:overflow-y-auto md:border-e md:border-b-0`}
       >

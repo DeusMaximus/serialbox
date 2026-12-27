@@ -32,6 +32,7 @@ import {
 import {
   nameRules,
   reasonRules,
+  reasonText,
   recordSaved,
   refusalMessage,
   useIsShown,
@@ -284,8 +285,9 @@ function ProductForm({
   const eolChanged =
     eolAfter.end_of_life_on !== eolBefore.end_of_life_on ||
     eolAfter.end_of_life_on_latest !== eolBefore.end_of_life_on_latest;
-  const nameChanged = product !== null && after.name !== null && after.name !== product.name;
   const plan = product ? planEdit(product, after, nameChange ?? "rename") : null;
+  // Compared as the server would store it, as every other field is.
+  const nameChanged = after.name !== null && (plan?.nameChanged ?? false);
   const corrections = plan?.corrections ?? [];
 
   const onSubmit = handleSubmit(async (form) => {
@@ -303,7 +305,7 @@ function ProductForm({
           navigate(`/products/${product.id}`);
           return;
         }
-        if (corrections.length) body.reason = form.reason.trim();
+        if (corrections.length) body.reason = reasonText(form.reason);
         saved = await records.products.update(product.id, body);
       } else {
         saved = await records.products.create({
@@ -440,7 +442,12 @@ function ProductSlots({ product }: { product: Product }) {
   const [includeArchived, setIncludeArchived] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const shown = slots?.filter((slot) => includeArchived || !slot.archived_at);
-  const next = Math.max(0, ...(slots ?? []).map((slot) => slot.sort_order + 1));
+  // A new slot goes after every slot, archived ones included, so its position
+  // needs the slots read whole: until then it is unknown, not 0 (rule 6), and
+  // no slot can be added. A later read that fails keeps the last complete one,
+  // and with it the add form and its draft.
+  const next =
+    slots === undefined ? null : Math.max(0, ...slots.map((slot) => slot.sort_order + 1));
   return (
     <Card title={t("slots.title")} description={t("slots.description")} level={2}>
       <div className="space-y-3">
@@ -465,7 +472,7 @@ function ProductSlots({ product }: { product: Product }) {
             {shown.map((slot) =>
               editing === slot.id ? (
                 <li key={slot.id} className="px-3.5 py-3">
-                  <SlotForm product={product} slot={slot} next={next} onDone={() => setEditing(null)} />
+                  <SlotForm product={product} slot={slot} onDone={() => setEditing(null)} />
                 </li>
               ) : (
                 <SlotRow key={slot.id} slot={slot} onEdit={() => setEditing(slot.id)} />
@@ -473,7 +480,7 @@ function ProductSlots({ product }: { product: Product }) {
             )}
           </ul>
         )}
-        {!product.archived_at && editing === null && (
+        {!product.archived_at && editing === null && next !== null && (
           <div className="border-t border-rule pt-3">
             <h3 className="mb-2 text-sm font-semibold text-text">{t("slots.add")}</h3>
             <SlotForm product={product} slot={null} next={next} onDone={() => undefined} />
@@ -542,7 +549,8 @@ function SlotForm({
 }: {
   product: Product;
   slot: ProductSlot | null;
-  next: number;
+  /** Where a new slot goes; an edit keeps its own position. */
+  next?: number;
   onDone: () => void;
 }) {
   const { t } = useTranslation();
@@ -557,8 +565,9 @@ function SlotForm({
   });
   const values = watch();
   const after = { name: stored(values.name), slot_type: stored(values.slot_type) };
-  const nameChanged = slot !== null && after.name !== null && after.name !== slot.name;
   const plan = slot ? planEdit(slot, after, nameChange ?? "rename") : null;
+  // Compared as the server would store it, as every other field is.
+  const nameChanged = after.name !== null && (plan?.nameChanged ?? false);
   const corrections = plan?.corrections ?? [];
 
   const onSubmit = handleSubmit(async (form) => {
@@ -570,10 +579,10 @@ function SlotForm({
     try {
       if (slot && plan) {
         if (Object.keys(plan.body).length > 0) {
-          const body = corrections.length ? { ...plan.body, reason: form.reason.trim() } : plan.body;
+          const body = corrections.length ? { ...plan.body, reason: reasonText(form.reason) } : plan.body;
           await records.productSlots.update(slot.id, body);
         }
-      } else {
+      } else if (next !== undefined) {
         await records.productSlots.create({
           name: after.name ?? "",
           product_id: product.id,
