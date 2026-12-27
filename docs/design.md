@@ -117,10 +117,28 @@ groups follow. Settings, the theme switch and the signed-in user sit at the bott
 
 - **Devices:** Systems, Phones & tablets, Parts, Accessories, Expansions.
 - **Infrastructure:** from M2. Network first, then the section's other categories.
-- **Records:** Orders, Coverage and claims, Locations, People.
+- **Records:** Orders, Coverage and claims, Locations, People, Products, Suppliers.
 
 Groups collapse, and the collapsed state is remembered in the browser. Search sits at
 the top of every page and takes a name, a tag or a serial.
+
+- **An entry is in the menu once the list it opens exists** (#263). Until then it is
+  left out, never shown disabled or empty, and a group with no entries is left out
+  with them. In M1a's first screens that is the Records group's Locations, People,
+  Products and Suppliers; the Devices entries and search arrive with #264, Orders with
+  #265, Changesets with M1b, Coverage and claims with M1c, and the Home count with
+  M1d. Search's place at the top of the page is left empty until then, rather than
+  drawn as a box that finds nothing.
+- **Products and Suppliers are Records entries** (#263). A product and a party each
+  need a list, so that a row opens the record and its edit form, and neither is
+  anything the other entries hold. **Suppliers** is the menu's name for parties, the
+  brief's own word for them (rule 4's "supplier"): one record for a seller, a
+  marketplace, a maker, a coverage provider or a claim counterparty. The model, the
+  API and MCP keep "party", as Orders keeps "acquisition".
+- **On a phone** (below 768 px) the menu is one bar across the top, with the wordmark
+  and a Menu button that opens the same menu above the page and closes once an entry
+  has been followed. It is one menu in the document at every width, never a second
+  copy for small screens. A mobile-specific layout stays in the UI design milestone.
 
 **What each entry lists.** Every entry opens a list ([Lists](#lists)). The entries
 under Devices are views of one table, never separate kinds of record.
@@ -195,7 +213,20 @@ this document describes what the model holds.
 
 ### Lists
 
-The session didn't draw a list. What is agreed is what one holds; the layout is open.
+The session didn't draw a list. What is agreed is what one holds. The layout below is
+the one #263 built for the Records lists, and the Devices lists start from it.
+
+- **A row is one link:** the record's name, one muted line of facts under it (a
+  place's parent path, a product's maker and model number), and its chips at the end
+  (a place's kind, "Signs in", "Archived"). A table's columns don't fit a phone, and a
+  link per cell is a keyboard stop per cell. The record page holds the actions.
+- **A filter box and a "Show archived" toggle** sit above the rows. The filter narrows
+  the rows already read, every word anywhere in the row's text, and sends nothing. An
+  empty list says that archived records are left out when they are.
+- **The Records lists are read whole,** every page of the API's, because a household
+  has tens to hundreds of people, places, makers and models, and a place's path needs
+  every place. The Devices lists, with thousands of items, will need the server's
+  paging and search instead.
 
 - **Every menu entry opens a list of its records.** Systems shows every system owned
   or being built, and a build in the planned or building stage shows its stage as a
@@ -282,10 +313,38 @@ Schema → *The tree*, *Slots*, *What's in ATLAS?*.
 - **Show removed parts:** a "Previously installed" list with each part's slot, when it
   was removed, what replaced it and where it is now.
 
+### Reference records: pages and forms
+
+Built by #263. Schema → *Reference records*, *What counts as a correction*; `docs/m1.md`
+→ the conventions.
+
+- **A record page** has the record's name with its chips, Edit and Archive (or
+  Restore), and its facts as label and value. A value nobody recorded says "Not
+  recorded" (rule 6). An archived record says since when, and that what refers to it
+  still does. A person who signs in isn't offered Archive: their sign-in keeps its
+  link (S12).
+- **A product's page lists its slots,** one row each with its name and type in
+  monospace, and adds, edits and archives them in place.
+- **An edit form says which kind of change it is making.** A changed name asks, before
+  it is sent, whether the record has a new name (a rename) or the name was recorded
+  wrongly (a correction), with nothing preselected. A correction, whether of a name, a
+  place's kind, a product's maker or model number or a slot's type, asks for a reason
+  and names the facts it corrects. Filling in a fact nobody recorded asks for nothing.
+  The form sends only the fields the person changed: changed by their input (typing,
+  pasting, clearing, picking an option), never by focusing and leaving a control, which
+  can rewrite a stored line break or show a value it has no option for. A field typed
+  into and put back is not sent either. What a field becomes is sent as the server
+  would store it; whether it was changed, and whether that is a correction, is judged
+  against the record as it was stored.
+- **A product's end of life** is chosen as not recorded, a day, or some time between
+  two days, and shown the same way, never as an invented day (rule 5).
+
 ### Home
 
 Brief → *What needs attention*. Schema → *Attention, notifications and the audit log*.
 
+- **Until M1d it is a placeholder** (#263) that says what will be there and links to
+  the lists the menu holds. It shows no count and no backup status it cannot know.
 - It answers one question, "what needs you?", with a section filter (All, Devices,
   Infrastructure) and the coverage window.
 - **The coverage window is the tenant's setting,** shown here because this is where
@@ -418,7 +477,6 @@ wrote a draft may still be adding to it. The screen needs that state.
 
 - The dark palette.
 - Whether the control edge proposed under [Visual language](#visual-language) is the one to use.
-- The layout of a list ([Lists](#lists)).
 - How the changeset review screen behaves ([what to settle](#changeset-review-what-to-settle)).
 - Whether the frontend adds headless, accessible primitives (Radix or React Aria) for
   tabs, menus, dialogs, side panels and the tree. They carry no styling, so they don't

@@ -19,9 +19,9 @@ import { readFileSync, readdirSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-import { DATE_STYLES, HOUR_CYCLES } from "../api/types";
+import { DATE_STYLES, HOUR_CYCLES, PLACE_KINDS } from "../api/types";
 import { formatNumber } from "../lib/format";
-import { counted, fieldLabel } from "../lib/labels";
+import { counted, fieldLabel, placeKindLabel } from "../lib/labels";
 import { resetFormatPreferences, setFormatPreferences } from "../lib/presentation";
 import apiErrorCodes from "../lib/__fixtures__/api-error-codes.json";
 import registeredRules from "../lib/__fixtures__/registered-rules.json";
@@ -251,11 +251,48 @@ describe("dynamic keys resolve for every runtime enum member", () => {
     "setup_token",
     "login_name",
     "password",
+    // The reference records' bodies (#258, backend/app/schemas/records.py): the
+    // fields a `record.*` refusal or a validation finding can name.
+    "kind",
+    "parent_id",
+    "notes",
+    "url",
+    "model_number",
+    "manufacturer_party_id",
+    "default_category_id",
+    "end_of_life_on",
+    "end_of_life_on_latest",
+    "reason",
+    "rename",
+    "slot_type",
+    "sort_order",
+    "archived",
+    "product_id",
+    "membership_id",
+    "section_id",
+    "specifications",
+    "field_id",
   ];
 
   it.each(FIELDS)("wire field %s has a display label", (field) => {
     expect(fieldLabel(field)).not.toBe(field);
     expect(fieldLabel(field)).not.toContain("fieldName.");
+  });
+
+  // `PlaceKind` in backend/app/schemas/records.py, restated as a literal.
+  const SERVER_PLACE_KINDS = ["site", "room", "rack", "shelf", "box", "other"];
+
+  it("the browser's place kinds are the server's, in its order", () => {
+    expect([...PLACE_KINDS]).toEqual(SERVER_PLACE_KINDS);
+  });
+
+  it.each(SERVER_PLACE_KINDS)("place kind %s has a label", (kind) => {
+    expect(placeKindLabel(kind)).not.toBe(kind);
+    expect(placeKindLabel(kind)).not.toContain("places.");
+  });
+
+  it("an unknown place kind falls back to the wire value", () => {
+    expect(placeKindLabel("garden_shed")).toBe("garden_shed");
   });
 
   it("an unknown field falls back to the canonical identifier", () => {

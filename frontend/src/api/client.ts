@@ -3,10 +3,34 @@ import type {
   AccessTokenCreate,
   AccessTokenMinted,
   AuthSession,
+  Category,
+  CategoryCreate,
+  CategoryEdit,
   InstanceSettings,
   InstanceSettingsUpdate,
   Meta,
   OidcStart,
+  Party,
+  PartyCreate,
+  PartyEdit,
+  Person,
+  PersonCreate,
+  PersonEdit,
+  Place,
+  PlaceCreate,
+  PlaceEdit,
+  Product,
+  ProductCreate,
+  ProductEdit,
+  ProductField,
+  ProductFieldCreate,
+  ProductSlot,
+  ProductSlotCreate,
+  ProductSlotEdit,
+  ProductSlotListQuery,
+  RecordCollection,
+  RecordListQuery,
+  RecordPage,
 } from "./types";
 import type { ApiErrorBody, ResolvedApiError } from "../lib/apiError";
 import { resolveApiError } from "../lib/apiError";
@@ -101,6 +125,78 @@ function post(body: unknown): RequestInit {
 function patch(body: unknown): RequestInit {
   return { method: "PATCH", body: JSON.stringify(body) };
 }
+
+/** A collection's query string, from the parameters that were given. */
+function listQuery(query: RecordListQuery & { product_id?: string } = {}): string {
+  const params = new URLSearchParams();
+  if (query.offset !== undefined) params.set("offset", String(query.offset));
+  if (query.limit !== undefined) params.set("limit", String(query.limit));
+  if (query.include_archived) params.set("include_archived", "true");
+  if (query.product_id) params.set("product_id", query.product_id);
+  const text = params.toString();
+  return text ? `?${text}` : "";
+}
+
+/** The four calls every reference collection answers (#258): list, create, one
+ *  record, and an edit. There is no delete: a record is archived (rule 4). */
+function collection<T, New, Edit, Query extends RecordListQuery = RecordListQuery>(
+  path: RecordCollection,
+) {
+  return {
+    list: (query?: Query) => request<RecordPage<T>>(`/${path}${listQuery(query)}`),
+    create: (data: New) => request<T>(`/${path}`, post(data)),
+    get: (id: string) => request<T>(`/${path}/${encodeURIComponent(id)}`),
+    update: (id: string, data: Edit) =>
+      request<T>(`/${path}/${encodeURIComponent(id)}`, patch(data)),
+  };
+}
+
+/** Every page of a collection, in the server's order (by name, then id). The
+ *  reference collections are a household's people, places, makers and models:
+ *  tens to hundreds of rows, read whole so a list can be filtered and a place's
+ *  path built. The page is the API's largest. */
+export async function listAll<T>(
+  list: (query: RecordListQuery) => Promise<RecordPage<T>>,
+  includeArchived: boolean,
+): Promise<T[]> {
+  const rows: T[] = [];
+  const limit = 100;
+  for (let offset = 0; ; offset += limit) {
+    const page = await list({ offset, limit, include_archived: includeArchived });
+    rows.push(...page.items);
+    if (!page.has_more) return rows;
+  }
+}
+
+export const records = {
+  people: collection<Person, PersonCreate, PersonEdit>("people"),
+  places: collection<Place, PlaceCreate, PlaceEdit>("places"),
+  parties: collection<Party, PartyCreate, PartyEdit>("parties"),
+  categories: collection<Category, CategoryCreate, CategoryEdit>("categories"),
+  products: collection<Product, ProductCreate, ProductEdit>("products"),
+  productSlots: collection<ProductSlot, ProductSlotCreate, ProductSlotEdit, ProductSlotListQuery>(
+    "product-slots",
+  ),
+  /** Definitions are created and listed; the API has no edit or single read. */
+  productFields: {
+    list: (query?: RecordListQuery) =>
+      request<RecordPage<ProductField>>(`/product-fields${listQuery(query)}`),
+    create: (data: ProductFieldCreate) => request<ProductField>("/product-fields", post(data)),
+  },
+};
+
+export type RecordKind = "people" | "places" | "parties" | "products";
+
+/** Query keys: one root per collection, so a write invalidates every list and
+ *  record of its kind at once. */
+export const recordKeys = {
+  all: (kind: RecordKind | "productSlots") => ["records", kind] as const,
+  list: (kind: RecordKind, includeArchived: boolean) =>
+    ["records", kind, "list", includeArchived] as const,
+  one: (kind: RecordKind, id: string) => ["records", kind, "one", id] as const,
+  slots: (productId: string, includeArchived: boolean) =>
+    ["records", "productSlots", productId, includeArchived] as const,
+};
 
 export const api = {
   getMeta: () => request<Meta>("/meta"),

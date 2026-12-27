@@ -3,8 +3,10 @@ import type {
   InputHTMLAttributes,
   ReactNode,
   SelectHTMLAttributes,
+  TextareaHTMLAttributes,
 } from "react";
 import { forwardRef } from "react";
+import { Link, type LinkProps } from "react-router-dom";
 
 /** The starter's few form and layout primitives, styled only with the semantic
  *  tokens in `src/index.css`. Serialbox's visual design is a later milestone;
@@ -17,6 +19,22 @@ const BUTTON_VARIANTS = {
   danger:
     "border border-danger bg-transparent text-danger hover:bg-chip disabled:opacity-50 aria-disabled:opacity-50",
 } as const;
+
+/** A link drawn as a button, for an action that is a place to go (Add a
+ *  person, Edit). It stays a link: it opens in a new tab, and it is announced
+ *  as what it is. */
+export function ButtonLink({
+  variant = "primary",
+  className = "",
+  ...props
+}: LinkProps & { variant?: keyof typeof BUTTON_VARIANTS }) {
+  return (
+    <Link
+      className={`inline-flex max-w-full items-center justify-center gap-1.5 rounded-sm px-3 py-1.5 text-sm font-medium wrap-anywhere transition-colors ${BUTTON_VARIANTS[variant]} ${className}`}
+      {...props}
+    />
+  );
+}
 
 export function Button({
   variant = "primary",
@@ -66,6 +84,25 @@ export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSel
     return <select ref={ref} className={`${CONTROL_CLASSES} ${className}`} {...props} />;
   },
 );
+
+export const Textarea = forwardRef<
+  HTMLTextAreaElement,
+  TextareaHTMLAttributes<HTMLTextAreaElement>
+>(function Textarea({ className = "", rows = 3, ...props }, ref) {
+  return <textarea ref={ref} rows={rows} className={`${CONTROL_CLASSES} ${className}`} {...props} />;
+});
+
+/** A status, as a labelled chip: the word carries the meaning, never the
+ *  colour alone (`docs/design.md` → *Principles*, 4). */
+export function Chip({ children, className = "" }: { children: ReactNode; className?: string }) {
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center rounded-sm border border-border-strong px-1.5 py-0.5 text-xs font-medium text-muted ${className}`}
+    >
+      {children}
+    </span>
+  );
+}
 
 export function Field({
   label,
