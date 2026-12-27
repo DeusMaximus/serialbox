@@ -1800,6 +1800,15 @@ because it cannot be derived later when dates are approximate or unknown. A corr
 that changes when an installation began or ended, or what the item was installed in,
 resets it on the affected events, in the same transaction.
 
+For containment (#260), installation and movement name the destination root,
+removal the departing root. In a date correction the installation row identifies
+the immediate parent at that boundary. For other events and higher ancestors,
+follow a stay only when it certainly spans the event (its latest start precedes
+the event's earliest day and its earliest end follows the event's latest day,
+or it is open). If the dates leave the root uncertain, including on a shared
+boundary day, keep the root as recorded. Correct any changed, known attribution
+in the same operation, including events on parts inside the item.
+
 **What `system_item_id` does not answer.** It is the root at the moment of an event,
 and an event is written for the item whose own state changed. When a populated item
 goes into a system (a board with its processor already in it), the board gets an
@@ -4129,6 +4138,8 @@ from the code.
 | S15 | A `select` value is one of its field's options. | `product_field_values.field_id`, `product_field_values.value_text`, `fields.data_type`, `fields.options` | None numbered |
 | S16 | A line's snapshot is in another currency than its acquisition's. | `acquisition_lines.ref_currency`, `acquisition_lines.acquisition_id`, `acquisitions.currency` | 7 |
 | S17 | A tenant with an administrator has a reference currency. | The rows of `membership`, `membership.role`, the rows of `tenant_settings`, `tenant_settings.reference_currency` | 6, 7 |
+| S18 | Every installed event opens an installation. | `events.type`, `installations.opened_event_id` | 1, 2 |
+| S19 | A removed slot holds no open installation. | `item_slots.removed_at`, `installations.slot_id`, `installations.closed_event_id` | 1 |
 
 The [rule map](#the-rule-map) says which constraint holds each rule that is not in this
 table. A rule about one write alone, such as "no writer supplies a recorded time", is
@@ -4389,6 +4400,29 @@ WHERE m.role = 'administrator'
                     AND s.reference_currency IS NOT NULL);
 ```
 
+```sql
+-- S18: an installed event without its installation
+SELECT e.tenant_id, e.id
+FROM events e
+WHERE e.type = 'installed'
+  AND NOT EXISTS (
+    SELECT 1 FROM installations i
+    WHERE i.tenant_id = e.tenant_id AND i.opened_event_id = e.id
+  );
+```
+
+```sql
+-- S19: an open installation in a removed slot
+SELECT i.tenant_id, i.id
+FROM installations i
+JOIN item_slots s ON s.tenant_id = i.tenant_id AND s.id = i.slot_id
+WHERE i.closed_event_id IS NULL AND s.removed_at IS NOT NULL;
+```
+
+S18 is checked after the operation has written its intervals, before audit and
+commit. S19 permits the history of a slot that is now gone. A later slot removal
+must check the same rule under the gate.
+
 Seven notes on what these say:
 
 - **S6 counts the item a link is a fact about.** A port named as `to_slot_id` is used by
@@ -4536,14 +4570,13 @@ here, with its query and read set, in the PR that builds the write it guards.
 
 | Rule | What is not held | Why it waits |
 | --- | --- | --- |
-| The type of the event a row points at | `disposals.event_id` should be a `stage_changed` event to `disposed`, and `cases.failure_event_id` a `condition_changed` event to `failed`. The keys hold each to its own item, and nothing holds the type. An `installed` event can also be left naming no installation | Each is written by one operation that writes both rows. The predicate is a join on `events.type` |
+| The type of the event a row points at | `disposals.event_id` should be a `stage_changed` event to `disposed`, and `cases.failure_event_id` a `condition_changed` event to `failed`. The keys hold each to its own item, and nothing holds the type. S18 holds the installation case | Each is written by one operation that writes both rows. The predicate is a join on `events.type` |
 | What may be at each end of a link | Revision 002 holds the three types that name their forms, and holds an accessory out of the other three (`ck_links_ends_by_type`). What else may be at each end of a *connected to*, *uplinks to* or *powered by* link is held by nothing | They say where a plug goes, and M2's Infrastructure section is the first to use two of them |
 | A section's `system_features` against its items | Nothing stops a role, an assembly, an accessory, a *used with* link or the building stage in a section whose flag says it has none, or the flag being turned off under them | M2 builds the Infrastructure section, the first with the flag off |
 | History in the other six interval tables | S7 compares the past of installations only. Two closed ownerships of one item can overlap, and so can a closed placement and an installation. The one-open indexes hold the present | The brief's reads use the present. The first read of this history is historical spending (#11) |
 | A reserved tag or a staged file against its changeset's status | A reserved tag, or a `changeset_files` row, can be left on a confirmed changeset. Confirm turns reservations into assigned tags and files into attachments, and nothing refuses a leftover | It is the last step of confirm, which M1 builds |
 | A principal against a tenant | A principal with a credential and no membership resolves to no tenant. A principal named on a tenant's row (`audit_log`, `changesets`, `alert_states`) is not held to that tenant | One tenant, one administrator. A key through the membership arrives with the second membership ([Tenancy and sign-in](#tenancy-and-sign-in)) |
 | Seed rows that must exist | A tenant with no `tenant_settings` row, no default tenant, an empty `instance_settings`: the constraints say "at most one", and nothing says "one" | Revision 001 seeds them and nothing deletes them. A missing row is a failed read, not a wrong answer |
-| Slots | A slot with `removed_at` set can still hold an open installation, and `item_slots.product_slot_id` is not held to the item's present product | Slots are optional at every level, and no figure reads either |
 | A claim's coverage | The coverage a claim names should cover the case's item or the system it was in. "Or the system it was in" needs the tree as it was | M1's claim operation proposes the coverages that apply |
 | A place's kind against its parent's | "Site, then room, then rack, shelf or box" is the usual order, and a site inside a box is accepted | The order is a default for the picker, not a rule the brief gives |
 

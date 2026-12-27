@@ -14,8 +14,8 @@ the whole thing ships as Docker images run with Compose. MIT licensed.
 
 **M1a is in progress.** Milestone M0 created the
 codebase: sign-in, tokens, the MCP endpoint, settings, every table in `docs/schema.md`,
-the packaged stack and CI. M0 is closed (2026-12-27). Reference records (#258)
-and items with asset tags (#259) have a REST API.
+the packaged stack and CI. M0 is closed (2026-12-27). Reference records (#258),
+items with asset tags (#259) and containment (#260) have a REST API.
 M1 builds the inventory in four slices (`docs/m1.md`), and the first slice, M1a, is the first alpha.
 The repository is public and has no release.
 
@@ -106,13 +106,18 @@ mechanism.
    are roots, an accessory is only ever *used with* systems and has nothing installed
    in it, and an expansion is attached, never installed. Slots are optional at every
    level. *Used with* is a typed link, not containment, and may point at several
-   systems. (brief → *Rules*, 1; *Core concepts*; *Relationships and history*.)
+   systems. For installation writes, use `services.containment`. Walk the
+   current tree through `services.tree` and check the returned cycle marker
+   in both directions. Slots are the parent item's own copies (#260).
+   (brief → *Rules*, 1; *Core concepts*; *Relationships and history*.)
    *Prevents:* an item counted in two systems; a cost roll-up or a "what's in ATLAS?"
    walk that never ends or returns a part twice; a system inside another system; a
    monitor that is part of a PC.
 2. **Moves are atomic.** Install, remove, move, move contents, replace, harvest,
    split a kit while installed, and attach or re-attach an expansion each close one
-   state and open the next in a single transaction, or nothing happens. (brief →
+   state and open the next in a single transaction, or nothing happens.
+   One move event closes the old installation and opens the next. Amending its
+   date checks both stays and records the correction on the event (#260). (brief →
    *Rules*, 2; *Relationships and history*.)
    *Prevents:* an item with no installation and no place halfway through a move; two
    open installations after a failure; a half-applied *move contents*.

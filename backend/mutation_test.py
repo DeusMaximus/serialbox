@@ -13353,8 +13353,8 @@ CASES += [
         (
             "s14",
             _ITEMS259,
-            "when.latest < opening.occurred_at",
-            "False",
+            'await op.check_interval_dates([event.id], "occurred_at")',
+            "pass",
             "test_placement_intervals",
         ),
         (
@@ -13469,6 +13469,104 @@ CASES += [
             "and getattr(item, key) != values[key]",
             "key in values and getattr(item, key) != values[key]",
             "test_item_corrections",
+        ),
+    )
+]
+
+# Containment (#260). Break each invariant independently, including the two
+# directions of a walk, the two ends of a link and shared event dates.
+_TREE260 = ROOT / "app/services/tree.py"
+_STAYS260 = ROOT / "app/services/containment.py"
+CASES += [
+    (
+        "contain260-" + label,
+        source,
+        anchor,
+        replacement,
+        "test_containment and " + test,
+        (f"tests/test_containment.py::{test}",),
+    )
+    for label, source, anchor, replacement, test in (
+        (
+            "gate",
+            _OP259,
+            "await acquire_write_gate(session, tenant_id=principal.tenant_id)",
+            "pass",
+            "test_race",
+        ),
+        ("part", _STAYS260, 'if part.form != "part":', "if False:", "test_forms"),
+        ("parent", _STAYS260, 'if parent.form == "accessory":', "if False:", "test_forms"),
+        ("s1", _TREE260, "if installing and any(", "if False and any(", "test_tree"),
+        (
+            "cycle-up",
+            _TREE260,
+            "if any(cycle for _, cycle in rows):",
+            "if False:",
+            "test_corrupt_loop",
+        ),
+        (
+            "cycle-down",
+            _TREE260,
+            "if any(row.is_cycle for row in rows):",
+            "if False:",
+            "test_corrupt_loop",
+        ),
+        ("s2", _STAYS260, '(Placement, "placement"),', "", "test_broken_root"),
+        ("s3", _STAYS260, '(Assignment, "assignment"),', "", "test_broken_root"),
+        (
+            "place",
+            _STAYS260,
+            "for model in (Placement, Assignment):",
+            "for model in (Assignment,):",
+            "test_lifecycle",
+        ),
+        (
+            "assignee",
+            _STAYS260,
+            "for model in (Placement, Assignment):",
+            "for model in (Placement,):",
+            "test_lifecycle",
+        ),
+        ("s6", _STAYS260, "await op.session.scalar(occupied) or ", "", "test_slots"),
+        ("s6-from", _STAYS260, "Link.from_slot_id == key,", "False,", "test_link_slots"),
+        ("s6-to", _STAYS260, "Link.to_slot_id == key", "False", "test_link_slots"),
+        ("s7-item", _STAYS260, "a.item_id == b.item_id", "False", "test_overlap"),
+        ("s7-slot", _STAYS260, "a.slot_id == b.slot_id", "False", "test_overlap"),
+        (
+            "s7-touch",
+            _STAYS260,
+            "a.starts_by < b.ends_from",
+            "a.starts_by <= b.ends_from",
+            "test_overlap",
+        ),
+        ("s7-shared", _STAYS260, "a.closed_event_id.in_(event_ids)", "False", "test_shared_move"),
+        (
+            "s14",
+            _OP259,
+            "if await self.session.scalar(reversed_dates):",
+            "if False:",
+            "test_interval_order",
+        ),
+        ("s18", _OP259, "if await self.session.scalar(orphan):", "if False:", "test_orphan"),
+        ("s19", _STAYS260, "if slot.removed_at is not None:", "if False:", "test_slots"),
+        ("parent-slot", _STAYS260, "if slot.item_id != parent.id:", "if False:", "test_slots"),
+        ("copy", _TREE260, "ProductSlot.archived_at.is_(None),", "", "test_slot_snapshots"),
+        ("accessory", _TREE260, ' or item.form == "accessory"', "", "test_slot_snapshots"),
+        ("correct", _STAYS260, "if change:", "if False:", "test_amend_slots_and_dates"),
+        (
+            "timeline",
+            _STAYS260,
+            "roots = await tree.corrected_roots(op, part, changed)",
+            "roots = {}",
+            "test_corrected_timeline",
+        ),
+        (
+            "atomic",
+            _STAYS260,
+            "await op.update(old, closed_event_id=event.id)\n    else:",
+            "await op.update(old, closed_event_id=event.id)\n"
+            "        await op.session.commit()\n    else:",
+            "test_rollback",
         ),
     )
 ]

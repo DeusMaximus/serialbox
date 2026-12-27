@@ -127,17 +127,17 @@ async def _lookup(session, principal, tag):
     )
 
 
-async def resolve(session, principal, reference: str | UUID):
+async def resolve(session, principal, reference: str | UUID, *, field="id"):
     if isinstance(reference, UUID):
         return reference
     if not reference.isascii():
-        _missing("id")
-    refuse_unstorable_text("id", reference)
+        _missing(field)
+    refuse_unstorable_text(field, reference)
     if _ID.fullmatch(reference):
         return UUID(reference)
     tag = await _lookup(session, principal, reference)
     if tag is None:
-        _missing("id")
+        _missing(field)
     if tag.state == "reserved":
         _conflict("asset_tag is held by a draft.")
     return tag.item_id

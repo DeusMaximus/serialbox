@@ -43,6 +43,7 @@ PARTS: tuple[tuple[str, ...], ...] = (
         "tests/test_access_logging.py",
         "tests/test_auth_local.py",
         "tests/test_body_limits.py",
+        "tests/test_containment.py",
         "tests/test_error_envelope.py",
         "tests/test_login_name_fixture.py",
         "tests/test_mcp_oauth_unreadable.py",

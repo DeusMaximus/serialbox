@@ -412,6 +412,31 @@ INVENTORY["PATCH", "/asset-tag-settings"] = Reads(
     ),
     state="signed in",
 )
+for action in ("tree", "slots"):
+    INVENTORY["GET", "/items/{record_id}/" + action] = Reads(path=("record_id",))
+for action in ("install", "move", "remove"):
+    destination = (
+        dict(place_id=None, position=None, stage=None)
+        if action == "remove"
+        else dict(parent_item_id="Host", slot_id=None, purpose=None)
+    )
+    INVENTORY["POST", "/items/{record_id}/" + action] = Reads(
+        path=("record_id",),
+        state="signed in",
+        body=dict(destination, occurred_at=None, occurred_at_latest=None),
+    )
+INVENTORY["PATCH", "/installations/{record_id}"] = Reads(
+    path=("record_id",),
+    state="signed in",
+    body=dict(
+        slot_id=None,
+        opened_at=None,
+        opened_at_latest=None,
+        closed_at=None,
+        closed_at_latest=None,
+        reason="Correction",
+    ),
+)
 BODY_ROUTES = [
     (method, path, reads) for (method, path), reads in INVENTORY.items() if reads.body is not None
 ]
@@ -536,11 +561,11 @@ def test_the_inventory_is_the_route_table_in_oidc_mode():
 
 def test_the_inventory_drives_every_state():
     """Counted off the literal, so no mutant can empty a parametrize below."""
-    assert len(INVENTORY) == 57
-    assert len(BODY_ROUTES) == 21
+    assert len(INVENTORY) == 63
+    assert len(BODY_ROUTES) == 25
     assert {reads.state for _, _, reads in BODY_ROUTES} == set(STATES)
-    assert len(PLACEMENTS) == 181
-    assert len(VALID_PLACEMENTS) == 139 * len(SHAPE_VALUES) + 16
+    assert len(PLACEMENTS) == 210
+    assert len(VALID_PLACEMENTS) == 160 * len(SHAPE_VALUES) + 16
 
 
 def _probe_app(kind: str) -> tuple[FastAPI, dict[tuple[str, str], Reads]]:
@@ -839,6 +864,22 @@ def _valid_body(reads: Reads, token: str) -> dict[str, Any]:
 
 
 async def _target(client, origin, path, body, field=None):
+    if path.startswith(("/items/{record_id}/", "/installations/")):
+
+        async def create(url, **data):
+            result = await client.post(url, json=data, headers=origin)
+            assert result.status_code == 201, result.text
+            return result.json()["id"]
+
+        await create("/items", form="device", stage="in_hand", asset_tag="Host")
+        part = await create("/items", form="part", stage="in_hand")
+        if not path.endswith("/install"):
+            other = await create("/items", form="device", stage="in_hand")
+            stay = await create(f"/items/{part}/install", parent_item_id=other)
+            if path.startswith("/installations/"):
+                await create(f"/items/{part}/remove")
+                return path.format(record_id=stay)
+        return path.format(record_id=part)
     if path.startswith("/product-slots"):
         product = await client.post("/products", json={"name": "Model"}, headers=origin)
         assert product.status_code == 201, product.text
