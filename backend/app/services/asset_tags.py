@@ -10,6 +10,7 @@ from app import error_codes
 from app.auth import Scope
 from app.exceptions import ConflictError, ForbiddenError
 from app.models import AssetTag, Section, TenantSettings
+from app.refusals import ITEM_RULES
 from app.schemas import items as schema
 from app.services import visibility
 from app.services.operations import Operation
@@ -47,10 +48,12 @@ async def read_settings(session, principal):
 
 
 def _segment(value, field):
-    if any(c in value for c in ("/", "\\")) or not value.isprintable():
-        _invalid(field, f"{field} must be printable and cannot contain path separators.")
-    if field == "asset_tag" and (value in (".", "..") or _ID.fullmatch(value)):
-        _invalid(field, "asset_tag must be a single path segment distinct from a UUID.")
+    if not value.isascii() or not value.isprintable() or "/" in value or "\\" in value:
+        _invalid(field, ITEM_RULES[field])
+    value = value.strip(" ")
+    if value in (".", "..") or _ID.fullmatch(value):
+        _invalid(field, f"{field} must be a single path segment distinct from a UUID.")
+    return value
 
 
 def _candidate(prefix, digits, number):
@@ -67,7 +70,7 @@ async def configure(op: Operation, payload: schema.EditTags):
         if value is None:
             _invalid(key, f"{key} cannot be null.")
     if values.get("asset_tag_prefix"):
-        _segment(values["asset_tag_prefix"], "asset_tag_prefix")
+        values["asset_tag_prefix"] = _segment(values["asset_tag_prefix"], "asset_tag_prefix")
     config = await settings(op.session, op.principal)
     if {"asset_tag_prefix", "asset_tag_digits", "asset_tag_next"}.intersection(
         values
@@ -127,6 +130,8 @@ async def _lookup(session, principal, tag):
 async def resolve(session, principal, reference: str | UUID):
     if isinstance(reference, UUID):
         return reference
+    if not reference.isascii():
+        _missing("id")
     refuse_unstorable_text("id", reference)
     if _ID.fullmatch(reference):
         return UUID(reference)
@@ -149,21 +154,22 @@ async def assign(op: Operation, item, category, section, payload, *, creating):
     if not explicit and not (creating and allowed and config.asset_tag_auto):
         return
     old = await current(op.session, op.principal, item)
-    tag = payload.asset_tag or None
-    if explicit and tag == (old.tag if old else None):
-        return
-    if not allowed:
-        _invalid("asset_tag", "asset_tag is read-only when this kind does not use tags.")
     if explicit:
-        if tag:
-            _segment(tag, "asset_tag")
-            if await _lookup(op.session, op.principal, tag):
-                _conflict("asset_tag has already been assigned or reserved.")
+        tag = _segment(payload.asset_tag, "asset_tag") if payload.asset_tag else None
+        if not tag and old is None:
+            return
+        match = await _lookup(op.session, op.principal, tag) if tag else None
+        if match and old and match.id == old.id:
+            return
+        if not allowed:
+            _invalid("asset_tag", "asset_tag is read-only when this kind does not use tags.")
+        if match:
+            _conflict("asset_tag has already been assigned or reserved.")
     else:
         number = config.asset_tag_next
         while True:
             tag = _candidate(config.asset_tag_prefix, config.asset_tag_digits, number)
-            _segment(tag, "asset_tag")
+            tag = _segment(tag, "asset_tag")
             if not await _lookup(op.session, op.principal, tag):
                 break
             number += 1

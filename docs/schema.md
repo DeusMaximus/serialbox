@@ -1591,6 +1591,17 @@ the draft in a transaction that is rolled back, and a sequence does not roll bac
 every preview would burn numbers.
 
 Tags compare without case, so `lab00019` typed by hand finds `LAB00019`.
+Submitting the current tag with different capitalisation leaves the original
+label and its ledger row unchanged.
+
+**Label text (#259).** A tag is an identifier for a printed label, barcode or
+URL. A writer accepts only printable ASCII (U+0020 through U+007E) for a tag
+or the tenant's auto-increment prefix. It trims outer spaces and keeps interior
+spaces. Neither value may contain a slash or backslash, be a dot segment
+(`.` or `..`) or be a canonical hyphenated UUID. The limits are 200 characters
+for a label and 180 for a prefix. The same label check applies to an allocated
+tag, including when a section or category enables tags. A non-ASCII reference
+resolves to nothing. Names and notes remain Unicode.
 
 ### Which kinds use tags
 

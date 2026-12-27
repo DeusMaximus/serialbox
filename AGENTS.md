@@ -129,6 +129,8 @@ mechanism.
    unknown identity fact is an ordinary audited update. Changing or clearing a
    recorded identity fact uses `audit_log.amended` with both images (#258).
    (brief → *Rules*, 4; *Data entry through MCP*.)
+   A verification date can advance. Taking one back needs a correction to the
+   event, never a plain edit to the date (#259).
    *Prevents:* a delete that orphans history; a correction that reads as something
    that happened to the hardware.
 5. **Every event has two dates:** when it happened (`occurred_at`: exact,
@@ -139,6 +141,7 @@ mechanism.
 6. **Unknown is not zero.** An unknown cost isn't 0, unknown coverage isn't
    expired coverage, and missing telemetry isn't healthy telemetry. (brief →
    *Rules*, 6.)
+   An unknown initial condition writes no observation (#259).
    *Prevents:* a default that turns "nobody recorded it" into a fact: a total that
    looks complete, an expiry badge on coverage nobody entered.
 7. **Money is stored once, as entered.** Amounts are integer minor units with an
@@ -822,6 +825,8 @@ don't design around it.
   `changeset_id` (there are no `draft_…` duplicates), and a tool that creates records
   always requires one. An asset tag or an external reference is accepted anywhere an
   ID is, resolved within the caller's tenant. (brief → *MCP interface*.)
+  Tags and their prefix use printable ASCII. Compare through the ledger, including
+  for a case-only edit, which preserves the original spelling (#259).
 - **Scheduled backups of the database and attachments are part of the product,** with
   a documented, tested restore. A sibling project had only a manual download, was
   never actually backed up, and was lost with a failed drive. (brief → *Deployment

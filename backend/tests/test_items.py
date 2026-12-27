@@ -79,15 +79,13 @@ async def test_item_forms(api, form):
     events = sorted(await _rows(Event), key=lambda e: e.seq)
     assert [e.type for e in events] == [
         "stage_changed",
-        "condition_changed",
         "ownership_changed",
     ] + (["assignment_changed"] if system else [])
     assert [e.seq for e in events] == list(range(len(events)))
     assert (events[0].from_stage, events[0].to_stage) == (None, "in_hand")
-    assert (events[1].from_condition, events[1].to_condition) == (None, "unknown")
-    assert owner.opened_event_id == events[2].id
+    assert owner.opened_event_id == events[1].id
     if system:
-        assert assignments[0].opened_event_id == events[3].id
+        assert assignments[0].opened_event_id == events[2].id
         assert assignments[0].kind == "primary"
         assert assignments[0].person_id == owner.person_id
     assert all(
@@ -139,6 +137,7 @@ async def test_event_dates(api):
         api,
         occurred_at=EARLY,
         occurred_at_latest=LATE,
+        condition="working",
         manufactured_on=EARLY,
         original_purchase_on=EARLY,
         original_purchase_on_latest=LATE,
@@ -151,6 +150,8 @@ async def test_event_dates(api):
         end = await s.scalar(text("SELECT clock_timestamp()"))
     events = await _rows(Event)
     assert len(events) == 4
+    [initial] = [e for e in events if e.type == "condition_changed"]
+    assert (initial.from_condition, initial.to_condition) == (None, "working")
     for e in events:
         assert (e.occurred_at, e.occurred_at_latest, e.occurred_precision) == (
             date.fromisoformat(EARLY),
@@ -266,7 +267,7 @@ async def test_item_corrections(api, field):
         [audit] = await _rows(AuditLog, operation_id=c.operation_id, entity_type="corrections")
         assert audit.after == await _image("corrections", str(c.id))
     await _patch(api, path, rename="new", notes="changed")
-    assert len(await _rows(Correction)) == 2 and len(await _rows(Event)) == 3
+    assert len(await _rows(Correction)) == 2 and len(await _rows(Event)) == 2
 
 
 async def test_ledger(api, admin):
@@ -274,9 +275,13 @@ async def test_ledger(api, admin):
     a = await _new(api, asset_tag="lab009")
     b = await _new(api, asset_tag="LAB010")
     assert (await _get(api, SETTINGS))["asset_tag_next"] == 9
+    [old] = await _rows(AssetTag, tag="lab009")
+    before = await _image("asset_tags", str(old.id))
     a = await _patch(api, "/items/LAB009", asset_tag="NEW")
     assert a["asset_tag"] == "NEW" and await _get(api, "/items/lab009") == a
     [retired] = await _rows(AssetTag, state="retired")
+    [change] = [a for a in await _rows(AuditLog, entity_id=old.id) if a.before]
+    assert change.before == before and change.after == await _image("asset_tags", str(old.id))
     assert retired.retired_at and retired.tag == "lab009" and str(retired.item_id) == a["id"]
     _refused(await api.patch("/items/NEW", json={"asset_tag": "Lab010"}), 409, "asset_tag")
     _refused(await api.post("/items", json={**DEVICE, "asset_tag": "LAB009"}), 409, "asset_tag")
@@ -380,6 +385,7 @@ async def test_tag_boundaries(api):
         assert response.status_code == 422 and response.json()["code"] == "request.validation"
     for tag in ("a/b", "a\\b", ".", "..", str(uuid4()), "a\nb"):
         _refused(await api.post("/items", json={**DEVICE, "asset_tag": tag}), 422, "asset_tag")
+        _refused(await api.patch(SETTINGS, json={"asset_tag_prefix": tag}), 422, "asset_tag_prefix")
     assert (await api.get("/items/a%00b")).status_code == 422
     _refused(await api.patch(SETTINGS, json={"asset_tag_next": 2**63 - 1}), 422, "asset_tag_next")
     assert await _get(api, SETTINGS) == config
@@ -473,7 +479,7 @@ async def test_s11_on_stage_change(api, table):
     field = "owner_id" if table == "ownerships" else "assignee_person_id"
     _refused(await api.patch("/items/" + item["id"], json={"stage": "ordered"}), 422, field, "S11")
     [stored] = await _rows(Item)
-    assert stored.stage == "in_hand" and len(await _rows(Event)) == 4
+    assert stored.stage == "in_hand" and len(await _rows(Event)) == 3
 
 
 async def test_people_and_places(api):
@@ -731,3 +737,131 @@ async def test_tag_sequence_avoids_uuids(api, digits):
     _refused(await api.patch(SETTINGS, json={"asset_tag_digits": 1}), 422, "asset_tag_prefix")
     assert await _get(api, SETTINGS) == saved
     assert (await _new(api))["asset_tag"] == prefix + "A" * 10 + "009"
+
+
+@pytest.mark.parametrize("start,attempt", [(LATE, None), (LATE, EARLY), (None, None)])
+async def test_verification_cannot_go_back(api, start, attempt):
+    item = await _new(api, last_verified_on=start)
+    path = "/items/" + item["id"]
+    count = len(await _rows(AuditLog))
+    body = {"last_verified_on": attempt, "condition": "failed", "reason": SECRET}
+    _refused(await api.patch(path, json=body), 422, "last_verified_on", "earlier")
+    assert await _get(api, path) == item
+    assert len(await _rows(AuditLog)) == count
+    if start:
+        assert await _patch(api, path, last_verified_on=start) == item
+    later = "2024-06-01"
+    updated = await _patch(api, path, last_verified_on=later, occurred_at=EARLY)
+    assert (await _get(api, path))["last_verified_on"] == updated["last_verified_on"] == later
+    events = await _rows(Event, type="verified")
+    assert sorted(e.occurred_at.isoformat() for e in events) == (
+        [start, later] if start else [later]
+    )
+    assert all(
+        e.occurred_precision == "exact" and e.occurred_at == e.occurred_at_latest for e in events
+    )
+    assert not await _rows(Correction)
+
+
+async def test_initial_unknown_is_not_an_observation(api):
+    item = await _new(api, condition="unknown")
+    path = "/items/" + item["id"]
+    assert len(await _rows(Event, type="stage_changed")) == 1
+    assert not await _rows(Event, type="condition_changed")
+    await _patch(api, path, condition="working")
+    await _patch(api, path, condition="unknown")
+    assert {
+        (e.from_condition, e.to_condition) for e in await _rows(Event, type="condition_changed")
+    } == {("unknown", "working"), ("working", "unknown")}
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_own_tag_case(api, enabled):
+    item = await _new(api, asset_tag="LAB1")
+    if not enabled:
+        await _patch(api, SETTINGS, asset_tags_systems=False)
+    count = len(await _rows(AuditLog))
+    assert await _patch(api, "/items/lab1", asset_tag="lab1") == item
+    assert await _get(api, "/items/Lab1") == item
+    [tag] = await _rows(AssetTag)
+    assert tag.tag == "LAB1" and tag.state == "assigned"
+    assert len(await _rows(AuditLog)) == count and not await _rows(Correction)
+    edited = await _patch(api, "/items/LAB1", asset_tag="Lab1", notes="keep this change")
+    assert edited["asset_tag"] == "LAB1" and edited["notes"] == "keep this change"
+    assert len(await _rows(AuditLog, entity_id=tag.id)) == 1
+
+
+@pytest.mark.parametrize("target", ["create", "edit", "settings"])
+async def test_printable_ascii(api, target):
+    item = await _new(api, asset_tag="A", name="Café", notes="測試")
+    config = await _get(api, SETTINGS)
+    field = "asset_tag_prefix" if target == "settings" else "asset_tag"
+    count = len(await _rows(AuditLog))
+    for invalid in ("é", "е", "\u0301", "\u200b", "\xa0", "\t", "\n", "\x1f", "\x7f"):
+        for value in (invalid + SECRET, SECRET + invalid):
+            if target == "create":
+                response = await api.post("/items", json={**DEVICE, field: value})
+            else:
+                response = await api.patch(
+                    SETTINGS if target == "settings" else "/items/A", json={field: value}
+                )
+            _refused(response, 422, field, "printable ASCII")
+    assert await _get(api, SETTINGS) == config
+    assert await _get(api, "/items/A") == item
+    assert len(await _rows(AuditLog)) == count and len(await _rows(Item)) == 1
+    assert item["name"] == "Café" and item["notes"] == "測試"
+
+
+async def test_tag_spaces_and_overrides(api):
+    [section] = (await _get(api, SETTINGS))["sections"]
+    override = {**section, "asset_tags_in_use": True}
+    category = await _post(api, "categories", name="Tags", asset_tags_in_use=True)
+    for path, data in (
+        (SETTINGS, {"section": {**override, "asset_tag_prefix": "é"}}),
+        ("/categories/" + category["id"], {"asset_tag_prefix": "é"}),
+    ):
+        response = await api.patch(path, json=data)
+        assert response.status_code == 422 and response.json()["code"] == "request.validation"
+        assert "asset_tag_prefix" in response.text and "é" not in response.text
+    config = await _patch(api, SETTINGS, section=override, asset_tag_prefix=" ~ A ")
+    assert config["asset_tag_prefix"] == "~ A"
+    assert (await _new(api, "part"))["asset_tag"] == "~ A00001"
+    await _patch(api, SETTINGS, section={**section, "asset_tags_in_use": False})
+    item = await _new(api, "part", category_id=category["id"], asset_tag=" A ~ ")
+    assert item["asset_tag"] == "A ~" and await _get(api, "/items/A%20~") == item
+    assert (await _patch(api, "/items/A%20~", asset_tag=" ~ ~ "))["asset_tag"] == "~ ~"
+
+
+async def test_non_ascii_reference_is_missing(api):
+    item = await _new(api, asset_tag="OLD")
+    await _patch(api, "/items/OLD", asset_tag="other")
+    # Simulate an earlier writer. Both spellings must be unreachable, even on a hit.
+    async with session_scope() as s:
+        await s.execute(text("UPDATE asset_tags SET tag='Café-1' WHERE state='retired'"))
+    for method in (api.get, api.patch):
+        kwargs = {} if method == api.get else {"json": {"notes": "edit"}}
+        missing = await method("/items/not-found", **kwargs)
+        _refused(missing, 404, "id")
+        for label in ("Café-1", "Cafe\u0301-1"):
+            response = await method("/items/" + label, **kwargs)
+            assert response.status_code == 404 and response.json() == missing.json()
+    _refused(
+        await api.post("/items", json={**DEVICE, "asset_tag": "Cafe\u0301-1"}), 422, "asset_tag"
+    )
+    assert len(await _rows(Item)) == 1 and (await _get(api, "/items/other"))["id"] == item["id"]
+
+
+@pytest.mark.parametrize("override", ["section", "category"])
+async def test_composed_tag_is_checked(api, override):
+    body = dict(form="part", stage="in_hand")
+    if override == "section":
+        [section] = (await _get(api, SETTINGS))["sections"]
+        await _patch(api, SETTINGS, section={**section, "asset_tags_in_use": True})
+    else:
+        category = await _post(api, "categories", name="Tags", asset_tags_in_use=True)
+        body["category_id"] = category["id"]
+    async with session_scope() as s:
+        await s.execute(text("UPDATE tenant_settings SET asset_tag_prefix='Café'"))
+    _refused(await api.post("/items", json=body), 422, "asset_tag", "printable ASCII")
+    assert not await _rows(Item) and not await _rows(AssetTag)
+    assert (await _get(api, SETTINGS))["asset_tag_next"] == 1

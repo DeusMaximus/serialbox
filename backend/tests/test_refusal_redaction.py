@@ -393,7 +393,9 @@ INVENTORY["POST", "/items"] = Reads(
 )
 INVENTORY["GET", "/items/{record_id}"] = Reads(path=("record_id",))
 INVENTORY["PATCH", "/items/{record_id}"] = Reads(
-    body=dict(_ITEM, reason="Corrected", rename=None), path=("record_id",), state="signed in"
+    body=dict(_ITEM, last_verified_on="2024-06-01", reason="Corrected", rename=None),
+    path=("record_id",),
+    state="signed in",
 )
 INVENTORY["GET", "/asset-tag-settings"] = NOTHING
 INVENTORY["PATCH", "/asset-tag-settings"] = Reads(

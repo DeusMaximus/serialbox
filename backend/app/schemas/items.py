@@ -4,11 +4,14 @@ from datetime import date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StringConstraints
 
 from app.schemas.records import Day, Input, Name
 
 Precision = Literal["unknown", "exact", "approximate"]
+# Preserve controls and non-ASCII whitespace for the service's label check.
+Label = Annotated[str, StringConstraints(strip_whitespace=False, max_length=200)]
+Prefix = Annotated[str, StringConstraints(strip_whitespace=False, max_length=180)]
 
 
 class Details(Input):
@@ -26,7 +29,7 @@ class Details(Input):
     manufactured_on: Day | None = None
     manufactured_on_latest: Day | None = None
     notes: str | None = None
-    asset_tag: Name | None = None
+    asset_tag: Label | None = None
     place_id: UUID | None = None
     position: str | None = None
     occurred_at: Day | None = None
@@ -87,7 +90,7 @@ class EditTags(Input):
     asset_tag_auto: StrictBool | None = None
     asset_tag_digits: Annotated[int, Field(strict=True, ge=1, le=12)] | None = None
     asset_tag_next: Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)] | None = None
-    asset_tag_prefix: Annotated[str, Field(max_length=180)] | None = None
+    asset_tag_prefix: Prefix | None = None
     asset_tags_systems: StrictBool | None = None
     asset_tags_parts: StrictBool | None = None
     asset_tags_accessories: StrictBool | None = None

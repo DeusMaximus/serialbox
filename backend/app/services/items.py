@@ -17,6 +17,7 @@ from app.models import (
     Product,
     Section,
 )
+from app.refusals import ITEM_RULES
 from app.schemas import items as schema
 from app.services import asset_tags, audit_log, visibility
 from app.services.operations import Dates, Operation
@@ -153,7 +154,12 @@ def _details(payload, item=None):
             values[key + "_latest"] = dates.latest
             values[fact + "_precision"] = dates.precision
     if "last_verified_on" in values:
-        values["last_verified_on"] = _day("last_verified_on", payload.last_verified_on)
+        day = _day("last_verified_on", payload.last_verified_on)
+        if item is not None and (
+            day is None or (item.last_verified_on and day < item.last_verified_on)
+        ):
+            _invalid("last_verified_on", ITEM_RULES["last_verified_on"])
+        values["last_verified_on"] = day
     if item is None:
         values["form"] = payload.form
         values.setdefault("condition", "unknown")
@@ -265,6 +271,8 @@ async def _events(op, item, before, when):
     system = host.id if host.id != item.id else None
     for field in ("stage", "condition"):
         old, new = before.get(field), getattr(item, field)
+        if field == "condition" and old is None and new == "unknown":
+            continue
         if new != old:
             await op.event(
                 item,
