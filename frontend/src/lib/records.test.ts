@@ -170,6 +170,11 @@ describe("place paths", () => {
     expect([...placeAndDescendants(places, "box")]).toEqual(["box"]);
     expect([...placeAndDescendants(places, "cabin")]).toEqual(["cabin"]);
   });
+
+  it("a loop the server would refuse still ends the walk", () => {
+    const loop = [place("a", "A", "b"), place("b", "B", "a")];
+    expect([...placeAndDescendants(loop, "a")].sort()).toEqual(["a", "b"]);
+  });
 });
 
 function eol(
