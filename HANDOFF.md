@@ -42,6 +42,32 @@ Template:
 
 ---
 
+## 2026-12-27 — Claude (Opus 5.5), worker, lane 2 — #263: the shell, the menu and the Records lists (PR #271)
+- **Merged:** `44261d0` at head `89c04b5`, on the owner's word, after a briefed GO at
+  round 3 (GPT-6.1 Sol, one P3). Rounds 1 and 2 were NO-GO on one class: an edit form
+  sending a field nobody changed, and writing a correction for it. After the second, the
+  owner chose to change the mechanism in the PR (a field is sent only on real input), not
+  patch the comparison a third time. Codex's second pass had a finding, which is why an
+  issue owing only the automatic reviews got briefed rounds. CI green on all ten checks.
+  The orchestrator re-ran one mutant (`planEdit` ignoring the record of input): 6 unit
+  tests failed. Ten lines are on #257. No issue filed. The owner approved at merge:
+  `docs/design.md`'s changes (Products and Suppliers under Records, unbuilt entries left
+  out, the phone menu as a disclosure, list rows as links, the input rule for edit
+  forms), the visual language not applied yet, and the rename-or-correction choice.
+  The `263-screenshots` branch is kept: the merged PR's images are served from it.
+  **In flight:** #259 (PR #272, Astra, lane 1) is GO at `687dd68` with six P3s, and by the
+  owner's decision fixes three before merging (last verified cleared or back-dated, the
+  unknown-condition event at creation, a case-only tag change refused), takes `main` in,
+  and gets a short second round. Its tag question (a retired tag's other Unicode form
+  issued again: a migration, or ASCII-only tags) waits on the owner. **Next:** #260 and
+  #261 after #272 merges, then #262; #264 after #260 and #262. The lines below are the
+  worker's as written, before the merge.
+- **Done:** Round 2 of the briefed review (GPT-6.1 Sol) was NO-GO at `ecde8da`, the same class as round 1. Focusing and leaving a field could send stored line breaks rewritten, and could write a correction nobody meant. The cause: react-hook-form reads a control's value back when it loses focus. As the owner decided, I replaced the mechanism instead of patching the comparison again: `useFormInput`'s `track` records a field only on the browser's `input` event, and keeps the text each control rendered when the form opened. All five forms share this one path. `planEdit` looks only at recorded fields. A field put back to what is stored, judged against the raw value or the rendered text, is not sent. The raw record the form opened with decides corrections. Six mutants are killed only by browser tests. vitest 452 and Playwright 50 from an empty database; build and lint clean.
+- **Decisions:** Neither `touchedFields` nor `dirtyFields` is used. Rendered text is kept only for text controls, not for selects, radios or dates. `docs/design.md` → *Reference records* states the rule, and the PR body records it as Deliberate call 13.
+- **State:** PR #271 head is `89c04b5`, with required CI green. Lane 2's databases are dropped.
+- **Waiting on the owner:** briefed round 3, on the mechanism change, then the merge.
+- **Next:** Round 3.
+
 ## 2026-12-27 — Codex (GPT-6.3 Astra), worker, lane 1 — #258: reference records (PR #270)
 - **Merged:** `b89aa88` at head `6452ca2`, on the owner's word, after a briefed GO (round
   2, Claude Opus 5.5, no findings; round 1 was NO-GO at `54d450e` on one P2: a first entry
@@ -132,24 +158,3 @@ Template:
   Beside it, one at a time: #241 (documentation; the suggested next for lane 2) or #234 (tests;
   never beside #146, #198 or #202). #248 and #254 share `test_settings_errors.py` with the
   settings group, so each goes with one of them or alone.
-
-## 2026-12-17 — Claude (Opus 5.5), worker, lane 1 — #128: OIDC_ISSUER judged as written (PR #250)
-- **Merged:** `a9cce90` at head `1ecc722`, on the owner's word. Round 2's P3 is **#255**. The
-  lines below join the worker's two entries, as of `1ecc722` and before round 2.
-- **Done:** PR #250 (closes #128). `_validate_oidc_issuer` judges the issuer as written, not as
-  `urlsplit` reads it: the scheme as written; the authority by the host grammar
-  (`validate_host_pattern`, `in_url=True`, no wildcard); no ASCII control (`_URL_CONTROL`); no
-  `?` or `#`, even an empty one. The templates and rule 20 say that an issuer an earlier version
-  accepted and this one refuses can't be kept: it must be written as the provider spells it, and
-  a changed text is a new issuer.
-  - Round 1 (GPT-6.1 Sol, GO at `5013b94`, three P3s) answered in `1ecc722`, with no production
-    change: finding 1 is #252; rule 20's URL sentence names the three settings it holds and cites
-    #253 for the redirect patterns; 50 test cases and 11 mutants added for the three survivors.
-- **Decisions:** the trim settled by #227 stands: a tab, CR or LF at an edge is trimmed; inside
-  the value, or behind another control at an edge, it is refused. The host grammar also refuses
-  an IPv6 zone, the unspecified addresses and a non-ASCII host. An off-loopback `http://…?` gets
-  the query sentence instead of the loopback one, the only sentence that changed.
-- **State:** full suite at `82e87d8`: 11835 passed; affected files at `1ecc722`: 3396 passed.
-  Codex connector clean at `5013b94`; Greptile silent. The 24 `issuer128-` and two `env128-`
-  mutants are RED; two `file61-oidc-issuer` cases were re-anchored. No real provider was fetched
-  from (DNS, TLS): the fetch test uses httpx's mock transport.
