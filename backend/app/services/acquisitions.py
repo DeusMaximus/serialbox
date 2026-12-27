@@ -29,7 +29,11 @@ from app.services.records import _invalid, _missing, _one
 async def page(session, principal, offset, limit):
     query = (
         visibility.visible(principal, Acquisition)
-        .order_by(Acquisition.acquired_on.desc().nulls_last(), Acquisition.id)
+        .order_by(
+            Acquisition.acquired_on.desc().nulls_last(),
+            Acquisition.acquired_on_latest.desc().nulls_last(),
+            Acquisition.id,
+        )
         .offset(offset)
         .limit(limit + 1)
     )
@@ -106,6 +110,10 @@ async def _header(op, payload, row=None):
         if field in values and values[field] not in VOCABULARIES[vocab]:
             _invalid(field, f"Choose a recognised acquisition {field}.")
     if "acquired_on" in values or "acquired_on_latest" in values:
+        # A range has an independent upper bound. Only a single day should
+        # follow the lower bound automatically when the day changes.
+        if row is not None and row.acquired_precision == "approximate":
+            values.setdefault("acquired_on_latest", row.acquired_on_latest.isoformat())
         dates = Dates.take(values, "acquired_on")
         values.update(
             acquired_on=dates.earliest,

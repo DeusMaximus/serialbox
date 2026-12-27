@@ -13479,6 +13479,20 @@ _COSTS = ROOT / "app/services/costs.py"
 CASES += [
     ("acq261-" + label, source, anchor, replacement, test, (f"tests/test_acquisitions.py::{test}",))
     for label, source, anchor, replacement, test in (
+        (
+            "range-patch",
+            _RECEIPTS,
+            'if row is not None and row.acquired_precision == "approximate":',
+            "if False:",
+            "test_receipt_range_patch",
+        ),
+        (
+            "range-order",
+            _RECEIPTS,
+            "Acquisition.acquired_on_latest.desc().nulls_last(),",
+            "",
+            "test_receipt_range_order",
+        ),
         ("s8-limit", _RECEIPTS, "sum(explicit) > amount", "False", "test_share_limits"),
         (
             "s8-unknown",

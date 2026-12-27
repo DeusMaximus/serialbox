@@ -650,3 +650,67 @@ async def test_item_cost_mask(writer, monkeypatch):
     monkeypatch.setattr(visibility, "can_read_costs", lambda principal: False)
     assert "cost" not in await _get(writer, path)
     assert "cost" not in await _patch(writer, path, notes="Updated")
+
+
+async def test_receipt_range_patch(writer):
+    first, last = "2022-01-01", "2022-01-31"
+    result = await _post(
+        writer,
+        "acquisitions",
+        **receipt(dict(kind="coverage"), acquired_on=first, acquired_on_latest=last),
+    )
+    path = PATH + "/" + result["id"]
+    repeated = await _patch(writer, path, acquired_on=first, notes="Corrected", reason="Notes")
+    stored = await _get(writer, path)
+    assert stored == repeated
+    assert (stored["acquired_on_latest"], stored["acquired_precision"]) == (last, "approximate")
+    [correction] = await _rows(Correction)
+    assert correction.before["acquired_on_latest"] == correction.after["acquired_on_latest"] == last
+    assert await _patch(writer, path, acquired_on=first) == repeated
+    moved = await _patch(writer, path, acquired_on="2022-01-07", reason="Narrow range")
+    assert moved["acquired_on_latest"] == last and moved["acquired_precision"] == "approximate"
+    for day in (None, "2022-02-01"):
+        _refused(
+            await writer.patch(path, json=dict(acquired_on=day, reason="Range")),
+            422,
+            "acquired_on_latest",
+        )
+        assert await _get(writer, path) == moved
+    exact = await _patch(writer, path, acquired_on=first, acquired_on_latest=first, reason="Exact")
+    assert exact["acquired_precision"] == "exact"
+    shifted = await _patch(writer, path, acquired_on=last, reason="Move day")
+    assert shifted["acquired_on"] == shifted["acquired_on_latest"] == last
+    await _patch(writer, path, acquired_on=first, acquired_on_latest=last, reason="Range")
+    cleared = await _patch(
+        writer, path, acquired_on=None, acquired_on_latest=None, reason="Unknown"
+    )
+    assert cleared["acquired_on"] is cleared["acquired_on_latest"] is None
+    assert cleared["acquired_precision"] == "unknown"
+    assert len(await _rows(Correction)) == 6
+
+
+async def test_receipt_range_order(writer):
+    first = "2022-01-01"
+    # Force id order to disagree with latest-date order across a page boundary.
+    ids = sorted(
+        [
+            (
+                await _post(
+                    writer, "acquisitions", **receipt(dict(kind="coverage"), acquired_on=first)
+                )
+            )["id"]
+            for _ in range(2)
+        ]
+    )
+    await _patch(
+        writer,
+        PATH + "/" + ids[1],
+        acquired_on=first,
+        acquired_on_latest="2022-01-31",
+        reason="Range",
+    )
+    await _post(writer, "acquisitions", **receipt(dict(kind="coverage")))
+    page = await _get(writer, PATH + "?limit=1")
+    assert page["items"][0]["id"] == ids[1] and page["has_more"]
+    rest = await _get(writer, PATH + "?offset=1")
+    assert [r["acquired_on_latest"] for r in rest["items"]] == [first, None]
