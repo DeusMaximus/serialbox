@@ -897,15 +897,10 @@ async def _revoked_token(
 
 async def _drop_membership(principal_id: uuid.UUID) -> None:
     """No M0 operation removes a membership. This is the state a later one leaves."""
-    from sqlalchemy import delete
-
-    from app.models import Membership
+    from tests.conftest import drop_membership
 
     async with get_sessionmaker()() as session:
-        result = await session.execute(
-            delete(Membership).where(Membership.principal_id == principal_id)
-        )
-        assert result.rowcount == 1
+        assert await drop_membership(session, principal_id) == 1
         await session.commit()
 
 

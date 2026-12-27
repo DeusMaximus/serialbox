@@ -321,8 +321,8 @@ async def claim_instance(
     credential, and open its first session. Returns the raw session token. 410
     when the instance is already claimed — the token check happens before this
     and is the router's, because the token lives in the process, not the
-    database. The audit rows of the currency and the membership name the new
-    principal and the session this claim opens, as one operation (rule 17)."""
+    database. The audit rows of the currency, the membership and its person name the
+    new principal and the session this claim opens, as one operation (rule 17)."""
     await acquire_write_gate(session)
     if await tenancy.is_claimed(session):
         raise GoneError(_SETUP_CLAIMED, code=error_codes.AUTH_SETUP_CLAIMED)
@@ -342,7 +342,7 @@ async def claim_instance(
     session.add(row)
     await session.flush()
     claim_actor = audit_log.browser_session(principal.id, row.id)
-    await audit_log.record(session, claim_actor, chosen, created.membership)
+    await audit_log.record(session, claim_actor, chosen, created.membership, created.person)
     await audit.record_event(
         session,
         audit.SETUP_CLAIMED,
@@ -638,7 +638,7 @@ async def recovery_reset_password(
     `login_name` named (#102), and one that holds no membership (#121), is refused
     before anything is written. Never an
     HTTP endpoint. Returns the number of sessions revoked. The audit rows of a
-    claim's currency and membership are the host's, with no principal, as one
+    claim's currency, membership and person are the host's, with no principal, as one
     operation (rule 17)."""
     validate_password(password)
     await acquire_write_gate(session)
@@ -659,7 +659,7 @@ async def recovery_reset_password(
             session, tenant=tenant, role=Role.ADMINISTRATOR, login_name=name
         )
         principal = created.principal
-        claimed = (chosen, created.membership)
+        claimed = (chosen, created.membership, created.person)
     elif reference_currency is not None:
         raise RecoveryError(
             "this instance is already claimed: --reference-currency is chosen once, at "

@@ -768,7 +768,9 @@ _T_FIXTURE_REFUSED = (f"{_CUR_FIXTURE}::test_the_service_refuses_the_code_and_na
 _T_FIXTURE_STORED = (f"{_CUR_FIXTURE}::test_the_service_stores_the_canonical_form",)
 _PREDICATE_CALL = "currency = tenant_settings.canonical_reference_currency(reference_currency)"
 _FORM_AUDIT = "    claim_actor = audit_log.browser_session(principal.id, row.id)\n"
-_FORM_RECORD = "    await audit_log.record(session, claim_actor, chosen, created.membership)\n"
+_FORM_RECORD = (
+    "    await audit_log.record(session, claim_actor, chosen, created.membership, created.person)\n"
+)
 _PROVIDER_AUDIT = "        claim_actor = audit_log.browser_session(principal.id, session_row.id)\n"
 _PROVIDER_RECORD = "        await audit_log.record(session, claim_actor, *claimed)\n"
 _RECOVERY_RECORD = "        await audit_log.record(session, audit_log.HOST, *claimed)\n"
@@ -4686,7 +4688,7 @@ _MEMBERS_K = "membership_audit"
 _T70_FORM = (f"{_MEMBERS}::test_the_setup_form_records_the_membership_it_creates",)
 _T70_RECOVERY = (f"{_MEMBERS}::test_recovery_records_the_membership_it_creates_as_the_host",)
 _T70_PROVIDER = (f"{_MEMBERS}::test_the_first_provider_sign_in_records_the_membership_it_creates",)
-_CLAIMED70 = "        claimed = (chosen, created.membership)\n"
+_CLAIMED70 = "        claimed = (chosen, created.membership, created.person)\n"
 _T70_ROLLBACK = tuple(
     f"{_MEMBERS}::test_a_{path}_claim_that_fails_after_its_rows_keeps_none"
     for path in ("setup", "recovery", "provider")
@@ -4697,7 +4699,7 @@ CASES += [
         "mem70-form-membership-not-recorded",
         _AUTH58,
         _FORM_RECORD,
-        "    await audit_log.record(session, claim_actor, chosen)\n",
+        "    await audit_log.record(session, claim_actor, chosen, created.person)\n",
         _MEMBERS_K,
         _T70_FORM,
     ),
@@ -4705,7 +4707,7 @@ CASES += [
         "mem70-form-membership-own-operation",
         _AUTH58,
         _FORM_RECORD,
-        "    await audit_log.record(session, claim_actor, chosen)\n"
+        "    await audit_log.record(session, claim_actor, chosen, created.person)\n"
         "    await audit_log.record(session, claim_actor, created.membership)\n",
         _MEMBERS_K,
         _T70_FORM,
@@ -4714,7 +4716,7 @@ CASES += [
         "mem70-form-membership-is-the-hosts",
         _AUTH58,
         _FORM_RECORD,
-        "    await audit_log.record(session, claim_actor, chosen)\n"
+        "    await audit_log.record(session, claim_actor, chosen, created.person)\n"
         "    await audit_log.record(session, audit_log.HOST, created.membership)\n",
         _MEMBERS_K,
         _T70_FORM,
@@ -4724,7 +4726,7 @@ CASES += [
         "mem70-recovery-membership-not-recorded",
         _AUTH58,
         _CLAIMED70,
-        "        claimed = (chosen,)\n",
+        "        claimed = (chosen, created.person)\n",
         _MEMBERS_K,
         _T70_RECOVERY,
     ),
@@ -4742,7 +4744,7 @@ CASES += [
         "mem70-provider-membership-not-recorded",
         _OIDC58,
         _CLAIMED70,
-        "        claimed = (chosen,)\n",
+        "        claimed = (chosen, created.person)\n",
         _MEMBERS_K,
         _T70_PROVIDER,
     ),
@@ -4805,6 +4807,186 @@ CASES += [
         "    session.add_all(rows)\n    await session.commit()\n",
         _MEMBERS_K,
         _T70_ROLLBACK,
+    ),
+]
+
+# --- #26: claiming creates the administrator's person. Each of the three claims (the
+# setup form, the recovery command, the first provider sign-in) broken on its own: the
+# person's audit row left out of the claim's record, recorded as an operation of its
+# own, and (the form's) under another actor. Then the one path that writes a membership,
+# `tenancy.create_principal`: no person, a person linked to no membership, the person's
+# image or id the membership's, its summary, its name, and the person committed before
+# the claim is. Then invariant S12 where it is checked: not checked, an archived person
+# counted as current, and every tenant's memberships counted as the one being given one.
+# Held by tests/test_claim_person.py.
+_PEOPLE = "tests/test_claim_person.py"
+_PERSON_K = "claim_person"
+_T26_FORM = (f"{_PEOPLE}::test_the_setup_form_creates_the_administrators_person",)
+_T26_RECOVERY = (f"{_PEOPLE}::test_recovery_creates_the_administrators_person_as_the_host",)
+_T26_PROVIDER = (f"{_PEOPLE}::test_the_first_provider_sign_in_creates_the_administrators_person",)
+_T26_CLAIMS = _T26_FORM + _T26_RECOVERY + _T26_PROVIDER
+_T26_ROLLBACK = tuple(
+    f"{_PEOPLE}::test_a_{path}_claim_that_fails_after_its_rows_keeps_no_person"
+    for path in ("setup", "recovery", "provider")
+)
+_T26_S12 = (f"{_PEOPLE}::test_a_tenant_with_a_membership_and_no_current_person_is_given_no_other",)
+_PERSON_FLUSHED = (
+    "    session.add(person)\n"
+    "    # The flush reads back what the database fills in (`id`, the timestamps), so each\n"
+    "    # image is the row as stored.\n"
+    "    await session.flush()\n"
+)
+_S12_CHECK = (
+    "    if await memberships_without_a_person(session, tenant.id):\n"
+    "        raise InvariantBroken(_S12)\n"
+)
+CASES += [
+    # --- the setup form
+    (
+        "person26-form-person-not-recorded",
+        _AUTH58,
+        _FORM_RECORD,
+        "    await audit_log.record(session, claim_actor, chosen, created.membership)\n",
+        _PERSON_K,
+        _T26_FORM,
+    ),
+    (
+        "person26-form-person-own-operation",
+        _AUTH58,
+        _FORM_RECORD,
+        "    await audit_log.record(session, claim_actor, chosen, created.membership)\n"
+        "    await audit_log.record(session, claim_actor, created.person)\n",
+        _PERSON_K,
+        _T26_FORM,
+    ),
+    (
+        "person26-form-person-is-the-hosts",
+        _AUTH58,
+        _FORM_RECORD,
+        "    await audit_log.record(session, claim_actor, chosen, created.membership)\n"
+        "    await audit_log.record(session, audit_log.HOST, created.person)\n",
+        _PERSON_K,
+        _T26_FORM,
+    ),
+    # --- the recovery command
+    (
+        "person26-recovery-person-not-recorded",
+        _AUTH58,
+        _CLAIMED70,
+        "        claimed = (chosen, created.membership)\n",
+        _PERSON_K,
+        _T26_RECOVERY,
+    ),
+    (
+        "person26-recovery-person-own-operation",
+        _AUTH58,
+        _RECOVERY_RECORD,
+        "        await audit_log.record(session, audit_log.HOST, *claimed[:2])\n"
+        "        await audit_log.record(session, audit_log.HOST, *claimed[2:])\n",
+        _PERSON_K,
+        _T26_RECOVERY,
+    ),
+    # --- the first provider sign-in
+    (
+        "person26-provider-person-not-recorded",
+        _OIDC58,
+        _CLAIMED70,
+        "        claimed = (chosen, created.membership)\n",
+        _PERSON_K,
+        _T26_PROVIDER,
+    ),
+    (
+        "person26-provider-person-own-operation",
+        _OIDC58,
+        _PROVIDER_RECORD,
+        "        await audit_log.record(session, claim_actor, *claimed[:2])\n"
+        "        await audit_log.record(session, claim_actor, *claimed[2:])\n",
+        _PERSON_K,
+        _T26_PROVIDER,
+    ),
+    # --- the one path that writes a membership
+    (
+        # No person, and no S12 check either: what the claims did before #26.
+        "person26-no-person",
+        _TENANCY58,
+        _PERSON_FLUSHED + _S12_CHECK,
+        "    await session.flush()\n",
+        _PERSON_K,
+        _T26_CLAIMS,
+    ),
+    (
+        "person26-person-of-no-membership",
+        _TENANCY58,
+        "        membership_id=membership.id,\n",
+        "        membership_id=None,\n",
+        _PERSON_K,
+        _T26_CLAIMS,
+    ),
+    (
+        "person26-image-is-the-memberships",
+        _TENANCY58,
+        "            after=audit_log.image(person),\n",
+        "            after=audit_log.image(membership),\n",
+        _PERSON_K,
+        _T26_FORM,
+    ),
+    (
+        "person26-image-names-the-membership",
+        _TENANCY58,
+        "            entity_id=person.id,\n",
+        "            entity_id=membership.id,\n",
+        _PERSON_K,
+        _T26_FORM,
+    ),
+    (
+        "person26-summary-quotes-the-name",
+        _TENANCY58,
+        "            summary=_PERSON_CREATED,\n",
+        "            summary=person.name,\n",
+        _PERSON_K,
+        _T26_FORM,
+    ),
+    (
+        "person26-name-is-the-sign-in-name-only",
+        _TENANCY58,
+        "    return display_name or login_name or UNNAMED_PERSON[role]\n",
+        "    return login_name or UNNAMED_PERSON[role]\n",
+        _PERSON_K,
+        _T26_PROVIDER,
+    ),
+    (
+        "person26-name-is-the-fixed-word",
+        _TENANCY58,
+        "    return display_name or login_name or UNNAMED_PERSON[role]\n",
+        "    return UNNAMED_PERSON[role]\n",
+        _PERSON_K,
+        _T26_CLAIMS,
+    ),
+    (
+        "person26-person-committed-before-the-claim",
+        _TENANCY58,
+        _PERSON_FLUSHED,
+        "    session.add(person)\n    await session.commit()\n",
+        _PERSON_K,
+        _T26_ROLLBACK,
+    ),
+    # --- invariant S12
+    ("person26-s12-not-checked", _TENANCY58, _S12_CHECK, "", _PERSON_K, _T26_S12),
+    (
+        "person26-s12-counts-an-archived-person",
+        _TENANCY58,
+        "        Person.archived_at.is_(None),\n",
+        "",
+        _PERSON_K,
+        _T26_S12,
+    ),
+    (
+        "person26-s12-counts-every-tenant",
+        _TENANCY58,
+        "Membership.tenant_id == tenant_id, ~linked",
+        "~linked",
+        _PERSON_K,
+        _T26_S12,
     ),
 ]
 

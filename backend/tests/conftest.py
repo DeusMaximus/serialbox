@@ -45,11 +45,13 @@ from app.services.instance_settings import DEFAULTS as _SETTINGS_DEFAULTS  # noq
 #: through every table revision 001 keys to a principal or a membership (`people`,
 #: `changesets`, `audit_log` and what hangs off them), about forty tables, on every test,
 #: which cost the suite about half its run time again. No test leaves a row in those
-#: tables (revision 001's tests roll back), so a plain delete suffices, and one that ever
-#: does fails here loudly on the foreign key instead of being wiped unseen.
+#: tables (revision 001's tests roll back) but the person a membership is created with
+#: (#26), deleted below, so a plain delete suffices, and one that ever does fails here
+#: loudly on the foreign key instead of being wiped unseen.
 _CLEANUP = (
-    # A first claim writes one audit row, about the tenant's settings (#58), and that
-    # row names the principal. No test leaves any other.
+    # A first claim writes three audit rows, about the tenant's settings (#58), the
+    # membership (#70) and its person (#26), and they name the principal. No test leaves
+    # any other.
     "DELETE FROM audit_log",
     "DELETE FROM security_event",
     "DELETE FROM session",
@@ -57,6 +59,9 @@ _CLEANUP = (
     "DELETE FROM credential",
     "DELETE FROM oidc_login",
     "DELETE FROM mcp_oauth_state",
+    # Every membership has a person (#26), which names it: the person goes first. Only
+    # a membership's person is left by a test; nothing else refers to one yet.
+    "DELETE FROM people",
     "DELETE FROM membership",
     "DELETE FROM principal",
 )
@@ -373,10 +378,28 @@ async def give_reference_currency(session, tenant_id) -> None:
     await session.execute(text(_GIVE_CURRENCY), {"tenant": tenant_id, "code": REFERENCE_CURRENCY})
 
 
+#: A person outlives the sign-in it was linked to: the link is cleared, never the
+#: person (rule 4; `people.membership_id`, null: the person has no sign-in).
+_UNLINK_PERSON = (
+    "UPDATE people SET membership_id = NULL "
+    "WHERE membership_id IN (SELECT id FROM membership WHERE principal_id = :principal)"
+)
+_DROP_MEMBERSHIP = "DELETE FROM membership WHERE principal_id = :principal"
+
+
+async def drop_membership(session, principal_id) -> int:
+    """The state a later operation that removes a membership leaves, which no M0
+    operation does: the principal's membership gone, and its person (#26) kept with no
+    sign-in. In the caller's transaction. Returns how many memberships went."""
+    await session.execute(text(_UNLINK_PERSON), {"principal": principal_id})
+    result = await session.execute(text(_DROP_MEMBERSHIP), {"principal": principal_id})
+    return result.rowcount
+
+
 async def claim_principal(
     *, login_name: str = "admin", tenant_id=None, role=None, oidc: tuple[str, str] | None = None
 ):
-    """A real principal and its membership — in the default tenant unless
+    """A real principal, its membership and its person — in the default tenant unless
     `tenant_id` names another — committed, through the tenancy service. Returns
     `(principal_id, tenant_id)`. The tenant is given a reference currency first when
     it has none, as a claim would have chosen one: the tenancy service gives no

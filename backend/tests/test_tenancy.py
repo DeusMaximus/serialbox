@@ -26,7 +26,7 @@ from app.models.enums import AuthMode
 from app.services import auth as auth_service
 from app.services import tenancy
 from app.services import tokens as token_service
-from tests.conftest import claim_principal, mint_bearer, second_tenant
+from tests.conftest import claim_principal, drop_membership, mint_bearer, second_tenant
 
 pytestmark = pytest.mark.anyio
 
@@ -138,8 +138,7 @@ async def test_a_principal_without_a_membership_holds_nothing(two_tenants):
         {Scope.READ}, principal=administrator(principal_id=principal_id, tenant_id=tenant_id)
     )
     async with get_sessionmaker()() as session:
-        membership = await tenancy.membership_of(session, principal_id)
-        await session.delete(membership)
+        assert await drop_membership(session, principal_id) == 1
         await session.commit()
     async with get_sessionmaker()() as session:
         assert await tenancy.caller_for(session, principal_id) is None
