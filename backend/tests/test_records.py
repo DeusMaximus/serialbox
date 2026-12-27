@@ -480,7 +480,12 @@ async def test_paging_and_archived_names(writer):
         assert (await writer.get("/parties?" + query)).status_code == 422
     party = last["items"][0]["id"]
     product = await _post(writer, "products", name="Model", manufacturer_party_id=party)
-    await _patch(writer, "/parties/" + party, archived=True)
+    archived = await _patch(writer, "/parties/" + party, archived=True)
+    page = await _get(writer, "/parties?limit=2")
+    assert page["items"] == first["items"] and not page["has_more"]
+    assert (await _get(writer, "/parties?limit=2&offset=2&include_archived=true"))["items"] == [
+        archived
+    ]
     _refused(await writer.post("/parties", json={"name": " zULU "}), 409, "name")
     _refused(
         await writer.post("/products", json={"name": "Another", "manufacturer_party_id": party}),
