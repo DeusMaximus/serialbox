@@ -8,6 +8,10 @@
  * Reference records are never deleted (rule 4), so what a test adds it
  * archives as it ends, under a name no other run shares.
  */
+import { execFileSync } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { expect, test, type Page, type Route } from "@playwright/test";
 
 import { ADMIN_LOGIN_NAME, ADMIN_PASSWORD, apiContext } from "./api";
@@ -16,6 +20,49 @@ const WIDTHS = [
   { label: "desktop", viewport: { width: 1280, height: 800 }, phone: false },
   { label: "phone", viewport: { width: 390, height: 844 }, phone: true },
 ] as const;
+
+const BACKEND = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../backend");
+
+/** How many corrections the server recorded against a record: read from the
+ *  database the API uses, in the backend's environment and through its own
+ *  settings, as `first-claim.spec.ts` reads its own. No route lists them. */
+function correctionsOf(id: string): number {
+  const query = [
+    "import asyncio, sys",
+    "from sqlalchemy import NullPool, text",
+    "from sqlalchemy.ext.asyncio import create_async_engine",
+    "from app.config import get_settings",
+    "async def main():",
+    "    engine = create_async_engine(get_settings().database_url, poolclass=NullPool)",
+    "    async with engine.connect() as connection:",
+    "        count = await connection.scalar(text(",
+    "            'SELECT count(*) FROM corrections WHERE entity_id = CAST(:id AS uuid)'), {'id': sys.argv[1]})",
+    "    await engine.dispose()",
+    "    print(count)",
+    "asyncio.run(main())",
+  ].join("\n");
+  return Number(
+    execFileSync("uv", ["run", "python", "-c", query, id], {
+      cwd: BACKEND,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim(),
+  );
+}
+
+/** A control's accessible name begins with its label; a required mark and a
+ *  hint follow it, with no space before the hint. */
+function startsWith(label: string): RegExp {
+  return new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`);
+}
+
+/** Focus a control and leave it, typing nothing: what the browser does to its
+ *  value then (a textarea reads CRLF as LF, a one-line input drops a line
+ *  break) is not the person's change. */
+async function focusAndLeave(page: Page, label: string): Promise<void> {
+  await page.getByLabel(startsWith(label)).focus();
+  await page.keyboard.press("Tab");
+}
 
 /** Every record a test added, by collection, archived after it. */
 async function archiveAll(created: { collection: string; id: string }[]): Promise<void> {
@@ -511,6 +558,334 @@ test.describe("text the server keeps as it was sent", () => {
       expect((await sent).postDataJSON()).toEqual({ rename: `${name} renamed` });
       const after = (await (await api.get(`/people/${person.id}`)).json()) as { notes: string };
       expect(after.notes).toBe("line one\r\nline two");
+    } finally {
+      await archiveAll(created);
+      await api.dispose();
+    }
+  });
+});
+
+test.describe("a field the person did not change, whatever its control does to it", () => {
+  // The reviewer's reproductions at `ecde8da`: a stored line break the control
+  // rewrites on focus and blur. The request, the stored record and the
+  // corrections table are each asserted.
+  test("person: notes over two lines, focused and left, are not sent with a rename", async ({
+    page,
+  }) => {
+    const api = await apiContext();
+    const name = `E2E Quinn ${Date.now()}`;
+    const created: { collection: string; id: string }[] = [];
+    try {
+      const person = (await (
+        await api.post("/people", { data: { name, notes: "line one\r\nline two" } })
+      ).json()) as { id: string };
+      created.push({ collection: "people", id: person.id });
+      await page.goto(`/people/${person.id}/edit`);
+      await focusAndLeave(page, "Notes");
+      await page.getByLabel("Name").fill(`${name} renamed`);
+      await page.getByLabel("It has a new name").check();
+      const sent = page.waitForRequest((request) => request.method() === "PATCH");
+      await page.getByRole("button", { name: "Save changes" }).click();
+      expect((await sent).postDataJSON()).toEqual({ rename: `${name} renamed` });
+      await expect(page.getByRole("heading", { level: 1, name: `${name} renamed` })).toBeVisible();
+      const after = (await (await api.get(`/people/${person.id}`)).json()) as { notes: string };
+      expect(after.notes).toBe("line one\r\nline two");
+      expect(correctionsOf(person.id)).toBe(0);
+    } finally {
+      await archiveAll(created);
+      await api.dispose();
+    }
+  });
+
+  test("supplier: notes over two lines, focused and left, are not sent with a rename", async ({
+    page,
+  }) => {
+    const api = await apiContext();
+    const name = `E2E Example Traders ${Date.now()}`;
+    const created: { collection: string; id: string }[] = [];
+    try {
+      const party = (await (
+        await api.post("/parties", {
+          data: { name, url: "https://example.com", notes: "line one\r\nline two" },
+        })
+      ).json()) as { id: string };
+      created.push({ collection: "parties", id: party.id });
+      await page.goto(`/suppliers/${party.id}/edit`);
+      await focusAndLeave(page, "Notes");
+      await focusAndLeave(page, "Website");
+      await page.getByLabel("Name").fill(`${name} renamed`);
+      await page.getByLabel("It has a new name").check();
+      const sent = page.waitForRequest((request) => request.method() === "PATCH");
+      await page.getByRole("button", { name: "Save changes" }).click();
+      expect((await sent).postDataJSON()).toEqual({ rename: `${name} renamed` });
+      await expect(page.getByRole("heading", { level: 1, name: `${name} renamed` })).toBeVisible();
+      const after = (await (await api.get(`/parties/${party.id}`)).json()) as { notes: string };
+      expect(after.notes).toBe("line one\r\nline two");
+      expect(correctionsOf(party.id)).toBe(0);
+    } finally {
+      await archiveAll(created);
+      await api.dispose();
+    }
+  });
+
+  test("product: a model number over two lines, focused and left, asks for no correction", async ({
+    page,
+  }) => {
+    const api = await apiContext();
+    const created: { collection: string; id: string }[] = [];
+    try {
+      const product = (await (
+        await api.post("/products", {
+          data: {
+            name: `E2E access point ${Date.now()}`,
+            model_number: "MODEL\r\nNUMBER",
+            end_of_life_on: "2027-03-01",
+            end_of_life_on_latest: "2027-03-01",
+          },
+        })
+      ).json()) as { id: string };
+      created.push({ collection: "products", id: product.id });
+      await page.goto(`/products/${product.id}/edit`);
+      await expect(page.getByRole("heading", { level: 1, name: "Edit product" })).toBeVisible();
+      await focusAndLeave(page, "Model number");
+      await focusAndLeave(page, "Maker");
+      await focusAndLeave(page, "Day");
+      await page.getByLabel("Notes").fill("changed");
+      await expect(page.getByLabel("Why is this a correction?")).toHaveCount(0);
+      const sent = page.waitForRequest((request) => request.method() === "PATCH");
+      await page.getByRole("button", { name: "Save changes" }).click();
+      expect((await sent).postDataJSON()).toEqual({ notes: "changed" });
+      await expect(page.getByText("changed", { exact: true })).toBeVisible();
+      const after = (await (await api.get(`/products/${product.id}`)).json()) as {
+        model_number: string;
+        end_of_life_on: string;
+        end_of_life_on_latest: string;
+      };
+      expect(after.model_number).toBe("MODEL\r\nNUMBER");
+      expect([after.end_of_life_on, after.end_of_life_on_latest]).toEqual(["2027-03-01", "2027-03-01"]);
+      expect(correctionsOf(product.id)).toBe(0);
+    } finally {
+      await archiveAll(created);
+      await api.dispose();
+    }
+  });
+
+  test("location: a name and notes over two lines, focused and left, send only the kind's change", async ({
+    page,
+  }) => {
+    const api = await apiContext();
+    const created: { collection: string; id: string }[] = [];
+    try {
+      const place = (await (
+        await api.post("/places", {
+          data: { name: `E2E loft\r\n${Date.now()}`, kind: "room", notes: "line one\r\nline two" },
+        })
+      ).json()) as { id: string; name: string };
+      created.push({ collection: "places", id: place.id });
+      await page.goto(`/locations/${place.id}/edit`);
+      await focusAndLeave(page, "Name");
+      await focusAndLeave(page, "Kind");
+      await focusAndLeave(page, "Inside");
+      await focusAndLeave(page, "Notes");
+      // Nothing changed yet: no choice of rename or correction is asked.
+      await expect(page.getByLabel("It has a new name")).toHaveCount(0);
+      await page.getByLabel("Kind").selectOption("shelf");
+      await page.getByLabel("Why is this a correction?").fill("It was always a shelf.");
+      const sent = page.waitForRequest((request) => request.method() === "PATCH");
+      await page.getByRole("button", { name: "Save changes" }).click();
+      expect((await sent).postDataJSON()).toEqual({ kind: "shelf", reason: "It was always a shelf." });
+      const after = (await (await api.get(`/places/${place.id}`)).json()) as {
+        name: string;
+        notes: string;
+      };
+      expect(after.name).toBe(place.name);
+      expect(after.notes).toBe("line one\r\nline two");
+      // The one correction is the kind the person changed.
+      expect(correctionsOf(place.id)).toBe(1);
+    } finally {
+      await archiveAll(created);
+      await api.dispose();
+    }
+  });
+
+  test("slot: a type over two lines, focused and left, is not sent with a rename", async ({
+    page,
+  }) => {
+    const api = await apiContext();
+    const created: { collection: string; id: string }[] = [];
+    try {
+      const product = (await (
+        await api.post("/products", { data: { name: `E2E caddy ${Date.now()}` } })
+      ).json()) as { id: string };
+      created.push({ collection: "products", id: product.id });
+      const slot = (await (
+        await api.post("/product-slots", {
+          data: { name: "Bay 1", product_id: product.id, slot_type: "m2\r\n2280", sort_order: 0 },
+        })
+      ).json()) as { id: string };
+      created.push({ collection: "product-slots", id: slot.id });
+      await page.goto(`/products/${product.id}`);
+      const list = page.getByTestId("slot-list");
+      await list.getByRole("button", { name: "Edit" }).click();
+      await list.getByLabel("Slot type").focus();
+      await page.keyboard.press("Tab");
+      await list.getByLabel("Name").fill("Bay A");
+      await list.getByLabel("It has a new name").check();
+      const sent = page.waitForRequest((request) => request.method() === "PATCH");
+      await list.getByRole("button", { name: "Save changes" }).click();
+      expect((await sent).postDataJSON()).toEqual({ rename: "Bay A" });
+      await expect(list).toContainText("Bay A");
+      const slots = (await (
+        await api.get(`/product-slots?product_id=${product.id}`)
+      ).json()) as { items: { slot_type: string }[] };
+      expect(slots.items[0].slot_type).toBe("m2\r\n2280");
+      expect(correctionsOf(slot.id)).toBe(0);
+    } finally {
+      await archiveAll(created);
+      await api.dispose();
+    }
+  });
+
+  test("a select whose stored value is not among its options is not sent when focused and left", async ({
+    page,
+  }) => {
+    // A linked record the list does not offer (as one rule 11 masked would
+    // be): the select shows no option, and reads back empty on blur.
+    const api = await apiContext();
+    const stamp = String(Date.now());
+    const created: { collection: string; id: string }[] = [];
+    try {
+      const maker = (await (
+        await api.post("/parties", { data: { name: `E2E unseen maker ${stamp}` } })
+      ).json()) as { id: string };
+      created.push({ collection: "parties", id: maker.id });
+      const product = (await (
+        await api.post("/products", {
+          data: { name: `E2E repeater ${stamp}`, manufacturer_party_id: maker.id },
+        })
+      ).json()) as { id: string };
+      created.push({ collection: "products", id: product.id });
+      const parent = (await (
+        await api.post("/places", { data: { name: `E2E unseen site ${stamp}`, kind: "site" } })
+      ).json()) as { id: string };
+      created.push({ collection: "places", id: parent.id });
+      const place = (await (
+        await api.post("/places", {
+          data: { name: `E2E attic ${stamp}`, kind: "room", parent_id: parent.id },
+        })
+      ).json()) as { id: string };
+      created.push({ collection: "places", id: place.id });
+      const without = (id: string) => async (route: Route) => {
+        const response = await route.fetch();
+        const page = (await response.json()) as { items: { id: string }[] };
+        await route.fulfill({
+          response,
+          json: { ...page, items: page.items.filter((item) => item.id !== id) },
+        });
+      };
+
+      await page.route(/\/parties\?/, without(maker.id));
+      await page.goto(`/products/${product.id}/edit`);
+      await expect(page.getByRole("heading", { level: 1, name: "Edit product" })).toBeVisible();
+      await focusAndLeave(page, "Maker");
+      await page.getByLabel("Notes").fill("Maker not offered.");
+      await expect(page.getByLabel("Why is this a correction?")).toHaveCount(0);
+      let sent = page.waitForRequest((request) => request.method() === "PATCH");
+      await page.getByRole("button", { name: "Save changes" }).click();
+      expect((await sent).postDataJSON()).toEqual({ notes: "Maker not offered." });
+      await expect(page.getByText("Maker not offered.")).toBeVisible();
+      const storedProduct = (await (await api.get(`/products/${product.id}`)).json()) as {
+        manufacturer_party_id: string;
+      };
+      expect(storedProduct.manufacturer_party_id).toBe(maker.id);
+      expect(correctionsOf(product.id)).toBe(0);
+
+      await page.route(/\/places\?/, without(parent.id));
+      await page.goto(`/locations/${place.id}/edit`);
+      await expect(page.getByRole("heading", { level: 1, name: "Edit location" })).toBeVisible();
+      await focusAndLeave(page, "Inside");
+      await page.getByLabel("Notes").fill("Parent not offered.");
+      sent = page.waitForRequest((request) => request.method() === "PATCH");
+      await page.getByRole("button", { name: "Save changes" }).click();
+      expect((await sent).postDataJSON()).toEqual({ notes: "Parent not offered." });
+      const storedPlace = (await (await api.get(`/places/${place.id}`)).json()) as {
+        parent_id: string;
+      };
+      expect(storedPlace.parent_id).toBe(parent.id);
+      expect(correctionsOf(place.id)).toBe(0);
+    } finally {
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+      await archiveAll(created);
+      await api.dispose();
+    }
+  });
+
+  test("what the person does is still sent: a clear, a paste, a typed-then-restored field, a first entry, a date", async ({
+    page,
+  }) => {
+    const api = await apiContext();
+    const stamp = String(Date.now());
+    const created: { collection: string; id: string }[] = [];
+    try {
+      const person = (await (
+        await api.post("/people", {
+          data: { name: `E2E Rowan ${stamp}`, notes: "line one\r\nline two" },
+        })
+      ).json()) as { id: string };
+      created.push({ collection: "people", id: person.id });
+
+      // Typed into and put back as the textarea showed it: not sent.
+      await page.goto(`/people/${person.id}/edit`);
+      const notes = page.getByLabel("Notes");
+      await notes.focus();
+      await page.keyboard.press("End");
+      await page.keyboard.type("x");
+      await page.keyboard.press("Backspace");
+      await page.getByLabel("Name").fill(`E2E Rowan ${stamp} renamed`);
+      await page.getByLabel("It has a new name").check();
+      let sent = page.waitForRequest((request) => request.method() === "PATCH");
+      await page.getByRole("button", { name: "Save changes" }).click();
+      expect((await sent).postDataJSON()).toEqual({ rename: `E2E Rowan ${stamp} renamed` });
+      await expect(page.getByRole("heading", { level: 1, name: /renamed/ })).toBeVisible();
+
+      // A clear is sent as null.
+      await page.goto(`/people/${person.id}/edit`);
+      await page.getByLabel("Notes").clear();
+      sent = page.waitForRequest((request) => request.method() === "PATCH");
+      await page.getByRole("button", { name: "Save changes" }).click();
+      expect((await sent).postDataJSON()).toEqual({ notes: null });
+      await expect(page.getByRole("heading", { level: 1, name: /renamed/ })).toBeVisible();
+
+      // Text inserted as a paste inserts it is sent.
+      await page.goto(`/people/${person.id}/edit`);
+      await page.getByLabel("Notes").focus();
+      await page.keyboard.insertText("Pasted in.");
+      sent = page.waitForRequest((request) => request.method() === "PATCH");
+      await page.getByRole("button", { name: "Save changes" }).click();
+      expect((await sent).postDataJSON()).toEqual({ notes: "Pasted in." });
+      await expect(page.getByText("Pasted in.")).toBeVisible();
+
+      // A first model number and a day picked by radio and date are sent, no correction.
+      const product = (await (
+        await api.post("/products", { data: { name: `E2E bridge ${stamp}` } })
+      ).json()) as { id: string };
+      created.push({ collection: "products", id: product.id });
+      await page.goto(`/products/${product.id}/edit`);
+      await expect(page.getByRole("heading", { level: 1, name: "Edit product" })).toBeVisible();
+      await page.getByLabel("Model number").fill("BR-1");
+      await page.getByLabel("On a day").check();
+      await page.getByLabel(startsWith("Day")).fill("2028-06-30");
+      await expect(page.getByLabel("Why is this a correction?")).toHaveCount(0);
+      sent = page.waitForRequest((request) => request.method() === "PATCH");
+      await page.getByRole("button", { name: "Save changes" }).click();
+      expect((await sent).postDataJSON()).toEqual({
+        model_number: "BR-1",
+        end_of_life_on: "2028-06-30",
+        end_of_life_on_latest: "2028-06-30",
+      });
+      await expect(page.getByText("BR-1")).toBeVisible();
+      expect(correctionsOf(person.id)).toBe(0);
+      expect(correctionsOf(product.id)).toBe(0);
     } finally {
       await archiveAll(created);
       await api.dispose();

@@ -1,5 +1,6 @@
 import { useQuery, type useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { UseFormRegisterReturn } from "react-hook-form";
 import { useNavigate, type NavigateOptions, type To } from "react-router-dom";
 
 import { ApiError, listAll, recordKeys, records, type RecordKind } from "../../api/client";
@@ -49,6 +50,48 @@ export function useRecord<T extends RecordBase>(kind: RecordKind, id: string) {
 export function useOpenedAs<T>(record: T): T {
   const [opened] = useState(record);
   return opened;
+}
+
+/** A control whose rendered text can differ from the stored text it was given
+ *  (a textarea reads CRLF as LF; a one-line input drops line breaks). Selects,
+ *  radios and dates are left out: their value is one of their options. */
+function isTextControl(element: Element | null): element is HTMLInputElement | HTMLTextAreaElement {
+  if (element instanceof HTMLTextAreaElement) return true;
+  return (
+    element instanceof HTMLInputElement &&
+    ["text", "search", "url", "email", "tel"].includes(element.type)
+  );
+}
+
+/** What the person changes in an edit form, for `planEdit`. Every control an
+ *  edit form registers goes through `track`, which adds two things to its
+ *  registration: an `input` listener, which records the field as changed (the
+ *  browser fires `input` for typing, pasting, clearing and picking an option,
+ *  and never for focus, blur or a control rewriting its own value), and a ref
+ *  that keeps the text the control rendered when the form opened. react-hook-
+ *  form reads a control's value back on blur, so its own state cannot tell a
+ *  person's change from the browser's: this record is the only signal. */
+export function useFormInput() {
+  const [changed, setChanged] = useState<ReadonlySet<string>>(() => new Set());
+  const [rendered] = useState(() => new Map<string, string>());
+  const track = useCallback(
+    <N extends string>(registration: UseFormRegisterReturn<N>) => ({
+      ...registration,
+      ref: (element: HTMLElement | null) => {
+        registration.ref(element);
+        // After react-hook-form's ref, which puts the opening value in the control.
+        if (isTextControl(element) && !rendered.has(registration.name)) {
+          rendered.set(registration.name, element.value);
+        }
+      },
+      onInput: () =>
+        setChanged((fields) =>
+          fields.has(registration.name) ? fields : new Set(fields).add(registration.name),
+        ),
+    }),
+    [rendered],
+  );
+  return { changed, rendered, track };
 }
 
 /** Whether the form is still shown, for a submit handler that finishes after

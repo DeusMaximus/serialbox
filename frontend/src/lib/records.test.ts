@@ -11,6 +11,8 @@ import {
   placePaths,
   planEdit,
   stored,
+  type FormInput,
+  type NameChange,
 } from "./records";
 import { recordStrip } from "./serviceText";
 
@@ -73,11 +75,20 @@ it("the identity facts are the server's five", () => {
   );
 });
 
-/** What an edit sends and what it corrects; whether the name changed is
- *  asserted on its own below. */
-function sent(...args: Parameters<typeof planEdit>) {
-  const { body, corrections } = planEdit(...args);
+/** Every field in `after` changed by the person, through a control whose
+ *  rendered text was the stored text: what an edit sends and what it corrects.
+ *  The record of input is driven on its own below. */
+function sent(before: object, after: Record<string, string | number | boolean | null>, change: NameChange) {
+  const { body, corrections } = planEdit(before, after, change, typed(after));
   return { body, corrections };
+}
+
+function typed(after: object, rendered: Record<string, string> = {}): FormInput {
+  return {
+    changed: new Set(Object.keys(after)),
+    rendered: new Map(Object.entries(rendered)),
+    now: after,
+  };
 }
 
 describe("planEdit", () => {
@@ -174,96 +185,116 @@ function place(id: string, name: string, parent_id: string | null, archived = fa
   };
 }
 
-describe("planEdit: a field the person did not change is never sent", () => {
-  // The stored text as the API keeps it, spelled in ways trim() and the server
-  // read differently, and the form holding it untouched.
+describe("planEdit: only what the person changed is sent", () => {
+  // The control's value can differ from the stored text with no input at all:
+  // a textarea reads CRLF as LF on blur, a one-line input drops line breaks,
+  // a select shows an option the stored value is not. `after` here is what the
+  // form then holds; the field is not in `changed`, so nothing is sent.
   it.each([
-    ["a leading byte-order mark", "\uFEFFkeep note"],
-    ["a trailing byte-order mark", "keep note\uFEFF"],
-    ["a separator Python would strip", "\x1ckeep note"],
-    ["a line break inside", "line one\nline two"],
-  ])("untouched notes with %s", (_label, notes) => {
-    const person = { name: "Sam", notes };
-    const plan = planEdit(person, { name: "Sam Example", notes: stored(notes) }, "rename");
+    ["notes", "line one\r\nline two", "line one\nline two"],
+    ["model_number", "MODEL\r\nNUMBER", "MODELNUMBER"],
+    ["notes", "\uFEFFkeep note", "keep note"],
+    ["model_number", "\x1cMODEL", "\x1cMODEL"],
+    ["parent_id", "p-archived", null],
+  ] as const)("untouched %s stored as %j and held as %j is not sent", (field, recorded, held) => {
+    const before = { name: "Sam", [field]: recorded };
+    const input: FormInput = { changed: new Set(["name"]), rendered: new Map(), now: {} };
+    const plan = planEdit(before, { name: "Sam Example", [field]: held }, "rename", input);
     expect(plan.body).toEqual({ rename: "Sam Example" });
     expect(plan.corrections).toEqual([]);
   });
 
-  it("an untouched identity fact with a byte-order mark asks for no correction", () => {
-    const product = { name: "Hub", model_number: "\uFEFFMODEL", notes: null };
+  it("an identity fact the person did not touch asks for no correction", () => {
+    const before = { name: "Hub", model_number: "MODEL\r\nNUMBER", notes: null };
+    const input: FormInput = { changed: new Set(["notes"]), rendered: new Map(), now: {} };
     const plan = planEdit(
-      product,
-      { name: "Hub", model_number: stored("\uFEFFMODEL"), notes: stored("Bought second-hand") },
+      before,
+      { name: "Hub", model_number: "MODELNUMBER", notes: "changed" },
       "rename",
+      input,
     );
-    expect(plan.body).toEqual({ notes: "Bought second-hand" });
+    expect(plan.body).toEqual({ notes: "changed" });
     expect(plan.corrections).toEqual([]);
+    expect(plan.nameChanged).toBe(false);
   });
 
-  it("an identity fact the server would store unchanged is no change", () => {
-    // U+0085 and ordinary spaces at the edges: the server strips them, so
-    // the model number it would store is the one already recorded.
-    const product = { name: "Hub", model_number: "MODEL" };
-    expect(sent(product, { name: "Hub", model_number: stored("\x85 MODEL \x85") }, "rename")).toEqual({
-      body: {},
-      corrections: [],
-    });
+  it("a field typed into and put back as the control showed it is not sent", () => {
+    // The textarea rendered the stored CRLF as LF; the person typed and then
+    // restored what they saw.
+    const before = { notes: "line one\r\nline two" };
+    const after = { notes: "line one\nline two" };
+    expect(planEdit(before, after, "rename", typed(after, { notes: "line one\nline two" })).body).toEqual({});
   });
 
-  it("a stored edge the server would strip is compared as the server stores it", () => {
-    // A row the API could not have written (a migration's, an import's): its
-    // notes compare as their stripped text, so leaving them is no change.
-    expect(sent({ notes: "  kept  " }, { notes: stored("  kept  ") }, "rename")).toEqual({
-      body: {},
-      corrections: [],
-    });
+  it("a field typed into and put back as the server would store it is not sent", () => {
+    // A trailing space the server strips: what it would store is what it holds.
+    const after = { name: stored("Sam ") };
+    const plan = planEdit({ name: "Sam" }, after, "rename", typed({ name: "Sam " }, { name: "Sam" }));
+    expect(plan.body).toEqual({});
+    expect(plan.nameChanged).toBe(false);
+  });
+
+  it("whitespace alone typed into an unknown field is not sent", () => {
+    const after = { model_number: stored(" \t\x85 ") };
+    expect(planEdit({ model_number: null }, after, "rename", typed({ model_number: " \t\x85 " }, { model_number: "" })).body).toEqual({});
   });
 
   it.each([
     ["null", null],
     ["empty", ""],
-  ])("a %s field typed in and then cleared is no change", (_label, recorded) => {
-    // The form opened with "" for it; the person typed and cleared it again.
-    expect(sent({ slot_type: recorded }, { slot_type: stored("") }, "rename")).toEqual({
-      body: {},
+  ])("a %s field typed into and then cleared is not sent", (_label, recorded) => {
+    const after = { slot_type: stored("") };
+    expect(planEdit({ slot_type: recorded }, after, "rename", typed({ slot_type: "" }, { slot_type: "" })).body).toEqual({});
+  });
+
+  it("a first entry is sent stripped, and is no correction", () => {
+    expect(sent({ model_number: null }, { model_number: stored("  MODEL-2\x85") }, "rename")).toEqual({
+      body: { model_number: "MODEL-2" },
       corrections: [],
     });
   });
 
-  it("whitespace alone typed into an unknown field is no change", () => {
-    expect(sent({ model_number: null }, { model_number: stored(" \t\x85 ") }, "rename")).toEqual({
-      body: {},
-      corrections: [],
-    });
-  });
-
-  it("a stored fact that is only whitespace is still recorded: changing it is a correction", () => {
-    // The server counts a fact as recorded by the stored value being there,
-    // stripped or not (`getattr(row, field) is not None`).
-    expect(sent({ model_number: " " }, { model_number: stored("MODEL") }, "rename")).toEqual({
-      body: { model_number: "MODEL" },
+  it("a change to a recorded fact is sent stripped and is a correction", () => {
+    expect(sent({ model_number: "MODEL\r\nNUMBER" }, { model_number: stored("MODEL-2 ") }, "rename")).toEqual({
+      body: { model_number: "MODEL-2" },
       corrections: ["model_number"],
     });
   });
 
-  it("a real change is sent as the server would store it, and a recorded fact changed is a correction", () => {
-    expect(
-      sent({ model_number: "\uFEFFMODEL" }, { model_number: stored("  MODEL-2\x85") }, "rename"),
-    ).toEqual({ body: { model_number: "MODEL-2" }, corrections: ["model_number"] });
-  });
-
-  it("a byte-order mark removed by the person is a change, and a correction of a recorded fact", () => {
+  it("a byte-order mark removed by the person is a change, and a correction", () => {
     expect(sent({ model_number: "\uFEFFMODEL" }, { model_number: stored("MODEL") }, "rename")).toEqual({
       body: { model_number: "MODEL" },
       corrections: ["model_number"],
     });
   });
 
-  it("the name counts as changed only when what the server would store differs", () => {
-    expect(planEdit({ name: "\uFEFFSam" }, { name: stored("\uFEFFSam") }, "rename").nameChanged).toBe(false);
-    expect(planEdit({ name: "Sam" }, { name: stored(" Sam\x85") }, "rename").nameChanged).toBe(false);
-    expect(planEdit({ name: "Sam" }, { name: stored("\uFEFFSam") }, "rename").nameChanged).toBe(true);
-    expect(planEdit({ name: "Sam" }, { notes: null }, "rename").nameChanged).toBe(false);
+  it("clearing a recorded fact that is only whitespace is sent, and is a correction", () => {
+    // What the server would store of the cleared field (null) is not what it
+    // holds (" "), and the control showed " ": a deliberate clear is never
+    // mistaken for no change, whatever the strip set.
+    const plan = planEdit(
+      { model_number: " " },
+      { model_number: stored("") },
+      "rename",
+      typed({ model_number: "" }, { model_number: " " }),
+    );
+    expect(plan.body).toEqual({ model_number: null });
+    expect(plan.corrections).toEqual(["model_number"]);
+  });
+
+  it("clearing a recorded fact is sent as null and is a correction", () => {
+    expect(sent({ manufacturer_party_id: "m1" }, { manufacturer_party_id: null }, "rename")).toEqual({
+      body: { manufacturer_party_id: null },
+      corrections: ["manufacturer_party_id"],
+    });
+  });
+
+  it("the name counts as changed only when the person changed it to something else", () => {
+    const untouched: FormInput = { changed: new Set(), rendered: new Map(), now: {} };
+    expect(planEdit({ name: "Sam" }, { name: "Sam" }, "rename", untouched).nameChanged).toBe(false);
+    expect(planEdit({ name: "Sam\r\n" }, { name: "Sam" }, "rename", untouched).nameChanged).toBe(false);
+    expect(planEdit({ name: "Sam" }, { name: "Sam Example" }, "rename", typed({ name: "Sam Example" })).nameChanged).toBe(true);
+    expect(planEdit({ name: "Sam" }, { name: "Sam" }, "rename", typed({ name: "Sam" })).nameChanged).toBe(false);
   });
 });
 

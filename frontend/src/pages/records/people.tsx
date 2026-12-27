@@ -27,6 +27,7 @@ import {
   reasonText,
   recordSaved,
   refusalMessage,
+  useFormInput,
   useNavigateWhileShown,
   useOpenedAs,
   useRecord,
@@ -148,9 +149,10 @@ function PersonForm({ person: opened }: { person: Person | null }) {
   const { register, handleSubmit, watch, formState } = useForm<PersonValues>({
     defaultValues: { name: person?.name ?? "", notes: person?.notes ?? "", reason: "" },
   });
+  const { changed, rendered, track } = useFormInput();
   const values = watch();
   const after = { name: stored(values.name), notes: stored(values.notes) };
-  const plan = person ? planEdit(person, after, nameChange ?? "rename") : null;
+  const plan = person ? planEdit(person, after, nameChange ?? "rename", { changed, rendered, now: values }) : null;
   // Compared as the server would store it, as every other field is.
   const nameChanged = after.name !== null && (plan?.nameChanged ?? false);
   const corrections = plan?.corrections ?? [];
@@ -184,7 +186,7 @@ function PersonForm({ person: opened }: { person: Person | null }) {
     <Card title={t("records.details")}>
       <form onSubmit={onSubmit} className="space-y-4" noValidate>
         <NameField
-          registration={register("name", nameRules())}
+          registration={track(register("name", nameRules()))}
           error={formState.errors.name?.message}
           changed={nameChanged}
           change={nameChange}
@@ -195,7 +197,7 @@ function PersonForm({ person: opened }: { person: Person | null }) {
           changeError={nameChangeError}
         />
         <Field label={t("fieldName.notes")}>
-          <Textarea {...register("notes")} />
+          <Textarea {...track(register("notes"))} />
         </Field>
         <CorrectionReason
           corrections={corrections}

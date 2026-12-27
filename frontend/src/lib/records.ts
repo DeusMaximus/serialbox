@@ -11,9 +11,9 @@ export const MAX_NAME_LENGTH = 200;
 
 /** A text field as the server will store it: stripped as the request model
  *  strips (`recordStrip`, not `trim()`, whose set is not the server's), and
- *  blank meaning not recorded, as the service turns "" into null. `planEdit`
- *  applies it to both sides, so a field compares by what the server would
- *  store, never by how its stored text happens to be spelled. */
+ *  blank meaning not recorded, as the service turns "" into null. It shapes
+ *  what a form sends; whether a field is sent at all is the person's input
+ *  (`planEdit`, `FormInput`). */
 export function stored(value: string | null | undefined): string | null {
   const text = recordStrip(value ?? "");
   return text === "" ? null : text;
@@ -42,35 +42,55 @@ export const IDENTITY_FIELDS: ReadonlySet<string> = new Set([
 export type NameChange = "rename" | "correct";
 
 export interface EditPlan {
-  /** The PATCH body: the fields that changed and nothing else. */
+  /** The PATCH body: the fields the person changed and nothing else. */
   body: Record<string, unknown>;
   /** The identity facts this edit corrects, in the order the form gave them.
    *  Non-empty means the edit needs a reason. */
   corrections: string[];
-  /** Whether the name changed: the form then asks whether it is a new name or
-   *  a correction. */
+  /** Whether the person changed the name: the form then asks whether it is a
+   *  new name or a correction. */
   nameChanged: boolean;
 }
 
-/** The PATCH an edit form sends. `before` is the record the form opened with;
- *  `after` the form's values, already through `stored`. A text field is
- *  compared under `stored` on both sides, so a field the person did not change
- *  is left out whatever its stored text looks like (a leading U+FEFF, an edge
- *  the server would strip): an edit never rewrites what it did not touch. Its
- *  previous value counts as recorded as the server counts it, by the stored
- *  value being there at all. */
+/** What the person did to an edit form, as `useFormInput` records it. */
+export interface FormInput {
+  /** The fields the person changed through input: typing, pasting, clearing,
+   *  picking an option. Focus and blur are not input, and nor is a control
+   *  rewriting its own value (a textarea reading CRLF as LF, a one-line input
+   *  dropping a line break): a field not here is never sent. */
+  changed: ReadonlySet<string>;
+  /** Each text control's value as the browser rendered it when the form
+   *  opened, which can differ from the stored text it was given. */
+  rendered: ReadonlyMap<string, string>;
+  /** Each control's value now, as the form holds it. */
+  now: object;
+}
+
+/** The PATCH an edit form sends, and what it corrects.
+ *
+ *  `before` is the record the form opened with, raw: it decides what was
+ *  recorded and whether a change is a correction. `after` is the form's values
+ *  as the server would store them (`stored` for text). Only a field in
+ *  `input.changed` is considered at all; it is left out when the person's
+ *  input came back to what is stored, either as the server would store it
+ *  (`after` equals the raw stored value) or as the control first showed it
+ *  (typed into and put back). Normalisation shapes what is sent; it never
+ *  decides what the person meant to change. */
 export function planEdit(
   before: object,
   after: Record<string, string | number | boolean | null>,
   nameChange: NameChange,
+  input: FormInput,
 ): EditPlan {
   const body: Record<string, unknown> = {};
   const corrections: string[] = [];
   let nameChanged = false;
   for (const [field, value] of Object.entries(after)) {
+    if (!input.changed.has(field)) continue;
     const recorded = (before as Record<string, unknown>)[field] ?? null;
-    const previous = typeof recorded === "string" ? stored(recorded) : recorded;
-    if (previous === value) continue;
+    if (value === recorded) continue;
+    const now = (input.now as Record<string, unknown>)[field];
+    if (input.rendered.has(field) && now === input.rendered.get(field)) continue;
     if (field === "name") {
       nameChanged = true;
       if (nameChange === "rename") {

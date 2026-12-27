@@ -34,6 +34,7 @@ import {
   reasonText,
   recordSaved,
   refusalMessage,
+  useFormInput,
   useNavigateWhileShown,
   useOpenedAs,
   useRecord,
@@ -251,6 +252,7 @@ function PlaceForm({
     .map((other) => ({ id: other.id, path: joinPath(paths.get(other.id)) }))
     .sort((a, b) => a.path.localeCompare(b.path));
 
+  const { changed, rendered, track } = useFormInput();
   const values = watch();
   const after = {
     name: stored(values.name),
@@ -258,7 +260,7 @@ function PlaceForm({
     parent_id: values.parent_id || null,
     notes: stored(values.notes),
   };
-  const plan = place ? planEdit(place, after, nameChange ?? "rename") : null;
+  const plan = place ? planEdit(place, after, nameChange ?? "rename", { changed, rendered, now: values }) : null;
   // Compared as the server would store it, as every other field is.
   const nameChanged = after.name !== null && (plan?.nameChanged ?? false);
   const corrections = plan?.corrections ?? [];
@@ -297,7 +299,7 @@ function PlaceForm({
     <Card title={t("records.details")}>
       <form onSubmit={onSubmit} className="space-y-4" noValidate>
         <NameField
-          registration={register("name", nameRules())}
+          registration={track(register("name", nameRules()))}
           error={formState.errors.name?.message}
           changed={nameChanged}
           change={nameChange}
@@ -313,7 +315,7 @@ function PlaceForm({
           hint={place ? t("places.kindHint") : undefined}
           error={formState.errors.kind?.message}
         >
-          <Select {...register("kind", { required: t("places.kindRequired") })}>
+          <Select {...track(register("kind", { required: t("places.kindRequired") }))}>
             {!place && <option value="">{t("places.kindChoose")}</option>}
             {PLACE_KINDS.map((kind) => (
               <option key={kind} value={kind}>
@@ -323,7 +325,7 @@ function PlaceForm({
           </Select>
         </Field>
         <Field label={t("fieldName.parent_id")} hint={t("places.parentHint")}>
-          <Select {...register("parent_id")}>
+          <Select {...track(register("parent_id"))}>
             <option value="">{t("places.topLevel")}</option>
             {parents.map((parent) => (
               <option key={parent.id} value={parent.id}>
@@ -333,7 +335,7 @@ function PlaceForm({
           </Select>
         </Field>
         <Field label={t("fieldName.notes")}>
-          <Textarea {...register("notes")} />
+          <Textarea {...track(register("notes"))} />
         </Field>
         <CorrectionReason
           corrections={corrections}

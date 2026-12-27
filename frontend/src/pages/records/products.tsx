@@ -35,6 +35,7 @@ import {
   reasonText,
   recordSaved,
   refusalMessage,
+  useFormInput,
   useIsShown,
   useNavigateWhileShown,
   useOpenedAs,
@@ -271,6 +272,7 @@ function ProductForm({
     (party) => !party.archived_at || party.id === product?.manufacturer_party_id,
   );
 
+  const { changed, rendered, track } = useFormInput();
   const values = watch();
   const after = {
     name: stored(values.name),
@@ -282,10 +284,13 @@ function ProductForm({
   const eolBefore = product
     ? endOfLifeBody(endOfLife(product))
     : endOfLifeBody({ known: "unknown" });
+  // End of life is one fact entered through four controls: sent when the
+  // person changed any of them, and what they now say differs from what is stored.
   const eolChanged =
-    eolAfter.end_of_life_on !== eolBefore.end_of_life_on ||
-    eolAfter.end_of_life_on_latest !== eolBefore.end_of_life_on_latest;
-  const plan = product ? planEdit(product, after, nameChange ?? "rename") : null;
+    ["eol", "eol_on", "eol_from", "eol_to"].some((field) => changed.has(field)) &&
+    (eolAfter.end_of_life_on !== eolBefore.end_of_life_on ||
+      eolAfter.end_of_life_on_latest !== eolBefore.end_of_life_on_latest);
+  const plan = product ? planEdit(product, after, nameChange ?? "rename", { changed, rendered, now: values }) : null;
   // Compared as the server would store it, as every other field is.
   const nameChanged = after.name !== null && (plan?.nameChanged ?? false);
   const corrections = plan?.corrections ?? [];
@@ -328,7 +333,7 @@ function ProductForm({
     <Card title={t("records.details")}>
       <form onSubmit={onSubmit} className="space-y-4" noValidate>
         <NameField
-          registration={register("name", nameRules())}
+          registration={track(register("name", nameRules()))}
           error={formState.errors.name?.message}
           changed={nameChanged}
           change={nameChange}
@@ -342,7 +347,7 @@ function ProductForm({
           label={t("fieldName.manufacturer_party_id")}
           hint={makers.length === 0 ? t("products.noSuppliers") : undefined}
         >
-          <Select {...register("manufacturer_party_id")}>
+          <Select {...track(register("manufacturer_party_id"))}>
             <option value="">{t("records.notRecorded")}</option>
             {makers.map((party) => (
               <option key={party.id} value={party.id}>
@@ -352,14 +357,14 @@ function ProductForm({
           </Select>
         </Field>
         <Field label={t("fieldName.model_number")}>
-          <Input autoComplete="off" spellCheck={false} className="font-mono" {...register("model_number")} />
+          <Input autoComplete="off" spellCheck={false} className="font-mono" {...track(register("model_number"))} />
         </Field>
         <fieldset className="space-y-2">
           <legend className="mb-1 text-xs font-medium text-muted">{t("products.endOfLife")}</legend>
           <p className="text-xs text-muted">{t("products.endOfLifeHint")}</p>
           {(["unknown", "exact", "approximate"] as const).map((mode) => (
             <label key={mode} className="flex items-center gap-2 text-sm text-text">
-              <input type="radio" value={mode} className="size-4" {...register("eol")} />
+              <input type="radio" value={mode} className="size-4" {...track(register("eol"))} />
               {t(`products.endOfLifeMode.${mode}`)}
             </label>
           ))}
@@ -370,7 +375,7 @@ function ProductForm({
               error={formState.errors.eol_on?.message}
               className="sm:max-w-56"
             >
-              <Input type="date" {...register("eol_on", required)} />
+              <Input type="date" {...track(register("eol_on", required))} />
             </Field>
           )}
           {values.eol === "approximate" && (
@@ -381,7 +386,7 @@ function ProductForm({
                 error={formState.errors.eol_from?.message}
                 className="flex-[1_1_10rem] sm:max-w-56"
               >
-                <Input type="date" {...register("eol_from", required)} />
+                <Input type="date" {...track(register("eol_from", required))} />
               </Field>
               <Field
                 label={t("products.endOfLifeTo")}
@@ -391,18 +396,18 @@ function ProductForm({
               >
                 <Input
                   type="date"
-                  {...register("eol_to", {
+                  {...track(register("eol_to", {
                     ...required,
                     validate: (to, all) =>
                       !all.eol_from || to >= all.eol_from || t("products.dateOrder"),
-                  })}
+                  }))}
                 />
               </Field>
             </div>
           )}
         </fieldset>
         <Field label={t("fieldName.notes")}>
-          <Textarea {...register("notes")} />
+          <Textarea {...track(register("notes"))} />
         </Field>
         <CorrectionReason
           corrections={corrections}
@@ -563,9 +568,10 @@ function SlotForm({
   const { register, handleSubmit, watch, reset, formState } = useForm<SlotValues>({
     defaultValues: { name: slot?.name ?? "", slot_type: slot?.slot_type ?? "", reason: "" },
   });
+  const { changed, rendered, track } = useFormInput();
   const values = watch();
   const after = { name: stored(values.name), slot_type: stored(values.slot_type) };
-  const plan = slot ? planEdit(slot, after, nameChange ?? "rename") : null;
+  const plan = slot ? planEdit(slot, after, nameChange ?? "rename", { changed, rendered, now: values }) : null;
   // Compared as the server would store it, as every other field is.
   const nameChanged = after.name !== null && (plan?.nameChanged ?? false);
   const corrections = plan?.corrections ?? [];
@@ -606,7 +612,7 @@ function SlotForm({
       <div className="flex flex-wrap gap-3">
         <div className="min-w-0 flex-[1_1_12rem]">
           <NameField
-            registration={register("name", nameRules())}
+            registration={track(register("name", nameRules()))}
             error={formState.errors.name?.message}
             changed={nameChanged}
             change={nameChange}
@@ -618,7 +624,7 @@ function SlotForm({
           />
         </div>
         <Field label={t("fieldName.slot_type")} hint={t("slots.typeHint")} className="min-w-0 flex-[1_1_12rem]">
-          <Input autoComplete="off" spellCheck={false} className="font-mono" {...register("slot_type")} />
+          <Input autoComplete="off" spellCheck={false} className="font-mono" {...track(register("slot_type"))} />
         </Field>
       </div>
       <CorrectionReason

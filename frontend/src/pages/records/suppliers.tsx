@@ -27,6 +27,7 @@ import {
   reasonText,
   recordSaved,
   refusalMessage,
+  useFormInput,
   useNavigateWhileShown,
   useOpenedAs,
   useRecord,
@@ -165,9 +166,10 @@ function SupplierForm({ party: opened }: { party: Party | null }) {
       reason: "",
     },
   });
+  const { changed, rendered, track } = useFormInput();
   const values = watch();
   const after = { name: stored(values.name), url: stored(values.url), notes: stored(values.notes) };
-  const plan = party ? planEdit(party, after, nameChange ?? "rename") : null;
+  const plan = party ? planEdit(party, after, nameChange ?? "rename", { changed, rendered, now: values }) : null;
   // Compared as the server would store it, as every other field is.
   const nameChanged = after.name !== null && (plan?.nameChanged ?? false);
   const corrections = plan?.corrections ?? [];
@@ -205,7 +207,7 @@ function SupplierForm({ party: opened }: { party: Party | null }) {
     <Card title={t("records.details")}>
       <form onSubmit={onSubmit} className="space-y-4" noValidate>
         <NameField
-          registration={register("name", nameRules())}
+          registration={track(register("name", nameRules()))}
           error={formState.errors.name?.message}
           changed={nameChanged}
           change={nameChange}
@@ -216,10 +218,10 @@ function SupplierForm({ party: opened }: { party: Party | null }) {
           changeError={nameChangeError}
         />
         <Field label={t("fieldName.url")} hint={t("suppliers.urlHint")}>
-          <Input inputMode="url" autoComplete="off" spellCheck={false} {...register("url")} />
+          <Input inputMode="url" autoComplete="off" spellCheck={false} {...track(register("url"))} />
         </Field>
         <Field label={t("fieldName.notes")}>
-          <Textarea {...register("notes")} />
+          <Textarea {...track(register("notes"))} />
         </Field>
         <CorrectionReason
           corrections={corrections}

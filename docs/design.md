@@ -330,7 +330,12 @@ Built by #263. Schema → *Reference records*, *What counts as a correction*; `d
   wrongly (a correction), with nothing preselected. A correction, whether of a name, a
   place's kind, a product's maker or model number or a slot's type, asks for a reason
   and names the facts it corrects. Filling in a fact nobody recorded asks for nothing.
-  The form sends only the fields that changed.
+  The form sends only the fields the person changed: changed by their input (typing,
+  pasting, clearing, picking an option), never by focusing and leaving a control, which
+  can rewrite a stored line break or show a value it has no option for. A field typed
+  into and put back is not sent either. What a field becomes is sent as the server
+  would store it; whether it was changed, and whether that is a correction, is judged
+  against the record as it was stored.
 - **A product's end of life** is chosen as not recorded, a day, or some time between
   two days, and shown the same way, never as an invented day (rule 5).
 
