@@ -14,7 +14,9 @@ the worker's alone.
 Run these steps in order. Each step ends when its last line is true.
 
 1. **Pick.** Read the newest `HANDOFF.md` entry and the open issues: the earliest
-   unfinished milestone first, then the unmilestoned ones. An issue is **ready** when
+   unfinished slice of M1 first, in the order `docs/m1.md` gives, then the later
+   milestones. The Hardening milestone is never picked from by itself: an issue leaves
+   it on the owner's word (`AGENTS.md` → Workflow). An issue is **ready** when
    it has a readiness comment (step 2), every issue in its "Depends on" line is
    closed, and it doesn't carry the `owner` label. Done when you can name the ready
    issues and the ones worth making ready.
@@ -79,6 +81,11 @@ The readiness comment is what a worker builds to. It opens with the attribution 
 ```
 
 - An issue that already has these parts needs only the lines it lacks.
+- **For M1's feature work, `briefed-review` is for what can damage recorded data**
+  (the owner, 2026-12-27): containment and moves (rules 1–2), deletion and corrections
+  (rule 4), money, cost and lineage (rules 7–8), the write gate (rule 18), a
+  changeset's confirm, and a migration. Other feature work gets the automatic reviews.
+  The fuller list below still decides for work outside M1's slices.
 - **Set `briefed-review` at triage** for work on a shared mechanism everything flows
   through: the service layer's write gate and read snapshot (rule 18), containment
   and moves (rules 1–2), cost and lineage (rules 7–8), changesets and tag
@@ -95,11 +102,12 @@ The readiness comment is what a worker builds to. It opens with the attribution 
 
 ## Lanes
 
-**Two workers at a time** (the owner raised it from one on 2026-11-21, to run #3, which
-is docs-only, beside #2; raise it again only on the owner's word). A worker is a lane,
+**Three workers at a time** (the owner raised it from one to two on 2026-11-21, and to
+three on 2026-12-27 for M1's slices, where backend and interface issues share no
+files; raise it again only on the owner's word). A worker is a lane,
 with its own checkout, test database and ports. `.agents/testing-and-review.md` → "More
 than one session at a time" has the setup, and the brief gives the worker its `N` and
-`LANE`. Lanes 1 and 2 are the workers. A reviewer takes a lane number from 3 up. The
+`LANE`. Lanes 1 to 3 are the workers. A reviewer takes a lane number from 4 up. The
 main checkout, yours, keeps the defaults.
 
 When there is more than one lane, two issues share a wave when all of these hold:
@@ -274,8 +282,10 @@ to start the round with `delegate_task`, and how to answer it. The loop adds:
    no hand-written code (a merge whose tree equals a mechanical one outside the
    conflicted documents), check that yourself, and say in your report that you did and
    how.
-4. P3s on a GO become follow-up issues you propose to the owner. Folding one into the
-   PR moves the head, so the round repeats.
+4. P3s on a GO become lines on the rolling backlog issue (`AGENTS.md` → Workflow),
+   each with the PR and the round it came from. Propose an issue of its own to the
+   owner only for one that loses or misstates recorded data. Folding one into the PR
+   moves the head, so the round repeats.
 5. The worker answers the review on the PR, a GO included, and brings the PR body's
    coverage record up to date with it. It has usually handed back before the round
    posts, so send the review's link to its thread and say whether a push is wanted.

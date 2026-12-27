@@ -14,8 +14,9 @@ the whole thing ships as Docker images run with Compose. MIT licensed.
 
 **The foundation is built and the inventory is not.** Milestone M0 created the
 codebase: sign-in, tokens, the MCP endpoint, settings, every table in `docs/schema.md`,
-the packaged stack and CI. No domain feature exists until M1. The repository is public
-and has no release: the first alpha comes with M1.
+the packaged stack and CI. M0 is closed (2026-12-27). No domain feature exists yet: M1
+builds them in four slices (`docs/m1.md`), and the first slice, M1a, is the first alpha.
+The repository is public and has no release.
 
 ## The brief and what binds
 
@@ -28,6 +29,7 @@ and why each decision was made, and the rules below cite it by section heading
   and why. It leaves open decisions to the specs, which settle them.
 - **Milestone specs are the contract for unshipped work.** They live in `docs/`,
   starting with `docs/schema.md` (M0). An issue cites the spec sections it builds.
+  `docs/m1.md` says which slice of M1 builds what, and in what order.
 - **`docs/design.md` is the UI direction, not a specification.** A screen follows it
   unless building shows a better way, and then the PR changes it in the same diff and
   lists the change under Deliberate calls. It never overrides the brief or a spec. Its
@@ -70,6 +72,13 @@ and why each decision was made, and the rules below cite it by section heading
 - **Session end:** add a `HANDOFF.md` entry using the template in its header, then
   rotate. A session working in a worktree for an orchestrator ends its final message
   with its entry instead, and the orchestrator commits it.
+- **Hardening is a backlog, not a gate** (the owner, 2026-12-27). The earliest
+  unfinished slice of M1 comes before any issue in the Hardening milestone. A finding
+  that does not block its PR (a P3, a sibling, a test gap) is a line on the rolling
+  backlog issue (#257), not an issue and a review round of its own. Rule 20 is held for every
+  path a feature adds. A new spelling of an input a path already refuses, or a limit
+  the rule already names, goes to the backlog. An issue comes out of Hardening when it
+  bites in use or blocks a slice.
 - **Orchestrating** (handing issues to worker sessions and checking their results):
   read `.agents/orchestration.md` first. It holds the loop, the roster, the worker
   brief, and where to stop for the owner.
@@ -976,6 +985,7 @@ frontend/
 deploy/caddy/          # the reference TLS front end the deployment gate runs against
 docs/brief.md          # the frozen project brief (revision 12)
 docs/schema.md         # the M0 schema spec: every table, the rule map, the worked examples
+docs/m1.md             # M1 in four slices: what each builds, and the order within M1a
 docs/design.md         # the UI direction: principles, visual language, shell, screens; no mock-ups yet
 .github/workflows/     # ci.yml (Changes, Backend, Frontend, Integration), release-candidate.yml
                        #   and release-promote.yml (workflow_dispatch only)

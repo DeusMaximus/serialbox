@@ -667,6 +667,8 @@ Either way, the data that general-purpose tools collect is messy in predictable 
 
 **M1: the core model (fixes the failed-drive and NAS-drive problems)**
 
+*Amended 27/12/2026:* M1 is built in four slices, and the first alpha is the first slice, not the whole of M1. The first slice is direct entry through the interface: reference records, items and tags, install, remove and move, acquisitions with cost, lists and search. Changesets and MCP writing follow, then coverage, claims and the remaining operations, then totals, attention, backups and the CSV format. `docs/m1.md` has the slices. Nothing below leaves M1.
+
 - Items, products with specifications and slots, place hierarchy and people
 - One record per thing: complete devices, assemblies and parts in a recursive containment tree, with accessories and expansions as forms of their own, and with planned and building stages (no planned lines or budgets)
 - The four relationship kinds: containment, typed links (including port occupancy by a link), lineage and placement
@@ -753,3 +755,5 @@ The concept is ready to build when six examples hold:
 # Revision history
 
 The full revision notes for revisions 1 to 12 refer to the real inventory the brief was checked against, so they're kept privately. The decisions they record are all reflected in the text above.
+
+Amendments since the freeze are dated where they were made. 27/12/2026: M1 is built in slices and the first alpha is its first slice (Scope). Building showed the foundation could absorb every session there was while nothing could be entered.

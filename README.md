@@ -36,13 +36,14 @@ decision was made.
 
 | Milestone | What it brings | State |
 | --- | --- | --- |
-| M0: Foundation | Sign-in (local or OIDC), access tokens, the MCP endpoint, settings, the full database schema, the packaged stack, CI | Nearly done |
-| M1: The core model | Items, systems, installing and moving parts, acquisitions, cost, coverage and claims, the attention view, CSV import and export, MCP data entry | Not started |
+| M0: Foundation | Sign-in (local or OIDC), access tokens, the MCP endpoint, settings, the full database schema, the packaged stack, CI | Done |
+| M1a: Enter and find things | Items and systems, installing and moving parts, acquisitions with what each thing cost, lists and search | Next |
+| M1b to M1d: The rest of the core model | MCP data entry through draft changesets; coverage, failures and claims; cost totals, the attention view, backups, CSV import and export | Not started |
 | M2: Infrastructure and custom fields | The Infrastructure section for network and rack equipment, and custom field groups | Not started |
 | M3: Household users | Other people signing in to see their own devices and report a problem | Not started |
 | M4: Observations | Serials, power-on hours and data written, read from the machines and from tools that already watch them | Not started |
 
-The first alpha comes with M1. Until then `main` can change in any way, including the
+The first alpha comes with M1a ([`docs/m1.md`](docs/m1.md)). Until then `main` can change in any way, including the
 database schema, with no upgrade path.
 
 ## Running it
