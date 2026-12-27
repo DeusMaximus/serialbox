@@ -14,7 +14,8 @@ the whole thing ships as Docker images run with Compose. MIT licensed.
 
 **M1a is in progress.** Milestone M0 created the
 codebase: sign-in, tokens, the MCP endpoint, settings, every table in `docs/schema.md`,
-the packaged stack and CI. M0 is closed (2026-12-27). Reference records have a REST API (#258).
+the packaged stack and CI. M0 is closed (2026-12-27). Reference records (#258)
+and items with asset tags (#259) have a REST API.
 M1 builds the inventory in four slices (`docs/m1.md`), and the first slice, M1a, is the first alpha.
 The repository is public and has no release.
 
@@ -236,7 +237,9 @@ mechanism.
     confirmed changeset created, the changeset. The audit log records who changed a
     record. Domain events record what happened to the hardware. They are separate
     tables, and neither stands in for the other. Call `audit_log.record` once for all
-    tenant rows in an operation (#258). A write path with no audit row is a
+    tenant rows in an operation (#258). For item writes, start one `Operation` before
+    the first deciding read, write events through its `event` method, and call its
+    `record` once before the caller commits (#259). A write path with no audit row is a
     defect. Where a write is recorded depends on what it writes, permanently: a write
     to a tenant-owned record is in the audit log (`audit_log`, which revision 001
     creates), and a write to a sign-in table or to instance settings (claims,

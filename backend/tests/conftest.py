@@ -51,6 +51,14 @@ _CLEANUP = (
     # membership (#70) and its person (#26), and they name the principal.
     "DELETE FROM audit_log",
     "DELETE FROM corrections",
+    "DELETE FROM asset_tags",
+    "DELETE FROM assignments",
+    "DELETE FROM ownerships",
+    "DELETE FROM placements",
+    "DELETE FROM installations",
+    "DELETE FROM events",
+    "DELETE FROM items",
+    "DELETE FROM changesets",
     "DELETE FROM product_field_values",
     "DELETE FROM fields",
     "DELETE FROM product_slots",
@@ -58,6 +66,7 @@ _CLEANUP = (
     "DELETE FROM parties",
     "DELETE FROM categories",
     "DELETE FROM places",
+    "UPDATE sections SET asset_tags_in_use = NULL WHERE asset_tags_in_use IS NOT NULL",
     "DELETE FROM sections WHERE tenant_id IN (SELECT id FROM tenant WHERE NOT is_default)",
     "DELETE FROM security_event",
     "DELETE FROM session",
@@ -83,7 +92,12 @@ _DROP_OTHER_SETTINGS = (
 )
 #: The default tenant's reference currency goes back to nobody's, as the migration
 #: seeds it: the next test's instance is unclaimed, and an unclaimed tenant has none.
-_RESET_CURRENCY = "UPDATE tenant_settings SET reference_currency = NULL"
+_RESET_CURRENCY = (
+    "UPDATE tenant_settings SET reference_currency = NULL, asset_tag_next = DEFAULT, "
+    "asset_tag_auto = DEFAULT, asset_tag_prefix = DEFAULT, asset_tag_digits = DEFAULT, "
+    "asset_tags_systems = DEFAULT, asset_tags_parts = DEFAULT, "
+    "asset_tags_accessories = DEFAULT, asset_tags_expansions = DEFAULT"
+)
 
 # The instance_settings singleton is deliberately NOT in _TABLES — truncating it
 # would delete the row migrations created, which nothing at runtime can do.

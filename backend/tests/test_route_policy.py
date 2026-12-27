@@ -129,6 +129,11 @@ _REST_SURFACE: dict[tuple[str, str], tuple[int, str]] = {
     ("/redoc", "GET"): (11, "read"),
     ("/settings", "GET"): (4, "read"),
     ("/settings", "PATCH"): (6, "admin"),
+    ("/items", "POST"): (5, "write"),
+    ("/items/{record_id}", "GET"): (4, "read"),
+    ("/items/{record_id}", "PATCH"): (5, "write"),
+    ("/asset-tag-settings", "GET"): (4, "read"),
+    ("/asset-tag-settings", "PATCH"): (6, "admin"),
     ("/product-fields", "GET"): (4, "read"),
     ("/product-fields", "POST"): (5, "write"),
     **{

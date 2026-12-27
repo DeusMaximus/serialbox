@@ -7,6 +7,8 @@ from app.auth.principal import Principal, Scope
 from app.exceptions import ForbiddenError
 from app.models import Role
 
+ARCHIVED_STAGES = frozenset({"retired", "disposed"})
+
 
 def visible(principal: Principal, model):
     """A SELECT restricted to the caller's membership. Archive state is a list

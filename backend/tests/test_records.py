@@ -394,7 +394,7 @@ def _read_and_write_routes(application):
     return {
         (method, route.path): route.tags
         for route in index.routes
-        if index.policy_for(route.endpoint).family in (4, 5)
+        if index.policy_for(route.endpoint).family in (4, 5) or route.path == "/asset-tag-settings"
         for method in route.methods
     }
 
@@ -420,9 +420,12 @@ async def test_every_registered_inventory_read_is_scoped_and_writes_take_the_gat
     routes = _read_and_write_routes(app)
     # These two family-4 reads describe the instance. Neither reads inventory.
     instance = {("GET", "/meta"), ("GET", "/settings")}
-    assert {tag for key, tags in routes.items() if key not in instance for tag in tags} == (
-        registry._COLLECTION_TAGS
-    )
+    assert {
+        tag
+        for key, tags in routes.items()
+        if key not in instance and key != ("PATCH", "/asset-tag-settings")
+        for tag in tags
+    } == (registry._COLLECTION_TAGS)
     from app.services import visibility
 
     original = visibility.visible
@@ -492,6 +495,31 @@ async def test_every_registered_inventory_read_is_scoped_and_writes_take_the_gat
             detail = path + "/{record_id}"
             await drive("GET", detail, record_id=row["id"])
             await drive("PATCH", detail, dict(name="Fixed", reason="Typo"), record_id=row["id"])
+        config = await drive("GET", "/asset-tag-settings")
+        await drive(
+            "PATCH",
+            "/asset-tag-settings",
+            dict(
+                asset_tag_prefix="LAB",
+                section=dict(
+                    section_id=config["sections"][0]["section_id"], asset_tags_in_use=True
+                ),
+            ),
+        )
+        item = await drive(
+            "POST",
+            "/items",
+            dict(
+                form="device", stage="ordered", product_id=ids["products"], place_id=ids["places"]
+            ),
+        )
+        await drive("GET", "/items/{record_id}", record_id=item["asset_tag"])
+        await drive(
+            "PATCH",
+            "/items/{record_id}",
+            dict(stage="in_hand", asset_tag="Label", place_id=None),
+            record_id=item["asset_tag"],
+        )
     finally:
         event.remove(engine, "before_cursor_execute", observe)
     assert seen == routes.keys()

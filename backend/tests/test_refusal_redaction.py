@@ -359,6 +359,57 @@ INVENTORY["POST", "/product-fields"] = Reads(
     },
     state="signed in",
 )
+_ITEM = dict(
+    stage="in_hand",
+    condition="unknown",
+    disposition=None,
+    name="Label",
+    serial=None,
+    product_id=None,
+    category_id=None,
+    unit_count=1,
+    notes=None,
+    last_verified_on=None,
+    original_purchase_on=None,
+    original_purchase_on_latest=None,
+    manufactured_on=None,
+    manufactured_on_latest=None,
+    occurred_at=None,
+    occurred_at_latest=None,
+    asset_tag=None,
+    place_id=None,
+    position=None,
+)
+INVENTORY["POST", "/items"] = Reads(
+    body=dict(
+        _ITEM,
+        form="device",
+        section_id=None,
+        owner_id=None,
+        assignee_person_id=None,
+        assignee_place_id=None,
+    ),
+    state="signed in",
+)
+INVENTORY["GET", "/items/{record_id}"] = Reads(path=("record_id",))
+INVENTORY["PATCH", "/items/{record_id}"] = Reads(
+    body=dict(_ITEM, reason="Corrected", rename=None), path=("record_id",), state="signed in"
+)
+INVENTORY["GET", "/asset-tag-settings"] = NOTHING
+INVENTORY["PATCH", "/asset-tag-settings"] = Reads(
+    body=dict(
+        asset_tag_prefix="LAB",
+        asset_tag_auto=True,
+        asset_tag_next=2,
+        asset_tag_digits=5,
+        asset_tags_systems=True,
+        asset_tags_parts=False,
+        asset_tags_accessories=False,
+        asset_tags_expansions=False,
+        section=None,
+    ),
+    state="signed in",
+)
 BODY_ROUTES = [
     (method, path, reads) for (method, path), reads in INVENTORY.items() if reads.body is not None
 ]
@@ -483,11 +534,11 @@ def test_the_inventory_is_the_route_table_in_oidc_mode():
 
 def test_the_inventory_drives_every_state():
     """Counted off the literal, so no mutant can empty a parametrize below."""
-    assert len(INVENTORY) == 52
-    assert len(BODY_ROUTES) == 18
+    assert len(INVENTORY) == 57
+    assert len(BODY_ROUTES) == 21
     assert {reads.state for _, _, reads in BODY_ROUTES} == set(STATES)
-    assert len(PLACEMENTS) == 121
-    assert len(VALID_PLACEMENTS) == 85 * len(SHAPE_VALUES) + 16
+    assert len(PLACEMENTS) == 181
+    assert len(VALID_PLACEMENTS) == 139 * len(SHAPE_VALUES) + 16
 
 
 def _probe_app(kind: str) -> tuple[FastAPI, dict[tuple[str, str], Reads]]:

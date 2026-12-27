@@ -13278,6 +13278,96 @@ CASES += [
     ),
 ]
 
+# Direct entry (#259). Keep the two clocks and the independent invariants separate.
+_ITEMS259 = ROOT / "app/services/items.py"
+_TAGS259 = ROOT / "app/services/asset_tags.py"
+_OP259 = ROOT / "app/services/operations.py"
+CASES += [
+    ("item259-" + label, source, anchor, replacement, test, (f"tests/test_items.py::{test}",))
+    for label, source, anchor, replacement, test in (
+        (
+            "gate",
+            _OP259,
+            "await acquire_write_gate(session, tenant_id=principal.tenant_id)",
+            "pass",
+            "test_concurrent_tags",
+        ),
+        (
+            "counter",
+            _TAGS259,
+            "asset_tag_next=number + 1",
+            "asset_tag_next=number + 2",
+            "test_concurrent_tags",
+        ),
+        (
+            "retired",
+            _TAGS259,
+            'if tag.state == "reserved":',
+            'if tag.state != "assigned":',
+            "test_ledger",
+        ),
+        (
+            "category",
+            _TAGS259,
+            "return category.asset_tags_in_use",
+            "return section.asset_tags_in_use",
+            "test_tag_policy",
+        ),
+        (
+            "ownership",
+            _ITEMS259,
+            "await op.insert(Ownership, item_id=item.id, person_id=owner, "
+            "opened_event_id=event.id)",
+            "pass",
+            "test_item_forms",
+        ),
+        (
+            "s11",
+            _ITEMS259,
+            'and host.stage != "disposed" and primary is None:',
+            "and False:",
+            "test_s11_on_stage_change",
+        ),
+        (
+            "occurred",
+            _OP259,
+            "occurred_at=when.earliest,",
+            "occurred_at=date(2019, 1, 1),",
+            "test_event_dates",
+        ),
+        (
+            "recorded",
+            _OP259,
+            "occurred_precision=when.precision,",
+            'occurred_precision=when.precision, recorded_at=__import__("datetime").datetime('
+            '2000, 1, 1, tzinfo=__import__("datetime").UTC),',
+            "test_event_dates",
+        ),
+        (
+            "s2",
+            _ITEMS259,
+            "if (await root(op.session, op.principal, item)).id != item.id:",
+            "if False:",
+            "test_installed_place",
+        ),
+        (
+            "s14",
+            _ITEMS259,
+            "when.latest < opening.occurred_at",
+            "False",
+            "test_placement_intervals",
+        ),
+        (
+            "first-entry",
+            _ITEMS259,
+            "key in values and getattr(item, key) is not None "
+            "and getattr(item, key) != values[key]",
+            "key in values and getattr(item, key) != values[key]",
+            "test_item_corrections",
+        ),
+    )
+]
+
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.
 TEST_FILES = ["tests"]
