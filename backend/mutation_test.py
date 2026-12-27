@@ -13278,6 +13278,201 @@ CASES += [
     ),
 ]
 
+# Direct entry (#259). Keep the two clocks and the independent invariants separate.
+_ITEMS259 = ROOT / "app/services/items.py"
+_TAGS259 = ROOT / "app/services/asset_tags.py"
+_OP259 = ROOT / "app/services/operations.py"
+CASES += [
+    ("item259-" + label, source, anchor, replacement, test, (f"tests/test_items.py::{test}",))
+    for label, source, anchor, replacement, test in (
+        (
+            "gate",
+            _OP259,
+            "await acquire_write_gate(session, tenant_id=principal.tenant_id)",
+            "pass",
+            "test_concurrent_tags",
+        ),
+        (
+            "counter",
+            _TAGS259,
+            "asset_tag_next=number + 1",
+            "asset_tag_next=number + 2",
+            "test_concurrent_tags",
+        ),
+        (
+            "retired",
+            _TAGS259,
+            'if tag.state == "reserved":',
+            'if tag.state != "assigned":',
+            "test_ledger",
+        ),
+        (
+            "category",
+            _TAGS259,
+            "return category.asset_tags_in_use",
+            "return section.asset_tags_in_use",
+            "test_tag_policy",
+        ),
+        (
+            "ownership",
+            _ITEMS259,
+            "await op.insert(Ownership, item_id=item.id, person_id=owner, "
+            "opened_event_id=event.id)",
+            "pass",
+            "test_item_forms",
+        ),
+        (
+            "s11",
+            _ITEMS259,
+            'and host.stage != "disposed" and primary is None:',
+            "and False:",
+            "test_s11_on_stage_change",
+        ),
+        (
+            "occurred",
+            _OP259,
+            "occurred_at=when.earliest,",
+            "occurred_at=date(2019, 1, 1),",
+            "test_event_dates",
+        ),
+        (
+            "recorded",
+            _OP259,
+            "occurred_precision=when.precision,",
+            'occurred_precision=when.precision, recorded_at=__import__("datetime").datetime('
+            '2000, 1, 1, tzinfo=__import__("datetime").UTC),',
+            "test_event_dates",
+        ),
+        (
+            "s2",
+            _ITEMS259,
+            "if (await root(op.session, op.principal, item)).id != item.id:",
+            "if False:",
+            "test_installed_place",
+        ),
+        (
+            "s14",
+            _ITEMS259,
+            "when.latest < opening.occurred_at",
+            "False",
+            "test_placement_intervals",
+        ),
+        (
+            "rename",
+            _ITEMS259,
+            "_check_rename(payload)",
+            "pass",
+            "test_rename_needs_a_new_name",
+        ),
+        (
+            "uuid",
+            _TAGS259,
+            'if _ID.fullmatch(first.ljust(36, "0")):',
+            "if False:",
+            "test_tag_sequence_avoids_uuids",
+        ),
+        (
+            "uuid-growth",
+            _TAGS259,
+            'if _ID.fullmatch(first.ljust(36, "0")):',
+            "if _ID.fullmatch(first):",
+            "test_tag_sequence_avoids_uuids",
+        ),
+        (
+            "verification-clear",
+            _ITEMS259,
+            "day is None or (item.last_verified_on and day < item.last_verified_on)",
+            "day is not None and item.last_verified_on and day < item.last_verified_on",
+            "test_verification_cannot_go_back",
+        ),
+        (
+            "verification-earlier",
+            _ITEMS259,
+            "day is None or (item.last_verified_on and day < item.last_verified_on)",
+            "day is None",
+            "test_verification_cannot_go_back",
+        ),
+        (
+            "condition-unknown",
+            _ITEMS259,
+            'if field == "condition" and old is None and new == "unknown":',
+            "if False:",
+            "test_initial_unknown_is_not_an_observation",
+        ),
+        (
+            "condition-known",
+            _ITEMS259,
+            'if field == "condition" and old is None and new == "unknown":',
+            'if field == "condition" and old is None:',
+            "test_event_dates",
+        ),
+        (
+            "own-case",
+            _TAGS259,
+            "match and old and match.id == old.id",
+            "match and old and tag == old.tag",
+            "test_own_tag_case",
+        ),
+        (
+            "ascii-alphabet",
+            _TAGS259,
+            "not value.isascii() or not value.isprintable()",
+            "not value.isprintable()",
+            "test_printable_ascii",
+        ),
+        (
+            "ascii-label",
+            _TAGS259,
+            '_segment(payload.asset_tag, "asset_tag")',
+            "payload.asset_tag",
+            "test_printable_ascii",
+        ),
+        (
+            "ascii-prefix",
+            _TAGS259,
+            '_segment(values["asset_tag_prefix"], "asset_tag_prefix")',
+            'values["asset_tag_prefix"]',
+            "test_printable_ascii",
+        ),
+        (
+            "ascii-resolve",
+            _TAGS259,
+            "if not reference.isascii():",
+            "if False:",
+            "test_non_ascii_reference_is_missing",
+        ),
+        (
+            "ascii-composed",
+            _TAGS259,
+            'tag = _segment(tag, "asset_tag")',
+            "pass",
+            "test_composed_tag_is_checked",
+        ),
+        (
+            "ascii-label-strip",
+            ROOT / "app/schemas/items.py",
+            "strip_whitespace=False, max_length=200",
+            "strip_whitespace=True, max_length=200",
+            "test_printable_ascii",
+        ),
+        (
+            "ascii-prefix-strip",
+            ROOT / "app/schemas/items.py",
+            "strip_whitespace=False, max_length=180",
+            "strip_whitespace=True, max_length=180",
+            "test_printable_ascii",
+        ),
+        (
+            "first-entry",
+            _ITEMS259,
+            "key in values and getattr(item, key) is not None "
+            "and getattr(item, key) != values[key]",
+            "key in values and getattr(item, key) != values[key]",
+            "test_item_corrections",
+        ),
+    )
+]
+
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.
 TEST_FILES = ["tests"]

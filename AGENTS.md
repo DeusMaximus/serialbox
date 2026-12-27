@@ -14,7 +14,8 @@ the whole thing ships as Docker images run with Compose. MIT licensed.
 
 **M1a is in progress.** Milestone M0 created the
 codebase: sign-in, tokens, the MCP endpoint, settings, every table in `docs/schema.md`,
-the packaged stack and CI. M0 is closed (2026-12-27). Reference records have a REST API (#258).
+the packaged stack and CI. M0 is closed (2026-12-27). Reference records (#258)
+and items with asset tags (#259) have a REST API.
 M1 builds the inventory in four slices (`docs/m1.md`), and the first slice, M1a, is the first alpha.
 The repository is public and has no release.
 
@@ -128,6 +129,8 @@ mechanism.
    unknown identity fact is an ordinary audited update. Changing or clearing a
    recorded identity fact uses `audit_log.amended` with both images (#258).
    (brief → *Rules*, 4; *Data entry through MCP*.)
+   A verification date can advance. Taking one back needs a correction to the
+   event, never a plain edit to the date (#259).
    *Prevents:* a delete that orphans history; a correction that reads as something
    that happened to the hardware.
 5. **Every event has two dates:** when it happened (`occurred_at`: exact,
@@ -138,6 +141,7 @@ mechanism.
 6. **Unknown is not zero.** An unknown cost isn't 0, unknown coverage isn't
    expired coverage, and missing telemetry isn't healthy telemetry. (brief →
    *Rules*, 6.)
+   An unknown initial condition writes no observation (#259).
    *Prevents:* a default that turns "nobody recorded it" into a fact: a total that
    looks complete, an expiry badge on coverage nobody entered.
 7. **Money is stored once, as entered.** Amounts are integer minor units with an
@@ -236,7 +240,9 @@ mechanism.
     confirmed changeset created, the changeset. The audit log records who changed a
     record. Domain events record what happened to the hardware. They are separate
     tables, and neither stands in for the other. Call `audit_log.record` once for all
-    tenant rows in an operation (#258). A write path with no audit row is a
+    tenant rows in an operation (#258). For item writes, start one `Operation` before
+    the first deciding read, write events through its `event` method, and call its
+    `record` once before the caller commits (#259). A write path with no audit row is a
     defect. Where a write is recorded depends on what it writes, permanently: a write
     to a tenant-owned record is in the audit log (`audit_log`, which revision 001
     creates), and a write to a sign-in table or to instance settings (claims,
@@ -819,6 +825,8 @@ don't design around it.
   `changeset_id` (there are no `draft_…` duplicates), and a tool that creates records
   always requires one. An asset tag or an external reference is accepted anywhere an
   ID is, resolved within the caller's tenant. (brief → *MCP interface*.)
+  Tags and their prefix use printable ASCII. Compare through the ledger, including
+  for a case-only edit, which preserves the original spelling (#259).
 - **Scheduled backups of the database and attachments are part of the product,** with
   a documented, tested restore. A sibling project had only a manual download, was
   never actually backed up, and was lost with a failed drive. (brief → *Deployment

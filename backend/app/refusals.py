@@ -89,6 +89,16 @@ UNRECOGNISED_VERSION = "unrecognised"
 
 # --- registered rules ---------------------------------------------------------------
 
+#: Fixed service refusals under record.invalid. These depend on stored state or
+#: the final label and do not add request-validator types to RULES.
+ITEM_RULES: Mapping[str, str] = MappingProxyType(
+    {
+        "last_verified_on": "last_verified_on cannot be cleared or moved to an earlier day.",
+        "asset_tag": "asset_tag must use printable ASCII without path separators.",
+        "asset_tag_prefix": "asset_tag_prefix must use printable ASCII without path separators.",
+    }
+)
+
 
 @dataclass(frozen=True)
 class Rule:

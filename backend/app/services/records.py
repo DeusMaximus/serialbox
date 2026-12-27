@@ -44,11 +44,20 @@ _TABLES = {
     schema.NewField: Field,
 }
 _IDENTITY = {"name", "kind", "model_number", "manufacturer_party_id", "slot_type"}
-_REQUIRED = {"name", "rename", "kind", "sort_order", "archived", "key", "label", "description"}
+_REQUIRED = {"name", "kind", "sort_order", "archived", "key", "label", "description"}
 
 
 def _invalid(field: str, detail: str) -> Never:
     raise InvalidInputError(detail, code=error_codes.RECORD_INVALID, params={"field": field})
+
+
+def _check_rename(payload):
+    """Only a new name can bypass the identity correction path."""
+    if "rename" in payload.model_fields_set:
+        if not payload.rename:
+            _invalid("rename", "rename cannot be blank or null.")
+        if "name" in payload.model_fields_set:
+            _invalid("rename", "Supply either name for a correction or rename for a new name.")
 
 
 def _missing(field: str) -> Never:
@@ -302,8 +311,7 @@ async def write(
     for field in _REQUIRED.intersection(values):
         if values[field] is None:
             _invalid(field, f"{field} cannot be blank or null.")
-    if "name" in values and "rename" in values:
-        _invalid("rename", "Supply either name for a correction or rename for a new name.")
+    _check_rename(payload)
     await _prepare(session, principal, model, row, values)
     correction = row is not None and any(
         getattr(row, field) is not None and getattr(row, field) != values[field]

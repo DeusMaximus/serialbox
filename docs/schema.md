@@ -1540,7 +1540,7 @@ Keys and constraints, beyond the standard ones:
 - `ck_asset_tags_reserved_by_changeset`: `(state = 'reserved') = (changeset_id IS NOT NULL)`. A reservation belongs to a draft, and only a reservation does.
 - `ck_asset_tags_reserved_has_no_item`: `(state = 'reserved') = (item_id IS NULL)`. A reservation has no item yet. An assigned or retired tag has one.
 - `ck_asset_tags_reserved_local_id`: `(state = 'reserved') = (changeset_local_id IS NOT NULL)`. A reservation names the draft record it is for.
-- `ck_asset_tags_reserved_is_explicit`: `state <> 'reserved' OR origin = 'explicit'`. Only an explicit tag is reserved. An auto-increment tag does not exist until confirm.
+- `ck_asset_tags_reserved_is_explicit`: `state <> 'reserved' OR origin = 'explicit'`. Only an explicit tag is reserved. A draft gets an auto-increment tag only at confirm.
 - `ck_asset_tags_retired_has_time`: `(state = 'retired') = (retired_at IS NOT NULL)`. A retired tag says when.
 
 Indexes: `ix_asset_tags_changeset_id` (`tenant_id`, `changeset_id`).
@@ -1548,8 +1548,8 @@ Indexes: `ix_asset_tags_changeset_id` (`tenant_id`, `changeset_id`).
 ### Asset tags
 
 The brief asks for a per-tenant counter, tags that are never reused, auto-increment
-tags allocated only on confirm, and "a small reservation table" for explicit tags that
-drafts hold. This design uses **one table for both the live tags and the
+tags for drafts allocated only on confirm, and "a small reservation table" for
+explicit tags that drafts hold. This design uses **one table for both the live tags and the
 reservations**, so one unique index, `uq_asset_tags_tag`, does all of it:
 
 - two drafts cannot both hold `LAB00034`: the second insert is refused;
@@ -1580,6 +1580,9 @@ reserved row has no item to lead to. Resolving a tag that is only reserved answe
   `tenant_settings.asset_tag_next`, formats it with the prefix and the zero-fill,
   skips any number whose tag already has a row, inserts the `assigned` row and writes
   the next number back. A discarded draft never held a number.
+- **By auto-increment, through the interface** (#259). A direct creation has no
+  draft. The same allocation runs under the write gate in the creating transaction,
+  so a refused creation consumes no number.
 - **Explicitly, on a live item** through the interface: the same insert, as `assigned`.
 - **Changing an item's tag** retires the old row and assigns a new one.
 
@@ -1588,6 +1591,17 @@ the draft in a transaction that is rolled back, and a sequence does not roll bac
 every preview would burn numbers.
 
 Tags compare without case, so `lab00019` typed by hand finds `LAB00019`.
+Submitting the current tag with different capitalisation leaves the original
+label and its ledger row unchanged.
+
+**Label text (#259).** A tag is an identifier for a printed label, barcode or
+URL. A writer accepts only printable ASCII (U+0020 through U+007E) for a tag
+or the tenant's auto-increment prefix. It trims outer spaces and keeps interior
+spaces. Neither value may contain a slash or backslash, be a dot segment
+(`.` or `..`) or be a canonical hyphenated UUID. The limits are 200 characters
+for a label and 180 for a prefix. The same label check applies to an allocated
+tag, including when a section or category enables tags. A non-ASCII reference
+resolves to nothing. Names and notes remain Unicode.
 
 ### Which kinds use tags
 
