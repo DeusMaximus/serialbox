@@ -199,6 +199,8 @@ VOCABULARIES["correctable_tables"] = (
     "places",
     "parties",
     "products",
+    "categories",
+    "product_slots",
 )
 
 

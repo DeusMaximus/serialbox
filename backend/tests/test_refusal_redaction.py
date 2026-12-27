@@ -312,6 +312,53 @@ INVENTORY: dict[tuple[str, str], Reads] = {
     ("HEAD", "/.well-known/oauth-protected-resource/mcp/"): PROTOCOL,
     ("OPTIONS", "/.well-known/oauth-protected-resource/mcp/"): PROTOCOL,
 }
+# Each request has a valid control. For an edit, create its target in that request's
+# own database. Name and rename are mutually exclusive, exercised separately below.
+_PAGE = ("offset", "limit", "include_archived")
+_PRODUCT = {
+    "manufacturer_party_id": None,
+    "model_number": "model",
+    "default_category_id": None,
+    "end_of_life_on": None,
+    "end_of_life_on_latest": None,
+    "notes": None,
+    "specifications": [],
+}
+_REFERENCE_INPUTS = {
+    "/people": ({"notes": None}, {"notes": None, "membership_id": None}),
+    "/places": ({"kind": "room", "parent_id": None, "notes": None},) * 2,
+    "/parties": ({"url": None, "notes": None},) * 2,
+    "/categories": ({"section_id": None, "asset_tags_in_use": None}, {"asset_tags_in_use": False}),
+    "/products": (_PRODUCT, _PRODUCT),
+    "/product-slots": (
+        {"product_id": None, "slot_type": None, "sort_order": 0},
+        {"slot_type": None, "sort_order": 1},
+    ),
+}
+for _path, (_new, _patch) in _REFERENCE_INPUTS.items():
+    _detail = _path + "/{record_id}"
+    INVENTORY["GET", _path] = Reads(
+        query=_PAGE + (("product_id",) if _path == "/product-slots" else ())
+    )
+    INVENTORY["GET", _detail] = Reads(path=("record_id",))
+    INVENTORY["POST", _path] = Reads(body={"name": "First", **_new}, state="signed in")
+    INVENTORY["PATCH", _detail] = Reads(
+        body={"name": "Corrected", "rename": None, "reason": "Typo", "archived": False, **_patch},
+        path=("record_id",),
+        state="signed in",
+    )
+INVENTORY["GET", "/product-fields"] = Reads(query=_PAGE)
+INVENTORY["POST", "/product-fields"] = Reads(
+    body={
+        "key": "size",
+        "label": "Size",
+        "description": "Size in units",
+        "data_type": "number",
+        "options": None,
+        "unit": "mm",
+    },
+    state="signed in",
+)
 BODY_ROUTES = [
     (method, path, reads) for (method, path), reads in INVENTORY.items() if reads.body is not None
 ]
@@ -436,11 +483,11 @@ def test_the_inventory_is_the_route_table_in_oidc_mode():
 
 def test_the_inventory_drives_every_state():
     """Counted off the literal, so no mutant can empty a parametrize below."""
-    assert len(INVENTORY) == 26
-    assert len(BODY_ROUTES) == 5
+    assert len(INVENTORY) == 52
+    assert len(BODY_ROUTES) == 18
     assert {reads.state for _, _, reads in BODY_ROUTES} == set(STATES)
-    assert len(PLACEMENTS) == 24
-    assert len(VALID_PLACEMENTS) == 14 * len(SHAPE_VALUES) + 9
+    assert len(PLACEMENTS) == 121
+    assert len(VALID_PLACEMENTS) == 85 * len(SHAPE_VALUES) + 16
 
 
 def _probe_app(kind: str) -> tuple[FastAPI, dict[tuple[str, str], Reads]]:
@@ -568,7 +615,9 @@ async def _check_reads(
     bodiless = _bodiless(inventory)
     with _watching(monkeypatch) as (ran, read):
         for method, path in bodiless:
-            url = path.replace("{token_id}", str(uuid.uuid4()))
+            url = path.replace("{token_id}", str(uuid.uuid4())).replace(
+                "{record_id}", str(uuid.uuid4())
+            )
             for body in BODY_ENCODINGS:
                 await client.request(method, url, **body, headers=origin)
     readers = sorted(key for key in bodiless if endpoints[key] in read)
@@ -631,7 +680,8 @@ async def test_no_shape_in_any_field_is_echoed(http_client, admin, method, path,
                 body = {"surprise": shape}
             else:
                 body = {placement: shape}
-            resp = await http_client.request(method, path, json=body, headers=ORIGIN)
+            url = path.replace("{record_id}", str(uuid.uuid4()))
+            resp = await http_client.request(method, url, json=body, headers=ORIGIN)
             assert 400 <= resp.status_code < 500, f"{name}: {resp.status_code} {resp.text[:300]}"
             assert not _echoes(resp.text), f"{name}: {resp.text[:400]}"
     assert not [line for line in lines if _echoes(line)]
@@ -707,7 +757,9 @@ async def _in_state(state: str) -> AsyncIterator[tuple[AsyncClient, str, dict]]:
         return
     if state == "signed in":
         principal_id, tenant_id = await claim_principal()
-        principal = administrator(principal_id=principal_id, tenant_id=tenant_id)
+        principal = administrator(
+            principal_id=principal_id, tenant_id=tenant_id, subject=str(uuid.uuid4())
+        )
         setattr(app.state, INJECTED_PRINCIPAL_ATTR, principal)
     else:
         delattr(app.state, INJECTED_PRINCIPAL_ATTR)  # a real anonymous browser
@@ -733,13 +785,34 @@ def _valid_body(reads: Reads, token: str) -> dict[str, Any]:
     return {field: token if value == ISSUED else value for field, value in reads.body.items()}
 
 
+async def _target(client, origin, path, body, field=None):
+    if path.startswith("/product-slots"):
+        product = await client.post("/products", json={"name": "Model"}, headers=origin)
+        assert product.status_code == 201, product.text
+        product_id = product.json()["id"]
+        if path == "/product-slots":
+            body["product_id"] = product_id
+    if "{record_id}" in path:
+        collection = path.split("/{")[0]
+        initial = dict(INVENTORY["POST", collection].body)
+        if collection == "/product-slots":
+            initial["product_id"] = product_id
+        created = await client.post(collection, json=initial, headers=origin)
+        assert created.status_code == 201, created.text
+        path = path.replace("{record_id}", created.json()["id"])
+        body.pop("name" if field == "rename" else "rename")
+    return path
+
+
 @pytest.mark.parametrize(("method", "path"), [(m, p) for m, p, _ in BODY_ROUTES])
 async def test_the_inventory_s_valid_body_is_accepted(method, path):
     """The control: the rest of each placement's request is valid, so a refusal there is
     the placed field's."""
     reads = INVENTORY[(method, path)]
     async with _in_state(reads.state) as (client, token, origin):
-        resp = await client.request(method, path, json=_valid_body(reads, token), headers=origin)
+        body = _valid_body(reads, token)
+        url = await _target(client, origin, path, body)
+        resp = await client.request(method, url, json=body, headers=origin)
     assert 200 <= resp.status_code < 300, resp.text[:300]
 
 
@@ -750,8 +823,10 @@ async def test_no_shape_in_an_otherwise_valid_request_is_echoed(method, path, fi
     reads = INVENTORY[(method, path)]
     with _every_log_line() as lines:
         async with _in_state(reads.state) as (client, token, origin):
-            body = {**_valid_body(reads, token), field: value}
-            resp = await client.request(method, path, json=body, headers=origin)
+            body = _valid_body(reads, token)
+            url = await _target(client, origin, path, body, field)
+            body[field] = value
+            resp = await client.request(method, url, json=body, headers=origin)
     assert resp.status_code < 500, resp.text[:300]
     if resp.status_code >= 400:
         assert not _echoes(resp.text), resp.text[:400]

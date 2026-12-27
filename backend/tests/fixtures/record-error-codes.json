@@ -1,0 +1,8 @@
+{
+  "note": "Until the reference screens (#263) move these to the shared fixture and catalogue.",
+  "codes": {
+    "record.conflict": {"params": ["field"]},
+    "record.invalid": {"params": ["field"]},
+    "record.missing": {"params": ["field"]}
+  }
+}

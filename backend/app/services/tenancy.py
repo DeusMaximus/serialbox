@@ -39,9 +39,10 @@ from sqlalchemy import exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import error_codes
+from app.auth import Principal
 from app.exceptions import InvalidInputError
 from app.models import Membership, Person, PrincipalRecord, Role, Tenant, TenantSettings
-from app.services import audit_log
+from app.services import audit_log, visibility
 
 #: A sign-in name: what local password sign-in names a principal by. Short,
 #: case-insensitive (stored lowercased), and from a small alphabet so it reads
@@ -210,16 +211,28 @@ def person_name(*, role: Role, login_name: str | None, display_name: str | None)
     return display_name or login_name or UNNAMED_PERSON[role]
 
 
-async def memberships_without_a_person(session: AsyncSession, tenant_id: uuid.UUID) -> int:
+async def memberships_without_a_person(
+    session: AsyncSession, tenant_id: uuid.UUID, *, principal: Principal | None = None
+) -> int:
     """Invariant S12's query in `tenant_id`: how many of its memberships have no person
     who is not archived (`docs/schema.md` → *What breaks each one*)."""
-    linked = exists().where(
+    # Claims have no principal yet. A signed-in inventory writer uses the same
+    # predicate on the rows the visibility rule gives it.
+    memberships = (
+        select(Membership) if principal is None else visibility.visible(principal, Membership)
+    )
+    people = select(Person) if principal is None else visibility.visible(principal, Person)
+    linked = people.where(
         Person.tenant_id == Membership.tenant_id,
         Person.membership_id == Membership.id,
         Person.archived_at.is_(None),
-    )
+    ).exists()
     return (
-        await session.scalar(select(func.count()).where(Membership.tenant_id == tenant_id, ~linked))
+        await session.scalar(
+            memberships.with_only_columns(func.count(), maintain_column_froms=True).where(
+                Membership.tenant_id == tenant_id, ~linked
+            )
+        )
     ) or 0
 
 

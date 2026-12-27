@@ -44,15 +44,21 @@ from app.services.instance_settings import DEFAULTS as _SETTINGS_DEFAULTS  # noq
 #: Deleted rather than truncated. A `TRUNCATE … CASCADE` of `principal` now cascades
 #: through every table revision 001 keys to a principal or a membership (`people`,
 #: `changesets`, `audit_log` and what hangs off them), about forty tables, on every test,
-#: which cost the suite about half its run time again. No test leaves a row in those
-#: tables (revision 001's tests roll back) but the person a membership is created with
-#: (#26), deleted below, so a plain delete suffices, and one that ever does fails here
-#: loudly on the foreign key instead of being wiped unseen.
+#: which cost the suite about half its run time again.
+#: Inventory writes (#258) are removed in foreign key order too.
 _CLEANUP = (
     # A first claim writes three audit rows, about the tenant's settings (#58), the
-    # membership (#70) and its person (#26), and they name the principal. No test leaves
-    # any other.
+    # membership (#70) and its person (#26), and they name the principal.
     "DELETE FROM audit_log",
+    "DELETE FROM corrections",
+    "DELETE FROM product_field_values",
+    "DELETE FROM fields",
+    "DELETE FROM product_slots",
+    "DELETE FROM products",
+    "DELETE FROM parties",
+    "DELETE FROM categories",
+    "DELETE FROM places",
+    "DELETE FROM sections WHERE tenant_id IN (SELECT id FROM tenant WHERE NOT is_default)",
     "DELETE FROM security_event",
     "DELETE FROM session",
     "DELETE FROM personal_access_token",
@@ -264,6 +270,11 @@ def apply_migrations():
     cfg = Config("alembic.ini")
     event.listen(Pool, "connect", _refuse_where_alembic_connects)
     try:
+        # An interrupted test can leave committed rows that rightly stop a
+        # downgrade (002, 003, 004). Bring even a fresh database to the schema
+        # the guarded cleanup expects. Still exercise both directions in full.
+        command.upgrade(cfg, "head")
+        asyncio.run(_clean_tables())
         command.downgrade(cfg, "base")
         command.upgrade(cfg, "head")
     finally:
@@ -273,6 +284,10 @@ def apply_migrations():
 @pytest.fixture(autouse=True)
 async def clean_tables(apply_migrations):
     yield
+    await _clean_tables()
+
+
+async def _clean_tables():
     refuse_a_moved_engine()
     async with get_sessionmaker()() as session:
         if not _reaches_the_chosen(await session.scalar(text(_CONNECTED_TO))):

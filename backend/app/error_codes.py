@@ -13,9 +13,16 @@ falls back to the English `detail` for codes it doesn't know. The list below is
 mirrored in `frontend/src/lib/__fixtures__/api-error-codes.json` together with
 each code's guaranteed params; `tests/test_error_envelope.py` holds this module
 and that fixture together, and the frontend catalogue suite holds the
-translations to the fixture. Adding a code = a constant here + a fixture entry
-+ an `api.*` catalogue entry.
+translations to the fixture. The inventory API precedes its screens (#263). Its codes are
+pinned in tests/fixtures/record-error-codes.json until the screens move them
+to the shared fixture with their catalogue entries.
 """
+
+# --- reference records (#258) ------------------------------------------------
+RECORD_MISSING = "record.missing"
+RECORD_CONFLICT = "record.conflict"
+RECORD_INVALID = "record.invalid"
+
 
 # --- invalid input (422) ---------------------------------------------------
 NAME_BLANK = "name.blank"

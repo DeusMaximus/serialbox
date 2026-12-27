@@ -8,7 +8,7 @@ the *additive* half and the registries that keep the two sides honest:
 - the wire matrix: one endpoint per exception class + the FastAPI 422, each
   asserting the full body (which also pins the envelope's key set), the exact
   code, and params equal to the fixture's declaration for that code;
-- the registry: `app/error_codes.py` == the shared fixture
+- the registry: `app/error_codes.py` == the union of the inventory and shared fixtures
   `frontend/src/lib/__fixtures__/api-error-codes.json` (the catalogue suite
   reads the same file from its side);
 - code shape: exactly two snake_case segments, because the catalogue key is
@@ -37,7 +37,11 @@ from app.mcp import mcp
 _FIXTURE_PATH = (
     Path(__file__).resolve().parents[2] / "frontend/src/lib/__fixtures__/api-error-codes.json"
 )
-_FIXTURE = json.loads(_FIXTURE_PATH.read_text(encoding="utf-8"))["codes"]
+_SHARED = json.loads(_FIXTURE_PATH.read_text(encoding="utf-8"))["codes"]
+_INVENTORY = json.loads(
+    (Path(__file__).parent / "fixtures/record-error-codes.json").read_text(encoding="utf-8")
+)["codes"]
+_FIXTURE = {**_SHARED, **_INVENTORY}
 
 # i18next's plural suffixes — a code leaf ending in one would collide with the
 # catalogue's plural handling for its own `api.*` entry.
@@ -48,6 +52,8 @@ _PLURAL_SUFFIXES = ("_zero", "_one", "_two", "_few", "_many", "_other")
 
 
 def test_fixture_and_module_hold_the_same_codes():
+    assert set(_INVENTORY) == {"record.conflict", "record.invalid", "record.missing"}
+    assert _INVENTORY.keys().isdisjoint(_SHARED)
     module = set(error_codes.all_codes())
     fixture = set(_FIXTURE)
     assert module == fixture, (

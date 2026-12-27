@@ -397,9 +397,8 @@ def iter_mounted_routes(app: FastAPI) -> Iterator[MountedRoute]:
 # unclassified.
 
 #: Routers whose GETs are inventory reads (family 4) and whose other verbs are
-#: inventory writes (family 5). Empty in the starter template (#2): M1's routers
-#: join it, or declare a family of their own here.
-_COLLECTION_TAGS: frozenset[str] = frozenset()
+#: inventory writes (family 5).
+_COLLECTION_TAGS: frozenset[str] = frozenset({"references"})
 
 _SAFE = frozenset({"GET", "HEAD"})
 

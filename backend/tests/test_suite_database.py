@@ -740,6 +740,48 @@ def test_an_ordinary_session_runs_on_the_database_it_chose(tmp_path, standin, gi
     assert asyncio.run(_exists(chosen))
 
 
+@pytest.mark.parametrize("leftover", ["category", "archived_slot", "categories", "product_slots"])
+def test_restart_after_committed_reference_write(tmp_path, standin, template, leftover):
+    """A test committed, then the session died before teardown. Each of these
+    states separately stops a real downgrade (002 or 004). Only the disposable
+    database may be cleaned, and it must still go all the way down and back up."""
+    asyncio.run(
+        _admin(f"CREATE DATABASE {_quoted(INNER.database)} TEMPLATE {_quoted(template.database)}")
+    )
+
+    async def leave_committed():
+        engine = create_async_engine(INNER, poolclass=NullPool)
+        try:
+            async with engine.begin() as conn:
+                rows = await Rows.default(conn)
+                if leftover == "category":
+                    await rows.add("categories")
+                elif leftover == "archived_slot":
+                    await rows.add("product_slots")
+                    await conn.execute(text("UPDATE product_slots SET archived_at = now()"))
+                else:
+                    await rows.add("corrections", entity_type=leftover)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(leave_committed())
+    before = asyncio.run(_snapshot(INNER))
+    run, output = _session(tmp_path, standin, module=None, test_database=INNER)
+    _left_alone(standin)
+    assert run.returncode == 0, output
+    assert "1 passed" in output
+    after = asyncio.run(_snapshot(INNER))
+    assert after["rows"]["alembic_version"] == before["rows"]["alembic_version"]
+
+    # A cleanup alone would remove the second tenant but leave the table in place.
+    def tenant_oid(snapshot):
+        return next(oid for name, oid, _ in snapshot["relations"] if name == "tenant")
+
+    assert tenant_oid(before) != tenant_oid(after)
+    for table in ("categories", "product_slots", "corrections"):
+        assert not after["rows"][table]
+
+
 async def test_this_session_writes_to_the_database_it_chose():
     """What the engine and the sessions reach is the database the conftest put in
     `DATABASE_URL`, asked of the database itself. Also the node an ordinary session
