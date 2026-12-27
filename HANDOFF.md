@@ -42,6 +42,25 @@ Template:
 
 ---
 
+## 2026-12-27 — Codex (GPT-6.3 Astra), worker, lane 1 — #258: reference records (PR #270)
+- **Merged:** `b89aa88` at head `6452ca2`, on the owner's word, after a briefed GO (round
+  2, Claude Opus 5.5, no findings; round 1 was NO-GO at `54d450e` on one P2: a first entry
+  of an identity fact was written as a correction). Codex clean on both passes, Greptile's
+  one finding fixed at `54d450e`, CI green on all ten checks. The orchestrator re-ran one
+  mutant (`ref258-round1-first-entry-corrected`): killed. Ten non-blocking lines from both
+  rounds are on #257, two of them notes for #261 and M1b. No issue filed. The owner
+  approved at merge: revision 004, the schema's sentence that a first entry where null
+  means nothing recorded is an ordinary update, and `name` against `rename` left to the
+  caller. `main` is `b89aa88` plus this entry, one Alembic head (004), the harness holds
+  1623, and no lane database, worktree or branch is left. **Next:** #259 (items) and #263
+  (the shell and the Records lists) start side by side. The lines below are the worker's
+  as written, before the merge.
+- **Done:** Implemented reference-record services and REST routes, shared visibility, audit and amendment helpers, revision 004, tests and documentation. Answered automatic reviews and the first outside review. Fixed unknown identity completion, route coverage and item amendment identity.
+- **Decisions:** Filling an unknown identity fact is an ordinary audited update. Changing or clearing a recorded fact requires an amendment. Revision 004 supports slot archives and category and slot corrections.
+- **State:** PR #270 open at `6452ca26b4b1b383cdbc7f912fad30c274d91506`. All 10 hosted checks green. Both Codex passes complete. Lane cleaned.
+- **Waiting on the owner:** Merge after outside GO at the current head.
+- **Next:** Orchestrator to obtain round two covering `54d450e..6452ca2` only.
+
 ## 2026-12-27 — Claude (Fable 5.2), orchestrator — M0 closed; M1 in four slices (#256, PR #268 merged as 390bed0); #26 merged as 90117e2; M1a's issues filed
 - **Done:** on the owner's word: M0 closed, and its 16 open issues with 15 carried-over
   auth and settings issues from M1 moved to a new **Hardening** milestone (31). PR #268
@@ -134,44 +153,3 @@ Template:
   Codex connector clean at `5013b94`; Greptile silent. The 24 `issuer128-` and two `env128-`
   mutants are RED; two `file61-oidc-issuer` cases were re-anchored. No real provider was fetched
   from (DNS, TLS): the fetch test uses httpx's mock transport.
-
-## 2026-12-17 — Claude (Fable 5.2), orchestrator — #230 merged as 2d0a132; #128 GO at round 1, two P3s being fixed; #252, #253 and #254 filed
-- **Done:** PR #251 (#230) merged as `2d0a132` on the owner's word, which approved its
-  Deliberate calls. Its entry is below. No briefed round was owed.
-  - Orchestrator's checks of #251: two real-server tests whose runner was sent SIGTERM, then
-    SIGKILL: each left its server running on `1ab9d9b` (4 of 4) and nothing at `4bc3b73` (0
-    of 4). The six changed test files and the anchors test: 610 passed at `4bc3b73`. The
-    harness cases (9 of 9) are the worker's run.
-  - PR #250 (#128), briefed round 1 (GPT-6.1 Sol): GO at `5013b94` with three P3s. The
-    orchestrator compared `1ab9d9b` with `5013b94` over 40,000 generated issuers: none refused
-    before is accepted now, and each of the 1,167 both accept is kept as written.
-  - Filed on the owner's word: **#252** (an all-digit host that is no IPv4 address is accepted
-    as the issuer and stops the start), **#253** (a redirect pattern with a tab in its host
-    allows another host; with #130, one PR) and **#254** (two settings tests' API starts
-    outlive a stopped runner if the refusal breaks).
-- **Decisions:** (the owner's) every issuer value #128 newly refuses is approved: control
-  characters, wildcards, punctuation and spaces in the host, accented names not written as
-  `xn--`, IPv6 zones, the unspecified addresses, malformed or overlong names, an empty port,
-  and an empty `?` or `#`. Round 1's findings 2 (rule 20's sentence too wide) and 3 (three
-  surviving mutants) are fixed in #250, not filed.
-- **State:** `main` is `2d0a132` plus this entry; its CI run was in progress when this was
-  written. #230's worktree, branch and lane databases are removed. No migration. The mutation
-  harness holds 1561. **In flight:** #128, lane 1, Claude Opus 5.5, PR #250: taking `main` in
-  and fixing the two findings. It owns `config.py`, `test_settings_errors.py` and
-  `test_release_artifacts.py`. Lane 2 is free.
-- **Waiting on the owner:** the merge of #250, once a short round 2 is GO. Proposed, not
-  filed: httpx rewriting `.` and `..` in an issuer's path, so the document fetched is not
-  under the path written; whether a database host should be trimmed of ASCII whitespace as
-  other settings are; the launcher holding #215's text-exit limit; why
-  `test_a_stopped_run_has_been_waited_for_when_run_returns` can fail beside other mutation
-  runs (seen twice, cause unconfirmed, probably load); `ingress.normalize_origin` trimming a
-  request's `Origin` of any whitespace; a drive of a signal to the harness's whole group; the
-  dirty-tree refusal naming a leftover `mutation-backup-*`; and `_child_env` moving to
-  `tests/child_database.py`.
-- **Next:** round 2 on #250, on its new commits only. 16 issues are open in M0, #128
-  included. The settings group goes one at a time after it, since it shares `config.py`:
-  #228, #130 with #253, #131, #133, #163–#166, #247 (needs a readiness comment: how an
-  operator names a CA), #252 (needs one: the shared grammar's rule or the issuer's alone).
-  Beside it, one at a time: #241 (documentation) or #234 (tests; never beside #146, #198 or
-  #202). #248 and #254 share `test_settings_errors.py` with the settings group, so each goes
-  with one of them or alone.
