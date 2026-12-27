@@ -41,6 +41,7 @@ PARTS: tuple[tuple[str, ...], ...] = (
     # 326s
     (
         "tests/test_access_logging.py",
+        "tests/test_acquisitions.py",
         "tests/test_auth_local.py",
         "tests/test_body_limits.py",
         "tests/test_error_envelope.py",

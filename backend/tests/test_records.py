@@ -520,6 +520,33 @@ async def test_every_registered_inventory_read_is_scoped_and_writes_take_the_gat
             dict(stage="in_hand", asset_tag="Label", place_id=None),
             record_id=item["asset_tag"],
         )
+        receipt = await drive(
+            "POST",
+            "/acquisitions",
+            dict(
+                kind="purchase",
+                currency="USD",
+                seller_party_id=ids["parties"],
+                lines=[dict(kind="item", amount="2", shares=[dict(item_id="Label")])],
+            ),
+        )
+        await drive("GET", "/acquisitions")
+        await drive("GET", "/acquisitions/{record_id}", record_id=receipt["id"])
+        await drive(
+            "PATCH",
+            "/acquisitions/{record_id}",
+            dict(
+                reason="Price",
+                lines=[
+                    dict(
+                        id=receipt["lines"][0]["id"],
+                        amount="3",
+                        shares=[dict(id=receipt["lines"][0]["shares"][0]["id"], allocated="3")],
+                    )
+                ],
+            ),
+            record_id=receipt["id"],
+        )
     finally:
         event.remove(engine, "before_cursor_execute", observe)
     assert seen == routes.keys()

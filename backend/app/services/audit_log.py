@@ -101,11 +101,15 @@ def _plain(value: Any) -> Any:
     return value
 
 
-def image(row: Any) -> dict[str, Any]:
+def image(row: Any, **extra: Any) -> dict[str, Any]:
     """A mapped row as an audit image: every column by its name, as JSON holds it.
     The caller refreshes the row first where the database fills a column in."""
-    return {
-        column.key: _plain(getattr(row, column.key)) for column in inspect(row).mapper.column_attrs
+    # A line or share takes its receipt currency with it. Never overwrite a column.
+    columns = inspect(row).mapper.column_attrs
+    if extra and set(extra).intersection(columns.keys()):
+        raise ValueError("Extra audit fields cannot replace stored columns")
+    return {key: _plain(value) for key, value in extra.items()} | {
+        column.key: _plain(getattr(row, column.key)) for column in columns
     }
 
 

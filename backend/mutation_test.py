@@ -13473,6 +13473,88 @@ CASES += [
     )
 ]
 
+# Receipt invariants and the distinct unknowns in the read path (#261).
+_RECEIPTS = ROOT / "app/services/acquisitions.py"
+_COSTS = ROOT / "app/services/costs.py"
+CASES += [
+    ("acq261-" + label, source, anchor, replacement, test, (f"tests/test_acquisitions.py::{test}",))
+    for label, source, anchor, replacement, test in (
+        ("s8-limit", _RECEIPTS, "sum(explicit) > amount", "False", "test_share_limits"),
+        (
+            "s8-unknown",
+            _RECEIPTS,
+            "amount is None or sum(explicit) > amount",
+            "amount is not None and sum(explicit) > amount",
+            "test_share_limits",
+        ),
+        (
+            "s8-edit",
+            _RECEIPTS,
+            "_check_shares(values, allocations)\n        for share in shares:",
+            "for share in shares:",
+            "test_concurrent_allocations",
+        ),
+        ("s10-assembly", _RECEIPTS, 'if item.form == "assembly":', "if False:", "test_funding"),
+        (
+            "s10-kind",
+            _RECEIPTS,
+            'if (values["kind"] == "item") != bool(allocations):',
+            "if False:",
+            "test_funding",
+        ),
+        (
+            "s16",
+            _RECEIPTS,
+            "if ref == currencies.code:",
+            "if False:",
+            "test_same_currency_snapshot",
+        ),
+        (
+            "s17",
+            _RECEIPTS,
+            "settings is None or not settings.reference_currency",
+            "settings is None",
+            "test_reference_required",
+        ),
+        (
+            "no-receipt",
+            _COSTS,
+            'Cost(reason="no_acquisition")',
+            'Cost(reason="no_acquisition", amount_minor=0)',
+            "test_unknown_costs",
+        ),
+        (
+            "no-line-amount",
+            _COSTS,
+            'Cost(**origin, reason="unknown_line")',
+            'Cost(**origin, reason="unknown_line", amount_minor=0)',
+            "test_unknown_costs",
+        ),
+        (
+            "no-share",
+            _COSTS,
+            "minor = share.allocated_minor",
+            "minor = share.allocated_minor or 0",
+            "test_unknown_costs",
+        ),
+        ("snapshot", _RECEIPTS, "or amount != old:", ":", "test_snapshot"),
+        (
+            "currency-image",
+            _OP259,
+            "if before_extra == after_extra and all(",
+            "if all(",
+            "test_currency_correction",
+        ),
+        (
+            "mask",
+            _ITEMS259,
+            "if visibility.can_read_costs(principal):",
+            "if True:",
+            "test_item_cost_mask",
+        ),
+    )
+]
+
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.
 TEST_FILES = ["tests"]
