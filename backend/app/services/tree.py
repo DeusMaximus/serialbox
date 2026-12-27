@@ -115,14 +115,7 @@ async def composition(session, principal, item):
     return [Node.model_validate(row) for row in rows]
 
 
-async def corrected_roots(op, part, changes):
-    """Recompute only what a changed boundary can affect, including descendants.
-
-    An installation event tells us its immediate parent even on a day with
-    several moves. Higher up (and for other events) follow only certain edges.
-    If a possible parent remains at the end, retain the recorded attribution.
-    """
-
+def _dated_stays(op, changes):
     def bound(column, attr):
         if not changes:
             return column
@@ -159,21 +152,11 @@ async def corrected_roots(op, part, changes):
         )
         .cte("stays")
     )
-    into, out = stays.alias(), stays.alias()
-    # A move belongs to the destination. A removal belongs to the former root.
-    origin = func.coalesce(into.c.parent_item_id, out.c.parent_item_id, dates.c.item_id)
-    seed = (
-        select(
-            dates.c.id.label("event_id"),
-            dates.c.lo,
-            dates.c.hi,
-            origin.label("item_id"),
-            literal(0).label("depth"),
-        )
-        .outerjoin(into, into.c.opened_event_id == dates.c.id)
-        .outerjoin(out, out.c.closed_event_id == dates.c.id)
-        .where(dates.c.lo.is_not(None))
-    )
+    return dates, stays
+
+
+def _history(seed, stays):
+    """Walk only edges that certainly span the entire occurrence range."""
     path = seed.cte("history", recursive=True)
     edge = stays.c
     path = path.union_all(
@@ -193,6 +176,68 @@ async def corrected_roots(op, part, changes):
         )
         .exists()
     )
+    return path, possible
+
+
+async def event_system(op, item, when, parent_id, current):
+    """An action fixes its immediate parent. Its ancestors depend on the date."""
+    if when.earliest is None:
+        return current
+    _, stays = _dated_stays(op, {})
+    seed = (
+        op.visible(Item)
+        .where(Item.id == (parent_id or item.id))
+        .with_only_columns(
+            Item.id.label("event_id"),
+            literal(when.earliest).label("lo"),
+            literal(when.latest).label("hi"),
+            Item.id.label("item_id"),
+            literal(0).label("depth"),
+        )
+    )
+    path, possible = _history(seed, stays)
+    query = (
+        op.visible(Item)
+        .join(path, path.c.item_id == Item.id)
+        .with_only_columns(Item.id, literal_column("history.is_cycle"), possible)
+        .order_by(path.c.depth)
+    )
+    rows = (await op.session.execute(query)).all()
+    if any(cycle for _, cycle, _ in rows):
+        conflict("id", "integrity")
+    root_id, _, uncertain = rows[-1]
+    # A closed stay may lead back to the part itself. That history cannot
+    # establish a different root, and an event cannot name itself as system.
+    if uncertain or (parent_id and root_id == item.id):
+        return current
+    return root_id if root_id != item.id else None
+
+
+async def corrected_roots(op, part, changes):
+    """Recompute only what a changed boundary can affect, including descendants.
+
+    An installation event tells us its immediate parent even on a day with
+    several moves. Higher up (and for other events) follow only certain edges.
+    If a possible parent remains at the end, retain the recorded attribution.
+    """
+
+    dates, stays = _dated_stays(op, changes)
+    into, out = stays.alias(), stays.alias()
+    # A move belongs to the destination. A removal belongs to the former root.
+    origin = func.coalesce(into.c.parent_item_id, out.c.parent_item_id, dates.c.item_id)
+    seed = (
+        select(
+            dates.c.id.label("event_id"),
+            dates.c.lo,
+            dates.c.hi,
+            origin.label("item_id"),
+            literal(0).label("depth"),
+        )
+        .outerjoin(into, into.c.opened_event_id == dates.c.id)
+        .outerjoin(out, out.c.closed_event_id == dates.c.id)
+        .where(dates.c.lo.is_not(None))
+    )
+    path, possible = _history(seed, stays)
     query = (
         op.visible(Event)
         .join(path, path.c.event_id == Event.id)
@@ -205,6 +250,10 @@ async def corrected_roots(op, part, changes):
         if event.id not in changes and not any(node == part.id for _, node, _, _ in rows):
             continue
         if any(cycle for _, _, cycle, _ in rows):
+            # The old root cannot be known. Only the proposed walk can
+            # decide whether this correction leaves a cycle behind.
+            if not changes:
+                continue
             conflict("id", "integrity")
         _, root_id, _, uncertain = rows[-1]
         if not uncertain:

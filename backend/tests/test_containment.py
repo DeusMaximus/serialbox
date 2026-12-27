@@ -652,3 +652,65 @@ async def test_action_state(api):
     await _act(api, part, action="remove")
     loose = await _get(api, "/items/" + part)
     assert loose["stage"] == "in_hand" and loose["place_id"] is None
+
+
+@pytest.mark.parametrize("action", ["install", "move", "remove", "condition", "verified"])
+async def test_backdated_attribution(api, action):
+    host = await _item(api, "device")
+    board, disk = await _item(api), await _item(api)
+    await _act(api, board, host, occurred_at=B)
+    if action == "move":
+        await _act(api, disk, host)
+    elif action != "install":
+        await _act(api, disk, board, occurred_at=None if action == "remove" else "2024-12-01")
+    if action in ("install", "move"):
+        stay = await _act(api, disk, board, action=action, occurred_at=A)
+        key = stay["opened_event_id"]
+    elif action == "remove":
+        stay = await _act(api, disk, action="remove", occurred_at=A)
+        key = stay["closed_event_id"]
+    else:
+        body = (
+            dict(condition="failed", occurred_at=A)
+            if action == "condition"
+            else dict(last_verified_on=A, occurred_at=D)
+        )
+        await _patch(api, "/items/" + disk, **body)
+        kind = "condition_changed" if action == "condition" else "verified"
+        [observed] = await _rows(Event, item_id=UUID(disk), type=kind)
+        key = str(observed.id)
+    stored = await _image("events", key)
+    assert stored["occurred_at"] == A
+    assert stored["system_item_id"] == board, (stored["system_item_id"], host, board)
+    [audit] = await _rows(AuditLog, entity_id=UUID(key))
+    assert audit.after == stored
+
+
+async def test_repair_history(api):
+    a, b = await _item(api), await _item(api)
+    stay = await _act(api, a, b, occurred_at=A)
+    await _patch(api, "/items/" + a, condition="failed", occurred_at=C)
+    await _act(api, a, action="remove", occurred_at=D)
+    await _act(api, b, a, occurred_at=B)
+    path = "/installations/" + stay["id"]
+    await _patch(api, path, closed_at="2025-01-15", reason="wrong month")
+    [failure] = await _rows(Event, item_id=UUID(a), type="condition_changed")
+    assert failure.system_item_id is None
+    assert (await _get(api, "/items/" + b))["root_id"] == a
+    _refused(await api.patch(path, json=dict(closed_at=D, reason="cycle")), 409, "id", "S1:")
+    assert (await _image("events", str(failure.id)))["system_item_id"] is None
+
+
+@pytest.mark.parametrize(
+    "lo,hi,known", [(B, C, True), (A, B, False), (C, D, False), (None, None, False)]
+)
+async def test_historical_bounds(api, lo, hi, known):
+    old, current = await _item(api, "device"), await _item(api, "device")
+    board, disk = await _item(api), await _item(api)
+    await _act(api, board, old, occurred_at=A)
+    await _act(api, board, current, action="move", occurred_at=D)
+    stay = await _act(api, disk, board, occurred_at=lo, occurred_at_latest=hi)
+    assert (await _image("events", stay["opened_event_id"]))["system_item_id"] == (
+        old if known else current
+    )
+    assert (await _get(api, "/items/" + disk))["root_id"] == current

@@ -1801,13 +1801,17 @@ that changes when an installation began or ended, or what the item was installed
 resets it on the affected events, in the same transaction.
 
 For containment (#260), installation and movement name the destination root,
-removal the departing root. In a date correction the installation row identifies
-the immediate parent at that boundary. For other events and higher ancestors,
+removal the departing root. Use the occurrence bounds for both a new event and
+a correction. The installation identifies the immediate parent at that boundary.
+For other events and higher ancestors,
 follow a stay only when it certainly spans the event (its latest start precedes
 the event's earliest day and its earliest end follows the event's latest day,
 or it is open). If the dates leave the root uncertain, including on a shared
-boundary day, keep the root as recorded. Correct any changed, known attribution
-in the same operation, including events on parts inside the item.
+boundary day, use the current root for a new event and keep the recorded root
+on correction. Correct any changed, known attribution in the same operation,
+including events on parts inside the item. A cycle in the old dated walk gives
+no baseline root to compare. A correction can repair it. A cycle on the proposed
+walk remains an integrity error, as does any cycle in the current tree.
 
 **What `system_item_id` does not answer.** It is the root at the moment of an event,
 and an event is written for the item whose own state changed. When a populated item

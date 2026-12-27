@@ -163,7 +163,9 @@ async def _open(op, part, old, payload):
         conflict("parent_item_id", "same")
     await _slot(op, parent, part, payload.slot_id, current=True)
     when = Dates.take(payload.model_dump(exclude_unset=True), "occurred_at")
-    event = await op.event(part, "moved" if old else "installed", when, system_item_id=host.id)
+    event = await op.event(
+        part, "moved" if old else "installed", when, system_item_id=host.id, parent_id=parent.id
+    )
     if old:
         await op.update(old, closed_event_id=event.id)
     else:
@@ -201,7 +203,9 @@ async def remove(op: Operation, reference, payload: schema.Removal):
     part, old = await _current(op, reference, require_installed=True)
     host = await tree.root(op.session, op.principal, part)
     when = Dates.take(payload.model_dump(exclude_unset=True), "occurred_at")
-    event = await op.event(part, "removed", when, system_item_id=host.id)
+    event = await op.event(
+        part, "removed", when, system_item_id=host.id, parent_id=old.parent_item_id
+    )
     await op.update(old, closed_event_id=event.id)
     await _check_dates(op, old, [event.id], "occurred_at")
     if payload.place_id or payload.position:

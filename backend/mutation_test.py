@@ -13571,6 +13571,63 @@ CASES += [
     )
 ]
 
+# PR #276, first automatic review. The original and proposed walks have
+# different jobs. A broken past must be repairable, a broken proposal refused.
+CASES += [
+    (
+        "contain260-history-" + label,
+        source,
+        anchor,
+        replacement,
+        "test_containment and " + test,
+        (f"tests/test_containment.py::{test}",),
+    )
+    for label, source, anchor, replacement, test in (
+        (
+            "current",
+            _OP259,
+            "await event_system(self, item, when, parent_id, system_item_id)",
+            "system_item_id",
+            "test_backdated_attribution",
+        ),
+        (
+            "destination",
+            _STAYS260,
+            "parent_id=parent.id",
+            "parent_id=None",
+            "test_backdated_attribution",
+        ),
+        (
+            "departure",
+            _STAYS260,
+            "parent_id=old.parent_item_id",
+            "parent_id=None",
+            "test_backdated_attribution",
+        ),
+        (
+            "bounds",
+            _TREE260,
+            "edge.end_min > path.c.hi",
+            "edge.end_min >= path.c.hi",
+            "test_historical_bounds",
+        ),
+        (
+            "baseline",
+            _TREE260,
+            "if not changes:\n                continue",
+            "if False:\n                continue",
+            "test_repair_history",
+        ),
+        (
+            "proposal",
+            _TREE260,
+            "if not changes:\n                continue",
+            "if True:\n                continue",
+            "test_repair_history",
+        ),
+    )
+]
+
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.
 TEST_FILES = ["tests"]

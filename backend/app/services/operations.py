@@ -23,7 +23,7 @@ from app.models import (
 from app.refusals import CONTAINMENT_RULES
 from app.services import audit_log, visibility
 from app.services.records import _day, _invalid
-from app.services.tree import conflict
+from app.services.tree import conflict, event_system
 from app.services.write_gate import acquire_write_gate
 
 
@@ -111,13 +111,13 @@ class Operation:
         return change
 
     async def event(
-        self, item: Item, kind: str, when: Dates, *, system_item_id=None, **facts
+        self, item: Item, kind: str, when: Dates, *, system_item_id=None, parent_id=None, **facts
     ) -> Event:
         event = await self.insert(
             Event,
             item_id=item.id,
             type=kind,
-            system_item_id=system_item_id,
+            system_item_id=await event_system(self, item, when, parent_id, system_item_id),
             occurred_at=when.earliest,
             occurred_at_latest=when.latest,
             occurred_precision=when.precision,
