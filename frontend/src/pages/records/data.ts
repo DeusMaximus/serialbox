@@ -50,11 +50,10 @@ export function useOpenedAs<T>(record: T): T {
   return opened;
 }
 
-/** `navigate`, for a form's submit handler: once the person has left the form
- *  (Cancel, the menu, Back) a save still finishing lands in the cache but takes
- *  nobody anywhere. */
-export function useNavigateWhileShown(): (to: To, options?: NavigateOptions) => void {
-  const navigate = useNavigate();
+/** Whether the form is still shown, for a submit handler that finishes after
+ *  the person may have left it (Cancel, the menu, Back, another slot's Edit).
+ *  A save still finishing then lands in the cache and changes nothing else. */
+export function useIsShown(): () => boolean {
   const shown = useRef(false);
   useEffect(() => {
     shown.current = true;
@@ -62,11 +61,19 @@ export function useNavigateWhileShown(): (to: To, options?: NavigateOptions) => 
       shown.current = false;
     };
   }, []);
+  return useCallback(() => shown.current, []);
+}
+
+/** `navigate`, for a form's submit handler: once the person has left the form
+ *  a save still finishing takes nobody anywhere (`useIsShown`). */
+export function useNavigateWhileShown(): (to: To, options?: NavigateOptions) => void {
+  const navigate = useNavigate();
+  const isShown = useIsShown();
   return useCallback(
     (to: To, options?: NavigateOptions) => {
-      if (shown.current) void navigate(to, options);
+      if (isShown()) void navigate(to, options);
     },
-    [navigate],
+    [navigate, isShown],
   );
 }
 

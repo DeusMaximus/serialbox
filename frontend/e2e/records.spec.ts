@@ -310,6 +310,61 @@ test.describe("a form against what happens around it", () => {
     }
   });
 
+  test("a slot saved after its editor was left leaves the next editor open", async ({ page }) => {
+    const api = await apiContext();
+    const stamp = String(Date.now());
+    const created: { collection: string; id: string }[] = [];
+    try {
+      const product = (await (
+        await api.post("/products", { data: { name: `E2E bay ${stamp}` } })
+      ).json()) as { id: string };
+      created.push({ collection: "products", id: product.id });
+      const slots: { id: string }[] = [];
+      for (const [index, name] of ["Bay 1", "Bay 2"].entries()) {
+        const slot = (await (
+          await api.post("/product-slots", {
+            data: { name, product_id: product.id, sort_order: index },
+          })
+        ).json()) as { id: string };
+        created.push({ collection: "product-slots", id: slot.id });
+        slots.push(slot);
+      }
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route(`**/product-slots/${slots[0].id}`, async (route) => {
+        if (route.request().method() !== "PATCH") return route.fallback();
+        await held;
+        return route.fallback();
+      });
+      await page.goto(`/products/${product.id}`);
+      const list = page.getByTestId("slot-list");
+      await list.getByRole("listitem").filter({ hasText: "Bay 1" }).getByRole("button", { name: "Edit" }).click();
+      // A first type is no correction: the save goes straight out, and is held.
+      await list.getByLabel("Slot type").fill("sata");
+      const sent = page.waitForResponse((response) => response.request().method() === "PATCH");
+      await list.getByRole("button", { name: "Save changes" }).click();
+      await list.getByRole("button", { name: "Cancel" }).click();
+      await list.getByRole("listitem").filter({ hasText: "Bay 2" }).getByRole("button", { name: "Edit" }).click();
+      await expect(list.getByLabel("Name")).toHaveValue("Bay 2");
+
+      const reread = page.waitForResponse(
+        (response) =>
+          response.request().method() === "GET" && /\/product-slots\?/.test(response.url()),
+      );
+      release();
+      expect((await sent).ok()).toBe(true);
+      await reread;
+      await page.waitForTimeout(500);
+      await expect(list.getByLabel("Name")).toHaveValue("Bay 2");
+    } finally {
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+      await archiveAll(created);
+      await api.dispose();
+    }
+  });
+
   for (const { form, list } of [
     { form: "/products/new", list: "parties" },
     { form: "/locations/new", list: "places" },

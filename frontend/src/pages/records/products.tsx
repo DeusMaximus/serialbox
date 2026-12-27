@@ -34,6 +34,7 @@ import {
   reasonRules,
   recordSaved,
   refusalMessage,
+  useIsShown,
   useNavigateWhileShown,
   useOpenedAs,
   useRecord,
@@ -547,6 +548,7 @@ function SlotForm({
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const slot = useOpenedAs(opened);
+  const isShown = useIsShown();
   const [failure, setFailure] = useState<string | null>(null);
   const [nameChange, setNameChange] = useState<NameChange | null>(null);
   const [nameChangeError, setNameChangeError] = useState<string | undefined>();
@@ -583,7 +585,8 @@ function SlotForm({
       await queryClient.invalidateQueries({
         queryKey: [...recordKeys.all("productSlots"), product.id],
       });
-      onDone();
+      // Closing this editor once another is open would close that one instead.
+      if (isShown()) onDone();
     } catch (err) {
       setFailure(refusalMessage(err));
     }
