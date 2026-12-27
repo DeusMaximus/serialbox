@@ -3,7 +3,7 @@ import { Pencil } from "lucide-react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
-import { useNavigate, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 
 import { records } from "../../api/client";
 import type { Person } from "../../api/types";
@@ -21,7 +21,16 @@ import {
   NameField,
   RecordHeading,
 } from "./shared";
-import { nameRules, reasonRules, recordSaved, refusalMessage, useRecord, useRecordRows } from "./data";
+import {
+  nameRules,
+  reasonRules,
+  recordSaved,
+  refusalMessage,
+  useNavigateWhileShown,
+  useOpenedAs,
+  useRecord,
+  useRecordRows,
+} from "./data";
 
 /** People (`docs/design.md` → *Shell and navigation*, Records): someone who can
  *  own, use or borrow things. A person signs in only through a membership,
@@ -127,9 +136,10 @@ export function PersonFormPage({ editing }: { editing: boolean }) {
   );
 }
 
-function PersonForm({ person }: { person: Person | null }) {
+function PersonForm({ person: opened }: { person: Person | null }) {
   const { t } = useTranslation();
-  const navigate = useNavigate();
+  const navigate = useNavigateWhileShown();
+  const person = useOpenedAs(opened);
   const queryClient = useQueryClient();
   const [failure, setFailure] = useState<string | null>(null);
   const [nameChange, setNameChange] = useState<NameChange | null>(null);

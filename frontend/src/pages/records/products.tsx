@@ -3,7 +3,7 @@ import { Pencil } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 
 import { listAll, recordKeys, records } from "../../api/client";
 import type { Party, Product, ProductSlot } from "../../api/types";
@@ -29,7 +29,16 @@ import {
   NameField,
   RecordHeading,
 } from "./shared";
-import { nameRules, reasonRules, recordSaved, refusalMessage, useRecord, useRecordRows } from "./data";
+import {
+  nameRules,
+  reasonRules,
+  recordSaved,
+  refusalMessage,
+  useNavigateWhileShown,
+  useOpenedAs,
+  useRecord,
+  useRecordRows,
+} from "./data";
 import i18n from "../../i18n";
 
 /** Products: shared model information, reused by many items, with the slots
@@ -108,7 +117,7 @@ export function ProductPage() {
   const { t } = useTranslation();
   const { id = "" } = useParams();
   const { data: product, error } = useRecord<Product>("products", id);
-  const { byId } = useParties();
+  const { byId, error: partiesError } = useParties();
   const [actionError, setActionError] = useState<string | null>(null);
   const back = { to: "/products", label: t("products.title") };
   if (!product) {
@@ -141,6 +150,7 @@ export function ProductPage() {
         }
       />
       <ErrorBanner message={actionError} />
+      <ErrorBanner message={partiesError ? refusalMessage(partiesError) : null} />
       <ArchivedNote record={product} />
       <Facts
         rows={[
@@ -151,7 +161,7 @@ export function ProductPage() {
                 to={`/suppliers/${product.manufacturer_party_id}`}
                 className="text-accent hover:underline"
               >
-                {maker?.name ?? t("common.loading")}
+                {maker?.name ?? t(partiesError ? "records.unreadable" : "common.loading")}
               </Link>
             ) : null,
           },
@@ -188,17 +198,20 @@ export function ProductFormPage({ editing }: { editing: boolean }) {
   const { t } = useTranslation();
   const { id = "" } = useParams();
   const { data: product, error } = useRecord<Product>("products", editing ? id : "");
-  const { data: parties } = useParties();
+  const { data: parties, error: partiesError } = useParties();
   const back = editing
     ? { to: `/products/${id}`, label: product?.name ?? t("products.one") }
     : { to: "/products", label: t("products.title") };
   const ready = parties !== undefined && (!editing || product !== undefined);
+  // The suppliers are what the maker is chosen from: the form waits for them too,
+  // and says so when they cannot be read.
+  const failed = error ?? partiesError;
   return (
     <div className="space-y-5">
       <RecordHeading back={back} title={editing ? t("products.editTitle") : t("products.add")} />
       {!ready ? (
-        error ? (
-          <ErrorBanner message={refusalMessage(error)} />
+        failed ? (
+          <ErrorBanner message={refusalMessage(failed)} />
         ) : (
           <p className="text-sm text-muted">{t("common.loading")}</p>
         )
@@ -227,9 +240,16 @@ function chosenEndOfLife(values: ProductValues): EndOfLife {
   return { known: "unknown" };
 }
 
-function ProductForm({ product, parties }: { product: Product | null; parties: Party[] }) {
+function ProductForm({
+  product: opened,
+  parties,
+}: {
+  product: Product | null;
+  parties: Party[];
+}) {
   const { t } = useTranslation();
-  const navigate = useNavigate();
+  const navigate = useNavigateWhileShown();
+  const product = useOpenedAs(opened);
   const queryClient = useQueryClient();
   const [failure, setFailure] = useState<string | null>(null);
   const [nameChange, setNameChange] = useState<NameChange | null>(null);
@@ -515,7 +535,7 @@ interface SlotValues {
  *  others, so slots read in the order they were added. */
 function SlotForm({
   product,
-  slot,
+  slot: opened,
   next,
   onDone,
 }: {
@@ -526,6 +546,7 @@ function SlotForm({
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const slot = useOpenedAs(opened);
   const [failure, setFailure] = useState<string | null>(null);
   const [nameChange, setNameChange] = useState<NameChange | null>(null);
   const [nameChangeError, setNameChangeError] = useState<string | undefined>();

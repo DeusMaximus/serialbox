@@ -76,6 +76,7 @@
   },
   "records": {
     "notRecorded": "Not recorded",
+    "unreadable": "Couldn't be read",
     "archivedNote": "Archived {{date}}. It's left out of lists and choices, and everything that refers to it still does. Restore it to use it again.",
     "archive": "Archive",
     "restore": "Restore",

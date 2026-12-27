@@ -1,4 +1,6 @@
 import { useQuery, type useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate, type NavigateOptions, type To } from "react-router-dom";
 
 import { ApiError, listAll, recordKeys, records, type RecordKind } from "../../api/client";
 import type { RecordBase, RecordEdit, RecordListQuery, RecordPage } from "../../api/types";
@@ -36,6 +38,36 @@ export function useRecord<T extends RecordBase>(kind: RecordKind, id: string) {
     // A form that adds a record reads none.
     enabled: id !== "",
   });
+}
+
+/** The record as an edit form opened it, kept for as long as the form is open.
+ *  The form's fields start from it and what it sends is its difference from
+ *  them, so the two must be the same record: a refetch while the form is open
+ *  (another tab's write, the window regaining focus) would otherwise make an
+ *  untouched field look changed and send its old value back over the new one. */
+export function useOpenedAs<T>(record: T): T {
+  const [opened] = useState(record);
+  return opened;
+}
+
+/** `navigate`, for a form's submit handler: once the person has left the form
+ *  (Cancel, the menu, Back) a save still finishing lands in the cache but takes
+ *  nobody anywhere. */
+export function useNavigateWhileShown(): (to: To, options?: NavigateOptions) => void {
+  const navigate = useNavigate();
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
+  return useCallback(
+    (to: To, options?: NavigateOptions) => {
+      if (shown.current) void navigate(to, options);
+    },
+    [navigate],
+  );
 }
 
 /** After a write: the record as the server now holds it, and every list of its

@@ -3,7 +3,7 @@ import { Pencil } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 
 import { records } from "../../api/client";
 import { PLACE_KINDS, type Place, type PlaceKind } from "../../api/types";
@@ -28,7 +28,16 @@ import {
   NameField,
   RecordHeading,
 } from "./shared";
-import { nameRules, reasonRules, recordSaved, refusalMessage, useRecord, useRecordRows } from "./data";
+import {
+  nameRules,
+  reasonRules,
+  recordSaved,
+  refusalMessage,
+  useNavigateWhileShown,
+  useOpenedAs,
+  useRecord,
+  useRecordRows,
+} from "./data";
 import i18n from "../../i18n";
 
 /** Locations: the menu's name for places (`docs/design.md` → *Shell and
@@ -88,7 +97,7 @@ export function PlacePage() {
   const { t } = useTranslation();
   const { id = "" } = useParams();
   const { data: place, error } = useRecord<Place>("places", id);
-  const { data: all, paths } = useAllPlaces();
+  const { data: all, paths, error: allError } = useAllPlaces();
   const [actionError, setActionError] = useState<string | null>(null);
   const back = { to: "/locations", label: t("places.title") };
   if (!place) {
@@ -103,7 +112,9 @@ export function PlacePage() {
       </div>
     );
   }
-  const children = (all ?? []).filter((other) => other.parent_id === place.id && !other.archived_at);
+  // Its parent's path and what it contains come from every place: until they
+  // are read they are not known, which is not the same as nothing (rule 6).
+  const children = all?.filter((other) => other.parent_id === place.id && !other.archived_at);
   return (
     <div className="space-y-5">
       <RecordHeading
@@ -126,6 +137,7 @@ export function PlacePage() {
         }
       />
       <ErrorBanner message={actionError} />
+      <ErrorBanner message={allError ? refusalMessage(allError) : null} />
       <ArchivedNote record={place} />
       <Facts
         rows={[
@@ -134,7 +146,7 @@ export function PlacePage() {
             label: t("fieldName.parent_id"),
             value: place.parent_id ? (
               <Link to={`/locations/${place.parent_id}`} className="text-accent hover:underline">
-                {parentPath(place, paths)}
+                {all ? parentPath(place, paths) : t(allError ? "records.unreadable" : "common.loading")}
               </Link>
             ) : (
               t("places.topLevel")
@@ -143,7 +155,9 @@ export function PlacePage() {
           {
             label: t("places.contains"),
             value:
-              children.length === 0 ? (
+              children === undefined ? (
+                t(allError ? "records.unreadable" : "common.loading")
+              ) : children.length === 0 ? (
                 t("places.containsNothing")
               ) : (
                 <ul className="space-y-0.5">
@@ -176,17 +190,20 @@ export function PlaceFormPage({ editing }: { editing: boolean }) {
   const { t } = useTranslation();
   const { id = "" } = useParams();
   const { data: place, error } = useRecord<Place>("places", editing ? id : "");
-  const { data: all, paths } = useAllPlaces();
+  const { data: all, paths, error: allError } = useAllPlaces();
   const back = editing
     ? { to: `/locations/${id}`, label: place?.name ?? t("places.one") }
     : { to: "/locations", label: t("places.title") };
   const ready = all !== undefined && (!editing || place !== undefined);
+  // Every place is what the parent is chosen from and what keeps a loop out:
+  // the form waits for them too, and says so when they cannot be read.
+  const failed = error ?? allError;
   return (
     <div className="space-y-5">
       <RecordHeading back={back} title={editing ? t("places.editTitle") : t("places.add")} />
       {!ready ? (
-        error ? (
-          <ErrorBanner message={refusalMessage(error)} />
+        failed ? (
+          <ErrorBanner message={refusalMessage(failed)} />
         ) : (
           <p className="text-sm text-muted">{t("common.loading")}</p>
         )
@@ -198,7 +215,7 @@ export function PlaceFormPage({ editing }: { editing: boolean }) {
 }
 
 function PlaceForm({
-  place,
+  place: opened,
   all,
   paths,
 }: {
@@ -207,7 +224,8 @@ function PlaceForm({
   paths: Map<string, string[]>;
 }) {
   const { t } = useTranslation();
-  const navigate = useNavigate();
+  const navigate = useNavigateWhileShown();
+  const place = useOpenedAs(opened);
   const queryClient = useQueryClient();
   const [failure, setFailure] = useState<string | null>(null);
   const [nameChange, setNameChange] = useState<NameChange | null>(null);

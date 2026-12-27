@@ -229,6 +229,155 @@ test.describe("editing a record", () => {
   });
 });
 
+test.describe("a form against what happens around it", () => {
+  test("an edit sends what the person changed, not what changed since the form opened", async ({
+    page,
+  }) => {
+    const api = await apiContext();
+    const name = `E2E Casey ${Date.now()}`;
+    const created: { collection: string; id: string }[] = [];
+    try {
+      const person = (await (
+        await api.post("/people", { data: { name, notes: "Before" } })
+      ).json()) as { id: string };
+      created.push({ collection: "people", id: person.id });
+      await page.goto(`/people/${person.id}/edit`);
+      await expect(page.getByLabel("Notes")).toHaveValue("Before");
+
+      // Another tab changes the notes, and this one reads the record again:
+      // the window regains focus once what it read has gone stale.
+      await api.patch(`/people/${person.id}`, { data: { notes: "From another tab" } });
+      await page.waitForTimeout(5_500);
+      const reread = page.waitForResponse(
+        (response) =>
+          response.request().method() === "GET" && response.url().endsWith(`/people/${person.id}`),
+      );
+      await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+      await reread;
+
+      await page.getByLabel("Name").fill(`${name} renamed`);
+      await page.getByLabel("It has a new name").check();
+      const sent = page.waitForRequest((request) => request.method() === "PATCH");
+      await page.getByRole("button", { name: "Save changes" }).click();
+      expect((await sent).postDataJSON()).toEqual({ rename: `${name} renamed` });
+      await expect(page.getByRole("heading", { level: 1, name: `${name} renamed` })).toBeVisible();
+      await expect(page.getByText("From another tab")).toBeVisible();
+    } finally {
+      await archiveAll(created);
+      await api.dispose();
+    }
+  });
+
+  test("leaving a form while it saves takes nobody back to it", async ({ page }) => {
+    const api = await apiContext();
+    const name = `E2E Jordan ${Date.now()}`;
+    const created: { collection: string; id: string }[] = [];
+    try {
+      const person = (await (await api.post("/people", { data: { name } })).json()) as {
+        id: string;
+      };
+      created.push({ collection: "people", id: person.id });
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route(`**/people/${person.id}`, async (route) => {
+        if (route.request().method() !== "PATCH") return route.fallback();
+        await held;
+        return route.fallback();
+      });
+      await page.goto(`/people/${person.id}/edit`);
+      await page.getByLabel("Notes").fill("Saved after leaving");
+      const sent = page.waitForResponse((response) => response.request().method() === "PATCH");
+      await page.getByRole("button", { name: "Save changes" }).click();
+      await page.getByRole("link", { name: "Cancel" }).click();
+      await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "People" }).click();
+      await expect(page.getByRole("heading", { level: 1, name: "People" })).toBeVisible();
+
+      const reread = page.waitForResponse(
+        (response) => response.request().method() === "GET" && /\/people\?/.test(response.url()),
+      );
+      release();
+      expect((await sent).ok()).toBe(true);
+      // The save lands: the open list is read again. Then nothing moves.
+      await reread;
+      await page.waitForTimeout(500);
+      expect(new URL(page.url()).pathname).toBe("/people");
+    } finally {
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+      await archiveAll(created);
+      await api.dispose();
+    }
+  });
+
+  for (const { form, list } of [
+    { form: "/products/new", list: "parties" },
+    { form: "/locations/new", list: "places" },
+  ]) {
+    test(`${form} says so when the records it chooses from cannot be read`, async ({ page }) => {
+      await page.route(new RegExp(`/${list}\\?`), (route) =>
+        route.fulfill({ status: 503, json: { detail: "unavailable" } }),
+      );
+      await page.goto(form);
+      await expect(page.getByRole("alert")).toBeVisible();
+      await expect(page.getByText("Loading…")).toHaveCount(0);
+    });
+  }
+
+  test("a location's page says what it contains is unknown when the locations cannot be read", async ({
+    page,
+  }) => {
+    const api = await apiContext();
+    const created: { collection: string; id: string }[] = [];
+    try {
+      const place = (await (
+        await api.post("/places", { data: { name: `E2E loft ${Date.now()}`, kind: "room" } })
+      ).json()) as { id: string };
+      created.push({ collection: "places", id: place.id });
+      await page.route(/\/places\?/, (route) =>
+        route.fulfill({ status: 503, json: { detail: "unavailable" } }),
+      );
+      await page.goto(`/locations/${place.id}`);
+      await expect(page.getByRole("alert")).toBeVisible();
+      await expect(
+        page.getByRole("definition").filter({ hasText: "Couldn't be read" }),
+      ).toBeVisible();
+      await expect(page.getByText("No other locations")).toHaveCount(0);
+    } finally {
+      await archiveAll(created);
+      await api.dispose();
+    }
+  });
+  test("a product's page says its maker is unknown when the suppliers cannot be read", async ({
+    page,
+  }) => {
+    const api = await apiContext();
+    const stamp = String(Date.now());
+    const created: { collection: string; id: string }[] = [];
+    try {
+      const maker = (await (
+        await api.post("/parties", { data: { name: `E2E works ${stamp}` } })
+      ).json()) as { id: string };
+      created.push({ collection: "parties", id: maker.id });
+      const product = (await (
+        await api.post("/products", {
+          data: { name: `E2E hub ${stamp}`, manufacturer_party_id: maker.id },
+        })
+      ).json()) as { id: string };
+      created.push({ collection: "products", id: product.id });
+      await page.route(/\/parties\?/, (route) =>
+        route.fulfill({ status: 503, json: { detail: "unavailable" } }),
+      );
+      await page.goto(`/products/${product.id}`);
+      await expect(page.getByRole("alert")).toBeVisible();
+      await expect(page.getByRole("link", { name: "Couldn't be read" })).toBeVisible();
+    } finally {
+      await archiveAll(created);
+      await api.dispose();
+    }
+  });
+});
+
 test("the menu's Records group collapses, and stays collapsed after a reload", async ({ page }) => {
   await page.goto("/");
   const nav = page.getByRole("navigation", { name: "Main" });
