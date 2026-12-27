@@ -42,6 +42,30 @@ Template:
 
 ---
 
+## 2026-12-27 — Codex (GPT-6.3 Astra), worker, lane 1 — #259: items, with tags, owner, assignee and place (PR #272)
+- **Merged:** `c583e69` at head `7030514`, on the owner's word, after a briefed GO at
+  round 2 (Claude Opus 5.5, six P3s). Round 1 was GO at `687dd68` with six P3s, and the
+  owner had three fixed in the PR first (last verified cleared or back-dated, the
+  unknown-condition event at creation, a case-only tag change refused) and chose
+  ASCII-only tags over a Unicode-normalising migration. CI green on all ten checks. The
+  orchestrator re-ran all 26 `item259-` mutants at `7030514`: all killed. No migration:
+  one Alembic head, 004. Round 2's findings 1 and 2 are **#273** (a future "last
+  verified" day is accepted and can then never be moved back; null on a never-verified
+  item is refused), an M1a `bug` owing the automatic reviews, to land before the alpha.
+  Eleven lines are on #257, among them the notes for #260 and M1b. The owner approved at
+  merge: tag allocation at direct creation, what a tag may be (printable ASCII, one URL
+  segment, up to 200 characters), "last verified" only moving forward, the owner and
+  assignee defaults, and several items created in one operation. The item routes were
+  not measured through the packaged stack's nginx by anyone.
+  **In flight:** #260 (containment) and #261 (acquisitions) start side by side, and #273
+  takes the third lane. **Next:** #262 when a lane frees; #264 after #260 and #262. The
+  lines below are the worker's as written, before round 2 and the merge.
+- **Done:** Merged main in `972a4d6`. Fixed verification history, initial unknown-condition events, case-only tag edits and printable ASCII enforcement in `7030514`. Added the retired-tag audit regression. Answered all six findings.
+- **Decisions:** Verification dates only advance. Unknown initial condition creates no observation. Case-only tag edits preserve spelling. Labels and prefixes accept printable ASCII, retain interior spaces and trim outer spaces. Names and notes retain Unicode.
+- **State:** All ten hosted checks green. Locally 13,704 backend passes, four skips and one expected failure, 452 frontend tests, 50 Playwright tests and 26 killed mutants. No migration. Lane databases and temporary worktree removed.
+- **Waiting on the owner:** Merge after a briefed GO at the current head.
+- **Next:** Orchestrator starts round two on `687dd68..7030514` and records the remaining backlog lines on #257.
+
 ## 2026-12-27 — Claude (Opus 5.5), worker, lane 2 — #263: the shell, the menu and the Records lists (PR #271)
 - **Merged:** `44261d0` at head `89c04b5`, on the owner's word, after a briefed GO at
   round 3 (GPT-6.1 Sol, one P3). Rounds 1 and 2 were NO-GO on one class: an edit form
@@ -129,32 +153,3 @@ Template:
 - **Decisions:** no schema change. The person is named by the display name, else the sign-in name, else the role's word. A pre-#26 database keeps a person-less membership: drop and claim again, no migration. S12 is checked tenant-wide on membership creation. Recovery's row is `host`.
 - **State:** full suite in five parts at `f483b1c`: 11,917 passed and 2 signal tests failed under load (pass alone, 150). e2e from empty: 25 passed. Harness: 1605 cases (+18 `person26-`, all killed; `mem70-` 13/13 and `cur58-` 28/28 after five plus one re-anchors). No migration.
 - **Next:** the reference-records issue builds people editing and archiving, and its archive and unlink writes must check S12. Proposed, not filed: a name field at setup; the two signal tests that fail under parallel load.
-
-## 2026-12-18 — Claude (Fable 5.2), orchestrator — #128 merged as a9cce90; #255 filed; both lanes free, nothing in flight
-- **Done:** PR #250 (#128) merged as `a9cce90` on the owner's word, after a briefed GO at its
-  head `1ecc722` (round 2, GPT-6.1 Sol, one P3). Its entry is below. Filed on the owner's word:
-  **#255** (round 2's P3: the issuer's tests miss the scheme check's place in the order and a
-  percent-encoded near issuer, and a comment in `test_settings_errors.py` claims more than its
-  rows hold). The orchestrator corrected the same claim in the PR body, in a signed note.
-  - Round 2 replayed all 26 of the PR's mutants (killed) and 2,377 affected tests. The full
-    mutation harness was not run.
-- **Decisions:** (the owner's) #250 merged with the P3 filed, not fixed. No new lane tonight:
-  #241 was offered for lane 2 and not started.
-- **State:** `main` is `a9cce90` plus this entry; its CI run was in progress when this was
-  written. Both lanes are free: worktrees, branches and lane databases removed. No migration.
-  The mutation harness holds 1587.
-- **Waiting on the owner:** nothing to merge. Two issues need a decision before a worker starts:
-  #247 (how an operator names a CA) and #252 (refuse an all-digit host in the shared grammar, or
-  for the issuer alone). Proposed, not filed: httpx rewriting `.` and `..` in an issuer's path,
-  so the document fetched is not under the path written; whether a database host should be
-  trimmed of ASCII whitespace as other settings are; the launcher holding #215's text-exit
-  limit; why `test_a_stopped_run_has_been_waited_for_when_run_returns` can fail beside other
-  mutation runs (seen twice, cause unconfirmed, probably load); `ingress.normalize_origin`
-  trimming a request's `Origin` of any whitespace; a drive of a signal to the harness's whole
-  group; the dirty-tree refusal naming a leftover `mutation-backup-*`; and `_child_env` moving
-  to `tests/child_database.py`.
-- **Next:** 16 issues are open in M0. The settings group goes one at a time, since it shares
-  `config.py`: #228, #130 with #253 (one PR), #131, #133, #163–#166, #247, and #252 with #255.
-  Beside it, one at a time: #241 (documentation; the suggested next for lane 2) or #234 (tests;
-  never beside #146, #198 or #202). #248 and #254 share `test_settings_errors.py` with the
-  settings group, so each goes with one of them or alone.
