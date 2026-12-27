@@ -13228,6 +13228,17 @@ CASES += [
 ]
 CASES += [
     (
+        "ref258-restart-with-committed-rows",
+        _CONFTEST170,
+        "        asyncio.run(_clean_tables())\n",
+        "",
+        "test_restart_after_committed_reference_write",
+        tuple(
+            _T170 + f"test_restart_after_committed_reference_write[{case}]"
+            for case in ("category", "archived_slot", "categories", "product_slots")
+        ),
+    ),
+    (
         "ref258-downgrade-loses-archive",
         ROOT / "alembic/versions/20261227_004_reference_records.py",
         "WHERE archived_at IS NOT NULL",
@@ -13236,7 +13247,7 @@ CASES += [
         (
             "tests/test_schema_revision_stops.py::test_revision_004_refuses_to_lose_reference_history",
         ),
-    )
+    ),
 ]
 
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so

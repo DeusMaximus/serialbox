@@ -270,6 +270,11 @@ def apply_migrations():
     cfg = Config("alembic.ini")
     event.listen(Pool, "connect", _refuse_where_alembic_connects)
     try:
+        # An interrupted test can leave committed rows that rightly stop a
+        # downgrade (002, 003, 004). Bring even a fresh database to the schema
+        # the guarded cleanup expects. Still exercise both directions in full.
+        command.upgrade(cfg, "head")
+        asyncio.run(_clean_tables())
         command.downgrade(cfg, "base")
         command.upgrade(cfg, "head")
     finally:
@@ -279,6 +284,10 @@ def apply_migrations():
 @pytest.fixture(autouse=True)
 async def clean_tables(apply_migrations):
     yield
+    await _clean_tables()
+
+
+async def _clean_tables():
     refuse_a_moved_engine()
     async with get_sessionmaker()() as session:
         if not _reaches_the_chosen(await session.scalar(text(_CONNECTED_TO))):
