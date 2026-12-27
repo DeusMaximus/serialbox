@@ -979,14 +979,17 @@ frontend/
   src/
     api/               # hand-typed API client and types mirroring the backend schemas
     i18n/              # language manifest + en-AU catalogue (the canonical one)
-    components/        # the placeholder shell (Layout), AuthGate, ThemeSwitch, ui
-    lib/               # API errors, formatting, theme, sign-out, the sign-in name, password,
+    components/        # the shell and side menu (Layout), RecordList (the list every
+                       #   menu entry opens), AuthGate, ThemeSwitch, ui
+    lib/               # API errors, formatting, theme, sign-out, the menu, what an edit
+                       #   form sends (records.ts), the sign-in name, password,
                        #   token-name and reference-currency checks;
                        #   __fixtures__/ holds the fixtures the backend suite reads too
-    pages/             # Home (a placeholder) and settings/ (language, tokens, about)
+    pages/             # Home (a placeholder), records/ (locations, people, products,
+                       #   suppliers) and settings/ (language, tokens, about)
   e2e/                 # Playwright: setup claims and signs in; a first claim through the
                        #   real setup form on its own API; auth, the setup form, tokens,
-                       #   settings, theme
+                       #   settings, theme, the Records lists at two widths
 deploy/caddy/          # the reference TLS front end the deployment gate runs against
 docs/brief.md          # the frozen project brief (revision 12)
 docs/schema.md         # the M0 schema spec: every table, the rule map, the worked examples

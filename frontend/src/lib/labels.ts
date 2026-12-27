@@ -36,3 +36,9 @@ export function providerName(issuer: string | null): string {
     return issuer;
   }
 }
+
+/** A place's kind as a person reads it; the wire value stays canonical. */
+export function placeKindLabel(kind: string): string {
+  const key = `places.kinds.${kind}`;
+  return i18n.exists(key) ? i18n.t(key as "places.kinds.site") : kind;
+}

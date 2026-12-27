@@ -2,14 +2,20 @@
   "nav": {
     "home": "Home",
     "settings": "Settings",
-    "main": "Main"
+    "main": "Main",
+    "menu": "Menu",
+    "records": "Records",
+    "locations": "Locations",
+    "people": "People",
+    "products": "Products",
+    "suppliers": "Suppliers"
   },
   "layout": {
     "description": "A self-hosted inventory for personal and household technology."
   },
   "home": {
     "title": "Home",
-    "empty": "Nothing here yet."
+    "placeholder": "What needs your attention will show here. Until then, these are the lists you can keep."
   },
   "theme": {
     "label": "Theme",
@@ -56,7 +62,127 @@
     "save": "Save",
     "requestFailed": "Request failed",
     "dotSeparator": " · ",
-    "labelled": "{{label}}: {{value}}"
+    "labelled": "{{label}}: {{value}}",
+    "listSeparator": ", "
+  },
+  "list": {
+    "filterLabel": "Filter this list",
+    "filterPlaceholder": "Filter",
+    "showArchived": "Show archived",
+    "noMatch": "Nothing in this list matches the filter.",
+    "archived": "Archived",
+    "archivedOn": "Archived {{date}}",
+    "emptyArchivedHint": "Archived records are left out: tick Show archived to see them."
+  },
+  "records": {
+    "notRecorded": "Not recorded",
+    "archivedNote": "Archived {{date}}. It's left out of lists and choices, and everything that refers to it still does. Restore it to use it again.",
+    "archive": "Archive",
+    "restore": "Restore",
+    "edit": "Edit",
+    "details": "Details",
+    "saving": "Saving…",
+    "saveChanges": "Save changes",
+    "cancel": "Cancel",
+    "reasonLabel": "Why is this a correction?",
+    "reasonHint": "You're changing what was recorded for {{fields}}. The record keeps what it said before, with this reason beside it.",
+    "nameChange": {
+      "legend": "What kind of change is this?",
+      "rename": "It has a new name",
+      "renameHint": "It was called something else before, and that was right at the time.",
+      "correct": "The name was recorded wrongly",
+      "correctHint": "A correction: the old name was never right. You'll be asked why.",
+      "required": "Say whether this is a new name or a correction."
+    },
+    "refusal": {
+      "nameTaken": "That name is already in use here, by a current or an archived record. Choose another, or restore the archived one.",
+      "signsIn": "This person signs in to Serialbox, so they can't be archived or unlinked.",
+      "conflict": "That change conflicts with another record.",
+      "reasonRequired": "Give a reason for the correction.",
+      "placeLoop": "A place can't be inside itself or inside a place it contains.",
+      "nameOrRename": "Change the name either as a new name or as a correction, not both.",
+      "invalid": "{{field}} isn't valid here.",
+      "gone": "This record doesn't exist, or you can't see it.",
+      "missingLink": "The {{field}} you chose is no longer available. Reload the page and choose again."
+    }
+  },
+  "people": {
+    "title": "People",
+    "one": "Person",
+    "description": "Everyone who owns, uses or borrows things here, whether or not they sign in.",
+    "add": "Add a person",
+    "editTitle": "Edit person",
+    "empty": "No people yet.",
+    "signsIn": "Signs in",
+    "signsInNote": "This person signs in to Serialbox. Their sign-in stays linked to this record, so it can't be archived."
+  },
+  "places": {
+    "title": "Locations",
+    "one": "Location",
+    "description": "Where things are kept: sites, rooms, racks, shelves and boxes, each inside another or at the top level.",
+    "add": "Add a location",
+    "editTitle": "Edit location",
+    "empty": "No locations yet.",
+    "pathSeparator": " › ",
+    "topLevel": "Top level",
+    "inside": "In {{path}}",
+    "contains": "Contains",
+    "containsNothing": "No other locations",
+    "kindChoose": "Choose a kind…",
+    "kindRequired": "Choose what kind of place this is.",
+    "kindHint": "Changing the kind corrects what was recorded, and asks why.",
+    "parentHint": "The place this one is inside. A place can't go inside itself or a place it contains.",
+    "kinds": {
+      "site": "Site",
+      "room": "Room",
+      "rack": "Rack",
+      "shelf": "Shelf",
+      "box": "Box",
+      "other": "Other"
+    },
+    "atTopLevel": "At the top level"
+  },
+  "products": {
+    "title": "Products",
+    "one": "Product",
+    "description": "Models shared by many items: who makes them, their model numbers and the slots they have.",
+    "add": "Add a product",
+    "editTitle": "Edit product",
+    "empty": "No products yet.",
+    "noSuppliers": "No suppliers yet. Add the maker under Suppliers to choose it here.",
+    "endOfLife": "End of life",
+    "endOfLifeHint": "When the maker stops supporting this model, if you know.",
+    "endOfLifeMode": {
+      "unknown": "Not recorded",
+      "exact": "On a day",
+      "approximate": "Some time between two days"
+    },
+    "endOfLifeOn": "Day",
+    "endOfLifeFrom": "Earliest",
+    "endOfLifeTo": "Latest",
+    "endOfLifeRange": "Between {{from}} and {{to}}",
+    "dateRequired": "Choose a day.",
+    "dateOrder": "The latest day can't be before the earliest."
+  },
+  "slots": {
+    "title": "Slots",
+    "description": "What this model can physically take: one row per bay, port or socket.",
+    "showArchived": "Show archived slots",
+    "empty": "No slots recorded.",
+    "add": "Add a slot",
+    "addButton": "Add slot",
+    "typed": "Type {{type}}",
+    "untyped": "No type recorded",
+    "typeHint": "A short key such as m2-2280 or sfp+, compared with a part's form factor."
+  },
+  "suppliers": {
+    "title": "Suppliers",
+    "one": "Supplier",
+    "description": "Sellers, marketplaces, makers and coverage providers: one record each, whatever part they play.",
+    "add": "Add a supplier",
+    "editTitle": "Edit supplier",
+    "empty": "No suppliers yet.",
+    "urlHint": "Their website, if you want it to hand."
   },
   "validation": {
     "nameRequired": "Name is required",
@@ -100,7 +226,26 @@
     "password": "Password",
     "interface_language": "Interface language",
     "date_style": "Date style",
-    "hour_cycle": "Hour cycle"
+    "hour_cycle": "Hour cycle",
+    "kind": "Kind",
+    "parent_id": "Inside",
+    "notes": "Notes",
+    "url": "Website",
+    "model_number": "Model number",
+    "manufacturer_party_id": "Maker",
+    "default_category_id": "Default category",
+    "end_of_life_on": "End of life",
+    "end_of_life_on_latest": "Latest end of life",
+    "reason": "Reason",
+    "rename": "New name",
+    "slot_type": "Slot type",
+    "sort_order": "Position",
+    "archived": "Archived",
+    "product_id": "Product",
+    "membership_id": "Sign-in",
+    "section_id": "Section",
+    "specifications": "Specifications",
+    "field_id": "Specification"
   },
   "dateStyle": {
     "locale": "Locale default",

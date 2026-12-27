@@ -1,5 +1,5 @@
 /** The per-browser theme switch: a choice applies without a reload, survives
- *  one, and "follow the device" follows it, the three things the top bar's
+ *  one, and "follow the device" follows it, the three things the menu's
  *  control promises. Each test gets its own browser context, so a
  *  stored preference never leaks between tests or into the dev browser. */
 import { expect, test, type Page } from "@playwright/test";
