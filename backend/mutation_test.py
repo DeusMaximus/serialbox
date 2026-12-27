@@ -13381,15 +13381,15 @@ CASES += [
         (
             "verification-clear",
             _ITEMS259,
-            "day is None or (item.last_verified_on and day < item.last_verified_on)",
-            "day is not None and item.last_verified_on and day < item.last_verified_on",
+            "(day is None and stored is not None) or (stored",
+            "(stored",
             "test_verification_cannot_go_back",
         ),
         (
             "verification-earlier",
             _ITEMS259,
-            "day is None or (item.last_verified_on and day < item.last_verified_on)",
-            "day is None",
+            " or (stored and day and day < stored)",
+            "",
             "test_verification_cannot_go_back",
         ),
         (
@@ -13469,6 +13469,61 @@ CASES += [
             "and getattr(item, key) != values[key]",
             "key in values and getattr(item, key) != values[key]",
             "test_item_corrections",
+        ),
+    )
+]
+
+# Last verified (#273): the future bound and the null no-op, broken separately.
+CASES += [
+    ("item273-" + label, _ITEMS259, anchor, replacement, test, (f"tests/test_items.py::{test}",))
+    for label, anchor, replacement, test in (
+        (
+            "future-unchecked",
+            "and day > _latest_verification():",
+            "and False:",
+            "test_verification_cannot_be_in_the_future",
+        ),
+        (
+            "no-allowance",
+            "+ timedelta(days=1)",
+            "+ timedelta(days=0)",
+            "test_verification_cannot_be_in_the_future",
+        ),
+        (
+            "two-days",
+            "+ timedelta(days=1)",
+            "+ timedelta(days=2)",
+            "test_verification_cannot_be_in_the_future",
+        ),
+        (
+            "local-date",
+            "_now().astimezone(UTC).date()",
+            "_now().date()",
+            "test_verification_cannot_be_in_the_future",
+        ),
+        (
+            "post-unchecked",
+            "if day is not None and day != stored and",
+            "if item is not None and day is not None and day != stored and",
+            "test_verification_cannot_be_in_the_future",
+        ),
+        (
+            "patch-unchecked",
+            "if day is not None and day != stored and",
+            "if item is None and day is not None and day != stored and",
+            "test_verification_cannot_be_in_the_future",
+        ),
+        (
+            "repeat-refused",
+            "if day is not None and day != stored and",
+            "if day is not None and",
+            "test_verification_cannot_be_in_the_future",
+        ),
+        (
+            "null-refused",
+            "(day is None and stored is not None)",
+            "(day is None)",
+            "test_null_verification_on_an_item_never_verified",
         ),
     )
 ]
