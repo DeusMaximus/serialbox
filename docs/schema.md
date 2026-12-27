@@ -16,7 +16,9 @@ the owner's answers of 2026-11-30 changed: two forms and a role, the forms an
 installation and a link run between, and which kinds use asset tags
 ([What revision 002 changes](#what-revision-002-changes)). Revision 003 (#58) is the
 reference currency's: nobody's until the first claim chooses it
-([What revision 003 changes](#what-revision-003-changes)). The document
+([What revision 003 changes](#what-revision-003-changes)). Revision 004 (#258)
+adds the missing archive and correction support for reference records
+([What revision 004 changes](#what-revision-004-changes)). The document
 describes the schema at the newest revision. "Revision 001's tests" are the tests that
 compare the database with this document, and they run against the newest revision.
 
@@ -464,6 +466,14 @@ whose source is `host`, which the four-source check refuses. It does not put the
 the shape a downgrade returns to. A sign-in in flight loses the currency it carried,
 with the column, and is refused at the callback as any first claim with no currency
 is.
+
+### What revision 004 changes
+
+#258 needs to archive a single product slot and correct a mistaken category or
+slot name. Revision 003 could do neither. Revision 004 adds nullable
+`product_slots.archived_at` and widens `ck_corrections_entity_type` to include
+`categories` and `product_slots`. It changes no existing value. Downgrade stops
+on an archived slot or a correction of either new kind, even in offline SQL.
 
 ## Tenancy and sign-in
 
@@ -1096,6 +1106,7 @@ Keys and constraints, beyond the standard ones:
 | `name` | text | no | For example `M.2 slot 2` or `Bay 3`. |
 | `slot_type` | text | yes | A free-text type key such as `m2-2280` or `sfp+`, compared with a part's form factor to warn, never to block. Null: untyped, so no fit warning is possible. |
 | `sort_order` | integer, default `0` | no | Display order. |
+| `archived_at` | timestamptz | yes | Null means current. An archived slot is no longer offered for new items. |
 
 Standard columns: `id`, `tenant_id`, `created_at`, `updated_at`.
 
@@ -1483,7 +1494,8 @@ Keys and constraints, beyond the standard ones:
 
 ### Slots
 
-A product declares what the hardware can take. Each item gets its own copy of those
+A product's current slots declare what the hardware can take. Archiving a product
+slot leaves existing item slots intact. Each item gets its own copy of those
 slots, because the brief lets a slot list be "edited or extended on an individual item
 when the hardware has been modified", and because "editing a product never rewrites an
 item's history": a part installed in "M.2 slot 2" must stay there whatever happens to
@@ -1840,8 +1852,8 @@ believed before is in `corrections`.
 **What counts as a correction.** A change to a row of a history table, or to an
 identity fact, after it is confirmed:
 
-- any row of the correctable tables: `items`, `item_slots`, `asset_tags`, `events`, `installations`, `placements`, `links`, `lineage`, `ownerships`, `assignments`, `support_periods`, `role_periods`, `disposals`, `acquisitions`, `acquisition_lines`, `acquisition_line_items`, `coverages`, `coverage_items`, `coverage_usage_limits`, `cases`, `claims`, `case_entries`, `case_costs`, `external_references`, `people`, `places`, `parties`, `products`;
-- within `items`, `products`, `parties`, `people` and `places`: identity fields only
+- any row of the correctable tables: `items`, `item_slots`, `asset_tags`, `events`, `installations`, `placements`, `links`, `lineage`, `ownerships`, `assignments`, `support_periods`, `role_periods`, `disposals`, `acquisitions`, `acquisition_lines`, `acquisition_line_items`, `coverages`, `coverage_items`, `coverage_usage_limits`, `cases`, `claims`, `case_entries`, `case_costs`, `external_references`, `people`, `places`, `parties`, `products`, `categories`, `product_slots`;
+- within `items`, `products`, `parties`, `people`, `places`, `categories` and `product_slots`: identity fields only
   (a serial, a product, a model number, a name that was wrong, and an item's form:
   [A form never changes](#a-form-never-changes)). A rename, a note or a
   preference is an ordinary audited update.
@@ -5359,7 +5371,7 @@ named `ck_<table>_<column>` that allows exactly these values. There are
 Two more checks hold a column to a list of table names:
 
 - `ck_audit_log_entity_type`, the audited tables (42): `membership`, `tenant_settings`, `people`, `places`, `sections`, `categories`, `parties`, `products`, `product_slots`, `fields`, `product_field_values`, `items`, `item_slots`, `asset_tags`, `events`, `corrections`, `installations`, `placements`, `links`, `lineage`, `ownerships`, `assignments`, `support_periods`, `role_periods`, `disposals`, `acquisitions`, `acquisition_lines`, `acquisition_line_items`, `coverage_templates`, `coverages`, `coverage_items`, `coverage_usage_limits`, `cases`, `claims`, `case_entries`, `case_costs`, `changesets`, `external_references`, `attachments`, `attachment_links`, `notification_targets`, `alert_states`.
-- `ck_corrections_entity_type`, the correctable tables: `items`, `item_slots`, `asset_tags`, `events`, `installations`, `placements`, `links`, `lineage`, `ownerships`, `assignments`, `support_periods`, `role_periods`, `disposals`, `acquisitions`, `acquisition_lines`, `acquisition_line_items`, `coverages`, `coverage_items`, `coverage_usage_limits`, `cases`, `claims`, `case_entries`, `case_costs`, `external_references`, `people`, `places`, `parties`, `products`.
+- `ck_corrections_entity_type`, the correctable tables: `items`, `item_slots`, `asset_tags`, `events`, `installations`, `placements`, `links`, `lineage`, `ownerships`, `assignments`, `support_periods`, `role_periods`, `disposals`, `acquisitions`, `acquisition_lines`, `acquisition_line_items`, `coverages`, `coverage_items`, `coverage_usage_limits`, `cases`, `claims`, `case_entries`, `case_costs`, `external_references`, `people`, `places`, `parties`, `products`, `categories`, `product_slots`.
 
 Open vocabularies, with a format check and no value list: `security_event.event_type`.
 

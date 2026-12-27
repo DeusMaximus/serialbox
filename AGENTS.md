@@ -12,10 +12,10 @@ Coverage, failures and claims stay with the physical item they concern. One serv
 layer serves the web UI, a REST API and an MCP server. Postgres stores the data, and
 the whole thing ships as Docker images run with Compose. MIT licensed.
 
-**The foundation is built and the inventory is not.** Milestone M0 created the
+**M1a is in progress.** Milestone M0 created the
 codebase: sign-in, tokens, the MCP endpoint, settings, every table in `docs/schema.md`,
-the packaged stack and CI. M0 is closed (2026-12-27). No domain feature exists yet: M1
-builds them in four slices (`docs/m1.md`), and the first slice, M1a, is the first alpha.
+the packaged stack and CI. M0 is closed (2026-12-27). Reference records have a REST API (#258).
+M1 builds the inventory in four slices (`docs/m1.md`), and the first slice, M1a, is the first alpha.
 The repository is public and has no release.
 
 ## The brief and what binds
@@ -124,7 +124,8 @@ mechanism.
 4. **History is fact.** An item, product, supplier or acquisition that history
    references can be retired or corrected, never deleted. A correction is recorded as
    a correction, never as an event. A draft changeset isn't history yet: until it's
-   confirmed, it and everything in it can be discarded completely. (brief → *Rules*,
+   confirmed, it and everything in it can be discarded completely. Use
+   `audit_log.amended` for corrections with both images (#258). (brief → *Rules*,
    4; *Data entry through MCP*.)
    *Prevents:* a delete that orphans history; a correction that reads as something
    that happened to the hardware.
@@ -178,7 +179,8 @@ mechanism.
     every related record a response includes, not only the one asked for: a link to a
     record the principal can't see is masked. Users never see costs, acquisitions,
     receipts or evidence, even with read-all access. Sensitive fields need the
-    sensitive scope. Token scopes narrow a principal and never widen it. (brief →
+    sensitive scope. Token scopes narrow a principal and never widen it. Start each
+    inventory query with `visibility.visible(principal, Model)` (#258). (brief →
     *Rules*, 11; *Users and permissions*.)
     *Prevents:* a path that filters on its own and drifts; an export, digest or MCP
     answer that shows what the browser hides; a record leaking through a link.
@@ -232,7 +234,8 @@ mechanism.
     command run on the host, which has no principal: #58), and for records a
     confirmed changeset created, the changeset. The audit log records who changed a
     record. Domain events record what happened to the hardware. They are separate
-    tables, and neither stands in for the other. A write path with no audit row is a
+    tables, and neither stands in for the other. Call `audit_log.record` once for all
+    tenant rows in an operation (#258). A write path with no audit row is a
     defect. Where a write is recorded depends on what it writes, permanently: a write
     to a tenant-owned record is in the audit log (`audit_log`, which revision 001
     creates), and a write to a sign-in table or to instance settings (claims,
@@ -944,7 +947,7 @@ backend/
     schemas/           # Pydantic v2 request/response models (RequestModel is the base)
     services/          # ALL business logic (rule 16): tenancy, auth, oidc, tokens,
                        #   audit (security events), audit log, tenant settings, instance
-                       #   settings, write gate, read snapshot, text
+                       #   settings, write gate, read snapshot, text, records, visibility
     routers/           # REST endpoints, thin over services
     mcp.py             # MCP tools, thin over services (get_meta only, for now)
     mcp_transport.py   # the MCP transport's JSON-RPC errors, rebuilt by the refusal policy
@@ -954,6 +957,7 @@ backend/
   alembic/             # migrations: revision 001 creates every table and the seed rows;
                        #   002 adds two forms, a role, the form keys and the tag settings;
                        #   003 lets the reference currency be nobody's until the first claim
+                       #   004 adds slot archives and category and slot corrections
   scripts/render_ingress.py  # writes the nginx template's generated regions
   scripts/first_claim_database.py  # the first-claim e2e spec's own database (#176)
   ingress_matrix.py    # T2: the ingress matrix against a running packaged stack

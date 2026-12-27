@@ -44,15 +44,21 @@ from app.services.instance_settings import DEFAULTS as _SETTINGS_DEFAULTS  # noq
 #: Deleted rather than truncated. A `TRUNCATE … CASCADE` of `principal` now cascades
 #: through every table revision 001 keys to a principal or a membership (`people`,
 #: `changesets`, `audit_log` and what hangs off them), about forty tables, on every test,
-#: which cost the suite about half its run time again. No test leaves a row in those
-#: tables (revision 001's tests roll back) but the person a membership is created with
-#: (#26), deleted below, so a plain delete suffices, and one that ever does fails here
-#: loudly on the foreign key instead of being wiped unseen.
+#: which cost the suite about half its run time again.
+#: Inventory writes (#258) are removed in foreign key order too.
 _CLEANUP = (
     # A first claim writes three audit rows, about the tenant's settings (#58), the
-    # membership (#70) and its person (#26), and they name the principal. No test leaves
-    # any other.
+    # membership (#70) and its person (#26), and they name the principal.
     "DELETE FROM audit_log",
+    "DELETE FROM corrections",
+    "DELETE FROM product_field_values",
+    "DELETE FROM fields",
+    "DELETE FROM product_slots",
+    "DELETE FROM products",
+    "DELETE FROM parties",
+    "DELETE FROM categories",
+    "DELETE FROM places",
+    "DELETE FROM sections WHERE tenant_id IN (SELECT id FROM tenant WHERE NOT is_default)",
     "DELETE FROM security_event",
     "DELETE FROM session",
     "DELETE FROM personal_access_token",

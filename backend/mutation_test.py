@@ -1229,6 +1229,7 @@ _REVISIONS = [
     ROOT / "alembic/versions/20261122_001_every_table_in_docs_schema.py",
     ROOT / "alembic/versions/20261130_002_forms_link_ends_and_tag_settings.py",
     ROOT / "alembic/versions/20261202_003_reference_currency_chosen_at_claim.py",
+    ROOT / "alembic/versions/20261227_004_reference_records.py",
 ]
 _PROBE = "test_the_database_refuses_the_violation_by_name"
 _VOCABULARY = "test_each_value_is_accepted_and_one_outside_is_refused"
@@ -1530,8 +1531,8 @@ CASES += [
     (
         "doc20-correctable-products-removed",
         _DOC,
-        "`places`, `parties`, `products`.",
-        "`places`, `parties`.",
+        "`places`, `parties`, `products`, `categories`, `product_slots`.",
+        "`places`, `parties`, `categories`, `product_slots`.",
         f"{_WHOLE_SET} and corrections.entity_type",
     ),
     (
@@ -13130,6 +13131,112 @@ CASES += [
         _K128F3,
         (f"{_NEAR128}[dot-segments-resolved]",),
     ),
+]
+
+# Reference records (#258). Keep each failure tied to the contract it protects.
+_RECORDS258 = ROOT / "app/services/records.py"
+_AUDIT258 = ROOT / "app/services/audit_log.py"
+_WALK258 = "test_every_registered_inventory_read_is_scoped_and_writes_take_the_gate_first"
+CASES += [
+    ("ref258-" + label, source, anchor, replacement, test, (f"tests/test_records.py::{test}",))
+    for label, source, anchor, replacement, test in (
+        (
+            "no-write-gate",
+            _RECORDS258,
+            "    await acquire_write_gate(session, tenant_id=principal.tenant_id)",
+            "",
+            _WALK258,
+        ),
+        (
+            "unscoped-list",
+            _RECORDS258,
+            "    query = visibility.visible(principal, model)\n",
+            '    query = __import__("sqlalchemy").select(model)\n',
+            _WALK258,
+        ),
+        (
+            "all-tenants",
+            ROOT / "app/services/visibility.py",
+            "return select(model).where(model.tenant_id == principal.tenant_id)",
+            "return select(model)",
+            "test_two_tenants",
+        ),
+        (
+            "no-s12",
+            _RECORDS258,
+            "if model is Person and",
+            "if False and",
+            "test_membership_archive_and_unlink",
+        ),
+        (
+            "direct-parent-only",
+            _RECORDS258,
+            "parent_id = parent.parent_id",
+            "parent_id = None",
+            "test_place_loop",
+        ),
+        (
+            "unchecked-option",
+            _RECORDS258,
+            'and spec["value_text"] not in field.options',
+            "and False",
+            "test_select_and_atomic_rollback",
+        ),
+        (
+            "model-number-is-a-preference",
+            _RECORDS258,
+            '"kind", "model_number", "manufacturer_party_id"',
+            '"kind", "manufacturer_party_id"',
+            "test_identity_fields_and_preferences",
+        ),
+        (
+            "archive-visible",
+            _RECORDS258,
+            "if not include_archived:",
+            "if False:",
+            "test_paging_and_archived_names",
+        ),
+        (
+            "specifications-unaudited",
+            _RECORDS258,
+            "writes.extend(await _specifications(session, principal, row, specs))",
+            "await _specifications(session, principal, row, specs)",
+            "test_specification_types",
+        ),
+        (
+            "wrong-before",
+            _AUDIT258,
+            "        before=write.before,\n        after=write.after,",
+            "        before=write.after,\n        after=write.after,",
+            "test_lifecycle_and_images",
+        ),
+        (
+            "split-operation",
+            _AUDIT258,
+            "operation_id = operation_id or uuid.uuid4()",
+            "operation_id = uuid.uuid4()",
+            "test_lifecycle_and_images",
+        ),
+        (
+            "pat-is-ui",
+            _AUDIT258,
+            'return Actor("api",',
+            'return Actor("ui",',
+            "test_lifecycle_and_images",
+        ),
+    )
+]
+CASES += [
+    (
+        "ref258-downgrade-loses-archive",
+        ROOT / "alembic/versions/20261227_004_reference_records.py",
+        "WHERE archived_at IS NOT NULL",
+        "WHERE false",
+        "test_revision_004_refuses_to_lose_reference_history",
+        (
+            "tests/test_schema_revision_stops.py::test_revision_004_refuses_to_lose_reference_history",
+        ),
+    )
 ]
 
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so

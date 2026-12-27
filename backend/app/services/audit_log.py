@@ -5,9 +5,9 @@ and after. It is not the security-event log (`app.services.audit` writes that on
 for sign-in tables and instance settings) and not the event table.
 
 #58 built it for one row, the reference currency a first claim chooses, #70 added
-the membership the same claim creates, and #26 the membership's person. It is no
-larger than those three rows need. An operation hands it each row it wrote (a `Write`:
-a create or an update, with its images), and `record` writes them under one actor and
+the membership the same claim creates, and #26 the membership's person.
+#258 uses it for inventory records and corrections. An operation hands it each row
+it wrote as a `Write` with its images. `record` logs them under one actor and
 one `operation_id`, in the caller's transaction. M1's operations extend it (a
 delete, a changeset's rows) as they arrive.
 
@@ -31,12 +31,16 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, time
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import AuditLog
+from app import error_codes
+from app.auth import Principal, PrincipalKind, Scope
+from app.exceptions import ForbiddenError, InvalidInputError
+from app.models import AuditLog, Correction, Role
 
 #: A command run on the host (`python -m app.auth.recovery`): no principal runs it.
 SOURCE_HOST = "host"
@@ -72,8 +76,25 @@ def browser_session(principal_id: uuid.UUID, session_id: uuid.UUID) -> Actor:
     )
 
 
+def rest_actor(principal: Principal) -> Actor:
+    """Use the actual session or PAT the resolver authenticated, never client metadata."""
+    if (
+        principal.kind not in (PrincipalKind.SESSION, PrincipalKind.PAT)
+        or principal.role != Role.ADMINISTRATOR
+        or not principal.has_scope(Scope.WRITE)
+        or not principal.subject
+        or principal.principal_id is None
+        or principal.tenant_id is None
+    ):
+        raise ForbiddenError("Inventory write access is required.", code=error_codes.AUTH_FORBIDDEN)
+    credential_id = uuid.UUID(principal.subject)
+    if principal.kind == PrincipalKind.SESSION:
+        return browser_session(principal.principal_id, credential_id)
+    return Actor("api", principal.principal_id, "pat", credential_id)
+
+
 def _plain(value: Any) -> Any:
-    if isinstance(value, uuid.UUID):
+    if isinstance(value, uuid.UUID | Decimal):
         return str(value)
     if isinstance(value, datetime | date | time):
         return value.isoformat()
@@ -127,13 +148,54 @@ def updated(
     return Write(tenant_id, entity_type, entity_id, "update", summary, before, after)
 
 
-async def record(session: AsyncSession, actor: Actor, *writes: Write) -> list[AuditLog]:
+async def amended(
+    session: AsyncSession,
+    write: Write,
+    *,
+    operation_id: uuid.UUID,
+    reason: str | None,
+    item_id: uuid.UUID | None = None,
+) -> Write:
+    """Record the correction from the update's exact images. Return its own audit write."""
+    if not reason or not reason.strip():
+        raise InvalidInputError(
+            "reason is required to correct an identity fact.",
+            code=error_codes.RECORD_INVALID,
+            params={"field": "reason"},
+        )
+    if write.action != "update" or write.before is None or write.after is None:
+        raise ValueError("An amendment requires an update with both images")
+    correction = Correction(
+        tenant_id=write.tenant_id,
+        operation_id=operation_id,
+        entity_type=write.entity_type,
+        entity_id=write.entity_id,
+        item_id=item_id,
+        kind="amended",
+        reason=reason.strip(),
+        before=write.before,
+        after=write.after,
+    )
+    session.add(correction)
+    await session.flush()
+    return created(
+        tenant_id=write.tenant_id,
+        entity_type=Correction.__tablename__,
+        entity_id=correction.id,
+        summary="Correction recorded",
+        after=image(correction),
+    )
+
+
+async def record(
+    session: AsyncSession, actor: Actor, *writes: Write, operation_id: uuid.UUID | None = None
+) -> list[AuditLog]:
     """One operation's audit rows, in the caller's transaction: one per row it wrote,
     each naming `actor` and the one `operation_id` they share (one operation has one
     actor). A summary is the server's own sentence and never quotes a secret."""
     if not writes:
         raise ValueError("an operation records the rows it wrote, and this one names none")
-    operation_id = uuid.uuid4()
+    operation_id = operation_id or uuid.uuid4()
     rows = [
         AuditLog(
             tenant_id=write.tenant_id,

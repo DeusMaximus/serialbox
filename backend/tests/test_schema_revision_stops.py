@@ -278,3 +278,43 @@ async def test_revision_003s_downgrade_goes_through_with_the_other_four_sources(
         await _run(conn, _THREE.upgrade)
         assert "reference_currency" in await _columns(conn, "oidc_login")
         await rows.add("audit_log", source="host")
+
+
+_FOUR = ScriptDirectory.from_config(Config("alembic.ini")).get_revision("004").module
+
+
+@pytest.mark.parametrize("entity", ["archive", "categories", "product_slots"])
+async def test_revision_004_refuses_to_lose_reference_history(entity):
+    async with database() as conn:
+        rows = await Rows.default(conn)
+        if entity == "archive":
+            await rows.add("product_slots")
+            await conn.execute(text("UPDATE product_slots SET archived_at = now()"))
+            why = "a product slot is archived"
+        else:
+            await rows.add("corrections", entity_type=entity)
+            why = "a category or product slot has a correction"
+        with pytest.raises(DBAPIError) as stopped:
+            await _run(conn, _FOUR.downgrade)
+        assert str(stopped.value.orig.__cause__) == f"revision 004 stops: {why}"
+
+
+async def test_revision_004_keeps_current_slots_and_older_corrections():
+    async with database() as conn:
+        rows = await Rows.default(conn)
+        slot = await rows.add("product_slots")
+        await rows.add("corrections", entity_type="products")
+        await _run(conn, _FOUR.downgrade)
+        assert "archived_at" not in await _columns(conn, "product_slots")
+        for entity in ("categories", "product_slots"):
+            savepoint = await conn.begin_nested()
+            with pytest.raises(DBAPIError) as refused:
+                await rows.add("corrections", entity_type=entity)
+            await savepoint.rollback()
+            assert refused.value.orig.__cause__.constraint_name == "ck_corrections_entity_type"
+        await _run(conn, _FOUR.upgrade)
+        assert (await conn.execute(text("SELECT id, archived_at FROM product_slots"))).one() == (
+            slot["id"],
+            None,
+        )
+        assert await conn.scalar(text("SELECT entity_type FROM corrections")) == "products"

@@ -83,6 +83,7 @@ PARTS: tuple[tuple[str, ...], ...] = (
         "tests/test_outside_logging.py",
         "tests/test_refusal_budget.py",
         "tests/test_schema_orm.py",
+        "tests/test_records.py",
         "tests/test_tenancy.py",
         "tests/test_token_name_fixture.py",
         "tests/test_unstorable_text.py",

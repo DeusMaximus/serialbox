@@ -298,6 +298,7 @@ class ProductSlot(UUIDPrimaryKeyMixin, Base):
     slot_type: Mapped[str | None] = mapped_column(Text)
     #: Display order.
     sort_order: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")
     )

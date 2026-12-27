@@ -129,6 +129,18 @@ _REST_SURFACE: dict[tuple[str, str], tuple[int, str]] = {
     ("/redoc", "GET"): (11, "read"),
     ("/settings", "GET"): (4, "read"),
     ("/settings", "PATCH"): (6, "admin"),
+    ("/product-fields", "GET"): (4, "read"),
+    ("/product-fields", "POST"): (5, "write"),
+    **{
+        (f"/{collection}{suffix}", method): policy
+        for collection in ("people", "places", "parties", "categories", "products", "product-slots")
+        for suffix, method, policy in (
+            ("", "GET", (4, "read")),
+            ("", "POST", (5, "write")),
+            ("/{record_id}", "GET", (4, "read")),
+            ("/{record_id}", "PATCH", (5, "write")),
+        )
+    },
 }
 
 _MOUNTED_SURFACE: dict[tuple[str, str], str] = {
