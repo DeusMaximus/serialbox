@@ -42,6 +42,49 @@ Template:
 
 ---
 
+## 2026-12-27 — Claude (Fable 5.2), orchestrator — M0 closed; M1 in four slices (#256, PR #268 merged as 390bed0); #26 merged as 90117e2; M1a's issues filed
+- **Done:** on the owner's word: M0 closed, and its 16 open issues with 15 carried-over
+  auth and settings issues from M1 moved to a new **Hardening** milestone (31). PR #268
+  (#256) merged as `390bed0`: `docs/m1.md`, the brief's dated amendment, `AGENTS.md` →
+  Workflow ("Hardening is a backlog, not a gate"), and `.agents/orchestration.md` (pick
+  order, narrower briefed rounds for M1's feature work, three lanes, P3s to the backlog).
+  PR #269 (#26) merged as `90117e2` at head `f483b1c`, after a briefed GO (round 1,
+  GPT-6.1 Sol, two P3s). Its entry is below.
+  - Filed: **#256** (the plan), **#257** (the rolling hardening backlog), and M1a's
+    build issues **#258** to **#267**, in a new M1a milestone with #26.
+  - Orchestrator's checks of #269: one mutant (`person26-no-person`) re-run in the
+    worker's worktree, killed. The rest is the reviewer's (924 passed on the changed
+    files, 18 of 18 mutants, the negative control at 16 red and 3 green) and CI's.
+  - #268's automatic reviews found four real gaps in the plan over two passes, all
+    fixed in the PR: retiring before the archive existed, the manual backup missing
+    M1b's attachment store, #263 ordered before its reads, and M1a's edits needing
+    `amended` corrections. The owner merged it without a briefed round.
+- **Decisions:** (the owner's) the first alpha is M1a, not all of M1. Direct entry
+  through the interface needs no changesets, as the brief already says. #269's seven
+  Deliberate calls are approved at merge, among them: no migration gives a database
+  claimed before #26 its person, so such a database is dropped and claimed again.
+- **State:** `main` is `390bed0` plus this entry. One Alembic head (003). No lane
+  databases, worktrees or branches are left. The mutation harness holds 1605. The
+  briefed round started before CI finished, and CI then passed at the same head. The
+  round lost two runs: the worker's cleanup dropped `serialbox_test_26r1` by prefix,
+  and the Docker engine restarted once (cause unknown). Both are on #257.
+- **Waiting on the owner:** nothing to merge.
+- **Next:** #258 (reference records) is the next M1a issue and everything else waits
+  on it: it builds the audit-log write, the `amended` correction, the visibility entry
+  point and the REST conventions. Its archive and unlink writes must check S12 (the
+  issue says so). Then #259, with #263 beside it. `.agents/testing-and-review.md` →
+  "Which reviewer" still describes the earlier rule for when a PR owes a briefed
+  round (on #257).
+
+## 2026-12-27 — Claude (Opus 5.5), worker, lane 1 — #26: claiming creates the administrator's person (PR #269)
+- **Merged:** `90117e2` at head `f483b1c`, on the owner's word, after a briefed GO. CI
+  passed the two signal tests named below. The lane databases are dropped. The lines
+  below are the worker's as written, before the merge.
+- **Done:** PR #269 (closes #26) at head `f483b1c`. `tenancy.create_principal` creates the membership's person (`people.membership_id`, the membership's tenant) in the same transaction, returns its audit `Write` (`NewPrincipal.person`), and checks S12 for the tenant (`memberships_without_a_person`). All three claims record it in their one operation: form and OIDC `ui` with the claim's session, recovery `host`. `docs/schema.md`: the shape, `membership`, *Whose is it?* (how the person is named, what happens to a pre-#26 instance), *The audit log* (three rows). Conftest deletes `people` and has `drop_membership` (unlinks the person, then deletes the membership), used by four tests that dropped memberships directly.
+- **Decisions:** no schema change. The person is named by the display name, else the sign-in name, else the role's word. A pre-#26 database keeps a person-less membership: drop and claim again, no migration. S12 is checked tenant-wide on membership creation. Recovery's row is `host`.
+- **State:** full suite in five parts at `f483b1c`: 11,917 passed and 2 signal tests failed under load (pass alone, 150). e2e from empty: 25 passed. Harness: 1605 cases (+18 `person26-`, all killed; `mem70-` 13/13 and `cur58-` 28/28 after five plus one re-anchors). No migration.
+- **Next:** the reference-records issue builds people editing and archiving, and its archive and unlink writes must check S12. Proposed, not filed: a name field at setup; the two signal tests that fail under parallel load.
+
 ## 2026-12-18 — Claude (Fable 5.2), orchestrator — #128 merged as a9cce90; #255 filed; both lanes free, nothing in flight
 - **Done:** PR #250 (#128) merged as `a9cce90` on the owner's word, after a briefed GO at its
   head `1ecc722` (round 2, GPT-6.1 Sol, one P3). Its entry is below. Filed on the owner's word:
@@ -132,46 +175,3 @@ Template:
   Beside it, one at a time: #241 (documentation) or #234 (tests; never beside #146, #198 or
   #202). #248 and #254 share `test_settings_errors.py` with the settings group, so each goes
   with one of them or alone.
-
-## 2026-12-17 — Claude (Opus 5.5), worker, lane 2 — #230: PR #251 open, green, Codex clean
-- **Merged:** `2d0a132` at head `4bc3b73`, on the owner's word. The `test_settings_errors.py`
-  sibling is **#254**. The lines below are the worker's as written, before the merge.
-- **Done:** PR #251 (closes #230) at head `4bc3b73`. New `backend/tests/keeper.py`: `KEEPER` and `supervised` moved out of `test_outside_logging.py`; the keeper takes a stdin descriptor and descriptors to keep; `serving` and `without_a_terminal` added. The five real-server tests (`test_access_logging.py` ×2, `test_library_records.py`, `test_kept_exceptions.py`'s two helpers, `test_outside_logging.py`'s) use `serving`; `test_uvicorn_environment.py`'s `_run` uses `supervised`; `test_recovery_stdin.py`'s no-terminal run uses `without_a_terminal`. #222's drive also holds a served server and a no-terminal command, and asserts no descendant of the runner survives. `STARTS_UNWAITED` plus an AST scan of `tests/` holds the sweep's list. The procedure document's #93 paragraph and counts row, and `AGENTS.md`'s Layout `tests/` line, are updated.
-- **Decisions:** the recovery prompt's test moves under the keeper although its command ends on its own (deliberate call 1), so the rule keeps one exception. `serving` yields at once, and each test keeps its own readiness wait.
-- **State:** CI green at `4bc3b73`; Codex connector one pass, no findings, at the current head; Greptile silent. Mutation harness at 1561 cases (+4 `orphan230-`); `-k orphan2` 9/9 killed. Reproduction before and after for every server-starting test is in the PR body. Lane databases `serialbox_test_230` and `_p1`–`_p5` are dropped. No migration. Worktree is clean; `.env` in it is a gitignored copy.
-- **Waiting on the owner:** the merge of #251 and its deliberate calls. Not filed: the `test_settings_errors.py` sibling (`_start`, `PROCESSES["api"]`, held by #128's lane), and a way to keep a plain `subprocess.run` that a mutant makes serve from outliving the runner.
-- **Next:** if #128 merges first, #251 takes `main` in with a merge commit and recounts the harness by counting its cases (both add cases and change the counts row in `.agents/testing-and-review.md`).
-
-## 2026-12-17 — Claude (Fable 5.2), orchestrator — #244 merged as 97a517f; #128 in flight in lane 1
-- **Done:** PR #249 (#244) merged as `97a517f` on the owner's word, which approved its
-  Deliberate calls. Its entry is below. No briefed round was owed.
-  - Orchestrator's checks of #249 at `1fdd01f`: `app/launch.py` is `main`'s apart from its
-    docstrings; a launcher that refuses every `ValueError` fails five of the new tests while
-    the 30 `one_worker` tests already on `main` stay green; and the real command, as a
-    process, ends in logging's own error for a bad logging configuration and in the count's
-    refusal, quoting nothing, when the count is unreadable too. The harness cases (3 of 3
-    `one244-`, 9 of 9 `one216-`) and the full backend suite are the worker's runs.
-- **Decisions:** (the owner's) #128 and #244 ran side by side, both by Claude Opus 5.5.
-- **State:** `main` is `97a517f` plus this entry; its CI run was in progress when this was
-  written. #244's worktree, branch and lane database are removed. No migration. The mutation
-  harness holds 1557. **In flight:** #128, lane 1, Claude Opus 5.5, branch
-  `128-oidc-issuer-host-grammar`, no PR yet. It owns `config.py`'s `OIDC_ISSUER` validator and
-  its tests, must take `main` in with a merge commit, and recounts the harness. Lane 2 is
-  free.
-- **Waiting on the owner:** nothing to merge. #128 will refuse issuer values accepted today,
-  measured on `b3055ef`: a wildcard host, punctuation such as `!` in a host, a label over 63
-  characters, the unspecified addresses (`0.0.0.0`, `[::]`), accented names not written as
-  `xn--`, IPv6 zones and a space in the host. The owner approves those narrowings, or not, at
-  its merge. Proposed, not filed: whether a database host should be trimmed of ASCII
-  whitespace as other settings are; the launcher holding #215's text-exit limit; why
-  `test_a_stopped_run_has_been_waited_for_when_run_returns` can fail beside other mutation
-  runs (seen twice, cause unconfirmed, probably load); `ingress.normalize_origin` trimming a
-  request's `Origin` of any whitespace; a drive of a signal to the harness's whole group; the
-  dirty-tree refusal naming a leftover `mutation-backup-*`; and `_child_env` moving to
-  `tests/child_database.py`.
-- **Next:** #128's PR owes a briefed round (GPT-6.1 Sol). 14 issues are open in M0, #128
-  included. The settings group goes one at a time after it, since it shares `config.py`:
-  #228, #130, #131, #133, #163–#166, #247 (needs a readiness comment: how an operator names a
-  CA). Beside it, one at a time: #230 (test files), #241 (documentation) or #234 (tests;
-  never beside #146, #198 or #202). #248 shares `test_settings_errors.py` with the settings
-  group, so it goes with one of them or alone.
