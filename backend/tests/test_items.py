@@ -1,7 +1,7 @@
 """Direct item entry (#259). Read back persisted intervals, events and audit images."""
 
 import asyncio
-from datetime import date
+from datetime import UTC, date, datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 import pytest
@@ -24,6 +24,7 @@ from app.models import (
     Placement,
     Section,
 )
+from app.services import items as item_service
 from app.services.write_gate import acquire_write_gate
 from tests.conftest import claim_principal, mint_bearer, second_tenant
 from tests.test_records import SECRET, _create, _get, _image, _patch, _post, _refused, _rows
@@ -739,7 +740,7 @@ async def test_tag_sequence_avoids_uuids(api, digits):
     assert (await _new(api))["asset_tag"] == prefix + "A" * 10 + "009"
 
 
-@pytest.mark.parametrize("start,attempt", [(LATE, None), (LATE, EARLY), (None, None)])
+@pytest.mark.parametrize("start,attempt", [(LATE, None), (LATE, EARLY)])
 async def test_verification_cannot_go_back(api, start, attempt):
     item = await _new(api, last_verified_on=start)
     path = "/items/" + item["id"]
@@ -761,6 +762,73 @@ async def test_verification_cannot_go_back(api, start, attempt):
         e.occurred_precision == "exact" and e.occurred_at == e.occurred_at_latest for e in events
     )
     assert not await _rows(Correction)
+
+
+def _clock(monkeypatch, now):
+    monkeypatch.setattr(item_service, "_now", lambda: now)
+
+
+# Every instant here falls on the UTC day 2024-03-10, except the next day's first.
+_DAY, _NEXT = date(2024, 3, 10), date(2024, 3, 11)
+_PLUS_14, _MINUS_12 = timezone(timedelta(hours=14)), timezone(timedelta(hours=-12))
+
+
+@pytest.mark.parametrize(
+    "now,today",
+    [
+        (datetime(2024, 3, 10, tzinfo=UTC), _DAY),
+        (datetime(2024, 3, 10, 23, 59, 59, 999999, tzinfo=UTC), _DAY),
+        (datetime(2024, 3, 11, tzinfo=UTC), _NEXT),
+        (datetime(2024, 3, 11, 13, 59, 59, 999999, tzinfo=_PLUS_14), _DAY),
+        (datetime(2024, 3, 9, 12, tzinfo=_MINUS_12), _DAY),
+    ],
+)
+async def test_verification_cannot_be_in_the_future(api, monkeypatch, now, today):
+    _clock(monkeypatch, now)
+    tomorrow, beyond = today + timedelta(days=1), today + timedelta(days=2)
+    for day in (beyond, date(2999, 12, 31)):
+        body = {**DEVICE, "last_verified_on": day.isoformat(), "notes": SECRET}
+        _refused(await api.post("/items", json=body), 422, "last_verified_on", "later")
+    assert not await _rows(Item) and not await _rows(AuditLog)
+    item = await _new(api, last_verified_on=today.isoformat())
+    assert (await _new(api, last_verified_on=tomorrow.isoformat()))["last_verified_on"] == (
+        tomorrow.isoformat()
+    )
+    path = "/items/" + item["id"]
+    count = len(await _rows(AuditLog))
+    for day in (beyond, date(2999, 1, 1)):
+        body = {"last_verified_on": day.isoformat(), "condition": "failed"}
+        _refused(await api.patch(path, json=body), 422, "last_verified_on", "later")
+    assert await _get(api, path) == item
+    assert len(await _rows(AuditLog)) == count
+    updated = await _patch(api, path, last_verified_on=tomorrow.isoformat())
+    assert updated["last_verified_on"] == tomorrow.isoformat()
+    assert sorted(e.occurred_at for e in await _rows(Event, type="verified")) == [
+        today,
+        tomorrow,
+        tomorrow,
+    ]
+
+    # The stored day stands once the clock is behind it: repeating it claims nothing.
+    _clock(monkeypatch, now - timedelta(days=5))
+    count = len(await _rows(AuditLog))
+    assert await _patch(api, path, last_verified_on=tomorrow.isoformat()) == updated
+    assert len(await _rows(AuditLog)) == count
+    assert len(await _rows(Event, type="verified")) == 3
+
+
+@pytest.mark.parametrize("beside", [{}, {"notes": "Checked the label"}])
+async def test_null_verification_on_an_item_never_verified(api, beside):
+    item = await _new(api)
+    path = "/items/" + item["id"]
+    count = len(await _rows(AuditLog))
+    updated = await _patch(api, path, last_verified_on=None, **beside)
+    assert updated == {**item, **beside, "updated_at": updated["updated_at"]}
+    assert await _get(api, path) == updated and updated["last_verified_on"] is None
+    assert not await _rows(Event, type="verified")
+    assert len(await _rows(AuditLog)) == count + len(beside)
+    if not beside:
+        assert updated == item
 
 
 async def test_initial_unknown_is_not_an_observation(api):

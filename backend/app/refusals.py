@@ -107,6 +107,7 @@ ACQUISITION_RULES: Mapping[str, str] = MappingProxyType(
 ITEM_RULES: Mapping[str, str] = MappingProxyType(
     {
         "last_verified_on": "last_verified_on cannot be cleared or moved to an earlier day.",
+        "last_verified_on_future": "last_verified_on cannot be later than tomorrow in UTC.",
         "asset_tag": "asset_tag must use printable ASCII without path separators.",
         "asset_tag_prefix": "asset_tag_prefix must use printable ASCII without path separators.",
     }

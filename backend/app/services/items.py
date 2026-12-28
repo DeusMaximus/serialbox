@@ -1,5 +1,7 @@
 """Item state and its history. The caller owns the transaction and audit operation."""
 
+from datetime import UTC, datetime, timedelta
+
 from app import error_codes
 from app.exceptions import ConflictError
 from app.models import (
@@ -25,6 +27,15 @@ from app.services.records import _check_rename, _day, _invalid, _missing, _one
 
 _SYSTEMS = {"device", "assembly"}
 _FACTS = ("manufactured", "original_purchase")
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _latest_verification():
+    """The server's UTC date plus one day, for a person ahead of UTC (#273)."""
+    return _now().astimezone(UTC).date() + timedelta(days=1)
 
 
 async def resolve(session, principal, reference):
@@ -159,10 +170,14 @@ def _details(payload, item=None):
             values[fact + "_precision"] = dates.precision
     if "last_verified_on" in values:
         day = _day("last_verified_on", payload.last_verified_on)
+        stored = item.last_verified_on if item is not None else None
         if item is not None and (
-            day is None or (item.last_verified_on and day < item.last_verified_on)
+            (day is None and stored is not None) or (stored and day and day < stored)
         ):
             _invalid("last_verified_on", ITEM_RULES["last_verified_on"])
+        # Repeating the stored day claims nothing new, whatever the clock says now.
+        if day is not None and day != stored and day > _latest_verification():
+            _invalid("last_verified_on", ITEM_RULES["last_verified_on_future"])
         values["last_verified_on"] = day
     if item is None:
         values["form"] = payload.form
