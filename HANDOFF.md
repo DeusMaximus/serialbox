@@ -66,8 +66,8 @@ Template:
 - **Waiting on the owner:** the word to start the next issues (they said: this afternoon).
 - **Next:** M1a has three issues left before the alpha. #264 (Devices lists and item
   pages: a Claude model, it is UI; mounts #265's `components/purchases/`, uses #262's
-  search for the picker), #266 (MCP read tools) and #277 (future-dated events,
-  `briefed-review`) are all unblocked and can run in parallel, one per lane. Then #267
+  search for the picker), #266 (MCP read tools) and #277 (future-dated events) are all
+  unblocked and can run in parallel, one per lane. Then #267
   (`owner`). Small open items: `.agents/testing-and-review.md` → "Which reviewer" is stale
   (a line on #257); AGENTS.md's status line does not yet name #262 or #265; file the
   M1b to M1d issues when M1a is near done.
