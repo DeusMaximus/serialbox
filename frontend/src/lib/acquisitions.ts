@@ -510,15 +510,18 @@ export function planLineEdit(
   const corrections: string[] = [];
   const edit: EditLine = { id: line.id };
   if (changed.has("description")) {
+    // Judged against what the one-line input showed: a stored line break it
+    // dropped from view is no change the person made.
     const value = stored(draft.description);
-    if (value !== line.description) {
+    if (value !== stored(asShown("description", line.description) as string | null)) {
       edit.description = value;
       if (replacesFact("description", line.description, value)) corrections.push("description");
     }
   }
   const amount = amountText(draft.amount);
   let amountChanged = false;
-  if (changed.has("amount") && amount !== line.amount) {
+  // Money is compared by value: 10 and 10.00 are one amount to the server.
+  if (changed.has("amount") && !sameDecimal(amount, line.amount)) {
     if (amount === null && line.kind !== "item" && line.kind !== "coverage") errors.amount = "amountRequired";
     else if (amount !== null && !isDecimalText(amount)) errors.amount = "decimal";
     edit.amount = amount;
@@ -553,10 +556,10 @@ export function planLineEdit(
     const entry = draft.shares[index];
     const change: EditShare = { id: share.id };
     if (line.shares.length === 1) {
-      if (amountChanged && share.allocated !== amount) change.allocated = amount;
+      if (amountChanged && !sameDecimal(share.allocated, amount)) change.allocated = amount;
     } else if (changed.has(`shares.${index}.allocated`)) {
       const allocated = amountText(entry.allocated);
-      if (allocated !== share.allocated) {
+      if (!sameDecimal(allocated, share.allocated)) {
         if (allocated !== null && !isDecimalText(allocated)) errors[`shares.${index}.allocated`] = "decimal";
         change.allocated = allocated;
         if (replacesFact("allocated", share.allocated, allocated)) corrections.push("allocated");

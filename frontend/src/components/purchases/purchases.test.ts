@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, type UseQueryResult } from "@tanstack/react-query";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
@@ -9,6 +9,7 @@ import { acquisitionKeys, itemKeys, recordKeys } from "../../api/client";
 import type { Acquisition, Item } from "../../api/types";
 import { ItemCost } from "./ItemCost";
 import { PurchasesTab } from "./PurchasesTab";
+import { ShareItem } from "./ShareItem";
 
 /** The pieces #264's item and system pages mount, rendered from the answers
  *  the API gives: a cost, an unknown cost with why, and a principal who may
@@ -132,5 +133,19 @@ describe("the Purchases tab", () => {
       seed([item("c", { cost: { reason: "no_acquisition" } })]),
     );
     expect(html).toContain("No order records any of these items.");
+  });
+});
+
+describe("the item a receipt's share pays for", () => {
+  const query = (fields: Partial<UseQueryResult<Item>>) =>
+    ({ data: undefined, isError: false, isFetching: false, refetch: async () => ({}), ...fields }) as UseQueryResult<Item>;
+
+  it("names it once read, says it is being read, and says a failed read failed", () => {
+    expect(render(createElement(ShareItem, { query: query({ data: item("i1") }) }))).toContain("Drive i1");
+    expect(render(createElement(ShareItem, { query: query({}) }))).toContain("Reading the item…");
+    const failed = render(createElement(ShareItem, { query: query({ isError: true }) }));
+    expect(failed).toContain("The item couldn&#x27;t be read");
+    expect(failed).toContain("Read it again");
+    expect(failed).not.toContain("Reading the item");
   });
 });

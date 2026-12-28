@@ -2,14 +2,14 @@ import { Pencil, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useParams } from "react-router-dom";
 
-import type { Acquisition, Item, Line } from "../../api/types";
+import type { Acquisition, Line } from "../../api/types";
 import { RecordList } from "../../components/RecordList";
 import { useAcquisition, useAcquisitionRows, useItems } from "../../components/purchases/data";
 import { MoneyText, SnapshotText, UnknownAmount } from "../../components/purchases/Money";
+import { ShareItem } from "../../components/purchases/ShareItem";
 import {
   acquiredText,
   conditionLabel,
-  itemText,
   kindLabel,
   lineKindLabel,
   sellerTypeLabel,
@@ -149,9 +149,7 @@ export function ReceiptLines({ receipt, editable }: { receipt: Acquisition; edit
   const { t } = useTranslation();
   const ids = receipt.lines.flatMap((line) => line.shares.map((share) => share.item_id));
   const itemQueries = useItems(ids);
-  const byId = new Map(
-    itemQueries.map((query) => query.data).filter((item): item is Item => item !== undefined).map((item) => [item.id, item]),
-  );
+  const byId = new Map(ids.map((id, index) => [id, itemQueries[index]]));
   return (
     <section className="space-y-2" aria-labelledby="receipt-lines">
       <h2 id="receipt-lines" className="text-sm font-semibold text-text">
@@ -164,7 +162,8 @@ export function ReceiptLines({ receipt, editable }: { receipt: Acquisition; edit
             {line.shares.length > 0 && (
               <ul className="space-y-1.5 border-s-2 border-rule ps-3">
                 {line.shares.map((share) => {
-                  const item = byId.get(share.item_id);
+                  const query = byId.get(share.item_id);
+                  const item = query?.data;
                   const state = shareState(line, share);
                   return (
                     <li
@@ -173,7 +172,7 @@ export function ReceiptLines({ receipt, editable }: { receipt: Acquisition; edit
                       data-testid="receipt-share"
                     >
                       <span className="min-w-0">
-                        <span className="block text-text">{item ? itemText(item) : t("orders.itemLoading")}</span>
+                        <ShareItem query={query} className="block" />
                         {item?.serial && <span className="block font-mono text-xs text-muted">{item.serial}</span>}
                       </span>
                       {state.known ? (

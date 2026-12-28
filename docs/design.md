@@ -379,7 +379,10 @@ Built by #265. Schema → *Acquisitions*, *Money*, *Where an item's cost comes f
 - **An append is not repeated blindly.** When the answer to Add lines is lost, the page
   reads the receipt back: lines that arrived, with what they were sent with, are not
   sent again, and a receipt that changed in any other way is shown rather than
-  retried or taken as saved.
+  retried or taken as saved. Lines not there yet are never called unsaved: the request
+  may still be waiting for the write gate, which a read doesn't take. The page offers
+  to check again, and sending them again is the person's choice, with the risk of
+  adding them twice said.
 - **An item's own cost and its Purchases tab** are components ready for the item and
   system pages (#264): the cost with its basis and a link to its receipt, and a card
   per receipt with that item's shares. Neither is shown to a principal who cannot read

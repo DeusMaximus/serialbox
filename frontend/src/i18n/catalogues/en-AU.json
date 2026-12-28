@@ -405,6 +405,7 @@
     "dateRange": "Between {{from}} and {{to}}",
     "unnamedItem": "{{form}}, no name",
     "itemLoading": "Reading the item…",
+    "readAgain": "Read it again",
     "itemUnreadable": "The item couldn't be read",
     "editDetails": "Edit details",
     "addLines": "Add lines",
@@ -470,11 +471,12 @@
     "uncertainCreate": "No answer came back, so the order may or may not have been recorded. Look in Orders before you record it again:",
     "uncertainAppend": {
       "checking": "No answer came back. Reading the receipt again to see whether the lines were added…",
-      "absent": "No answer came back, and the receipt doesn’t have the new lines: they weren’t added. You can try again.",
+      "absent": "No answer came back, and the receipt doesn’t have the new lines yet. The request may still be on its way: check again in a moment. Sending them again before it arrives would add them twice.",
       "changed": "No answer came back, and the receipt has changed since this form opened, so it can’t be told whether the lines were added. Open the receipt and check before adding anything again:"
     },
     "openReceipt": "Open the receipt",
-    "tryAgain": "Try again",
+    "checkAgain": "Check again",
+    "sendAgain": "Send them again",
     "unknown": "Unknown",
     "lineAmountUnknown": "The receipt line’s amount wasn’t recorded.",
     "shareWhy": {

@@ -340,6 +340,26 @@ describe("correcting a line", () => {
     expect(snapshotElsewhere(line(), gbp)).toBeNull();
   });
 
+  it("compares money by value: 10 and 10.00 are one amount", () => {
+    const converted = line({ kind: "shipping", amount: "10.00", snapshot: { currency: "AUD", amount: "15.00", amount_minor: 1500 } });
+    const same = planLineEdit(converted, { ...lineEditDraft(converted), amount: "10" }, new Set(["amount"]), to);
+    expect(same).toMatchObject({ body: {}, corrections: [], snapshotCleared: false });
+    const bundle = line({ amount: "10.00", shares: [share("s1", "i1", "4.00"), share("s2", "i2", null)] });
+    const edit = { ...lineEditDraft(bundle) };
+    edit.shares = edit.shares.map((entry, index) => (index === 0 ? { ...entry, allocated: "4" } : entry));
+    expect(planLineEdit(bundle, edit, new Set(["shares.0.allocated"]), to)).toMatchObject({ body: {}, corrections: [] });
+  });
+
+  it("judges a description against what the one-line input showed", () => {
+    const twoLines = line({ kind: "shipping", amount: "10", description: "Courier\nexpress" });
+    // Typed into and put back to what the input showed: the stored line break stays.
+    const restored = planLineEdit(twoLines, { ...lineEditDraft(twoLines), description: "Courierexpress" }, new Set(["description"]), to);
+    expect(restored).toMatchObject({ body: {}, corrections: [] });
+    const renamed = planLineEdit(twoLines, { ...lineEditDraft(twoLines), description: "Post" }, new Set(["description"]), to);
+    expect(renamed.body).toEqual({ lines: [{ id: "line-1", description: "Post" }] });
+    expect(renamed.corrections).toEqual(["description"]);
+  });
+
   it("refuses a cleared amount on a line that exists only to hold one", () => {
     const shipping = line({ kind: "shipping", amount: "10" });
     expect(planLineEdit(shipping, { ...lineEditDraft(shipping), amount: "" }, new Set(["amount"]), to).errors).toEqual({
