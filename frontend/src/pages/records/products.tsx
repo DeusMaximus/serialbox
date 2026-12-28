@@ -86,8 +86,7 @@ export function ProductsList() {
       add={{ label: t("products.add"), to: "/products/new" }}
       rows={data}
       error={error}
-      includeArchived={includeArchived}
-      onIncludeArchivedChange={setIncludeArchived}
+      archive={{ includeArchived, onIncludeArchivedChange: setIncludeArchived }}
       href={(product) => `/products/${product.id}`}
       name={(product) => product.name}
       filterText={(product) =>

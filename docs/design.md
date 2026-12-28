@@ -125,8 +125,8 @@ the top of every page and takes a name, a tag or a serial.
 - **An entry is in the menu once the list it opens exists** (#263). Until then it is
   left out, never shown disabled or empty, and a group with no entries is left out
   with them. In M1a's first screens that is the Records group's Locations, People,
-  Products and Suppliers; the Devices entries and search arrive with #264, Orders with
-  #265, Changesets with M1b, Coverage and claims with M1c, and the Home count with
+  Products and Suppliers, and Orders from #265; the Devices entries and search arrive
+  with #264, Changesets with M1b, Coverage and claims with M1c, and the Home count with
   M1d. Search's place at the top of the page is left empty until then, rather than
   drawn as a box that finds nothing.
 - **Products and Suppliers are Records entries** (#263). A product and a party each
@@ -186,7 +186,8 @@ under Devices are views of one table, never separate kinds of record.
   is a role, so a phone that becomes a server moves from Phones & tablets to Systems
   and is the same record.
 - **Orders** is the menu's name for acquisitions. The model, the API and MCP keep
-  "acquisition".
+  "acquisition". It is shown only to a principal who may read costs, an administrator
+  (rule 11): a user would find an entry whose every read is refused (#265).
 
 **Empty entries.** Four entries always show, because every inventory is expected to
 use them: Systems, Parts and Accessories under Devices, and Network under
@@ -222,7 +223,9 @@ the one #263 built for the Records lists, and the Devices lists start from it.
   link per cell is a keyboard stop per cell. The record page holds the actions.
 - **A filter box and a "Show archived" toggle** sit above the rows. The filter narrows
   the rows already read, every word anywhere in the row's text, and sends nothing. An
-  empty list says that archived records are left out when they are.
+  empty list says that archived records are left out when they are. A list of records
+  that cannot be archived, such as Orders (an acquisition is corrected, never
+  archived), has the filter and no toggle (#265).
 - **The Records lists are read whole,** every page of the API's, because a household
   has tens to hundreds of people, places, makers and models, and a place's path needs
   every place. The Devices lists, with thousands of items, will need the server's
@@ -338,6 +341,63 @@ Built by #263. Schema → *Reference records*, *What counts as a correction*; `d
   against the record as it was stored.
 - **A product's end of life** is chosen as not recorded, a day, or some time between
   two days, and shown the same way, never as an invented day (rule 5).
+
+### Orders: the list, a receipt's page and its forms
+
+Built by #265. Schema → *Acquisitions*, *Money*, *Where an item's cost comes from*;
+`docs/m1.md` → *Acquisitions and item cost*.
+
+- **The list** has a row per receipt: the seller ("Seller not recorded" when none
+  was), the date, the order reference and the currency, with the kind as a chip.
+  It is read whole, as the Records lists are, and has no archive toggle.
+- **A receipt's page** has its facts as label and value, then its lines in the order
+  entered. Each line shows its kind, its description and its amount in the receipt's
+  currency, and under it the snapshot, labelled "Converted when entered", when one was
+  recorded. An item line lists the items it paid for with each one's share, and what
+  it leaves unallocated when that is not zero. Nothing is added up: totals are M1d's.
+- **An amount is the server's decimal text in its stored currency** (rule 7), grouped
+  for the reader's locale and never re-scaled or converted in the browser. An unknown
+  amount or share says "Unknown" and why, never 0 or a blank (rule 6).
+- **Recording a receipt** is one form: the kind (a purchase, a gift or a trade; a
+  warranty replacement and a harvest are recorded where the item's history is), the
+  currency, a date as not recorded, a day or some time between two days, the seller
+  and marketplace, then its lines. An item line names the items it bought, each a new
+  item or one already recorded, picked by its tag or ID and shown by name before it is
+  saved. Search-based picking waits for search (#262). A share is asked for only
+  when a line pays for more than one item; a blank one stays unknown.
+- **A conversion is offered only into the reference currency,** and only when it can
+  be: never when the reference currency is the receipt's own, is not yet chosen, or is
+  one the server cannot render. The form then says why instead of offering it. A
+  snapshot recorded under an earlier reference currency is shown in its own currency,
+  never in the conversion field under today's: one entered there replaces it, as a
+  correction.
+- **Correcting a receipt** follows the edit-form rule above: only changed fields are
+  sent, and a reason is asked for only when a known fact is changed or cleared. A
+  receipt's currency is not corrected from the header form: correcting it means
+  re-entering every known figure, and that flow isn't designed. Lines are added with
+  Add lines and corrected one at a time; removing a line or a share is not offered.
+- **A write whose answer is lost is never sent again, and nothing is concluded
+  from it.** Neither a new receipt nor an append carries a key the server could
+  recognise a copy by, so a second send while the first is still on its way records
+  it twice. Reading the receipt back can't settle it either: another writer's
+  identical lines look the same as this form's, and a request the gateway gave up
+  on can still be waiting for the write gate, which a read doesn't take. So after
+  a lost answer to Record order or Add lines the form says the outcome is unknown,
+  keeps the draft, and links Orders or the receipt in a new tab, so the draft stays
+  where it is while the person looks. It never says saved or not saved, never moves
+  on by itself, and offers no way to send again. If what was sent isn't there, the
+  person records it from a new form. Two writers can still each add the same line:
+  a retry is the person's, made after looking, until the server can recognise a
+  repeated request.
+- **A conversion belongs to the currency it was typed under.** The reference currency
+  can change while a form is open. A conversion typed before the change is set aside
+  with a notice, never sent or shown under the new code, and the field is empty under
+  it. Until a new figure is typed, the entry is kept with the currency it was typed
+  under: if that currency is offered again, the figure comes back as it was.
+- **An item's own cost and its Purchases tab** are components ready for the item and
+  system pages (#264): the cost with its basis and a link to its receipt, and a card
+  per receipt with that item's shares. Neither is shown to a principal who cannot read
+  costs.
 
 ### Home
 
@@ -482,12 +542,13 @@ wrote a draft may still be adding to it. The screen needs that state.
   tabs, menus, dialogs, side panels and the tree. They carry no styling, so they don't
   change the look. They are a new dependency, so adding one is a stack decision
   (`AGENTS.md` → Stack).
-- The item page, the acquisition page and the "adding something" flow. The session
-  designed none of them.
+- The item page and the "adding something" flow. The session designed neither. The
+  acquisition page is #265's ([Orders](#orders-the-list-a-receipts-page-and-its-forms)).
+- Correcting a receipt's currency, which re-enters every known figure.
 - The flow for correcting a kind that was recorded wrongly, and how it shows what is
   in the way (schema → *A form never changes*).
-- How an approximate or unknown date, and a total in more than one currency, are
-  drawn.
+- How a total in more than one currency is drawn. An approximate date is drawn as its
+  two bounds and an unknown one as "Not recorded", as a product's end of life is.
 - The household user's view (M3).
 - The mobile layout, QR scanning, camera capture and label printing (the UI design
   milestone).

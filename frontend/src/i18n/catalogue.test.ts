@@ -19,7 +19,26 @@ import { readFileSync, readdirSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-import { DATE_STYLES, HOUR_CYCLES, PLACE_KINDS } from "../api/types";
+import {
+  ACQUISITION_CONDITIONS,
+  ACQUISITION_KINDS,
+  ARRIVAL_STAGES,
+  COST_REASONS,
+  DATE_STYLES,
+  HOUR_CYCLES,
+  ITEM_FORMS,
+  LINE_KINDS,
+  PLACE_KINDS,
+  SELLER_TYPES,
+} from "../api/types";
+import {
+  conditionLabel,
+  formLabel,
+  kindLabel,
+  lineKindLabel,
+  sellerTypeLabel,
+  stageLabel,
+} from "../components/purchases/text";
 import { formatNumber } from "../lib/format";
 import { counted, fieldLabel, placeKindLabel } from "../lib/labels";
 import { resetFormatPreferences, setFormatPreferences } from "../lib/presentation";
@@ -272,6 +291,26 @@ describe("dynamic keys resolve for every runtime enum member", () => {
     "section_id",
     "specifications",
     "field_id",
+    // The receipt routes' fields (#261, #278), and the item fields a receipt
+    // creates an item with.
+    "currency",
+    "acquired_on",
+    "seller_party_id",
+    "marketplace_party_id",
+    "seller_type",
+    "condition",
+    "order_reference",
+    "description",
+    "amount",
+    "snapshot",
+    "allocated",
+    "item_id",
+    "shares",
+    "lines",
+    "add_lines",
+    "form",
+    "stage",
+    "serial",
   ];
 
   it.each(FIELDS)("wire field %s has a display label", (field) => {
@@ -289,6 +328,33 @@ describe("dynamic keys resolve for every runtime enum member", () => {
   it.each(SERVER_PLACE_KINDS)("place kind %s has a label", (kind) => {
     expect(placeKindLabel(kind)).not.toBe(kind);
     expect(placeKindLabel(kind)).not.toContain("places.");
+  });
+
+  // The receipt vocabularies in backend/app/models/vocabularies.py, restated as
+  // literals, each with its label function.
+  const RECEIPT_VOCABULARIES = [
+    ["acquisition_kind", ACQUISITION_KINDS, ["purchase", "gift", "trade", "warranty_replacement", "harvest"], kindLabel],
+    ["acquisition_line_kind", LINE_KINDS, ["item", "coverage", "shipping", "discount", "untracked"], lineKindLabel],
+    ["seller_type", SELLER_TYPES, ["business", "private", "unknown"], sellerTypeLabel],
+    ["acquisition_condition", ACQUISITION_CONDITIONS, ["new", "used", "refurbished", "unknown"], conditionLabel],
+    ["item_form", ITEM_FORMS, ["device", "assembly", "part", "accessory", "expansion"], formLabel],
+  ] as const;
+
+  it.each(RECEIPT_VOCABULARIES)("the browser's %s is the server's, and every member has a label", (_, runtime, server, label) => {
+    expect([...runtime]).toEqual(server);
+    for (const value of server) {
+      expect(label(value)).not.toBe(value);
+      expect(label(value)).not.toContain("orders.");
+    }
+    expect(label("future_value")).toBe("future_value");
+  });
+
+  it.each(ARRIVAL_STAGES)("arrival stage %s has a label", (stage) => {
+    expect(stageLabel(stage)).not.toBe(stage);
+  });
+
+  it.each(COST_REASONS)("cost reason %s says why", (reason) => {
+    expect(i18n.exists(`purchases.why.${reason}`)).toBe(true);
   });
 
   it("an unknown place kind falls back to the wire value", () => {

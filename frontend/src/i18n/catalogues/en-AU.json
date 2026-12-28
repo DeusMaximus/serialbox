@@ -8,7 +8,8 @@
     "locations": "Locations",
     "people": "People",
     "products": "Products",
-    "suppliers": "Suppliers"
+    "suppliers": "Suppliers",
+    "orders": "Orders"
   },
   "layout": {
     "description": "A self-hosted inventory for personal and household technology."
@@ -246,7 +247,25 @@
     "membership_id": "Sign-in",
     "section_id": "Section",
     "specifications": "Specifications",
-    "field_id": "Specification"
+    "field_id": "Specification",
+    "currency": "Currency",
+    "acquired_on": "Date",
+    "seller_party_id": "Seller",
+    "marketplace_party_id": "Marketplace",
+    "seller_type": "Seller type",
+    "condition": "Condition",
+    "order_reference": "Order reference",
+    "description": "Description",
+    "amount": "Amount",
+    "snapshot": "Converted amount",
+    "allocated": "Share",
+    "item_id": "Item",
+    "form": "Kind of item",
+    "stage": "Arrival",
+    "serial": "Serial",
+    "shares": "Items on the line",
+    "lines": "Lines",
+    "add_lines": "New lines"
   },
   "dateStyle": {
     "locale": "Locale default",
@@ -370,6 +389,196 @@
     "about": {
       "description": "The software this instance is running.",
       "version": "Version"
+    }
+  },
+  "money": {
+    "amount": "{{currency}} {{amount}}"
+  },
+  "orders": {
+    "title": "Orders",
+    "one": "Order",
+    "description": "What was bought, given or traded, line by line as the receipt has it, and what each item cost.",
+    "add": "Record an order",
+    "empty": "No orders recorded yet.",
+    "noSeller": "Seller not recorded",
+    "dateNotRecorded": "Date not recorded",
+    "dateRange": "Between {{from}} and {{to}}",
+    "unnamedItem": "{{form}}, no name",
+    "itemLoading": "Reading the item…",
+    "readAgain": "Read it again",
+    "itemUnreadable": "The item couldn't be read",
+    "editDetails": "Edit details",
+    "addLines": "Add lines",
+    "editTitle": "Edit order details",
+    "addLinesTitle": "Add lines left off the receipt",
+    "addLinesHint_one": "This receipt has {{count}} line. New lines go after it, and the existing line stays where it is.",
+    "addLinesHint_other": "This receipt has {{count}} lines. New lines go after them, and the existing lines stay where they are.",
+    "lines_one": "{{count}} line",
+    "lines_other": "{{count}} lines",
+    "linesTitle": "Lines",
+    "linesHint": "One line for each thing the receipt charged or took off: items, coverage, shipping, a discount, and anything else bought that isn’t tracked.",
+    "lineNumber": "Line {{number}}",
+    "lineKind": "Line kind",
+    "addLine": "Add a line",
+    "removeLine": "Remove this line",
+    "itemsOnLine": "What this line paid for",
+    "addItem": "Add another item to this line",
+    "removeItem": "Remove this item",
+    "itemSource": "Where the item comes from",
+    "itemMode": {
+      "new": "A new item",
+      "existing": "An item already recorded"
+    },
+    "newItemNameHint": "Give a name, a product, or both, so the item can be found.",
+    "soleShare": "The only item on its line takes the whole line.",
+    "shareIn": "Its share, in {{currency}}",
+    "shareHint": "Leave blank if the receipt doesn’t split it: the share stays unknown until someone enters it.",
+    "amountIn": "Amount, in {{currency}}",
+    "theReceiptsCurrency": "the receipt’s currency",
+    "amountUnknownHint": "Leave blank if the amount isn’t known: it stays unknown, never 0.",
+    "amountHint": {
+      "shipping": "A shipping line always has an amount.",
+      "discount": "Entered as a positive amount: it is taken off.",
+      "untracked": "Things bought that aren’t tracked, such as cables. A receipt has at most one such line."
+    },
+    "snapshotIn": "Converted, in {{currency}} (optional)",
+    "snapshotHint": "What it came to in your reference currency when it was entered. Kept as entered and never recalculated.",
+    "snapshotCleared": "The amount changed, so the old conversion will be cleared. Enter one again for the new amount, or leave it blank.",
+    "snapshotAt": "Converted when entered:",
+    "snapshotElsewhere": "It is in {{currency}}, the reference currency then, so it isn’t shown as {{reference}}. A conversion entered above is in {{reference}} and replaces it.",
+    "snapshotKept": "It is in {{currency}}, as it was entered.",
+    "snapshotStale": "The reference currency changed while this form was open, so the conversion typed in {{currency}} is set aside and won’t be sent:",
+    "snapshotStaleAgain": "Enter it again in {{currency}}, or leave it blank.",
+    "snapshotStaleNone": "No conversion is offered now.",
+    "conversion": {
+      "offered": "Each line can carry what it came to in {{currency}}, your reference currency.",
+      "same": "This receipt is in {{currency}}, the reference currency, so there is nothing to convert.",
+      "none": "No conversion can be entered: no reference currency has been chosen.",
+      "unsupported": "No conversion can be entered: the reference currency has no decimal places Serialbox knows.",
+      "unread": "No conversion can be entered: the reference currency couldn’t be read."
+    },
+    "currencyHint": "A three-letter ISO 4217 code, such as USD. Every amount on this receipt is in it.",
+    "currencyFixed": "Every amount on this receipt is in it. Correcting it isn’t offered here yet.",
+    "dateHint": "When the order was placed, or the gift or trade happened. It is separate from the item’s own dates.",
+    "dateMode": {
+      "unknown": "Not recorded",
+      "exact": "On a day",
+      "approximate": "Some time between two days"
+    },
+    "dateOn": "Day",
+    "dateFrom": "From",
+    "dateTo": "To",
+    "sellersAreSuppliers": "Sellers and marketplaces are chosen from Suppliers. Add one there first if it isn’t listed:",
+    "record": "Record order",
+    "fixBelow": "Some of the order needs attention: see the messages above.",
+    "uncertainCreate": "No answer came back, so it isn’t known whether the order was recorded. This form won’t send it again: a second copy would be a second order. Look in Orders before recording it again. If it isn’t there, give the request a moment to arrive and look again, then record it from a new form. What you typed stays here while you look.",
+    "openOrdersNewTab": "Open Orders in a new tab",
+    "uncertainAppend": "No answer came back, so it isn’t known whether the lines were added. This form won’t send them again: they could be added twice. Open the receipt and see whether the lines are there. If they aren’t, give the request a moment to arrive and look again, then add them from a new Add lines form. What you typed stays here while you look.",
+    "openReceiptNewTab": "Open the receipt in a new tab",
+    "unknown": "Unknown",
+    "lineAmountUnknown": "The receipt line’s amount wasn’t recorded.",
+    "shareWhy": {
+      "unknownLine": "Its line’s amount wasn’t recorded.",
+      "undivided": "It shares its line with other items, and the line hasn’t been divided between them."
+    },
+    "unallocated": "Not allocated to an item",
+    "correctLine": "Correct",
+    "correctLineLabel": "Correct line {{number}}",
+    "correctLineTitle": "Correct line {{number}}",
+    "correctLineHint": "Filling in what wasn’t recorded is an ordinary update. Changing or clearing what was recorded is a correction, and asks why.",
+    "lineMissing": "That line isn’t on this receipt.",
+    "otherItem": "Pays for another item instead (optional)",
+    "noSwap": "An item is paid for once. Two shares can’t swap items in one change: point one at an item no receipt pays for first.",
+    "kinds": {
+      "purchase": "Purchase",
+      "gift": "Gift",
+      "trade": "Trade",
+      "warranty_replacement": "Warranty replacement",
+      "harvest": "Harvest"
+    },
+    "lineKinds": {
+      "item": "Items",
+      "coverage": "Coverage",
+      "shipping": "Shipping",
+      "discount": "Discount",
+      "untracked": "Not tracked"
+    },
+    "sellerTypes": {
+      "business": "Business",
+      "private": "Private individual",
+      "unknown": "Not recorded"
+    },
+    "conditions": {
+      "new": "New",
+      "used": "Used",
+      "refurbished": "Refurbished",
+      "unknown": "Not recorded"
+    },
+    "forms": {
+      "device": "Complete device",
+      "assembly": "Assembly",
+      "part": "Part",
+      "accessory": "Accessory",
+      "expansion": "Expansion"
+    },
+    "stages": {
+      "ordered": "Ordered",
+      "in_transit": "In transit",
+      "in_hand": "In hand"
+    },
+    "errors": {
+      "required": "Required.",
+      "decimal": "Use digits, with a point for any decimals, such as 129.95.",
+      "currency": "Use a three-letter currency code, such as USD.",
+      "rangeOrder": "The second day can’t be before the first.",
+      "amountRequired": "This kind of line needs an amount.",
+      "shareNeeded": "An item line pays for at least one item.",
+      "itemNeeded": "Give the item a name or a product.",
+      "itemUnresolved": "Find the item first: no item is chosen yet.",
+      "itemTwice": "That item is already on this receipt. An item is paid for once.",
+      "untrackedTwice": "A receipt has at most one line of things that aren’t tracked.",
+      "sharesExceed": "The shares add up to more than the line.",
+      "shareWithoutAmount": "A share can’t be known while its line’s amount isn’t.",
+      "snapshotWithoutAmount": "A conversion needs the amount it converts.",
+      "snapshotZero": "A line of 0 converts only to 0."
+    },
+    "refusal": {
+      "funded": "That item is already paid for by a receipt line, and an item is paid for once. Swapping the items of two shares isn’t possible in one change.",
+      "shares": "The shares don’t fit their line: a known share needs a known amount, and the shares can’t add up to more than it.",
+      "amount": "An amount isn’t valid here. Check that it has no more decimal places than the currency uses.",
+      "snapshot": "A conversion isn’t valid here: it must be in the current reference currency, for a known amount.",
+      "currency": "That currency isn’t one Serialbox can record amounts in: use an ISO 4217 code with decimal places.",
+      "assembly": "An assembly can’t be paid for: its cost is its parts.",
+      "noReference": "No reference currency has been chosen, so no receipt can be recorded yet.",
+      "itemMissing": "An item named on the receipt couldn’t be found. Check the items marked and find them again."
+    }
+  },
+  "purchases": {
+    "ownCost": "Its own cost",
+    "noneOfItsOwn": "None of its own",
+    "basis": {
+      "share": "Its share of a line on",
+      "order": "the order"
+    },
+    "why": {
+      "assembly": "An assembly has no cost of its own: what it cost is in its parts.",
+      "no_acquisition": "No order records it, so its cost isn’t recorded.",
+      "unknown_line": "The order line that paid for it has no amount recorded.",
+      "unknown_share": "It shares an order line with other items, and the line hasn’t been divided."
+    },
+    "none": "No order records any of these items.",
+    "unreadable": "The purchases couldn’t be read.",
+    "notOnAnyOrder": "No order records: {{items}}.",
+    "onLine": "Line {{position}}, {{kind}}",
+    "picker": {
+      "label": "Item",
+      "hint": "Its asset tag or ID. Searching by name comes with the item lists.",
+      "find": "Find",
+      "found": "Found: {{item}}",
+      "missing": "No item has that tag or ID.",
+      "failed": "The item couldn’t be read. Try again.",
+      "assembly": "That’s an assembly, which is never paid for: its cost is its parts.",
+      "funded": "That item is already paid for by a receipt line. An item is paid for once."
     }
   }
 }

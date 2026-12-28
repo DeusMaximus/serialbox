@@ -6,16 +6,21 @@ import { useCallback, useSyncExternalStore } from "react";
  *  instance.
  *
  *  An entry is here only once the list it opens exists. Devices (Systems,
- *  Parts, …) arrives with #264, Orders with #265, Coverage and claims with M1c,
+ *  Parts, …) arrives with #264, Coverage and claims with M1c,
  *  Changesets with M1b and Infrastructure with M2: until then each is left out,
  *  never shown disabled or empty. A group with no entries is left out with
  *  them. */
 
 export interface MenuEntry {
   to: string;
-  label: "nav.locations" | "nav.people" | "nav.products" | "nav.suppliers";
+  label: "nav.orders" | "nav.locations" | "nav.people" | "nav.products" | "nav.suppliers";
+  /** Shown only to a principal who may read costs and receipts: an
+   *  administrator. A user never sees Orders (rule 11; `docs/design.md` →
+   *  *Principles*, 11), as the service refuses every receipt read to them. */
+  costs?: true;
   /** One line on Home saying what the list holds. */
   summary:
+    | "orders.description"
     | "places.description"
     | "people.description"
     | "products.description"
@@ -33,6 +38,7 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
     id: "records",
     label: "nav.records",
     entries: [
+      { to: "/orders", label: "nav.orders", summary: "orders.description", costs: true },
       { to: "/locations", label: "nav.locations", summary: "places.description" },
       { to: "/people", label: "nav.people", summary: "people.description" },
       { to: "/products", label: "nav.products", summary: "products.description" },
@@ -40,6 +46,16 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
     ],
   },
 ];
+
+/** The menu a principal of this role is shown. The role is the session's,
+ *  the server's answer about who is signed in; `administrator` is the role
+ *  `visibility.can_read_costs` admits. A group left with no entries goes. */
+export function menuFor(role: string | null): readonly MenuGroup[] {
+  return MENU_GROUPS.map((group) => ({
+    ...group,
+    entries: group.entries.filter((entry) => !entry.costs || role === "administrator"),
+  })).filter((group) => group.entries.length > 0);
+}
 
 export const COLLAPSED_KEY = "serialbox.menu.collapsed";
 

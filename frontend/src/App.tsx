@@ -2,6 +2,10 @@ import { Navigate, Route, Routes } from "react-router-dom";
 
 import { Layout } from "./components/Layout";
 import { HomePage } from "./pages/HomePage";
+import { OrderEditPage } from "./pages/orders/edit";
+import { AddLinesPage, LineEditPage } from "./pages/orders/lines";
+import { NewOrderPage } from "./pages/orders/new";
+import { OrderPage, OrdersList } from "./pages/orders/view";
 import { PeopleList, PersonFormPage, PersonPage } from "./pages/records/people";
 import { PlaceFormPage, PlacePage, PlacesList } from "./pages/records/places";
 import { ProductFormPage, ProductPage, ProductsList } from "./pages/records/products";
@@ -16,6 +20,12 @@ export default function App() {
     <Routes>
       <Route element={<Layout />}>
         <Route index element={<HomePage />} />
+        <Route path="/orders" element={<OrdersList />} />
+        <Route path="/orders/new" element={<NewOrderPage />} />
+        <Route path="/orders/:id" element={<OrderPage />} />
+        <Route path="/orders/:id/edit" element={<OrderEditPage />} />
+        <Route path="/orders/:id/add-lines" element={<AddLinesPage />} />
+        <Route path="/orders/:id/lines/:lineId" element={<LineEditPage />} />
         <Route path="/locations" element={<PlacesList />} />
         <Route path="/locations/new" element={<PlaceFormPage key="new" editing={false} />} />
         <Route path="/locations/:id" element={<PlacePage />} />
