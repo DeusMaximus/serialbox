@@ -89,8 +89,16 @@ UNRECOGNISED_VERSION = "unrecognised"
 
 # --- registered rules ---------------------------------------------------------------
 
-#: Fixed service refusals under record.invalid. These depend on stored state or
-#: the final label and do not add request-validator types to RULES.
+#: Fixed service refusals under record.invalid. These checks depend on a
+#: combination of filters, stored state or the final label.
+LIST_RULES: Mapping[str, str] = MappingProxyType(
+    {
+        "all_sections": "all_sections requires a search without an entry or section_id.",
+        "parts": "The parts filter requires the parts entry.",
+        "role": "role must name a system role.",
+    }
+)
+
 ITEM_RULES: Mapping[str, str] = MappingProxyType(
     {
         "last_verified_on": "last_verified_on cannot be cleared or moved to an earlier day.",

@@ -513,6 +513,8 @@ async def test_every_registered_inventory_read_is_scoped_and_writes_take_the_gat
                 form="device", stage="ordered", product_id=ids["products"], place_id=ids["places"]
             ),
         )
+        await drive("GET", "/items")
+        await drive("GET", "/item-counts")
         await drive("GET", "/items/{record_id}", record_id=item["asset_tag"])
         await drive(
             "PATCH",

@@ -590,6 +590,8 @@ async def _mcp_tools() -> dict:
 
 
 def _is_text(annotation) -> bool:
+    if typing.get_origin(annotation) is typing.Annotated:
+        return _is_text(typing.get_args(annotation)[0])
     if annotation is str:
         return True
     if typing.get_origin(annotation) in (typing.Union, types.UnionType):
@@ -616,13 +618,15 @@ def test_every_text_query_parameter_is_one_this_suite_drives():
     """A filter is refused by its service, not by a base class, so a new one needs an
     answer. `state`/`code`/`error` are the OIDC callback's: hashed or matched against
     fixed words, never handed to a query as written (the callback's own test covers
-    them). The template has no filter of its own yet."""
+    them). Item search and the role vocabulary are driven in test_item_lists."""
     found = set()
     for route, dependant in _dependants():
         for param in (*dependant.query_params, *dependant.body_params):
             if _is_text(param.field_info.annotation):
                 found.add((route.path, param.name))
     assert found == {
+        ("/items", "role"),
+        ("/items", "q"),
         ("/auth/oidc/callback", "state"),
         ("/auth/oidc/callback", "code"),
         ("/auth/oidc/callback", "error"),

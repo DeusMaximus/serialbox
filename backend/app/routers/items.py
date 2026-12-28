@@ -1,11 +1,17 @@
 """Item and tag settings routes. Only this REST boundary commits an operation."""
 
+from uuid import UUID
+
 from fastapi import APIRouter, Request
 
 from app.auth.dependency import REQUEST_PRINCIPAL_ATTR
 from app.db import SessionDep
+from app.routers.records import Limit, Offset
+from app.schemas import item_lists
 from app.schemas import items as schema
+from app.schemas.records import Name, Page
 from app.services import asset_tags, audit_log, items
+from app.services import item_lists as lists
 from app.services.operations import Operation
 from app.services.read_snapshot import begin_read_snapshot
 
@@ -22,6 +28,46 @@ async def _write(session, principal, action, *args):
     await operation.record()
     await session.commit()
     return result
+
+
+@router.get("/items", tags=["items"], response_model_exclude_unset=True)
+async def list_items(
+    request: Request,
+    session: SessionDep,
+    offset: Offset = 0,
+    limit: Limit = 50,
+    include_archived: bool = False,
+    section_id: UUID | None = None,
+    entry: item_lists.Entry | None = None,
+    parts: item_lists.Parts | None = None,
+    role: str | None = None,
+    q: Name | None = None,
+    all_sections: bool = False,
+) -> Page[item_lists.Row]:
+    await begin_read_snapshot(session)
+    return await lists.page(
+        session,
+        _caller(request),
+        offset=offset,
+        limit=limit,
+        include_archived=include_archived,
+        section_id=section_id,
+        entry=entry,
+        parts=parts,
+        role=role,
+        q=q,
+        all_sections=all_sections,
+    )
+
+
+@router.get("/item-counts", tags=["items"])
+async def item_counts(
+    request: Request,
+    session: SessionDep,
+    section_id: UUID | None = None,
+) -> item_lists.Counts:
+    await begin_read_snapshot(session)
+    return await lists.counts(session, _caller(request), section_id)
 
 
 @router.post("/items", tags=["items"], status_code=201, response_model_exclude_unset=True)

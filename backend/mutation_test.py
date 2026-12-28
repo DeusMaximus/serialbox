@@ -13528,6 +13528,98 @@ CASES += [
     )
 ]
 
+# Item lists (#262). Break the menu, filters, projections and paging independently.
+CASES += [
+    (
+        "list262-" + label,
+        ROOT / "app/services/item_lists.py",
+        anchor,
+        replacement,
+        test,
+        (f"tests/test_item_lists.py::{test}",),
+    )
+    for label, anchor, replacement, test in (
+        (
+            "old-roles",
+            "RolePeriod.closed_event_id.is_(None)",
+            "True",
+            "test_menu_and_current_roles",
+        ),
+        (
+            "phones",
+            '("smartphone", "tablet")',
+            '("smartphone",)',
+            "test_menu_and_current_roles",
+        ),
+        (
+            "role-filter",
+            "current_role == role",
+            "True",
+            "test_menu_and_current_roles",
+        ),
+        (
+            "closed-installations",
+            "Installation.closed_event_id.is_(None)",
+            "True",
+            "test_current_installations_only",
+        ),
+        (
+            "archive",
+            "if not include_archived:",
+            "if False:",
+            "test_sections_tenants_and_archive",
+        ),
+        (
+            "section",
+            "Item.section_id == section",
+            "True",
+            "test_sections_tenants_and_archive",
+        ),
+        (
+            "serial",
+            "contains(Item.serial)",
+            "False",
+            "test_search_is_literal_and_returns_each_match_once",
+        ),
+        (
+            "tag-case",
+            "contains(AssetTag.tag)",
+            "func.strpos(AssetTag.tag, q) > 0",
+            "test_search_is_literal_and_returns_each_match_once",
+        ),
+        (
+            "retired-label",
+            "AssetTag.item_id == Item.id, contains",
+            'AssetTag.item_id == Item.id, AssetTag.state == "assigned", contains',
+            "test_search_is_literal_and_returns_each_match_once",
+        ),
+        (
+            "product-mask",
+            'products.c.id.label("product_id")',
+            'Item.product_id.label("product_id")',
+            "test_visible_product_and_placement",
+        ),
+        (
+            "place-mask",
+            ".join(places,",
+            ".outerjoin(places,",
+            "test_visible_product_and_placement",
+        ),
+        (
+            "load-all",
+            ".limit(limit + 1)",
+            ".limit(None)",
+            "test_two_thousand_items_are_paged_in_sql",
+        ),
+        (
+            "last-page",
+            "has_more=len(found) > limit",
+            "has_more=len(found) >= limit",
+            "test_two_thousand_items_are_paged_in_sql",
+        ),
+    )
+]
+
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.
 TEST_FILES = ["tests"]
