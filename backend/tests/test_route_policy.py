@@ -133,6 +133,7 @@ _REST_SURFACE: dict[tuple[str, str], tuple[int, str]] = {
     ("/acquisitions", "POST"): (5, "write"),
     ("/acquisitions/{record_id}", "GET"): (4, "read"),
     ("/acquisitions/{record_id}", "PATCH"): (5, "write"),
+    ("/tenant-settings", "GET"): (4, "read"),
     ("/items", "POST"): (5, "write"),
     ("/items/{record_id}", "GET"): (4, "read"),
     ("/items/{record_id}", "PATCH"): (5, "write"),

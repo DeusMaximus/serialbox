@@ -531,6 +531,9 @@ async def test_every_registered_inventory_read_is_scoped_and_writes_take_the_gat
             ),
         )
         await drive("GET", "/acquisitions")
+        assert await drive("GET", "/tenant-settings") == dict(
+            reference_currency="AUD", supported=True
+        )
         await drive("GET", "/acquisitions/{record_id}", record_id=receipt["id"])
         await drive(
             "PATCH",

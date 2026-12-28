@@ -43,6 +43,13 @@ async def page(session, principal, offset, limit):
     )
 
 
+async def reference(session, principal):
+    """The code a new snapshot must be in, for whoever may read receipts (#265)."""
+    settings = await session.scalar(visibility.visible(principal, TenantSettings))
+    code = settings.reference_currency if settings is not None else None
+    return schema.ReferenceCurrency(reference_currency=code, supported=money.supported(code))
+
+
 async def _lines(session, principal, receipt):
     lines = (
         await session.scalars(

@@ -1120,3 +1120,46 @@ async def test_append_capacity(writer):
     assert full["lines"][-1]["position"] == 100
     _refused(await writer.patch(path, json=dict(add_lines=[line])), 422, "add_lines", "100")
     assert await _get(writer, path) == full
+
+
+async def _set_reference(tenant_id, code):
+    async with session_scope() as session:
+        await session.execute(
+            text("UPDATE tenant_settings SET reference_currency = :code WHERE tenant_id = :t"),
+            dict(code=code, t=tenant_id),
+        )
+
+
+async def test_reference_currency(writer, admin):
+    """The receipt form's conversion target (#265): the tenant's code, and whether a
+    snapshot can be entered in it. Read as receipts are read, never wider."""
+    route = "/tenant-settings"
+    assert await _get(writer, route) == dict(reference_currency="AUD", supported=True)
+    # A code the scale table does not list, and no code at all: nothing to convert into.
+    for code, expected in [("XAU", "XAU"), (None, None), ("JPY", "JPY")]:
+        await _set_reference(admin.tenant_id, code)
+        assert await _get(writer, route) == dict(
+            reference_currency=expected, supported=code == "JPY"
+        )
+    # Another tenant reads its own, never this one's.
+    tenant = await second_tenant()
+    pid, _ = await claim_principal(tenant_id=tenant, login_name="other")
+    other = administrator(principal_id=pid, tenant_id=tenant, subject=str(uuid4()))
+    setattr(app.state, INJECTED_PRINCIPAL_ATTR, other)
+    assert await _get(writer, route) == dict(reference_currency="AUD", supported=True)
+    # A user may not read costs, so the code is refused and not named.
+    setattr(
+        app.state, INJECTED_PRINCIPAL_ATTR, replace(admin, role=Role.USER, scopes=frozenset(Scope))
+    )
+    response = await writer.get(route)
+    assert response.status_code == 403 and "JPY" not in response.text
+    assert response.json()["code"] == "auth.forbidden"
+
+
+async def test_reference_currency_credentials(anon_client):
+    """A read-only token reads it, as it reads receipts; no credential is refused."""
+    route = "/tenant-settings"
+    assert (await anon_client.get(route)).status_code == 401
+    token, _ = await mint_bearer([Scope.READ])
+    anon_client.headers["Authorization"] = "Bearer " + token
+    assert await _get(anon_client, route) == dict(reference_currency="AUD", supported=True)
