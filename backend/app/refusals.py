@@ -91,6 +91,19 @@ UNRECOGNISED_VERSION = "unrecognised"
 
 #: Fixed service refusals under record.invalid. These depend on stored state or
 #: the final label and do not add request-validator types to RULES.
+ACQUISITION_RULES: Mapping[str, str] = MappingProxyType(
+    {
+        "currency": "Use a listed ISO 4217 currency with a defined minor unit.",
+        "decimal": "Use nonnegative decimal text within the currency's precision.",
+        "range": "The amount in minor units must fit a signed bigint.",
+        "shares": "S8: explicit shares require a known amount and must fit the line.",
+        "funding": "S10: only an item line funds items and it must fund at least one.",
+        "assembly": "S10: an assembly cannot be funded.",
+        "snapshot": "S16: the snapshot must be in a different currency from the receipt.",
+        "reference": "S17: the tenant must have a reference currency.",
+    }
+)
+
 ITEM_RULES: Mapping[str, str] = MappingProxyType(
     {
         "last_verified_on": "last_verified_on cannot be cleared or moved to an earlier day.",

@@ -21,7 +21,7 @@ from app.models import (
 )
 from app.refusals import ITEM_RULES
 from app.schemas import items as schema
-from app.services import asset_tags, audit_log, visibility
+from app.services import asset_tags, audit_log, costs, visibility
 from app.services.operations import Dates, Operation
 from app.services.records import _check_rename, _day, _invalid, _missing, _one
 
@@ -84,6 +84,10 @@ async def _view(session, principal, item):
         _invalid("assignee_person_id", "S11: a system requires a primary person or place.")
     tag = await asset_tags.current(session, principal, item)
     fields = {c.key: getattr(item, c.key) for c in Item.__table__.columns}
+    if visibility.can_read_costs(principal):
+        # The route omits unset fields for disabled tags. Preserve explicit
+        # nulls inside cost so an unknown amount is visible as such.
+        fields["cost"] = (await costs.own(session, principal, item)).model_dump()
     if tag:
         fields["asset_tag"] = tag.tag
     else:

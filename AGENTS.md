@@ -128,6 +128,8 @@ mechanism.
    confirmed, it and everything in it can be discarded completely. Filling in an
    unknown identity fact is an ordinary audited update. Changing or clearing a
    recorded identity fact uses `audit_log.amended` with both images (#258).
+   Apply the same rule to each acquisition, line and share separately. A first
+   entry needs no reason. Changing or clearing a known fact does (#261).
    (brief → *Rules*, 4; *Data entry through MCP*.)
    A verification date can advance. Taking one back needs a correction to the
    event, never a plain edit to the date (#259). It never advances past the
@@ -149,6 +151,9 @@ mechanism.
    ISO 4217 currency code, never floats. A converted figure is a snapshot taken at
    entry and never recalculated. An amount is rendered in the currency stored with it,
    never in the current reference currency. (brief → *Rules*, 7; *Cost*.)
+   Use `services.money` for decimal entry and display. A line or share takes
+   its receipt currency into each audit and correction image. Correcting that
+   currency requires re-entering known figures and clears omitted snapshots (#261).
    *Prevents:* float rounding; a settings change or a new rate that silently
    reinterprets historical money.
 8. **Nothing is counted twice.** *Inventory spending* sums acquisitions directly, and
