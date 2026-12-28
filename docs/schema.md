@@ -2380,8 +2380,11 @@ them):
   it has no snapshot of its own ([Reference currency](#reference-currency)).
 
 **A line is divided once, and flat.** A share is a part of its line and of nothing
-else. No share is a part of another share, and no row here points at another row. What
-a line's items are is settled when the line is recorded.
+else. No share is a part of another share, and no row here points at another row.
+If a share names the wrong item, correct the item on that same share with a
+reason and both images (rule 4). The new item must be eligible and unfunded.
+The old item loses the link. The line and its contribution to inventory spending
+stay the same.
 
 **Amounts never travel.** Every amount in these tables is stored once, on a row under
 the acquisition whose receipt it was entered from, and is read in that acquisition's
@@ -2745,8 +2748,8 @@ A share is explicit or unknown, never invented:
   share. Units that might later be moved or claimed separately are recorded as
   separate items when they are bought, each with its own row on the line.
 
-These sums are invariant S8, and any write to a column it reads checks it: a share or
-a line's amount.
+These sums are invariant S8. Check them on each write to a share or a line's
+amount, including when adding a missing line to a recorded receipt.
 
 - The explicit shares a line funds add up to no more than the line's amount.
 - No explicit share is accepted under an unknown amount: a part cannot be a known
@@ -3109,6 +3112,10 @@ Everything on the receipt is a line, so the lines add up to what was paid:
 What was paid is the sum of the `item`, `coverage`, `shipping` and `untracked` lines
 less the `discount` lines. It is derived on read and never stored, so there is no
 header total to disagree with the lines.
+
+A missing line can be appended with its shares (#278). The line and shares
+are audited creations under the same rules as at entry. Existing positions
+stay fixed. Only an added `item` line increases inventory spending.
 
 - **The untracked amount** is at most one line per acquisition
   (`uq_acquisition_lines_one_untracked`). Recording it is optional.

@@ -13848,6 +13848,45 @@ CASES += [
     )
 ]
 
+# Repairing a recorded receipt (#278). Break stored and proposed duplicates separately.
+CASES += [
+    (
+        "acq278-" + label,
+        _RECEIPTS,
+        anchor,
+        replacement,
+        test,
+        (f"tests/test_acquisitions.py::{test}",),
+    )
+    for label, anchor, replacement, test in (
+        (
+            "reason",
+            'for key in values.keys() | {"currency"}',
+            'for key in (values.keys() | {"currency"}) - {"item_id"}',
+            "test_repoint_reason",
+        ),
+        (
+            "funded",
+            "or await op.session.scalar(op.visible(Share).where(Share.item_id == item.id))",
+            "or False",
+            "test_repoint_funding",
+        ),
+        (
+            "proposed",
+            "item.id in claimed",
+            "False",
+            "test_repoint_funding",
+        ),
+        (
+            "append-sum",
+            "_check_shares(values, allocations)\n        line = await op.insert(",
+            "if not last_position:\n            _check_shares(values, allocations)\n"
+            "        line = await op.insert(",
+            "test_append_limits",
+        ),
+    )
+]
+
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.
 TEST_FILES = ["tests"]

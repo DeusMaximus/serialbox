@@ -4,7 +4,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 from app import error_codes
-from app.exceptions import ConflictError
+from app.exceptions import ConflictError, NotFoundError
 from app.models import (
     VOCABULARIES,
     Acquisition,
@@ -103,7 +103,7 @@ async def read(session, principal, key):
 
 
 async def _header(op, payload, row=None):
-    values = payload.model_dump(exclude={"lines", "reason"}, exclude_unset=True)
+    values = payload.model_dump(exclude={"lines", "add_lines", "reason"}, exclude_unset=True)
     if "kind" in values and values["kind"] not in ("purchase", "gift", "trade"):
         _invalid("kind", "Choose a purchase, gift or trade.")
     for field, vocab in (("seller_type", "seller_type"), ("condition", "acquisition_condition")):
@@ -188,6 +188,8 @@ def _line_values(currencies, payload, line=None):
 
 
 def _check_lines(kinds):
+    if len(kinds) > 100:
+        _invalid("add_lines", "A receipt can have at most 100 lines.")
     if kinds.count("untracked") > 1:
         _invalid("kind", "An acquisition has at most one untracked line.")
 
@@ -208,31 +210,43 @@ def _fundable(item):
         _invalid("item_id", RULES["assembly"])
 
 
+async def _existing_target(op, reference, *, current=None, claimed=()):
+    if reference is None:
+        _invalid("item_id", "item_id cannot be cleared.")
+    try:
+        item = await items.resolve(op.session, op.principal, reference)
+    except NotFoundError:
+        if current is None:
+            raise
+        _missing("item_id")
+    _fundable(item)
+    if item.id != current and (
+        item.id in claimed
+        or await op.session.scalar(op.visible(Share).where(Share.item_id == item.id))
+    ):
+        raise ConflictError(
+            "An item can be funded only once.",
+            code=error_codes.RECORD_CONFLICT,
+            params={"field": "item_id"},
+        )
+    return item.id
+
+
 async def _target(op, share):
     if (share.item_id is None) == (share.new_item is None):
         _invalid("item_id", "Supply exactly one of item_id and new_item.")
     if share.new_item is not None:
         _fundable(share.new_item)
         item = await items.create(op, share.new_item)
-    else:
-        item = await items.resolve(op.session, op.principal, share.item_id)
-        _fundable(item)
-        if await op.session.scalar(op.visible(Share).where(Share.item_id == item.id)):
-            raise ConflictError(
-                "An item can be funded only once.",
-                code=error_codes.RECORD_CONFLICT,
-                params={"field": "item_id"},
-            )
-    return item.id
+        return item.id
+    return await _existing_target(op, share.item_id)
 
 
-async def create(op: Operation, payload: schema.NewAcquisition):
-    header = await _header(op, payload)
-    currencies = await _currencies(op, header["currency"])
-    _check_lines([line.kind for line in payload.lines])
-    receipt = await op.insert(Acquisition, **header)
-    extra = {"currency": receipt.currency}
-    for position, entry in enumerate(payload.lines, 1):
+async def _append_lines(op, receipt, currencies, entries, last_position):
+    extra = {"currency": currencies.code}
+    for position, entry in enumerate(entries, last_position + 1):
+        if position > 2**31 - 1:
+            _invalid("add_lines", "The new position must fit a signed integer.")
         values = _line_values(currencies, entry)
         allocations = [currencies.parse(s, "allocated", None) for s in entry.shares]
         if len(entry.shares) == 1 and "allocated" not in entry.shares[0].model_fields_set:
@@ -246,6 +260,14 @@ async def create(op: Operation, payload: schema.NewAcquisition):
             await op.insert(
                 Share, image_extra=extra, line_id=line.id, item_id=item_id, allocated_minor=minor
             )
+
+
+async def create(op: Operation, payload: schema.NewAcquisition):
+    header = await _header(op, payload)
+    currencies = await _currencies(op, header["currency"])
+    _check_lines([line.kind for line in payload.lines])
+    receipt = await op.insert(Acquisition, **header)
+    await _append_lines(op, receipt, currencies, payload.lines, 0)
     return await read(op.session, op.principal, receipt.id)
 
 
@@ -297,9 +319,14 @@ async def edit(op: Operation, key, payload: schema.EditAcquisition):
     currencies = await _currencies(op, header.get("currency", receipt.currency), receipt.currency)
     rows = await _lines(op.session, op.principal, receipt)
     edits = _changes(payload.lines, [line for line, _ in rows], "lines")
+    last_position = rows[-1][0].position if rows else 0
     # Release the partial unique key before making another line untracked.
     rows.sort(key=lambda pair: pair[0].kind != "untracked")
     prepared = []
+    # Resolve against the original funding rows, before any amendment releases
+    # a key. Two proposed targets may also name the same loose item by tag and id.
+    targets = {}
+    claimed = set()
     for line, shares in rows:
         entry = edits.get(line.id)
         values = _line_values(currencies, entry, line)
@@ -309,12 +336,24 @@ async def edit(op: Operation, key, payload: schema.EditAcquisition):
         ]
         _check_shares(values, allocations)
         for share in shares:
-            _fundable(await _one(op.session, op.principal, Item, share.item_id))
+            change = changes.get(share.id)
+            if change and "item_id" in change.model_fields_set:
+                target = await _existing_target(
+                    op, change.item_id, current=share.item_id, claimed=claimed
+                )
+                targets[share.id] = target
+                claimed.add(target)
+            else:
+                _fundable(await _one(op.session, op.principal, Item, share.item_id))
         prepared.append((line, values, shares, allocations))
-    _check_lines([values["kind"] for _, values, _, _ in prepared])
+    _check_lines(
+        [values["kind"] for _, values, _, _ in prepared] + [line.kind for line in payload.add_lines]
+    )
     await _amend(op, receipt, payload.reason, header)
     for line, values, shares, allocations in prepared:
         await _amend(op, line, payload.reason, values, currencies)
         for share, minor in zip(shares, allocations, strict=True):
-            await _amend(op, share, payload.reason, dict(allocated_minor=minor), currencies)
+            facts = dict(allocated_minor=minor, item_id=targets.get(share.id, share.item_id))
+            await _amend(op, share, payload.reason, facts, currencies)
+    await _append_lines(op, receipt, currencies, payload.add_lines, last_position)
     return await read(op.session, op.principal, key)

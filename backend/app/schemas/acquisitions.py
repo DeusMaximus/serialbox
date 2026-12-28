@@ -16,15 +16,17 @@ class Snapshot(Input):
     amount: str
 
 
-class NewShare(Input):
+class ShareFields(Input):
     item_id: Annotated[str, StringConstraints(strip_whitespace=False)] | None = None
-    new_item: NewItem | None = None
     allocated: str | None = None
 
 
-class EditShare(Input):
+class NewShare(ShareFields):
+    new_item: NewItem | None = None
+
+
+class EditShare(ShareFields):
     id: UUID
-    allocated: str | None
 
 
 class LineFields(Input):
@@ -66,6 +68,7 @@ class EditAcquisition(Details):
     kind: str | None = None
     currency: str | None = None
     lines: list[EditLine] = Field(default_factory=list, max_length=100)
+    add_lines: list[NewLine] = Field(default_factory=list, max_length=100)
 
 
 class Share(BaseModel):
