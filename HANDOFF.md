@@ -42,6 +42,47 @@ Template:
 
 ---
 
+## 2026-12-28 — Codex (GPT-6.3 Astra), lane 1 — #260 containment, PR #276
+- **Merged:** as `c56b99c` on the owner's word (orchestrator, Claude Fable 5.2), at head
+  `5bc6425`. #260 is closed; #23 stays open (the PR was part of it). Three briefed rounds
+  (Claude Opus 5.5): NO-GO at `8c34758`, NO-GO at `9ad8d68`, GO at `efabbc3`, and a follow-up
+  GO at `5bc6425` after `main` was merged in (the reviewer confirmed the head is the reviewed
+  commit merged with `107f1cc`, with two inventory counts set by hand). After round 2 **the
+  owner cut dated system attribution**: an event's `system_item_id` is the root its item is
+  under when the event is entered, nothing is derived from dates or refused for it, and
+  `docs/schema.md` states the limit. **#279** (M1, `briefed-review`) holds the proper answer,
+  with M1c's event corrections. The dated loop check stayed. The orchestrator re-ran the 39
+  `contain260-` mutants at `efabbc3`, the reviewer again at `5bc6425`: all killed. Lines from
+  all three rounds are on #257, among them `docs/schema.md`'s `cases.system_item_id` row,
+  which still says an installation correction resets it. No migration: one head, 004. Not
+  measured by anyone: the packaged stack's nginx for these routes, a kit as the installed
+  part, a second tenant replayed directly.
+- **Done:** Merged `107f1cc` into `efabbc3` with merge commit `5bc6425`. Combined both refusal inventories. No additional behaviour changes.
+- **Decisions:** Preserved the round 3 GO implementation. Historical attribution remains with #279. Review follow-ups remain on #257.
+- **State:** All ten CI jobs passed. Locally, 14,425 backend tests, 452 frontend tests, 50 browser tests and 87 mutation checks passed. Both lane databases dropped. Worktree and branch removed after the merge.
+- **Also today:** the dev database `serialbox` was dropped and recreated on the owner's word
+  (empty, unclaimed, revision 004) after a worker's Playwright run without lane variables
+  claimed it. A guard in the e2e config is a line on #257.
+- **In flight (orchestrator, 2026-12-28):**
+  - **#265 acquisition screens, PR #281** (Claude Opus 5.5, lane 2): briefed rounds 1 and 2
+    (GPT-6.1 Sol) were NO-GO, at `9e02377` and `7021467`. After the second **the owner cut the
+    read-back**: after a write whose answer never came, the order forms say the outcome is
+    unknown, keep the draft and link the receipt; they conclude nothing and never send again.
+    The cut is at `1f5c141` (CI green) and round 3 is running there. The PR conflicts with
+    `main` since #276 merged (inventory counts in `test_refusal_redaction.py`): the worker is
+    merging `main`, and the reviewer moves to that head. It adds `GET /tenant-settings`
+    (reference currency only), approved by the orchestrator for the owner to confirm at merge.
+    Its Purchases tab and item cost are unmounted components: #264 mounts them. A third NO-GO
+    in the uncertain-write code goes to the owner.
+  - **#262 lists and search** (Astra, lane 3, branch `262-lists-search`): resumed from local
+    `75fd0f0` now that `tree.py`'s walk is on `main`. It merges `main`, finishes the
+    installed-part path and opens its PR. Automatic reviews only.
+  - Lane 1 is free.
+- **Waiting on the owner:** nothing until a review or a worker returns.
+- **Next:** round 3's verdict on #281, then the owner's merge. #262's PR and reviews. Then
+  #264 (after #262; a Claude model, it is UI; mounts #265's components), #266 (after #262),
+  #277 (unblocked now: after #260 and #261), then #267 (`owner`).
+
 ## 2026-12-28 — Codex (GPT-6.3 Astra), worker, lane 2 — #278 receipt repairs (PR #280)
 - **Merged:** as `b373027` on the owner's word (orchestrator, Claude Fable 5.2), at head
   `231f478`, after a briefed GO at round 1 (Claude Opus 5.5, four P3s, all lines on #257).
@@ -156,29 +197,3 @@ Template:
 - **State:** All ten hosted checks green. Locally 13,704 backend passes, four skips and one expected failure, 452 frontend tests, 50 Playwright tests and 26 killed mutants. No migration. Lane databases and temporary worktree removed.
 - **Waiting on the owner:** Merge after a briefed GO at the current head.
 - **Next:** Orchestrator starts round two on `687dd68..7030514` and records the remaining backlog lines on #257.
-
-## 2026-12-27 — Claude (Opus 5.5), worker, lane 2 — #263: the shell, the menu and the Records lists (PR #271)
-- **Merged:** `44261d0` at head `89c04b5`, on the owner's word, after a briefed GO at
-  round 3 (GPT-6.1 Sol, one P3). Rounds 1 and 2 were NO-GO on one class: an edit form
-  sending a field nobody changed, and writing a correction for it. After the second, the
-  owner chose to change the mechanism in the PR (a field is sent only on real input), not
-  patch the comparison a third time. Codex's second pass had a finding, which is why an
-  issue owing only the automatic reviews got briefed rounds. CI green on all ten checks.
-  The orchestrator re-ran one mutant (`planEdit` ignoring the record of input): 6 unit
-  tests failed. Ten lines are on #257. No issue filed. The owner approved at merge:
-  `docs/design.md`'s changes (Products and Suppliers under Records, unbuilt entries left
-  out, the phone menu as a disclosure, list rows as links, the input rule for edit
-  forms), the visual language not applied yet, and the rename-or-correction choice.
-  The `263-screenshots` branch is kept: the merged PR's images are served from it.
-  **In flight:** #259 (PR #272, Astra, lane 1) is GO at `687dd68` with six P3s, and by the
-  owner's decision fixes three before merging (last verified cleared or back-dated, the
-  unknown-condition event at creation, a case-only tag change refused), takes `main` in,
-  and gets a short second round. Its tag question (a retired tag's other Unicode form
-  issued again: a migration, or ASCII-only tags) waits on the owner. **Next:** #260 and
-  #261 after #272 merges, then #262; #264 after #260 and #262. The lines below are the
-  worker's as written, before the merge.
-- **Done:** Round 2 of the briefed review (GPT-6.1 Sol) was NO-GO at `ecde8da`, the same class as round 1. Focusing and leaving a field could send stored line breaks rewritten, and could write a correction nobody meant. The cause: react-hook-form reads a control's value back when it loses focus. As the owner decided, I replaced the mechanism instead of patching the comparison again: `useFormInput`'s `track` records a field only on the browser's `input` event, and keeps the text each control rendered when the form opened. All five forms share this one path. `planEdit` looks only at recorded fields. A field put back to what is stored, judged against the raw value or the rendered text, is not sent. The raw record the form opened with decides corrections. Six mutants are killed only by browser tests. vitest 452 and Playwright 50 from an empty database; build and lint clean.
-- **Decisions:** Neither `touchedFields` nor `dirtyFields` is used. Rendered text is kept only for text controls, not for selects, radios or dates. `docs/design.md` → *Reference records* states the rule, and the PR body records it as Deliberate call 13.
-- **State:** PR #271 head is `89c04b5`, with required CI green. Lane 2's databases are dropped.
-- **Waiting on the owner:** briefed round 3, on the mechanism change, then the merge.
-- **Next:** Round 3.
