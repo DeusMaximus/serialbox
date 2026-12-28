@@ -42,6 +42,36 @@ Template:
 
 ---
 
+## 2026-12-28 — Claude (Opus 5.5), worker, lane 3 — #273: last verified, future bound and null no-op (PR #274)
+- **Merged:** as `f895078` on the owner's word (orchestrator, Claude Fable 5.2), at the head the
+  automatic reviews covered, `b159f86`. The orchestrator re-ran `mutation_test.py -k item273-`
+  at that head: 8 of 8 killed. Not measured: the real process clock, the packaged nginx.
+- **Done:** PR #274 at head `b159f86`, one commit. `items._details` refuses a `last_verified_on` past the server's UTC date + 1 day on POST and PATCH (`ITEM_RULES["last_verified_on_future"]`), through a patchable `items._now`. Null on a never-verified item is a no-op. Null on a verified item and an earlier day are still refused. Repeating the stored day is a no-op whatever the clock. `docs/m1.md` and AGENTS.md rule 4 updated. The redaction inventory's item PATCH body is back to null.
+- **Decisions:** process clock in UTC, not the database's. One day's allowance for everyone. A sentence of its own. Two `item259-verification-*` mutants re-anchored (same property, still killed). All listed under Deliberate calls.
+- **State:** CI green on all 11 checks. Codex (on open, `b159f86`) and Greptile (5/5) found nothing, so no re-review. Locally 13,710 passed, 4 skipped, 1 xfailed; 8/8 `item273-` and 2/2 re-anchored mutants killed. Negative control: 8 red on `main`. No migration. Lane database dropped; worktree and branch removed after the merge.
+- **In flight (orchestrator, 2026-12-28), three lanes:**
+  - **#260 containment, PR #276** (Astra, lane 1): briefed round 1 was NO-GO at `8c34758` (two
+    P2s). The worker is fixing both. The owner's rule for the second: when an event's dates
+    exclude the current system and leave more than one possible, **refuse the write**, never
+    guess; a date correction that makes an existing event undecidable is refused unless its
+    recorded system is still possible. Round 2 (Claude Opus 5.5) is owed on the new commits.
+    A second NO-GO, or a finding in the functions the fix touched, stops the PR and goes to the
+    owner with a scope cut.
+  - **#261 acquisitions, PR #275** (Astra, lane 2): briefed round 1 was GO at `c4daaa2`. On the
+    owner's word the worker is changing one rule in the PR (filling an unknown share or note is
+    an ordinary audited update; only changing or clearing needs a reason) and adding the
+    cross-scale rendering test. That moves the head, so a short round 2 (Claude Opus 5.5) is owed.
+  - **#262 lists and search** (Astra, lane 3, branch `262-lists-search`): started from `f895078`.
+    It waits for #276 to merge before it writes the installed-part path, to use `tree.py`'s walk.
+- **Filed on the owner's word:** **#277** (refuse a future date on every item event, in
+  `operations.Dates`; after #260 and #261 merge) and **#278** (correct a share's item and add a
+  line on a recorded receipt; `briefed-review`; before #265). Both are M1a. The other
+  non-blocking findings from both rounds are lines on #257.
+- **Waiting on the owner:** nothing until a worker hands back.
+- **Next:** round 2 on #276 and on #275 when each hands back, then the owner's merge. After
+  that: #264 (after #260 and #262; a Claude model, it is UI), #265 (after #261, #278), #266
+  (after #262), #277, then #267 (`owner`).
+
 ## 2026-12-27 — Codex (GPT-6.3 Astra), worker, lane 1 — #259: items, with tags, owner, assignee and place (PR #272)
 - **Merged:** `c583e69` at head `7030514`, on the owner's word, after a briefed GO at
   round 2 (Claude Opus 5.5, six P3s). Round 1 was GO at `687dd68` with six P3s, and the
@@ -144,12 +174,3 @@ Template:
   issue says so). Then #259, with #263 beside it. `.agents/testing-and-review.md` →
   "Which reviewer" still describes the earlier rule for when a PR owes a briefed
   round (on #257).
-
-## 2026-12-27 — Claude (Opus 5.5), worker, lane 1 — #26: claiming creates the administrator's person (PR #269)
-- **Merged:** `90117e2` at head `f483b1c`, on the owner's word, after a briefed GO. CI
-  passed the two signal tests named below. The lane databases are dropped. The lines
-  below are the worker's as written, before the merge.
-- **Done:** PR #269 (closes #26) at head `f483b1c`. `tenancy.create_principal` creates the membership's person (`people.membership_id`, the membership's tenant) in the same transaction, returns its audit `Write` (`NewPrincipal.person`), and checks S12 for the tenant (`memberships_without_a_person`). All three claims record it in their one operation: form and OIDC `ui` with the claim's session, recovery `host`. `docs/schema.md`: the shape, `membership`, *Whose is it?* (how the person is named, what happens to a pre-#26 instance), *The audit log* (three rows). Conftest deletes `people` and has `drop_membership` (unlinks the person, then deletes the membership), used by four tests that dropped memberships directly.
-- **Decisions:** no schema change. The person is named by the display name, else the sign-in name, else the role's word. A pre-#26 database keeps a person-less membership: drop and claim again, no migration. S12 is checked tenant-wide on membership creation. Recovery's row is `host`.
-- **State:** full suite in five parts at `f483b1c`: 11,917 passed and 2 signal tests failed under load (pass alone, 150). e2e from empty: 25 passed. Harness: 1605 cases (+18 `person26-`, all killed; `mem70-` 13/13 and `cur58-` 28/28 after five plus one re-anchors). No migration.
-- **Next:** the reference-records issue builds people editing and archiving, and its archive and unlink writes must check S12. Proposed, not filed: a name field at setup; the two signal tests that fail under parallel load.
