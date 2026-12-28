@@ -431,7 +431,7 @@ INVENTORY["POST", "/acquisitions"] = Reads(
     state="signed in",
 )
 INVENTORY["PATCH", "/acquisitions/{record_id}"] = Reads(
-    body=dict(_RECEIPT, lines=[], notes="Corrected", reason="Typo"),
+    body=dict(_RECEIPT, lines=[], add_lines=[], notes="Corrected", reason="Typo"),
     path=("record_id",),
     state="signed in",
 )

@@ -24,6 +24,7 @@ from app.models import (
     Item,
     Ownership,
     Role,
+    Section,
 )
 from app.services.write_gate import acquire_write_gate
 from tests.conftest import claim_principal, mint_bearer, second_tenant
@@ -505,24 +506,12 @@ async def test_bad_receipts(writer):
     assert not await _rows(Acquisition)
 
 
-async def test_concurrent_allocations(writer):
-    receipt_row = await _post(writer, "acquisitions", **receipt(bundle(None, None)))
+async def _race_patches(writer, receipt_row, bodies):
     path = PATH + "/" + receipt_row["id"]
-    [line] = receipt_row["lines"]
     async with session_scope() as holder:
         await acquire_write_gate(holder)
         pid = await holder.scalar(text("SELECT pg_backend_pid()"))
-        tasks = [
-            asyncio.create_task(
-                writer.patch(
-                    path,
-                    json=dict(
-                        reason="share", lines=[change(line, shares=[change(share, allocated="6")])]
-                    ),
-                )
-            )
-            for share in line["shares"]
-        ]
+        tasks = [asyncio.create_task(writer.patch(path, json=body)) for body in bodies]
         try:
             async with asyncio.timeout(10):
                 while not any(t.done() for t in tasks):
@@ -543,6 +532,21 @@ async def test_concurrent_allocations(writer):
         finally:
             await holder.commit()
             responses = await asyncio.wait_for(asyncio.gather(*tasks), 10)
+    return responses
+
+
+async def test_concurrent_allocations(writer):
+    receipt_row = await _post(writer, "acquisitions", **receipt(bundle(None, None)))
+    path = PATH + "/" + receipt_row["id"]
+    [line] = receipt_row["lines"]
+    responses = await _race_patches(
+        writer,
+        receipt_row,
+        [
+            dict(reason="share", lines=[change(line, shares=[change(share, allocated="6")])])
+            for share in line["shares"]
+        ],
+    )
     accepted, refused = sorted(responses, key=lambda r: r.status_code)
     assert accepted.status_code == 200 and accepted.json() == await _get(writer, path)
     _refused(refused, 422, "allocated", "S8")
@@ -864,3 +868,255 @@ async def test_recorded_share(writer, replacement):
     assert {str(a.entity_id) for a in updates} == {r["id"] for r in (result, line, known, missing)}
     [audit] = [a for a in updates if a.entity_id == correction.entity_id]
     assert (audit.before, audit.after) == (correction.before, correction.after)
+
+
+# Repairs to a recorded receipt (#278).
+async def _spending():
+    # Inventory spending reads item lines only. M1d builds the totals service.
+    async with session_scope() as session:
+        return await session.scalar(
+            text("SELECT SUM(amount_minor) FROM acquisition_lines WHERE kind='item'")
+        )
+
+
+def _repoint(line, share, target, **fields):
+    return [change(line, shares=[change(share, item_id=target, **fields)])]
+
+
+@pytest.mark.parametrize("allocated", ["4", "0", None])
+async def test_repoint_cost(writer, allocated):
+    result = await _post(
+        writer,
+        "acquisitions",
+        **receipt(bundle(allocated, "3", snapshot=dict(currency="AUD", amount="15"))),
+    )
+    path = PATH + "/" + result["id"]
+    [line] = result["lines"]
+    old = next(s for s in line["shares"] if s["allocated"] != "3.00")
+    new = await _post(writer, "items", **DEVICE, asset_tag="TARGET")
+    original = await cost(writer, old)
+    before = await _image("acquisition_line_items", old["id"])
+    events = {e.id for e in await _rows(Event)}
+    assert await _spending() == 1000
+    fixed = await _patch(writer, path, lines=_repoint(line, old, "target"), reason="  wrong tag  ")
+    assert fixed == await _get(writer, path)
+    moved = dict(old, item_id=new["id"])
+    assert fixed["lines"] == [dict(line, shares=[moved if s == old else s for s in line["shares"]])]
+    assert (await cost(writer, old))["reason"] == "no_acquisition"
+    assert await cost(writer, moved) == original
+    assert await _spending() == 1000
+    assert await _patch(writer, path, lines=_repoint(line, old, new["id"])) == fixed
+    [c] = await _rows(Correction)
+    assert (c.kind, c.reason, c.item_id) == ("amended", "wrong tag", UUID(new["id"]))
+    assert c.entity_type == "acquisition_line_items" and c.entity_id == UUID(old["id"])
+    assert c.before == dict(before, currency="USD")
+    assert c.after == dict(await _image(c.entity_type, old["id"]), currency="USD")
+    [update] = await receipt_updates()
+    assert (update.operation_id, update.before, update.after) == (c.operation_id, c.before, c.after)
+    [logged] = await _rows(AuditLog, entity_id=c.id)
+    assert logged.operation_id == c.operation_id and logged.after == await _image(
+        "corrections", str(c.id)
+    )
+    assert {e.id for e in await _rows(Event)} == events
+
+
+async def test_repoint_reason(writer):
+    result = await _post(writer, "acquisitions", **receipt(bundle(None, None)))
+    path = PATH + "/" + result["id"]
+    [line] = result["lines"]
+    target = await _post(writer, "items", **DEVICE)
+    lines = _repoint(line, line["shares"][0], target["id"])
+    for fields in [{}, dict(reason=None), dict(reason=""), dict(reason="  ")]:
+        _refused(
+            await writer.patch(path, json=dict(lines=lines, **fields)), 422, "reason", "required"
+        )
+    assert await _get(writer, path) == result
+    assert not await receipt_updates() and not await _rows(Correction)
+
+
+async def test_repoint_funding(writer):
+    result = await _post(writer, "acquisitions", **receipt(bundle("1", "2")))
+    path = PATH + "/" + result["id"]
+    [line] = result["lines"]
+    first, second = line["shares"]
+    other = await _post(writer, "acquisitions", **receipt(bundle("10")))
+    free = await _post(writer, "items", **DEVICE, asset_tag="Free")
+    assembly = await _post(writer, "items", form="assembly", stage="building")
+    for target, status, rule in [
+        (second["item_id"], 409, "only once"),
+        (other["lines"][0]["shares"][0]["item_id"], 409, "only once"),
+        (assembly["id"], 422, "S10"),
+        (None, 422, "item_id"),
+        ("", 404, "available"),
+        ("  ", 404, "available"),
+        (SECRET, 404, "available"),
+    ]:
+        body = dict(reason="tag", lines=_repoint(line, first, target))
+        _refused(await writer.patch(path, json=body), status, "item_id", rule)
+    both = [change(first, item_id=free["id"]), change(second, item_id="FREE")]
+    body = dict(reason="tag", lines=[change(line, shares=both)])
+    _refused(await writer.patch(path, json=body), 409, "item_id", "only once")
+    assert await _get(writer, path) == result
+    assert not await _rows(Correction)
+
+
+async def test_repoint_other_tenant(writer):
+    foreign = await _post(writer, "items", **DEVICE)
+    tenant = await second_tenant()
+    pid, _ = await claim_principal(tenant_id=tenant, login_name="other")
+    async with session_scope() as session:
+        session.add(
+            Section(
+                tenant_id=tenant,
+                key="devices",
+                name="Devices",
+                system_features=True,
+                default_primary_assignee="person",
+            )
+        )
+    setattr(
+        app.state,
+        INJECTED_PRINCIPAL_ATTR,
+        administrator(principal_id=pid, tenant_id=tenant, subject=str(uuid4())),
+    )
+    result = await _post(writer, "acquisitions", **receipt(bundle("10")))
+    path = PATH + "/" + result["id"]
+    [line] = result["lines"]
+    body = dict(reason="tag", lines=_repoint(line, line["shares"][0], foreign["id"]))
+    _refused(await writer.patch(path, json=body), 404, "item_id", "available")
+    assert await _get(writer, path) == result
+    assert not await _rows(Correction)
+
+
+async def test_concurrent_repoints(writer):
+    result = await _post(writer, "acquisitions", **receipt(bundle("10")))
+    [line] = result["lines"]
+    [old] = line["shares"]
+    targets = [(await _post(writer, "items", **DEVICE))["id"] for _ in range(2)]
+    responses = await _race_patches(
+        writer,
+        result,
+        [dict(reason="tag", lines=_repoint(line, old, target)) for target in targets],
+    )
+    for reply, target in zip(responses, targets, strict=True):
+        assert reply.status_code == 200, reply.text
+        assert reply.json()["lines"][0]["shares"] == [dict(old, item_id=target)]
+    stored = await _get(writer, PATH + "/" + result["id"])
+    [final] = stored["lines"][0]["shares"]
+    assert final["item_id"] in targets
+    [row] = await _rows(AcquisitionLineItem)
+    assert row.id == UUID(old["id"]) and str(row.item_id) == final["item_id"]
+    first, last = sorted(
+        await _rows(Correction), key=lambda c: c.before["item_id"] != old["item_id"]
+    )
+    assert first.before["item_id"] == old["item_id"] and first.after == last.before
+    assert last.after["item_id"] == final["item_id"]
+    assert {first.after["item_id"], last.after["item_id"]} == set(targets)
+
+
+async def test_append_lines(writer):
+    result = await _post(writer, "acquisitions", **receipt(bundle("10")))
+    path = PATH + "/" + result["id"]
+    item = await _post(writer, "items", **DEVICE)
+    assert await _spending() == 1000
+    added = await _patch(
+        writer,
+        path,
+        add_lines=[
+            dict(kind="shipping", amount="2"),
+            dict(kind="item", amount="7", shares=[dict(item_id=item["id"])]),
+            bundle("2", None, amount="3"),
+        ],
+    )
+    assert added == await _get(writer, path)
+    old, shipping, single, mixed = added["lines"]
+    assert old == result["lines"][0]
+    assert [entry["position"] for entry in added["lines"]] == [1, 2, 3, 4]
+    assert shipping["amount_minor"] == 200 and not shipping["shares"]
+    assert (await cost(writer, single["shares"][0]))["amount_minor"] == 700
+    assert mixed["unallocated_minor"] == 100
+    assert await _spending() == 2000
+    assert not await _rows(Correction) and not await receipt_updates()
+    entries = [shipping, single, mixed, *single["shares"], *mixed["shares"]]
+    writes = [a for a in await _rows(AuditLog) if str(a.entity_id) in {r["id"] for r in entries}]
+    assert len(writes) == 6 and len({a.operation_id for a in writes}) == 1
+    for a in writes:
+        assert a.action == "create" and a.after == dict(
+            await _image(a.entity_type, str(a.entity_id)), currency="USD"
+        )
+    assert len(await _rows(Event, operation_id=writes[0].operation_id)) == 6
+
+
+async def test_append_limits(writer):
+    result = await _post(writer, "acquisitions", **receipt(dict(kind="untracked", amount="1")))
+    path = PATH + "/" + result["id"]
+    for line, field, rule in [
+        (bundle("6", "4.01"), "allocated", "S8"),
+        (bundle("0", None, amount=None), "allocated", "S8"),
+        (bundle(None), "allocated", "single"),
+        (dict(kind="shipping", amount="1", shares=[NEW]), "shares", "S10"),
+        (dict(kind="untracked", amount="1"), "kind", "untracked"),
+    ]:
+        _refused(await writer.patch(path, json=dict(add_lines=[line])), 422, field, rule)
+    assert await _get(writer, path) == result
+    assert not await _rows(Item)
+
+
+async def test_repair_rollback(writer):
+    result = await _post(writer, "acquisitions", **receipt(bundle("10")))
+    path = PATH + "/" + result["id"]
+    [line] = result["lines"]
+    target = await _post(writer, "items", **DEVICE)
+    tags = await _get(writer, "/asset-tag-settings")
+    count = len(await _rows(AuditLog))
+    body = dict(
+        reason="tag",
+        lines=_repoint(line, line["shares"][0], target["id"]),
+        add_lines=[bundle("10"), dict(kind="item", shares=[dict(item_id=target["id"])])],
+    )
+    _refused(await writer.patch(path, json=body), 409, "item_id", "only once")
+    assert await _get(writer, path) == result
+    assert await _get(writer, "/asset-tag-settings") == tags
+    assert len(await _rows(Item)) == 2 and len(await _rows(AuditLog)) == count
+    assert not await _rows(Correction)
+
+
+async def test_repair_currency(writer):
+    result = await _post(writer, "acquisitions", **receipt(bundle("10")))
+    [line] = result["lines"]
+    [share] = line["shares"]
+    target = await _post(writer, "items", **DEVICE)
+    updated = await _patch(
+        writer,
+        PATH + "/" + result["id"],
+        currency="JPY",
+        reason="receipt",
+        lines=[
+            change(line, amount="8", shares=[change(share, item_id=target["id"], allocated="8")])
+        ],
+        add_lines=[
+            dict(
+                kind="item", amount="9", shares=[NEW], snapshot=dict(currency="AUD", amount="1.20")
+            )
+        ],
+    )
+    edited, added = updated["lines"]
+    assert await _spending() == 17
+    assert (await cost(writer, edited["shares"][0]))["amount"] == "8"
+    assert (await cost(writer, added["shares"][0]))["snapshot"]["amount_minor"] == 120
+    [correction] = await _rows(Correction, entity_id=UUID(share["id"]))
+    assert (correction.before["currency"], correction.after["currency"]) == ("USD", "JPY")
+    [created] = await _rows(AuditLog, entity_id=UUID(added["id"]))
+    assert created.after["currency"] == "JPY" and created.after["amount_minor"] == 9
+    assert created.operation_id == correction.operation_id
+
+
+async def test_append_capacity(writer):
+    # A subsequent currency correction must be able to address every line.
+    line = dict(kind="shipping", amount="1")
+    result = await _post(writer, "acquisitions", **receipt(*([line] * 99)))
+    path = PATH + "/" + result["id"]
+    full = await _patch(writer, path, add_lines=[line])
+    assert full["lines"][-1]["position"] == 100
+    _refused(await writer.patch(path, json=dict(add_lines=[line])), 422, "add_lines", "100")
+    assert await _get(writer, path) == full
