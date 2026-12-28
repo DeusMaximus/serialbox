@@ -1801,17 +1801,20 @@ that changes when an installation began or ended, or what the item was installed
 resets it on the affected events, in the same transaction.
 
 For containment (#260), installation and movement name the destination root,
-removal the departing root. Use the occurrence bounds for both a new event and
-a correction. The installation identifies the immediate parent at that boundary.
-For other events and higher ancestors,
-follow a stay only when it certainly spans the event (its latest start precedes
-the event's earliest day and its earliest end follows the event's latest day,
-or it is open). If the dates leave the root uncertain, including on a shared
-boundary day, use the current root for a new event and keep the recorded root
-on correction. Correct any changed, known attribution in the same operation,
-including events on parts inside the item. A cycle in the old dated walk gives
-no baseline root to compare. A correction can repair it. A cycle on the proposed
-walk remains an integrity error, as does any cycle in the current tree.
+removal the departing root. The installation identifies the immediate parent
+at that boundary. For other events start at the item. Carry the possible
+days of the event up each path, intersecting with the days each stay could
+have covered, including both boundary days. A path has to be possible on
+one common day. Discard paths that repeat an item. An uncertain path that
+returns to the item does not prove a loop in the stored tree (S1).
+
+A move closes and opens on the same event. There is no loose interval
+between those stays. Earlier and later moves bound even an undated move.
+Exclude days certainly spent in a different installation. An item can
+itself be the root on days when it could have been loose. Count each root
+once however many paths lead to it. Apply the system attribution rule
+after S19 below. Correct a changed attribution in the same operation,
+including events on parts inside the item.
 
 **What `system_item_id` does not answer.** It is the root at the moment of an event,
 and an event is written for the item whose own state changed. When a populated item
@@ -2023,17 +2026,22 @@ Rejected:
   race it appears to close.
 
 **Every walk carries a `CYCLE` clause, selects `is_cycle`, and the service checks it.**
-A loop cannot be written through the service. If one ever existed anyway, a walk stops
-at it: the row that closes the loop comes back once, with `is_cycle` true. The service
+In the current tree or a shared certain span a loop cannot be written through
+the service. If one ever existed anyway, a walk stops at it: the row that closes the loop comes back once, with `is_cycle` true. The service
 raises an integrity error on any such row and returns nothing else. So no read can run
 forever, and none can hand a caller a part twice. A query that dropped the column
 would return that closing row as if it were a part, which is why every walk in this
-document selects it.
+document selects it. The attribution walk also explores merely possible
+paths. A repeated item rules out that path. If a cycle leaves no root,
+the service raises the integrity error.
 
-**The past is checked less than the present.** Rule 1 is about open installations, and
-the database and the loop check hold it exactly. For closed installations entered by
-backdating, the service refuses two installations of one item whose known date ranges
-overlap. The same check applies to a slot: two installations in one slot whose known
+**The past is checked less than the present.** Open installations are checked
+regardless of their dates. S1 also refuses a loop wherever the stays have a
+common certain span. Check this when opening a stay and when changing a
+boundary, on both sides of a shared move. A correction may repair a corrupt
+history. Judge the proposed spans directly, even where there is no event
+inside them. For closed installations entered by backdating, the service
+refuses two installations of one item whose known date ranges overlap. The same check applies to a slot: two installations in one slot whose known
 ranges overlap are refused, because slot history is read from exactly these rows.
 Where a range is unknown it cannot be compared and is accepted: an unknown date is
 not a contradiction (rule 6).
@@ -4125,7 +4133,7 @@ from the code.
 
 | | Invariant | Read set | Rule |
 | --- | --- | --- | --- |
-| S1 | Open installations form no loop. | `installations.item_id`, `installations.parent_item_id`, `installations.closed_event_id` | 1 |
+| S1 | Neither open installations nor stays sharing a certain span form a loop. | `installations.item_id`, `installations.parent_item_id`, `installations.opened_event_id`, `installations.closed_event_id`, `events.occurred_at`, `events.occurred_at_latest` | 1 |
 | S2 | No item has an open installation and an open placement. | `installations.item_id`, `installations.closed_event_id`, `placements.item_id`, `placements.closed_event_id` | 2 |
 | S3 | No installed item has an open assignment or an open support period of its own. | `installations.item_id`, `installations.closed_event_id`, `assignments.item_id`, `assignments.closed_event_id`, `support_periods.item_id`, `support_periods.closed_event_id` | None numbered |
 | S4 | *Held by the database since revision 002, and no longer a service check.* No item at either end of an *attached to* link has an installation. | None: `ck_links_ends_by_type` and `ck_installations_only_a_part_is_installed` | 1, 8 |
@@ -4170,6 +4178,24 @@ WITH RECURSIVE walk AS (
                       AND i.closed_event_id IS NULL
 ) CYCLE at_item SET is_cycle USING path
 SELECT DISTINCT tenant_id, start_item AS item_id FROM walk WHERE at_item = start_item;
+
+-- S1: intersect the certain spans, using an unbounded end only for an open stay
+WITH RECURSIVE stays AS (
+  SELECT i.tenant_id, i.item_id, i.parent_item_id,
+         a.occurred_at_latest AS lo, b.occurred_at AS hi
+  FROM installations i
+  JOIN events a ON a.tenant_id = i.tenant_id AND a.id = i.opened_event_id
+  LEFT JOIN events b ON b.tenant_id = i.tenant_id AND b.id = i.closed_event_id
+  WHERE a.occurred_at_latest IS NOT NULL
+    AND (i.closed_event_id IS NULL OR a.occurred_at_latest < b.occurred_at)
+), spans AS (
+  SELECT tenant_id, item_id AS start_item, parent_item_id AS at_item, lo, hi FROM stays
+  UNION ALL
+  SELECT p.tenant_id, p.start_item, s.parent_item_id, greatest(p.lo, s.lo), least(p.hi, s.hi)
+  FROM spans p JOIN stays s ON s.tenant_id = p.tenant_id AND s.item_id = p.at_item
+  WHERE least(p.hi, s.hi) IS NULL OR greatest(p.lo, s.lo) < least(p.hi, s.hi)
+) CYCLE at_item SET is_cycle USING path
+SELECT DISTINCT tenant_id, start_item AS item_id, is_cycle FROM spans WHERE at_item = start_item;
 ```
 
 ```sql
@@ -4426,6 +4452,14 @@ WHERE i.closed_event_id IS NULL AND s.removed_at IS NOT NULL;
 S18 is checked after the operation has written its intervals, before audit and
 commit. S19 permits the history of a slot that is now gone. A later slot removal
 must check the same rule under the gate.
+
+**System attribution on write (#260).** For a new event use the current root
+if possible over the occurrence range. For an amendment keep the recorded
+root if still possible. An unknown date rules neither out. Otherwise use
+the sole possible root. If the dates leave several possibilities, refuse
+the operation on the date field and ask for the move date to be corrected
+first. This is a decision at entry or correction, including each affected
+event, so the current root at a later read has no bearing on it.
 
 Seven notes on what these say:
 

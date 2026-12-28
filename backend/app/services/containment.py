@@ -163,6 +163,8 @@ async def _open(op, part, old, payload):
         conflict("parent_item_id", "same")
     await _slot(op, parent, part, payload.slot_id, current=True)
     when = Dates.take(payload.model_dump(exclude_unset=True), "occurred_at")
+    if when.latest is not None:
+        await tree.check_dated_loop(op, part, parent=parent, start=when.latest)
     event = await op.event(
         part, "moved" if old else "installed", when, system_item_id=host.id, parent_id=parent.id
     )
@@ -261,12 +263,10 @@ async def amend(op: Operation, key, payload: schema.Amendment):
         )
         field = name
     if changed:
-        # Leave an unrelated discrepancy in the existing timeline alone.
-        before = await tree.corrected_roots(op, part, {})
-        roots = await tree.corrected_roots(op, part, changed)
+        await tree.check_dated_loop(op, part, changes=changed, field=field)
+        roots = await tree.corrected_roots(op, part, changed, field)
         for event, system in roots.items():
-            if event not in before or before[event] != system:
-                updates.setdefault(event, {})["system_item_id"] = system
+            updates.setdefault(event, {})["system_item_id"] = system
         for event, fields in updates.items():
             await _correct(op, event, payload.reason, **fields)
     await _check_dates(op, row, list(changed), field)

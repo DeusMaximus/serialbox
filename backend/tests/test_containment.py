@@ -1,7 +1,7 @@
 """#260. Drive the public actions and check the committed rows in fresh sessions."""
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from uuid import UUID, uuid4
 
 import pytest
@@ -436,7 +436,12 @@ async def test_amend_slots_and_dates(api):
     path = "/installations/" + stay["id"]
     _refused(await api.patch(path, json=dict(closed_at=None, reason="typo")), 422, "closed_at")
     for reason in (None, "", "  "):
-        _refused(await api.patch(path, json=dict(slot_id=a, reason=reason)), 422, "reason")
+        _refused(
+            await api.patch(path, json=dict(slot_id=a, reason=reason)),
+            422,
+            "reason",
+            "reason is required for a correction",
+        )
     await _act(api, part, action="remove", occurred_at=C)
     ids = {e.id for e in await _rows(Event)}
     result = await _patch(api, path, slot_id=a, opened_at=A, closed_at=D, reason="  bay log  ")
@@ -691,26 +696,207 @@ async def test_repair_history(api):
     stay = await _act(api, a, b, occurred_at=A)
     await _patch(api, "/items/" + a, condition="failed", occurred_at=C)
     await _act(api, a, action="remove", occurred_at=D)
-    await _act(api, b, a, occurred_at=B)
+    # Only a row written outside the service can now give us this baseline.
+    bad = await _act(api, b, a, occurred_at="2025-05-01")
+    async with session_scope() as session:
+        event = await session.get(Event, UUID(bad["opened_event_id"]))
+        event.occurred_at = event.occurred_at_latest = date.fromisoformat(B)
     path = "/installations/" + stay["id"]
+    _refused(
+        await api.patch("/items/" + a, json=dict(condition="working", occurred_at=C)),
+        409,
+        "id",
+        "S1: integrity",
+    )
     await _patch(api, path, closed_at="2025-01-15", reason="wrong month")
     [failure] = await _rows(Event, item_id=UUID(a), type="condition_changed")
     assert failure.system_item_id is None
     assert (await _get(api, "/items/" + b))["root_id"] == a
-    _refused(await api.patch(path, json=dict(closed_at=D, reason="cycle")), 409, "id", "S1:")
+    _refused(await api.patch(path, json=dict(closed_at=D, reason="cycle")), 409, "closed_at", "S1:")
     assert (await _image("events", str(failure.id)))["system_item_id"] is None
 
 
+@pytest.mark.parametrize("action", ["install", "move", "amend"])
+async def test_dated_loop(api, action):
+    a, b, c = [await _item(api) for _ in range(3)]
+    stay = await _act(api, a, b, occurred_at=A)
+    end = "2025-01-15" if action == "amend" else D
+    await _act(api, a, action="remove", occurred_at=end)
+    if action == "amend":
+        await _act(api, b, a, occurred_at=B)
+        # No observation inside the window to expose the cycle.
+        path = "/installations/" + stay["id"]
+        _refused(
+            await api.patch(path, json=dict(closed_at=D, reason="cycle")), 409, "closed_at", "S1:"
+        )
+        assert (await _patch(api, path))["closed_at"] == end
+    else:
+        if action == "move":
+            await _act(api, b, await _item(api), occurred_at=A)
+        result = await api.post(_path(b, action), json=dict(parent_item_id=a, occurred_at=B))
+        _refused(result, 409, "parent_item_id", "S1:")
+    await _patch(api, "/items/" + a, condition="failed", occurred_at=C)
+    await _act(api, c, a, occurred_at=C)
+
+
+async def test_dated_intersection(api):
+    a, b, c = [await _item(api) for _ in range(3)]
+    await _act(api, a, b, occurred_at=A)
+    await _act(api, a, action="remove", occurred_at=B)
+    stay = await _act(api, b, c, occurred_at=B)
+    # The path touches on B but has no common span, even though the
+    # proposed edge overlaps both of the existing edges separately.
+    await _act(api, c, a, occurred_at="2025-01-15", occurred_at_latest=B)
+    path = "/installations/" + stay["id"]
+    await _patch(api, path, opened_at=A, reason="earlier")
+    [edge] = await _rows(Installation, item_id=UUID(c))
+    _refused(
+        await api.patch(
+            "/installations/" + str(edge.id), json=dict(opened_at="2025-01-15", reason="earlier")
+        ),
+        409,
+        "opened_at",
+        "S1:",
+    )
+
+
+async def test_shared_loop(api):
+    a, b, c = [await _item(api) for _ in range(3)]
+    await _act(api, a, b, occurred_at=A)
+    second = await _act(api, a, c, action="move", occurred_at=B)
+    await _act(api, b, a, occurred_at=C)
+    # Only the old installation would create a loop.
+    result = await api.patch(
+        "/installations/" + second["id"], json=dict(opened_at=D, reason="date")
+    )
+    _refused(result, 409, "opened_at", "S1:")
+
+
 @pytest.mark.parametrize(
-    "lo,hi,known", [(B, C, True), (A, B, False), (C, D, False), (None, None, False)]
+    "start,lo,hi,expect",
+    [
+        (A, B, C, "old"),
+        (A, A, B, "refuse"),
+        (None, A, "2025-01-31", "refuse"),
+        (A, C, D, "current"),
+        (A, D, D, "current"),
+        (A, None, None, "current"),
+    ],
 )
-async def test_historical_bounds(api, lo, hi, known):
+async def test_historical_bounds(api, start, lo, hi, expect):
     old, current = await _item(api, "device"), await _item(api, "device")
     board, disk = await _item(api), await _item(api)
-    await _act(api, board, old, occurred_at=A)
+    await _act(api, board, old, occurred_at=start)
     await _act(api, board, current, action="move", occurred_at=D)
-    stay = await _act(api, disk, board, occurred_at=lo, occurred_at_latest=hi)
+    dates = dict(occurred_at=lo, occurred_at_latest=hi)
+    if expect == "refuse":
+        result = await api.post(_path(disk, "install"), json=dict(parent_item_id=board, **dates))
+        _refused(result, 409, "occurred_at", "do not settle which system")
+        assert not await _rows(Installation, item_id=UUID(disk))
+        return
+    stay = await _act(api, disk, board, **dates)
     assert (await _image("events", stay["opened_event_id"]))["system_item_id"] == (
-        old if known else current
+        old if expect == "old" else current
     )
     assert (await _get(api, "/items/" + disk))["root_id"] == current
+
+
+@pytest.mark.parametrize("action", ["install", "condition", "verified", "amend"])
+async def test_unsettled_move(api, action):
+    a, b, c = [await _item(api, "device") for _ in range(3)]
+    board, disk = await _item(api), await _item(api)
+    await _act(api, board, a, occurred_at=A)
+    await _act(api, board, b, action="move", occurred_at=B, occurred_at_latest="2025-02-28")
+    await _act(api, board, c, action="move", occurred_at=D)
+    day = "2025-02-14"
+    field = "occurred_at"
+    if action == "install":
+        result = await api.post(
+            _path(disk, "install"), json=dict(parent_item_id=board, occurred_at=day)
+        )
+    elif action == "amend":
+        stay = await _act(api, disk, board, occurred_at="2025-05-01")
+        field = "opened_at"
+        result = await api.patch(
+            "/installations/" + stay["id"], json=dict(opened_at=day, reason="log")
+        )
+        assert (await _image("events", stay["opened_event_id"]))["occurred_at"] == "2025-05-01"
+    else:
+        await _act(api, disk, board, occurred_at="2025-01-15")
+        if action == "verified":
+            field = "last_verified_on"
+        body = {field: day}
+        if action == "condition":
+            body["condition"] = "failed"
+        result = await api.patch("/items/" + disk, json=body)
+    _refused(result, 409, field, "do not settle which system")
+    assert "move" in result.json()["detail"]
+
+
+async def test_recorded_root(api):
+    a, b, c = [await _item(api, "device") for _ in range(3)]
+    board, disk = await _item(api), await _item(api)
+    await _act(api, board, a, occurred_at=A)
+    stay = await _act(api, board, b, action="move", occurred_at=B)
+    event = (await _act(api, disk, board, occurred_at="2025-02-14"))["opened_event_id"]
+    await _act(api, board, c, action="move", occurred_at=D)
+    path = "/installations/" + stay["id"]
+    await _patch(api, path, opened_at=B, opened_at_latest="2025-02-28", reason="month")
+    assert (await _image("events", event))["system_item_id"] == b
+    await _patch(api, path, opened_at=C, reason="day")
+    assert (await _image("events", event))["system_item_id"] == a
+    assert len(await _rows(Correction, entity_id=UUID(event))) == 1
+
+
+async def test_descendant_ambiguity(api):
+    a, b, c = [await _item(api, "device") for _ in range(3)]
+    board, disk = await _item(api), await _item(api)
+    await _act(api, board, a, occurred_at=A)
+    await _act(api, board, b, action="move", occurred_at=B, occurred_at_latest="2025-02-28")
+    stay = await _act(api, board, c, action="move", occurred_at="2025-02-10")
+    event = (await _act(api, disk, board, occurred_at="2025-02-14"))["opened_event_id"]
+    path = "/installations/" + stay["id"]
+    result = await api.patch(path, json=dict(opened_at=D, reason="log"))
+    _refused(result, 409, "opened_at", "do not settle which system")
+    assert (await _image("events", event))["system_item_id"] == c
+    assert (await _patch(api, path))["opened_at"] == "2025-02-10"
+    assert not await _rows(Correction)
+
+
+async def test_continuous_moves(api):
+    host, current = await _item(api, "device"), await _item(api, "device")
+    a, b, board, disk = [await _item(api) for _ in range(4)]
+    for parent in (a, b):
+        await _act(api, parent, host, occurred_at=A)
+    await _act(api, board, host)
+    await _act(api, board, a, action="move", occurred_at="2025-01-15")
+    await _act(api, board, b, action="move", occurred_at=B, occurred_at_latest=C)
+    await _act(api, board, current, action="move", occurred_at=D)
+    # There is no loose board during the move, and both paths lead to host.
+    stay = await _act(api, disk, board, occurred_at="2025-02-14")
+    assert (await _image("events", stay["opened_event_id"]))["system_item_id"] == host
+
+
+async def test_common_day(api):
+    old, current = [await _item(api, "device") for _ in range(2)]
+    a, b, board, disk = [await _item(api) for _ in range(4)]
+    for parent in (a, b):
+        await _act(api, parent, old, occurred_at=A)
+    await _act(api, board, a, occurred_at=A)
+    await _act(api, board, b, action="move", occurred_at=B)
+    await _act(api, a, current, action="move", occurred_at=C)
+    await _act(api, board, current, action="move", occurred_at=D)
+    # A is possible before February, current through A only from March.
+    stay = await _act(api, disk, board, occurred_at="2025-01-15", occurred_at_latest="2025-03-15")
+    assert (await _image("events", stay["opened_event_id"]))["system_item_id"] == old
+
+
+async def test_certain_previous_stay(api):
+    old, current = [await _item(api, "device") for _ in range(2)]
+    board, disk = await _item(api), await _item(api)
+    await _act(api, board, old, occurred_at=A)
+    await _act(api, board, action="remove", occurred_at=D)
+    await _act(api, board, current)
+    # The later unknown start cannot put the board in two devices in February.
+    stay = await _act(api, disk, board, occurred_at=B)
+    assert (await _image("events", stay["opened_event_id"]))["system_item_id"] == old

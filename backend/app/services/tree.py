@@ -1,4 +1,4 @@
-"""Current composition, in either direction. Every walk returns the cycle marker."""
+"""Current and dated containment. Every walk returns the cycle marker."""
 
 from itertools import groupby
 
@@ -155,109 +155,201 @@ def _dated_stays(op, changes):
     return dates, stays
 
 
-def _history(seed, stays):
-    """Walk only edges that certainly span the entire occurrence range."""
-    path = seed.cte("history", recursive=True)
-    edge = stays.c
+async def check_dated_loop(
+    op, part, *, parent=None, start=None, changes=None, field="parent_item_id"
+):
+    """S1 over S7's certain spans. Carry the intersection all the way up."""
+    _, stays = _dated_stays(op, changes)
+    e = stays.c
+    known = e.start_max.is_not(None) & (e.closed_event_id.is_(None) | e.end_min.is_not(None))
+    if parent is not None:
+        seed = select(
+            literal(parent.id, type_=Item.id.type).label("item_id"),
+            literal(start).label("lo"),
+            null().cast(Date).label("hi"),
+        )
+    else:
+        # A shared move date can extend either of two stays.
+        seed = select(
+            e.parent_item_id.label("item_id"), e.start_max.label("lo"), e.end_min.label("hi")
+        ).where(
+            known,
+            or_(e.opened_event_id.in_(changes), e.closed_event_id.in_(changes)),
+            or_(e.end_min.is_(None), e.start_max < e.end_min),
+        )
+    path = seed.cte("spans", recursive=True)
+    lo = func.greatest(path.c.lo, e.start_max)
+    hi = func.least(path.c.hi, e.end_min)
     path = path.union_all(
-        select(path.c.event_id, path.c.lo, path.c.hi, edge.parent_item_id, path.c.depth + 1)
-        .join_from(path, stays, edge.item_id == path.c.item_id)
-        .where(
-            edge.start_max < path.c.lo,
-            or_(edge.closed_event_id.is_(None), edge.end_min > path.c.hi),
-        )
+        select(e.parent_item_id, lo, hi)
+        .join_from(path, stays, path.c.item_id == e.item_id)
+        .where(known, path.c.item_id != part.id, or_(hi.is_(None), lo < hi))
     ).suffix_with("CYCLE item_id SET is_cycle USING visited")
-    possible = (
-        select(edge.item_id)
-        .where(
-            edge.item_id == path.c.item_id,
-            or_(edge.start_min.is_(None), edge.start_min <= path.c.hi),
-            or_(edge.end_max.is_(None), edge.end_max >= path.c.lo),
-        )
-        .exists()
+    query = select(path.c.item_id, literal_column("spans.is_cycle"))
+    for node, cycle in await op.session.execute(query):
+        if node == part.id:
+            conflict(field, "loop" if parent is not None else "dated_loop")
+        if cycle:
+            conflict("id", "integrity")
+
+
+def _move_chains(stays):
+    """A move has no loose interval. Group the stays between install and removal."""
+    e = stays.c
+    prior = stays.alias()
+    first = ~select(prior.c.item_id).where(prior.c.closed_event_id == e.opened_event_id).exists()
+    chain = (
+        select(stays, e.opened_event_id.label("first"), literal(0).label("step"))
+        .where(first)
+        .cte("chain", recursive=True)
     )
-    return path, possible
+    chain = chain.union_all(
+        select(stays, chain.c.first, chain.c.step + 1).join_from(
+            chain, stays, e.opened_event_id == chain.c.closed_event_id
+        )
+    ).suffix_with("CYCLE opened_event_id SET is_cycle USING visited")
+    c = chain.c
+    forward = dict(partition_by=c.first, order_by=c.step)
+    backward = dict(partition_by=c.first, order_by=c.step.desc())
+    # Even a move with no known date is bounded by earlier and later moves.
+    # An open chain stays installed even after its last move.
+    return select(
+        c.item_id,
+        c.parent_item_id,
+        c.first,
+        func.max(c.start_min).over(**forward).label("earliest"),
+        func.min(c.end_max).over(**backward).label("latest"),
+        func.min(c.start_max).over(partition_by=c.first).label("installed_by"),
+        case(
+            (
+                func.first_value(c.closed_event_id).over(**backward).is_not(None),
+                func.max(c.end_min).over(partition_by=c.first),
+            )
+        ).label("removed_from"),
+        func.first_value(c.closed_event_id).over(**backward).label("removal"),
+        literal_column("chain.is_cycle").label("broken"),
+    ).cte("moves")
 
 
-async def event_system(op, item, when, parent_id, current):
-    """An action fixes its immediate parent. Its ancestors depend on the date."""
+def _days(lo, hi, *, certain=False):
+    # An unknown outer bound doesn't limit what is possible. For certainty
+    # the caller must supply a known start and a known or open end.
+    bounds = "()" if certain else "[]"
+    return case(
+        (lo > hi, func.datemultirange()), else_=func.datemultirange(func.daterange(lo, hi, bounds))
+    )
+
+
+def _possible_edges(stays):
+    chain = _move_chains(stays)
+    c = chain.c
+    covered = case(
+        (
+            c.installed_by.is_not(None) & (c.removal.is_(None) | c.removed_from.is_not(None)),
+            _days(c.installed_by, c.removed_from, certain=True),
+        ),
+        else_=func.datemultirange(),
+    )
+    runs = select(chain, covered.label("covered")).cte("runs")
+    other = runs.alias()
+    # Exclude days certainly spent in a different installation. This can
+    # split a possible span in two, hence a multirange all the way up.
+    occupied = (
+        select(func.range_agg(other.c.covered))
+        .where(other.c.item_id == runs.c.item_id, other.c.first != runs.c.first)
+        .scalar_subquery()
+    )
+    days = _days(runs.c.earliest, runs.c.latest).op("-")(
+        func.coalesce(occupied, func.datemultirange())
+    )
+    return select(runs, days.label("days")).cte("edges")
+
+
+def _history(seed, stays):
+    """Follow every possible path on a common day, including boundary days."""
+    edges = _possible_edges(stays)
+    edge = edges.c
+    path = seed.cte("history", recursive=True)
+    overlap = path.c.days.op("*")(edge.days)
+    path = path.union_all(
+        select(path.c.event_id, overlap, edge.parent_item_id, path.c.subject)
+        .join_from(path, edges, edge.item_id == path.c.item_id)
+        .where(~func.isempty(overlap), edge.parent_item_id.is_distinct_from(path.c.subject))
+    ).suffix_with("CYCLE item_id SET is_cycle USING visited")
+    # The item itself is a possible root on days it can have been loose.
+    installed = (
+        select(func.range_agg(edge.covered)).where(edge.item_id == path.c.item_id).scalar_subquery()
+    )
+    loose = path.c.days.op("-")(func.coalesce(installed, func.datemultirange()))
+    return select(
+        path.c.event_id,
+        path.c.item_id,
+        (~func.isempty(loose)).label("root"),
+        literal_column("history.is_cycle").label("cycle"),
+        select(edge.item_id).where(edge.broken).exists().label("broken"),
+    ).cte("candidates")
+
+
+def _choose(rows, subject, preferred, field):
+    """Prefer the current (or recorded) root. Discard cyclic paths."""
+    if any(row.broken for row in rows):
+        conflict("id", "integrity")
+    roots = {row.item_id for row in rows if row.root and not row.cycle}
+    if not roots and any(row.cycle for row in rows):
+        conflict("id", "integrity")
+    root_id = preferred or subject
+    if root_id not in roots:
+        if len(roots) != 1:
+            conflict(field, "system")
+        root_id = roots.pop()
+    return None if root_id == subject else root_id
+
+
+async def event_system(op, item, when, parent_id, current, field):
     if when.earliest is None:
         return current
     _, stays = _dated_stays(op, {})
-    seed = (
-        op.visible(Item)
-        .where(Item.id == (parent_id or item.id))
-        .with_only_columns(
-            Item.id.label("event_id"),
-            literal(when.earliest).label("lo"),
-            literal(when.latest).label("hi"),
-            Item.id.label("item_id"),
-            literal(0).label("depth"),
-        )
+    seed = select(
+        literal(item.id, type_=Item.id.type).label("event_id"),
+        _days(literal(when.earliest), literal(when.latest)).label("days"),
+        literal(parent_id or item.id, type_=Item.id.type).label("item_id"),
+        literal(item.id if parent_id else None, type_=Item.id.type).label("subject"),
     )
-    path, possible = _history(seed, stays)
-    query = (
-        op.visible(Item)
-        .join(path, path.c.item_id == Item.id)
-        .with_only_columns(Item.id, literal_column("history.is_cycle"), possible)
-        .order_by(path.c.depth)
-    )
-    rows = (await op.session.execute(query)).all()
-    if any(cycle for _, cycle, _ in rows):
-        conflict("id", "integrity")
-    root_id, _, uncertain = rows[-1]
-    # A closed stay may lead back to the part itself. That history cannot
-    # establish a different root, and an event cannot name itself as system.
-    if uncertain or (parent_id and root_id == item.id):
-        return current
-    return root_id if root_id != item.id else None
+    candidates = _history(seed, stays)
+    rows = (await op.session.execute(select(candidates))).all()
+    return _choose(rows, item.id, current, field)
 
 
-async def corrected_roots(op, part, changes):
-    """Recompute only what a changed boundary can affect, including descendants.
-
-    An installation event tells us its immediate parent even on a day with
-    several moves. Higher up (and for other events) follow only certain edges.
-    If a possible parent remains at the end, retain the recorded attribution.
-    """
-
+async def corrected_roots(op, part, changes, field):
+    """Judge the proposed dates directly. A corrupt baseline can be repaired."""
     dates, stays = _dated_stays(op, changes)
     into, out = stays.alias(), stays.alias()
-    # A move belongs to the destination. A removal belongs to the former root.
+    # The destination owns a move. Removal names the departing parent.
     origin = func.coalesce(into.c.parent_item_id, out.c.parent_item_id, dates.c.item_id)
     seed = (
         select(
             dates.c.id.label("event_id"),
-            dates.c.lo,
-            dates.c.hi,
+            _days(dates.c.lo, dates.c.hi).label("days"),
             origin.label("item_id"),
-            literal(0).label("depth"),
+            case((origin != dates.c.item_id, dates.c.item_id)).label("subject"),
         )
         .outerjoin(into, into.c.opened_event_id == dates.c.id)
         .outerjoin(out, out.c.closed_event_id == dates.c.id)
         .where(dates.c.lo.is_not(None))
     )
-    path, possible = _history(seed, stays)
+    candidates = _history(seed, stays)
     query = (
         op.visible(Event)
-        .join(path, path.c.event_id == Event.id)
-        .add_columns(path.c.item_id, literal_column("history.is_cycle"), possible)
-        .order_by(Event.id, path.c.depth)
+        .join(candidates, candidates.c.event_id == Event.id)
+        .add_columns(candidates)
+        .order_by(Event.id)
     )
     revised = {}
     for event, group in groupby(await op.session.execute(query), key=lambda row: row[0]):
         rows = list(group)
-        if event.id not in changes and not any(node == part.id for _, node, _, _ in rows):
+        if event.id not in changes and not any(node.item_id == part.id for node in rows):
             continue
-        if any(cycle for _, _, cycle, _ in rows):
-            # The old root cannot be known. Only the proposed walk can
-            # decide whether this correction leaves a cycle behind.
-            if not changes:
-                continue
-            conflict("id", "integrity")
-        _, root_id, _, uncertain = rows[-1]
-        if not uncertain:
-            system = root_id if root_id != event.item_id else None
-            if system != event.system_item_id:
-                revised[event] = system
+        system = _choose(rows, event.item_id, event.system_item_id, field)
+        if system != event.system_item_id:
+            revised[event] = system
     return revised

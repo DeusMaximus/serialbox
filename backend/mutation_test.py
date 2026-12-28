@@ -13556,7 +13556,7 @@ CASES += [
         (
             "timeline",
             _STAYS260,
-            "roots = await tree.corrected_roots(op, part, changed)",
+            "roots = await tree.corrected_roots(op, part, changed, field)",
             "roots = {}",
             "test_corrected_timeline",
         ),
@@ -13571,8 +13571,7 @@ CASES += [
     )
 ]
 
-# PR #276, first automatic review. The original and proposed walks have
-# different jobs. A broken past must be repairable, a broken proposal refused.
+# PR #276, automatic and briefed review. Check spans separately from attribution.
 CASES += [
     (
         "contain260-history-" + label,
@@ -13585,9 +13584,9 @@ CASES += [
     for label, source, anchor, replacement, test in (
         (
             "current",
-            _OP259,
-            "await event_system(self, item, when, parent_id, system_item_id)",
-            "system_item_id",
+            _TREE260,
+            "return _choose(rows, item.id, current, field)",
+            "return current",
             "test_backdated_attribution",
         ),
         (
@@ -13607,23 +13606,93 @@ CASES += [
         (
             "bounds",
             _TREE260,
-            "edge.end_min > path.c.hi",
-            "edge.end_min >= path.c.hi",
+            'bounds = "()" if certain else "[]"',
+            'bounds = "()"',
             "test_historical_bounds",
         ),
         (
             "baseline",
             _TREE260,
-            "if not changes:\n                continue",
-            "if False:\n                continue",
+            "not roots and any(row.cycle for row in rows)",
+            "False",
             "test_repair_history",
         ),
         (
             "proposal",
+            _STAYS260,
+            "await tree.check_dated_loop(op, part, changes=changed, field=field)",
+            "pass",
+            "test_dated_loop",
+        ),
+        (
+            "open",
+            _STAYS260,
+            "await tree.check_dated_loop(op, part, parent=parent, start=when.latest)",
+            "pass",
+            "test_dated_loop",
+        ),
+        (
+            "shared",
             _TREE260,
-            "if not changes:\n                continue",
-            "if True:\n                continue",
-            "test_repair_history",
+            "e.closed_event_id.in_(changes)",
+            "False",
+            "test_shared_loop",
+        ),
+        (
+            "touch",
+            _TREE260,
+            "hi.is_(None), lo < hi",
+            "hi.is_(None), lo <= hi",
+            "test_dated_intersection",
+        ),
+        (
+            "excluded",
+            _TREE260,
+            "if root_id not in roots:",
+            "if False:",
+            "test_historical_bounds",
+        ),
+        (
+            "guess",
+            _TREE260,
+            "if len(roots) != 1:",
+            "if not roots:",
+            "test_unsettled_move",
+        ),
+        (
+            "keep",
+            _TREE260,
+            "event.system_item_id, field)",
+            "None, field)",
+            "test_recorded_root",
+        ),
+        (
+            "descendant",
+            _TREE260,
+            "and not any(node.item_id == part.id for node in rows)",
+            "",
+            "test_descendant_ambiguity",
+        ),
+        (
+            "common-day",
+            _TREE260,
+            "path.c.event_id, overlap, edge.parent_item_id",
+            "path.c.event_id, path.c.days, edge.parent_item_id",
+            "test_common_day",
+        ),
+        (
+            "continuous",
+            _TREE260,
+            "func.min(c.start_max).over(partition_by=c.first)",
+            "func.first_value(c.start_max).over(**forward)",
+            "test_continuous_moves",
+        ),
+        (
+            "other-stay",
+            _TREE260,
+            "func.coalesce(occupied, func.datemultirange())",
+            "func.datemultirange()",
+            "test_certain_previous_stay",
         ),
     )
 ]

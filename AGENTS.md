@@ -108,7 +108,9 @@ mechanism.
    level. *Used with* is a typed link, not containment, and may point at several
    systems. For installation writes, use `services.containment`. Walk the
    current tree through `services.tree` and check the returned cycle marker
-   in both directions. Slots are the parent item's own copies (#260).
+   in both directions. Check a proposed stay for a loop over its whole
+   certain span, including both sides of a corrected move. Slots are the
+   parent item's own copies (#260).
    (brief → *Rules*, 1; *Core concepts*; *Relationships and history*.)
    *Prevents:* an item counted in two systems; a cost roll-up or a "what's in ATLAS?"
    walk that never ends or returns a part twice; a system inside another system; a
@@ -119,7 +121,9 @@ mechanism.
    One move event closes the old installation and opens the next. Amending its
    date checks both stays and records the correction on the event. Use
    `Operation.event` with the immediate parent at each containment boundary.
-   The event writer checks the root at the occurrence date (#260). (brief →
+   Use the current root for a new event or the recorded root for a
+   correction only if the dates allow it. Otherwise use the only possible
+   root or refuse if the dates do not settle it (#260). (brief →
    *Rules*, 2; *Relationships and history*.)
    *Prevents:* an item with no installation and no place halfway through a move; two
    open installations after a failure; a half-applied *move contents*.
