@@ -185,7 +185,11 @@ async def check_dated_loop(
         .join_from(path, stays, path.c.item_id == e.item_id)
         .where(known, path.c.item_id != part.id, or_(hi.is_(None), lo < hi))
     ).suffix_with("CYCLE item_id SET is_cycle USING visited")
-    query = select(path.c.item_id, literal_column("spans.is_cycle"))
+    query = (
+        op.visible(Item)
+        .join(path, path.c.item_id == Item.id)
+        .with_only_columns(Item.id, literal_column("spans.is_cycle"))
+    )
     for node, cycle in await op.session.execute(query):
         if node == part.id:
             conflict(field, "loop" if parent is not None else "dated_loop")
@@ -316,7 +320,12 @@ async def event_system(op, item, when, parent_id, current, field):
         literal(item.id if parent_id else None, type_=Item.id.type).label("subject"),
     )
     candidates = _history(seed, stays)
-    rows = (await op.session.execute(select(candidates))).all()
+    query = (
+        op.visible(Item)
+        .join(candidates, candidates.c.item_id == Item.id)
+        .with_only_columns(candidates)
+    )
+    rows = (await op.session.execute(query)).all()
     return _choose(rows, item.id, current, field)
 
 

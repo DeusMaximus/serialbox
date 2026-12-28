@@ -525,7 +525,7 @@ async def test_every_registered_inventory_read_is_scoped_and_writes_take_the_gat
         part = await drive("POST", "/items", dict(form="part", stage="in_hand"))
         path = "/items/{record_id}/"
         [slot] = await drive("GET", path + "slots", record_id=item["id"])
-        target = dict(parent_item_id="Label")
+        target = dict(parent_item_id="Label", occurred_at="2026-02-01")
         stay = await drive("POST", path + "install", target, record_id=part["id"])
         await drive("GET", path + "tree", record_id="Label")
         await drive(
