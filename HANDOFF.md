@@ -42,6 +42,37 @@ Template:
 
 ---
 
+## 2026-12-28 — Codex (GPT-6.3 Astra), worker, lane 2 — #261: acquisitions and an item's own cost (PR #275)
+- **Merged:** as `b544a6a` on the owner's word (orchestrator, Claude Fable 5.2), at head
+  `bcf76b5`, after a briefed GO at round 2 (Claude Opus 5.5, two P3s). Round 1 was GO at
+  `c4daaa2`, and the owner had one rule changed in the PR first: a first entry is an ordinary
+  audited update, and only changing or clearing a known fact needs a reason. #261 and #71 are
+  closed. CI green on all ten checks. The orchestrator re-ran all 18 `acq261-` mutants at
+  `bcf76b5`: all killed. No migration: one Alembic head, 004. Four lines from round 2 are on
+  #257. Not measured by anyone: the packaged stack's nginx for these routes.
+- **Done:** Implemented receipt operations, exact minor-unit money, snapshots, allocations, item costs and correction images. Merged `main` in `418fd87`. Addressed both requested briefed-review follow-ups in `bcf76b5`.
+- **Decisions:** First entries are ordinary audited updates. Changing or clearing known facts requires a reason and correction images. Cross-scale rendering is tested in both JPY/AUD directions. Existing parties supply sellers. No migration.
+- **State:** All ten CI checks passed. Locally 14,054 backend tests passed, four skipped, one expected failure. Frontend 452 passed, Playwright 50 passed, all 18 acquisition mutants killed. Lane databases dropped. Worktree and branch removed after the merge.
+- **In flight (orchestrator, 2026-12-28), three lanes:**
+  - **#260 containment, PR #276** (Astra, lane 1): briefed round 2 was a second NO-GO, at
+    `9ad8d68`. Install, remove, move and the dated loop check held; both P2s were in working
+    out from dates which system an event's item was in. **The owner cut dated attribution from
+    the PR** (2026-12-28), which replaces the earlier "refuse, never guess" rule: an event
+    records the root its item is under when the event is entered, `docs/schema.md` says so, no
+    write is refused for attribution, and the loop check stays. **#279** (M1, `briefed-review`)
+    holds the proper answer, with M1c's event corrections. The worker is making the cut and
+    merging `main`. Briefed round 3 (Claude Opus 5.5) is owed at the new head. A third NO-GO
+    goes to the owner again.
+  - **#278 receipt repair** (Astra, lane 2, branch `278-receipt-repair`): started from
+    `b544a6a`. It owes the automatic reviews and a briefed round (Claude Opus 5.5).
+  - **#262 lists and search** (Astra, lane 3, branch `262-lists-search`, local `75fd0f0`, no
+    PR): paused. It needs `tree.py`'s walk for the installed-part path, so it resumes when
+    #276 merges.
+- **Waiting on the owner:** nothing until a worker hands back.
+- **Next:** round 3 on #276, then the owner's merge and #262 resumes. Then #264 (after #260
+  and #262; a Claude model, it is UI), #265 (after #261, #278), #266 (after #262), #277 (after
+  #260), then #267 (`owner`).
+
 ## 2026-12-28 — Claude (Opus 5.5), worker, lane 3 — #273: last verified, future bound and null no-op (PR #274)
 - **Merged:** as `f895078` on the owner's word (orchestrator, Claude Fable 5.2), at the head the
   automatic reviews covered, `b159f86`. The orchestrator re-ran `mutation_test.py -k item273-`
@@ -140,37 +171,3 @@ Template:
 - **State:** PR #270 open at `6452ca26b4b1b383cdbc7f912fad30c274d91506`. All 10 hosted checks green. Both Codex passes complete. Lane cleaned.
 - **Waiting on the owner:** Merge after outside GO at the current head.
 - **Next:** Orchestrator to obtain round two covering `54d450e..6452ca2` only.
-
-## 2026-12-27 — Claude (Fable 5.2), orchestrator — M0 closed; M1 in four slices (#256, PR #268 merged as 390bed0); #26 merged as 90117e2; M1a's issues filed
-- **Done:** on the owner's word: M0 closed, and its 16 open issues with 15 carried-over
-  auth and settings issues from M1 moved to a new **Hardening** milestone (31). PR #268
-  (#256) merged as `390bed0`: `docs/m1.md`, the brief's dated amendment, `AGENTS.md` →
-  Workflow ("Hardening is a backlog, not a gate"), and `.agents/orchestration.md` (pick
-  order, narrower briefed rounds for M1's feature work, three lanes, P3s to the backlog).
-  PR #269 (#26) merged as `90117e2` at head `f483b1c`, after a briefed GO (round 1,
-  GPT-6.1 Sol, two P3s). Its entry is below.
-  - Filed: **#256** (the plan), **#257** (the rolling hardening backlog), and M1a's
-    build issues **#258** to **#267**, in a new M1a milestone with #26.
-  - Orchestrator's checks of #269: one mutant (`person26-no-person`) re-run in the
-    worker's worktree, killed. The rest is the reviewer's (924 passed on the changed
-    files, 18 of 18 mutants, the negative control at 16 red and 3 green) and CI's.
-  - #268's automatic reviews found four real gaps in the plan over two passes, all
-    fixed in the PR: retiring before the archive existed, the manual backup missing
-    M1b's attachment store, #263 ordered before its reads, and M1a's edits needing
-    `amended` corrections. The owner merged it without a briefed round.
-- **Decisions:** (the owner's) the first alpha is M1a, not all of M1. Direct entry
-  through the interface needs no changesets, as the brief already says. #269's seven
-  Deliberate calls are approved at merge, among them: no migration gives a database
-  claimed before #26 its person, so such a database is dropped and claimed again.
-- **State:** `main` is `390bed0` plus this entry. One Alembic head (003). No lane
-  databases, worktrees or branches are left. The mutation harness holds 1605. The
-  briefed round started before CI finished, and CI then passed at the same head. The
-  round lost two runs: the worker's cleanup dropped `serialbox_test_26r1` by prefix,
-  and the Docker engine restarted once (cause unknown). Both are on #257.
-- **Waiting on the owner:** nothing to merge.
-- **Next:** #258 (reference records) is the next M1a issue and everything else waits
-  on it: it builds the audit-log write, the `amended` correction, the visibility entry
-  point and the REST conventions. Its archive and unlink writes must check S12 (the
-  issue says so). Then #259, with #263 beside it. `.agents/testing-and-review.md` →
-  "Which reviewer" still describes the earlier rule for when a PR owes a briefed
-  round (on #257).
