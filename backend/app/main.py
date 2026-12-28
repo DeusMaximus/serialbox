@@ -81,7 +81,7 @@ from app.mcp import freeze_declarations, mcp
 from app.mcp_transport import JsonRpcRefusals
 from app.refusals import NOTHING, Declared, declared
 from app.refusals import findings as refusal_findings
-from app.routers import acquisitions, auth, items, meta, records, settings, tokens
+from app.routers import acquisitions, auth, containment, items, meta, records, settings, tokens
 from app.schemas.errors import ERROR_RESPONSES
 from app.services.audit import retention_loop
 from app.services.oidc import OidcProvider
@@ -96,6 +96,7 @@ ROUTERS = (
     tokens.router,
     records.router,
     items.router,
+    containment.router,
     acquisitions.router,
 )
 
