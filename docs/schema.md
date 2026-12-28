@@ -236,6 +236,26 @@ Rule 7, as columns:
 `bigint` rather than `integer`: a line is small, but a total is a sum, and a currency
 with no minor unit reaches `integer`'s limit sooner than it looks.
 
+**Minor units at entry and display (#71, #261).** The one scale table is
+`app.services.money._DIGITS`, transcribed from the ISO 4217 Maintenance Agency's
+List One of 2026-09-17, using every code with a numeric minor unit. Pinning it in
+source keeps a library or locale update from moving a decimal point in history.
+The service, MCP, the CSV importer and export use the same parser and renderer.
+The browser sends decimal text and uses the returned decimal text. It must never
+infer a scale from its locale or round a large JSON integer through a browser
+number. The setup form still suggests codes from the browser and checks only
+their shape (#58). It enters no amount. A code absent from the table, including
+one with no numeric minor unit, is refused for a receipt or a snapshot. An
+unsupported reference code therefore precludes a new snapshot in that code,
+but a receipt can still be recorded without a conversion.
+
+The table is versioned with the application. Append new codes in a reviewed
+change. Keep withdrawn codes and their scales for historical entry and display.
+Never replace an exponent in place. If ISO changes one under the same code,
+supporting the new scale first requires a migration that distinguishes the two
+versions on stored amounts, including their history. Until then that code
+continues to mean its original scale.
+
 ### Dated facts
 
 The brief gives every date three possible states: exact, approximate or unknown. A
@@ -1715,7 +1735,7 @@ It is a rule about one write, held by the one path that writes `asset_tags`
 | `recorded_at` | timestamptz, default `now()` | no | When it was recorded. For a record a changeset created, the moment of confirmation. |
 | `operation_id` | uuid | no | Shared by every event of one operation, and by that operation's audit rows. A move of contents is one operation and many events. |
 | `seq` | integer, default `0` | no | Order within the operation, which is also the order within a day. |
-| `system_item_id` | uuid | yes | The root of the tree the item was in when it happened, as recorded. Null: the item was not installed in anything, or the item is itself the root. → `items`. |
+| `system_item_id` | uuid | yes | The system at recording time (#260, #279). Null: the item was itself the root at entry. → `items`. |
 | `from_stage` | text, `item_stage` | yes | `stage_changed` only: the stage before. Null on the event that records an item's first stage. |
 | `to_stage` | text, `item_stage` | yes | `stage_changed` only: the stage after. |
 | `to_disposition` | text, `item_disposition` | yes | `stage_changed` only: the disposition after. Null: none. |
@@ -1792,16 +1812,21 @@ operation and perhaps a dozen events, and the timeline shows it as one change. T
 same id is on the operation's audit rows, so the review of what an agent did and the
 history of the hardware can be read side by side.
 
-**`system_item_id`** records which system the item was part of when the event
-happened: the root of its tree at that time. It is what makes a system's timeline one
-indexed read ("everything that happened to pve02 or in it": the events whose `item_id`
-or `system_item_id` is pve02), and it is stored
-because it cannot be derived later when dates are approximate or unknown. A correction
-that changes when an installation began or ended, or what the item was installed in,
-resets it on the affected events, in the same transaction.
+**`system_item_id`** records the root of the item's tree when the event
+is entered (#260). An installation or move names the destination's current
+root. A removal names the root the part is leaving. An event on a loose
+item or on the root itself has a null system. A system's timeline reads
+events whose `item_id` or `system_item_id` is that system.
 
-**What `system_item_id` does not answer.** It is the root at the moment of an event,
-and an event is written for the item whose own state changed. When a populated item
+**Basis and limit (rule 9).** This is the system at recording time. A
+backdated event can name a system the item was not in on the occurrence
+date. Entering a later backdated action or correcting an installation's
+dates leaves the recorded system untouched, including on descendant events.
+A timeline must make that basis clear. Historical attribution belongs with
+M1c's event corrections (#279).
+
+**What `system_item_id` does not answer.** An event is written for the
+item whose own state changed. When a populated item
 goes into a system (a board with its processor already in it), the board gets an
 `installed` event naming the system, and the processor gets no event: its
 installation did not change. So this column alone does not answer "has this item
@@ -1874,6 +1899,13 @@ identity fact, after it is confirmed:
   it in for the first time is an ordinary audited update. This includes an item's
   serial, a product's model number or manufacturer, and a slot's type. A rename,
   a note or a preference is also an ordinary audited update.
+- Within `acquisitions`, `acquisition_lines` and `acquisition_line_items`, decide
+  for each row separately. Filling a null field for the first time is an ordinary
+  audited update, including a first amount, snapshot or allocation. The same
+  holds for an unknown date, seller type or condition. Changing or clearing any
+  recorded fact, including a note or an allocation of zero, is an `amended`
+  correction with both images and a reason. The receipt currency is a recorded
+  fact in line and share images too ([Money](#money)).
 
 **What a correction cannot remove.** An item, product, party, acquisition, person or
 place that anything refers to: the foreign keys refuse it. A `removed` correction
@@ -2010,17 +2042,20 @@ Rejected:
   race it appears to close.
 
 **Every walk carries a `CYCLE` clause, selects `is_cycle`, and the service checks it.**
-A loop cannot be written through the service. If one ever existed anyway, a walk stops
-at it: the row that closes the loop comes back once, with `is_cycle` true. The service
+In the current tree or a shared certain span a loop cannot be written through
+the service. If one ever existed anyway, a walk stops at it: the row that closes the loop comes back once, with `is_cycle` true. The service
 raises an integrity error on any such row and returns nothing else. So no read can run
 forever, and none can hand a caller a part twice. A query that dropped the column
 would return that closing row as if it were a part, which is why every walk in this
 document selects it.
 
-**The past is checked less than the present.** Rule 1 is about open installations, and
-the database and the loop check hold it exactly. For closed installations entered by
-backdating, the service refuses two installations of one item whose known date ranges
-overlap. The same check applies to a slot: two installations in one slot whose known
+**The past is checked less than the present.** Open installations are checked
+regardless of their dates. S1 also refuses a loop wherever the stays have a
+common certain span. Check this when opening a stay and when changing a
+boundary, on both sides of a shared move. A correction may repair a corrupt
+history. Judge the proposed spans directly, even where there is no event
+inside them. For closed installations entered by backdating, the service
+refuses two installations of one item whose known date ranges overlap. The same check applies to a slot: two installations in one slot whose known
 ranges overlap are refused, because slot history is read from exactly these rows.
 Where a range is unknown it cannot be compared and is accepted: an unknown date is
 not a contradiction (rule 6).
@@ -2345,8 +2380,11 @@ them):
   it has no snapshot of its own ([Reference currency](#reference-currency)).
 
 **A line is divided once, and flat.** A share is a part of its line and of nothing
-else. No share is a part of another share, and no row here points at another row. What
-a line's items are is settled when the line is recorded.
+else. No share is a part of another share, and no row here points at another row.
+If a share names the wrong item, correct the item on that same share with a
+reason and both images (rule 4). The new item must be eligible and unfunded.
+The old item loses the link. The line and its contribution to inventory spending
+stay the same.
 
 **Amounts never travel.** Every amount in these tables is stored once, on a row under
 the acquisition whose receipt it was entered from, and is read in that acquisition's
@@ -2710,8 +2748,8 @@ A share is explicit or unknown, never invented:
   share. Units that might later be moved or claimed separately are recorded as
   separate items when they are bought, each with its own row on the line.
 
-These sums are invariant S8, and any write to a column it reads checks it: a share or
-a line's amount.
+These sums are invariant S8. Check them on each write to a share or a line's
+amount, including when adding a missing line to a recorded receipt.
 
 - The explicit shares a line funds add up to no more than the line's amount.
 - No explicit share is accepted under an unknown amount: a part cannot be a known
@@ -3074,6 +3112,10 @@ Everything on the receipt is a line, so the lines add up to what was paid:
 What was paid is the sum of the `item`, `coverage`, `shipping` and `untracked` lines
 less the `discount` lines. It is derived on read and never stored, so there is no
 header total to disagree with the lines.
+
+A missing line can be appended with its shares (#278). The line and shares
+are audited creations under the same rules as at entry. Existing positions
+stay fixed. Only an added `item` line increases inventory spending.
 
 - **The untracked amount** is at most one line per acquisition
   (`uq_acquisition_lines_one_untracked`). Recording it is optional.
@@ -4112,7 +4154,7 @@ from the code.
 
 | | Invariant | Read set | Rule |
 | --- | --- | --- | --- |
-| S1 | Open installations form no loop. | `installations.item_id`, `installations.parent_item_id`, `installations.closed_event_id` | 1 |
+| S1 | Neither open installations nor stays sharing a certain span form a loop. | `installations.item_id`, `installations.parent_item_id`, `installations.opened_event_id`, `installations.closed_event_id`, `events.occurred_at`, `events.occurred_at_latest` | 1 |
 | S2 | No item has an open installation and an open placement. | `installations.item_id`, `installations.closed_event_id`, `placements.item_id`, `placements.closed_event_id` | 2 |
 | S3 | No installed item has an open assignment or an open support period of its own. | `installations.item_id`, `installations.closed_event_id`, `assignments.item_id`, `assignments.closed_event_id`, `support_periods.item_id`, `support_periods.closed_event_id` | None numbered |
 | S4 | *Held by the database since revision 002, and no longer a service check.* No item at either end of an *attached to* link has an installation. | None: `ck_links_ends_by_type` and `ck_installations_only_a_part_is_installed` | 1, 8 |
@@ -4129,6 +4171,8 @@ from the code.
 | S15 | A `select` value is one of its field's options. | `product_field_values.field_id`, `product_field_values.value_text`, `fields.data_type`, `fields.options` | None numbered |
 | S16 | A line's snapshot is in another currency than its acquisition's. | `acquisition_lines.ref_currency`, `acquisition_lines.acquisition_id`, `acquisitions.currency` | 7 |
 | S17 | A tenant with an administrator has a reference currency. | The rows of `membership`, `membership.role`, the rows of `tenant_settings`, `tenant_settings.reference_currency` | 6, 7 |
+| S18 | Every installed event opens an installation. | `events.type`, `installations.opened_event_id` | 1, 2 |
+| S19 | A removed slot holds no open installation. | `item_slots.removed_at`, `installations.slot_id`, `installations.closed_event_id` | 1 |
 
 The [rule map](#the-rule-map) says which constraint holds each rule that is not in this
 table. A rule about one write alone, such as "no writer supplies a recorded time", is
@@ -4155,6 +4199,24 @@ WITH RECURSIVE walk AS (
                       AND i.closed_event_id IS NULL
 ) CYCLE at_item SET is_cycle USING path
 SELECT DISTINCT tenant_id, start_item AS item_id FROM walk WHERE at_item = start_item;
+
+-- S1: intersect the certain spans, using an unbounded end only for an open stay
+WITH RECURSIVE stays AS (
+  SELECT i.tenant_id, i.item_id, i.parent_item_id,
+         a.occurred_at_latest AS lo, b.occurred_at AS hi
+  FROM installations i
+  JOIN events a ON a.tenant_id = i.tenant_id AND a.id = i.opened_event_id
+  LEFT JOIN events b ON b.tenant_id = i.tenant_id AND b.id = i.closed_event_id
+  WHERE a.occurred_at_latest IS NOT NULL
+    AND (i.closed_event_id IS NULL OR a.occurred_at_latest < b.occurred_at)
+), spans AS (
+  SELECT tenant_id, item_id AS start_item, parent_item_id AS at_item, lo, hi FROM stays
+  UNION ALL
+  SELECT p.tenant_id, p.start_item, s.parent_item_id, greatest(p.lo, s.lo), least(p.hi, s.hi)
+  FROM spans p JOIN stays s ON s.tenant_id = p.tenant_id AND s.item_id = p.at_item
+  WHERE least(p.hi, s.hi) IS NULL OR greatest(p.lo, s.lo) < least(p.hi, s.hi)
+) CYCLE at_item SET is_cycle USING path
+SELECT DISTINCT tenant_id, start_item AS item_id, is_cycle FROM spans WHERE at_item = start_item;
 ```
 
 ```sql
@@ -4389,6 +4451,29 @@ WHERE m.role = 'administrator'
                     AND s.reference_currency IS NOT NULL);
 ```
 
+```sql
+-- S18: an installed event without its installation
+SELECT e.tenant_id, e.id
+FROM events e
+WHERE e.type = 'installed'
+  AND NOT EXISTS (
+    SELECT 1 FROM installations i
+    WHERE i.tenant_id = e.tenant_id AND i.opened_event_id = e.id
+  );
+```
+
+```sql
+-- S19: an open installation in a removed slot
+SELECT i.tenant_id, i.id
+FROM installations i
+JOIN item_slots s ON s.tenant_id = i.tenant_id AND s.id = i.slot_id
+WHERE i.closed_event_id IS NULL AND s.removed_at IS NOT NULL;
+```
+
+S18 is checked after the operation has written its intervals, before audit and
+commit. S19 permits the history of a slot that is now gone. A later slot removal
+must check the same rule under the gate.
+
 Seven notes on what these say:
 
 - **S6 counts the item a link is a fact about.** A port named as `to_slot_id` is used by
@@ -4486,7 +4571,8 @@ says, or said. None is held equal by a query, and the table says why and what ke
 | Column | What it repeats | Why it is stored | What keeps it |
 | --- | --- | --- | --- |
 | `product_field_values.data_type`, `audit_log.changeset_status`, `installations.item_form` and `parent_form`, `links.from_form` and `to_form`, `role_periods.item_form` | A column of the row it points at | To be the third column of a key | The key: the database holds them equal. The five form keys are `ON UPDATE CASCADE`, so a corrected form reaches its copies |
-| `events.system_item_id`, `cases.system_item_id` | The root of the item's tree, as it was at that moment | It cannot be derived later when dates are approximate or unknown ([Events are where dates live](#events-are-where-dates-live)) | A correction that changes when an installation began or ended, or what the item was installed in, resets it on the affected events and cases in the same transaction |
+| `events.system_item_id` | The system at recording time | The current tree can change after entry | The event writer stores the root once. Installation amendments leave it untouched (#260, #279) |
+| `cases.system_item_id` | The root of the item's tree at the time of the case | It cannot be derived later when dates are approximate or unknown ([Events are where dates live](#events-are-where-dates-live)) | A correction that changes when an installation began or ended, or what the item was installed in, resets it on the affected cases in the same transaction |
 | `events.from_stage`, `from_condition`, `from_section_id` | What the item's column held when the event was written | A backdated event has no chronological predecessor to read it from | Nothing compares it with an earlier event. It is a record of the write, not a link in a chain |
 | `items.stage`, `disposition`, `condition`, `section_id`, `last_verified_on` | The newest value among the item's events of that kind | "Newest" is not decidable by date when dates are approximate, and every read needs the present | One mutation path writes the column and its event together (rule 16). A correction to the event that set the present value corrects the column in the same transaction |
 | `item_slots.name` and `slot_type`, and the terms on `coverages` | The product slot or the coverage template it was made from | A copy taken once, free to differ afterwards: this board has a slot its model does not | Nothing, by design. `product_slot_id` and `template_id` say where the row came from, and are not held to the item's present product |
@@ -4536,14 +4622,13 @@ here, with its query and read set, in the PR that builds the write it guards.
 
 | Rule | What is not held | Why it waits |
 | --- | --- | --- |
-| The type of the event a row points at | `disposals.event_id` should be a `stage_changed` event to `disposed`, and `cases.failure_event_id` a `condition_changed` event to `failed`. The keys hold each to its own item, and nothing holds the type. An `installed` event can also be left naming no installation | Each is written by one operation that writes both rows. The predicate is a join on `events.type` |
+| The type of the event a row points at | `disposals.event_id` should be a `stage_changed` event to `disposed`, and `cases.failure_event_id` a `condition_changed` event to `failed`. The keys hold each to its own item, and nothing holds the type. S18 holds the installation case | Each is written by one operation that writes both rows. The predicate is a join on `events.type` |
 | What may be at each end of a link | Revision 002 holds the three types that name their forms, and holds an accessory out of the other three (`ck_links_ends_by_type`). What else may be at each end of a *connected to*, *uplinks to* or *powered by* link is held by nothing | They say where a plug goes, and M2's Infrastructure section is the first to use two of them |
 | A section's `system_features` against its items | Nothing stops a role, an assembly, an accessory, a *used with* link or the building stage in a section whose flag says it has none, or the flag being turned off under them | M2 builds the Infrastructure section, the first with the flag off |
 | History in the other six interval tables | S7 compares the past of installations only. Two closed ownerships of one item can overlap, and so can a closed placement and an installation. The one-open indexes hold the present | The brief's reads use the present. The first read of this history is historical spending (#11) |
 | A reserved tag or a staged file against its changeset's status | A reserved tag, or a `changeset_files` row, can be left on a confirmed changeset. Confirm turns reservations into assigned tags and files into attachments, and nothing refuses a leftover | It is the last step of confirm, which M1 builds |
 | A principal against a tenant | A principal with a credential and no membership resolves to no tenant. A principal named on a tenant's row (`audit_log`, `changesets`, `alert_states`) is not held to that tenant | One tenant, one administrator. A key through the membership arrives with the second membership ([Tenancy and sign-in](#tenancy-and-sign-in)) |
 | Seed rows that must exist | A tenant with no `tenant_settings` row, no default tenant, an empty `instance_settings`: the constraints say "at most one", and nothing says "one" | Revision 001 seeds them and nothing deletes them. A missing row is a failed read, not a wrong answer |
-| Slots | A slot with `removed_at` set can still hold an open installation, and `item_slots.product_slot_id` is not held to the item's present product | Slots are optional at every level, and no figure reads either |
 | A claim's coverage | The coverage a claim names should cover the case's item or the system it was in. "Or the system it was in" needs the tree as it was | M1's claim operation proposes the coverages that apply |
 | A place's kind against its parent's | "Site, then room, then rack, shelf or box" is the usual order, and a site inside a box is accepted | The order is a default for the picker, not a rule the brief gives |
 
@@ -4585,7 +4670,7 @@ and a service part, both are listed, and both are tested.
 | **4. History is fact** | **Constraints:** every foreign key is `ON DELETE RESTRICT` except the cascades listed in [Appendix B](#cascades), so a referenced item, product, party or acquisition cannot be deleted. **Structure:** `corrections` is a table of its own, and a correction writes no event. Drafts live in `changesets.manifest`, and no table has an `is_draft` column. `ck_audit_log_no_draft_images` keeps a draft's contents out of the permanent audit log, and `fk_audit_log_changeset_id_changesets` lets an audit row name a confirmed changeset only, so nothing permanent points at a draft. **Service:** no delete operation exists for items, products, parties, acquisitions, people, places or sections. A form recorded wrongly is put right by an `amended` correction of the item's own row, and never by an event ([A form never changes](#a-form-never-changes)). | **001:** deleting an item an event refers to, a party an acquisition names, a product an item uses, and an acquisition with lines are each refused. The database's cascading foreign keys are exactly the literal list. No table has an `is_draft` column. Deleting a draft changeset removes its reserved tags and staged files and nothing else. An audit row about a changeset that carries an image or a `changeset_id` is refused. An audit row whose `changeset_id` names a draft is refused at commit. A draft with audit rows about it can be deleted, and a confirmed changeset that audit rows name cannot be deleted or made a draft again. **M1:** a correction leaves a `corrections` row with before and after, an audit row, and no new row in `events`. A discarded draft leaves no row in any live table, and a distinctive string placed in its manifest, its source notes, a staged file's name and a reserved tag is found in no table afterwards, `audit_log` included. The test drives a draft that was created, edited and then discarded, not only one discarded untouched. Correcting a form: a device with a tag, an acquisition, coverage and two events, corrected to an accessory, has the same id, tag, funding row, coverage link and events afterwards, one `corrections` row whose `before` and `after` hold the two forms, audit rows, and no new event. The correction is refused, naming what is in the way, for each kind of row the new form cannot have, open and closed, and for a present slot when the new form is an accessory, and goes through once it is cleared, with a slot whose `removed_at` is set still there. Two corrections of one item's form that race leave one waiting for the other. **002:** an item that a correction names cannot be deleted. |
 | **5. Every event has two dates** | **Constraints:** `events.occurred_at`, `occurred_at_latest` and `occurred_precision`, held to three shapes by `ck_events_occurred_date_shape`. `events.recorded_at` is not null and defaults to the database clock. `case_entries` has the same pair. **Service:** no writer supplies a recorded time, so the default is the only value it gets. Every other dated fact has the same triple ([Appendix B](#dated-fact-columns)). Invariant S14: no interval certainly ends before it starts, in any of the seven interval tables. | **001:** each precision is accepted in its shape. An exact date with no date, an unknown date with a date, and an approximate date whose ends are equal or reversed are each refused. For every dated fact in Appendix B, a known precision with the upper date missing and with the lower date missing is refused, for `exact` and for `approximate`: four cases a fact. `recorded_at` cannot be null. **M1:** a backdated event keeps today's `recorded_at`, and writes no correction. No request model, MCP tool or CSV column accepts a recorded time, for `events`, `case_entries`, `corrections` or `audit_log`: each writer is driven with one and it is refused or ignored, never stored. "Late 2025" is stored and returned as a range, and sorts after a date in February 2025. An interval whose closing event is certainly dated before its opening event is refused in each of the seven interval tables, on an insert and on a correction to either event's date, and one that closes on the day it opened, or whose ranges overlap, is accepted. A drafted event's `recorded_at` is its confirmation. |
 | **6. Unknown is not zero** | **Constraints:** no `…_minor` column has a default, and each is nullable where unknown is possible ([Appendix B](#money-columns)). `items.condition`, `acquisitions.seller_type`, `acquisitions.condition` and every `…_precision` default to `unknown`. `ck_acquisition_lines_amount_known_unless_item_or_coverage`. **Structure:** no coverage row means unknown coverage. No value row means an unrecorded specification. `categories.asset_tags_in_use` is nullable, and null means the category has no say, not "no". `tenant_settings.reference_currency` is nullable with no default, and null means nobody has chosen one: no setting, template line or seed names a currency. **Service:** a tenant is given an administrator only once it has a reference currency (S17). Every total reports its unknowns. "Expired" means `ends_on_latest` is before today. A missing asset tag is not a fault: nothing reads its absence. | **001:** no money column has a default. A new item's condition is `unknown`. A shipping line with no amount is refused. **M1:** a total over a tree with one unknown share reports the share as unknown and does not add 0 for it. An item with no coverage is in the data-debt view and not in "expired". Coverage with an unknown end is never expired. Each is driven with the null and with the default value. An item with no tag is in no attention rule and no data-debt entry, whether or not its kind uses tags. **002:** a new category's `asset_tags_in_use` is null, and true and false are stored as given. **003 (#58):** a database migrated from empty holds no reference currency at any revision, whatever the environment says. Each first-claim path (the setup form, the first provider sign-in, the recovery command) refuses a claim that names no currency, and leaves no administrator behind. Giving a tenant an administrator while it has no currency is refused, naming S17, with the null, with no settings row, and with a second tenant that has one. |
-| **7. Money is stored once, as entered** | **Constraints:** every amount is `bigint` minor units ([Appendix B](#money-columns)). Currency codes are checked against `^[A-Z]{3}$`. Amount and currency pairs are null together, and so is every snapshot with its own currency (`ck_acquisition_lines_ref_pair`, and the pairs on `case_costs` and `disposals`). Amounts are not negative. An amount of 0 has a snapshot of 0, on each of the three tables that hold one (`ck_acquisition_lines_ref_zero_when_amount_zero`, `ck_case_costs_ref_zero_when_amount_zero`, `ck_disposals_proceeds_ref_zero_when_proceeds_zero`). A snapshot is in another currency than its amount (`ck_case_costs_ref_in_another_currency`, `ck_disposals_proceeds_ref_in_another_currency`, and invariant S16 for a line, whose amount is in its acquisition's currency). The only `numeric` or floating-point columns are the three listed in [Conventions → Money](#money). **Structure:** an acquisition's currency is on the acquisition once. A snapshot is a stored pair with its own currency, and no code path writes one except entry and correction. A share has no snapshot of its own: its part of its line's is derived on read, so a line's snapshot is stored once. Amounts never travel: a share is an amount of its own line and of nothing else, and an inherited cost is read through lineage, never copied. **Service, each a rule about one write:** correcting an amount re-enters its snapshot or clears it. Correcting an acquisition's currency clears the snapshots under it. An audit image or a correction's image of a line or a share includes the acquisition's currency at the write. The reference currency is written by the first claim, as chosen, and by no migration. | **001:** the columns named `…_minor` are exactly the literal list and are all `bigint`. The `numeric` and floating-point columns are exactly the literal list, each with its type. A lower-case or four-letter code is refused. A negative amount is refused. A snapshot without its currency, or a currency without its snapshot, is refused on each of the three tables that hold one. An amount of 0 with a snapshot that is not 0 is refused on each of the three. **M1:** changing the reference currency changes no stored row. A drive bought in one currency with a snapshot in a second, replaced under warranty after the reference currency became a third: the replacement's cost is the original's share in the first currency, a total in the second converts it at the original line's snapshot, a total in the third lists it as not converted, and no amount is stored under the replacement's acquisition. Driven with the snapshot present and absent. Three items on one line whose snapshot does not divide evenly: together they convert to exactly the line's snapshot, and one alone converts rounded down. A line's snapshot corrected, cleared and re-entered in another currency: every total that reads it follows, with no other row written. After an acquisition's currency is corrected, the audit image of an earlier write to one of its lines still shows the old currency beside the amount. A total then lists the old amounts as not converted. An amount is rendered in the currency stored with it. **003 (#58):** a first claim stores the chosen code trimmed and upper-cased, and refuses one that is not three of the letters A to Z, through each path, with one fixture read by the service's suite and the browser's. No revision after 001 rewrites a stored reference currency, up or down, on two tenants' rows, one of them null. Revision 003 on a database an earlier 001 built drops the `NOT NULL` and leaves the stored code. |
+| **7. Money is stored once, as entered** | **Constraints:** every amount is `bigint` minor units ([Appendix B](#money-columns)). Currency codes are checked against `^[A-Z]{3}$`. Amount and currency pairs are null together, and so is every snapshot with its own currency (`ck_acquisition_lines_ref_pair`, and the pairs on `case_costs` and `disposals`). Amounts are not negative. An amount of 0 has a snapshot of 0, on each of the three tables that hold one (`ck_acquisition_lines_ref_zero_when_amount_zero`, `ck_case_costs_ref_zero_when_amount_zero`, `ck_disposals_proceeds_ref_zero_when_proceeds_zero`). A snapshot is in another currency than its amount (`ck_case_costs_ref_in_another_currency`, `ck_disposals_proceeds_ref_in_another_currency`, and invariant S16 for a line, whose amount is in its acquisition's currency). The only `numeric` or floating-point columns are the three listed in [Conventions → Money](#money). **Structure:** an acquisition's currency is on the acquisition once. A snapshot is a stored pair with its own currency, and no code path writes one except entry and correction. A share has no snapshot of its own: its part of its line's is derived on read, so a line's snapshot is stored once. Amounts never travel: a share is an amount of its own line and of nothing else, and an inherited cost is read through lineage, never copied. **Service, each a rule about one write:** correcting an amount re-enters its snapshot or clears it. Correcting an acquisition's currency clears the snapshots under it. An audit image or a correction's image of a line or a share includes the acquisition's currency at the write. The reference currency is written by the first claim, as chosen, and by no migration. | **001:** the columns named `…_minor` are exactly the literal list and are all `bigint`. The `numeric` and floating-point columns are exactly the literal list, each with its type. A lower-case or four-letter code is refused. A negative amount is refused. A snapshot without its currency, or a currency without its snapshot, is refused on each of the three tables that hold one. An amount of 0 with a snapshot that is not 0 is refused on each of the three. **M1:** amounts round-trip exactly at zero, two and three minor-unit digits (JPY, AUD, BHD). Reject excess places even when zero and codes with no declared scale. Changing the reference currency changes no stored row. A drive bought in one currency with a snapshot in a second, replaced under warranty after the reference currency became a third: the replacement's cost is the original's share in the first currency, a total in the second converts it at the original line's snapshot, a total in the third lists it as not converted, and no amount is stored under the replacement's acquisition. Driven with the snapshot present and absent. Three items on one line whose snapshot does not divide evenly: together they convert to exactly the line's snapshot, and one alone converts rounded down. A line's snapshot corrected, cleared and re-entered in another currency: every total that reads it follows, with no other row written. After an acquisition's currency is corrected, the audit image of an earlier write to one of its lines still shows the old currency beside the amount. A total then lists the old amounts as not converted. An amount is rendered in the currency stored with it. **003 (#58):** a first claim stores the chosen code trimmed and upper-cased, and refuses one that is not three of the letters A to Z, through each path, with one fixture read by the service's suite and the browser's. No revision after 001 rewrites a stored reference currency, up or down, on two tenants' rows, one of them null. Revision 003 on a database an earlier 001 built drops the `NOT NULL` and leaves the stored code. |
 | **8. Nothing is counted twice** | **Structure:** inventory spending reads `acquisition_lines` and system cost reads `installations`, `acquisition_line_items` and `lineage`, and the two sum different amount columns: `acquisition_lines.amount_minor` and `acquisition_line_items.allocated_minor` ([Two totals that share nothing](#two-totals-that-share-nothing-rule-8)). A share is a part of one line and of no other share, so no figure is reached by subtraction. **Constraints:** `uq_acquisition_line_items_item` (an item is funded once). `uq_lineage_item_type` and `uq_lineage_one_replacement` (a cost is carried by one chain, and a part is harvested from one device). `uq_acquisition_lines_one_untracked`. `uq_links_one_open_attachment` (an expansion has one host). `ck_links_ends_by_type` and `ck_installations_only_a_part_is_installed`: nothing at either end of an attachment is installed and nothing is an expansion and a host at once, which is what makes an expansion count towards one system and leaves none out (S4 and S5 in revision 001's document). **Service, invariants S8, S9 and S10:** the explicit shares a line funds add up to no more than the line. A loop in lineage is refused. A warranty replacement's item lines are 0, a harvest's have no amount, and a harvested part is on no purchase line. Bought coverage is on a `coverage` line, so a correction cannot move it into inventory spending. A system total sums distinct origin rows. The second figure, "with expansions and accessories", is labelled, shows what it is made of, is never returned as the system's cost and is never added across systems ([Expansions, shared equipment and builds](#expansions-shared-equipment-and-builds)). | **001:** a second funding row for one item, a second replacement for one predecessor, a second *harvested from* row for one item, a second untracked line and a second open attachment are each refused. **M1:** the pve02 fixture: AUD 1,767.00 before and after the replacement, with inventory spending counting AUD 379.00 once. A replacement of a replacement still carries the original share. A part harvested from a device has an unknown cost that names the device, and the device's total is unchanged and marked, also when the device is itself a warranty replacement. A harvested part put on a purchase line is refused, and so is an amount on a harvest's line. Correcting a replacement's predecessor changes whose share the replacement reads and rewrites no share. A bundle whose shares would exceed its line is refused. **002:** an expansion cannot be installed, and nothing can be attached to an expansion, so an enclosure's cost cannot be in one system's own hardware and another's expansion subtotal, and no chain leaves an expansion off its system's page. **M1:** a dock moved between two systems moves its subtotal and is never in both, and detached it is in neither. An accessory is in no system's cost. A monitor used with two systems is in the second figure of each, the working of each says it is shared, and no read returns the two second figures added together. A system's cost is the same with and without its expansions and accessories. A `coverage` line that a coverage was bought on cannot be corrected to an `item` line, and a coverage cannot be pointed at one. |
 | **9. Derived values show their basis** | **Constraints:** `coverages.end_basis`, with `ck_coverages_basis_when_end_known`, `ck_coverages_calculated_matches_inputs` and `ck_coverages_confirmed_has_note`. **Structure:** a system's specification and every total are computed on read, never stored. **Service:** a total returns its working: the items it counted and where each amount came from, the items it could not price, and the amounts it could not convert. A derived specification names the parts. The second cost figure names the expansions and accessories in it. | **001:** a calculated end that is not the start plus the term is refused. A start between 30 and 31 January with a one-month term is stored with an exact end of 29 February, and is refused when stored as approximate. An end date with no basis is refused. A provider-confirmed date with no note is refused. **M1:** a total over a tree with an unknown share, a device with a removed part with no allocation and an unconvertible amount names all three. A derived specification lists the parts it came from, and changes when a part is replaced. |
 | **10. Archived is hidden, never gone** | **Structure:** archived means `stage` is `retired` or `disposed`, and the predicate is written once, in the visibility rule. An archived item keeps every row that points at it, because nothing is deleted (rule 4). **Constraint:** `ck_items_disposition_matches_stage`, so an archived result can say why. | **001:** the disposition check, in each stage. **M1:** a disposed item is absent from the default list and the attention view, and present with the archive toggle, in history and in an export. Its installations, acquisition and owner are intact. The result says "disposed: sold to" and the new owner. |

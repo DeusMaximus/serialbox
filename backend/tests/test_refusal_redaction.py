@@ -416,6 +416,54 @@ INVENTORY["PATCH", "/asset-tag-settings"] = Reads(
     ),
     state="signed in",
 )
+for action in ("tree", "slots"):
+    INVENTORY["GET", "/items/{record_id}/" + action] = Reads(path=("record_id",))
+for action in ("install", "move", "remove"):
+    destination = (
+        dict(place_id=None, position=None, stage=None)
+        if action == "remove"
+        else dict(parent_item_id="Host", slot_id=None, purpose=None)
+    )
+    INVENTORY["POST", "/items/{record_id}/" + action] = Reads(
+        path=("record_id",),
+        state="signed in",
+        body=dict(destination, occurred_at=None, occurred_at_latest=None),
+    )
+INVENTORY["PATCH", "/installations/{record_id}"] = Reads(
+    path=("record_id",),
+    state="signed in",
+    body=dict(
+        slot_id=None,
+        opened_at=None,
+        opened_at_latest=None,
+        closed_at=None,
+        closed_at_latest=None,
+        reason="Correction",
+    ),
+)
+_RECEIPT = dict(
+    kind="purchase",
+    currency="USD",
+    condition="used",
+    seller_type="unknown",
+    seller_party_id=None,
+    marketplace_party_id=None,
+    acquired_on=None,
+    acquired_on_latest=None,
+    order_reference=None,
+    notes=None,
+)
+INVENTORY["GET", "/acquisitions"] = Reads(query=("offset", "limit"))
+INVENTORY["GET", "/acquisitions/{record_id}"] = Reads(path=("record_id",))
+INVENTORY["POST", "/acquisitions"] = Reads(
+    body=dict(_RECEIPT, lines=[dict(kind="shipping", amount="1")]),
+    state="signed in",
+)
+INVENTORY["PATCH", "/acquisitions/{record_id}"] = Reads(
+    body=dict(_RECEIPT, lines=[], add_lines=[], notes="Corrected", reason="Typo"),
+    path=("record_id",),
+    state="signed in",
+)
 BODY_ROUTES = [
     (method, path, reads) for (method, path), reads in INVENTORY.items() if reads.body is not None
 ]
@@ -540,11 +588,11 @@ def test_the_inventory_is_the_route_table_in_oidc_mode():
 
 def test_the_inventory_drives_every_state():
     """Counted off the literal, so no mutant can empty a parametrize below."""
-    assert len(INVENTORY) == 59
-    assert len(BODY_ROUTES) == 21
+    assert len(INVENTORY) == 69
+    assert len(BODY_ROUTES) == 27
     assert {reads.state for _, _, reads in BODY_ROUTES} == set(STATES)
-    assert len(PLACEMENTS) == 181
-    assert len(VALID_PLACEMENTS) == 139 * len(SHAPE_VALUES) + 16
+    assert len(PLACEMENTS) == 238
+    assert len(VALID_PLACEMENTS) == 184 * len(SHAPE_VALUES) + 16
 
 
 def _probe_app(kind: str) -> tuple[FastAPI, dict[tuple[str, str], Reads]]:
@@ -843,6 +891,22 @@ def _valid_body(reads: Reads, token: str) -> dict[str, Any]:
 
 
 async def _target(client, origin, path, body, field=None):
+    if path.startswith(("/items/{record_id}/", "/installations/")):
+
+        async def create(url, **data):
+            result = await client.post(url, json=data, headers=origin)
+            assert result.status_code == 201, result.text
+            return result.json()["id"]
+
+        await create("/items", form="device", stage="in_hand", asset_tag="Host")
+        part = await create("/items", form="part", stage="in_hand")
+        if not path.endswith("/install"):
+            other = await create("/items", form="device", stage="in_hand")
+            stay = await create(f"/items/{part}/install", parent_item_id=other)
+            if path.startswith("/installations/"):
+                await create(f"/items/{part}/remove")
+                return path.format(record_id=stay)
+        return path.format(record_id=part)
     if path.startswith("/product-slots"):
         product = await client.post("/products", json={"name": "Model"}, headers=origin)
         assert product.status_code == 201, product.text
@@ -857,7 +921,8 @@ async def _target(client, origin, path, body, field=None):
         created = await client.post(collection, json=initial, headers=origin)
         assert created.status_code == 201, created.text
         path = path.replace("{record_id}", created.json()["id"])
-        body.pop("name" if field == "rename" else "rename")
+        if "rename" in body:
+            body.pop("name" if field == "rename" else "rename")
     return path
 
 

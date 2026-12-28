@@ -4,12 +4,26 @@ from dataclasses import dataclass, field
 from datetime import date
 from uuid import UUID, uuid4
 
+from sqlalchemy import or_, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import Principal
-from app.models import Event, Item, TenantSettings
+from app.models import (
+    Assignment,
+    Event,
+    Installation,
+    Item,
+    Link,
+    Ownership,
+    Placement,
+    RolePeriod,
+    SupportPeriod,
+    TenantSettings,
+)
+from app.refusals import CONTAINMENT_RULES
 from app.services import audit_log, visibility
 from app.services.records import _day, _invalid
+from app.services.tree import conflict
 from app.services.write_gate import acquire_write_gate
 
 
@@ -55,7 +69,7 @@ class Operation:
     def visible(self, model):
         return visibility.visible(self.principal, model).execution_options(populate_existing=True)
 
-    async def insert(self, model, **values):
+    async def insert(self, model, *, image_extra=None, **values):
         row = model(tenant_id=self.principal.tenant_id, **values)
         self.session.add(row)
         await self.session.flush()
@@ -66,15 +80,18 @@ class Operation:
                 entity_type=model.__tablename__,
                 entity_id=row.id,
                 summary=f"{model.__name__} created",
-                after=audit_log.image(row),
+                after=audit_log.image(row, **(image_extra or {})),
             )
         )
         return row
 
-    async def update(self, row, **values):
-        if all(getattr(row, key) == value for key, value in values.items()):
+    async def update(self, row, *, before_extra=None, after_extra=None, **values):
+        # A currency change corrects even an unchanged minor-unit integer.
+        if before_extra == after_extra and all(
+            getattr(row, key) == value for key, value in values.items()
+        ):
             return None
-        before = audit_log.image(row)
+        before = audit_log.image(row, **(before_extra or {}))
         for key, value in values.items():
             setattr(row, key, value)
         await self.session.flush()
@@ -91,7 +108,7 @@ class Operation:
             entity_id=key,
             summary=f"{model.__name__} updated",
             before=before,
-            after=audit_log.image(stored),
+            after=audit_log.image(stored, **(after_extra or {})),
         )
         self.writes.append(change)
         return change
@@ -114,6 +131,43 @@ class Operation:
         self.seq += 1
         return event
 
+    async def check_interval_dates(self, event_ids, field):
+        """Check the final image. One event can close several intervals and open another."""
+        intervals = []
+        for model in (
+            Installation,
+            Placement,
+            Assignment,
+            Ownership,
+            Link,
+            RolePeriod,
+            SupportPeriod,
+        ):
+            intervals.append(
+                self.visible(model)
+                .with_only_columns(model.opened_event_id, model.closed_event_id)
+                .where(
+                    or_(model.opened_event_id.in_(event_ids), model.closed_event_id.in_(event_ids))
+                )
+            )
+        spans = union_all(*intervals).subquery()
+        end = self.visible(Event).subquery()
+        reversed_dates = (
+            self.visible(Event)
+            .join(spans, Event.id == spans.c.opened_event_id)
+            .join(end, end.c.id == spans.c.closed_event_id)
+            .where(end.c.occurred_at_latest < Event.occurred_at)
+        )
+        if await self.session.scalar(reversed_dates):
+            _invalid(field, CONTAINMENT_RULES["order"])
+
     async def record(self):
         if self.writes:
+            # Only after all actions have run can an installed event be an orphan.
+            opened = self.visible(Installation).where(Installation.opened_event_id == Event.id)
+            orphan = self.visible(Event).where(
+                Event.operation_id == self.id, Event.type == "installed", ~opened.exists()
+            )
+            if await self.session.scalar(orphan):
+                conflict("opened_event_id", "orphan")
             await audit_log.record(self.session, self.actor, *self.writes, operation_id=self.id)

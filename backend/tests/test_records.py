@@ -453,7 +453,7 @@ async def test_every_registered_inventory_read_is_scoped_and_writes_take_the_gat
             reads = []
             for sql, mark in statements:
                 assert not re.search(r"(UPDATE|DELETE FROM) (audit_log|corrections)\b", sql)
-                if sql.startswith("SELECT") and "pg_advisory_xact_lock" not in sql:
+                if sql.startswith(("SELECT", "WITH")) and "pg_advisory_xact_lock" not in sql:
                     if (method, path) == ("GET", "/settings"):
                         assert "FROM instance_settings" in sql, sql
                     else:
@@ -521,6 +521,51 @@ async def test_every_registered_inventory_read_is_scoped_and_writes_take_the_gat
             "/items/{record_id}",
             dict(stage="in_hand", asset_tag="Label", place_id=None),
             record_id=item["asset_tag"],
+        )
+
+        # Containment (#260)
+        part = await drive("POST", "/items", dict(form="part", stage="in_hand"))
+        path = "/items/{record_id}/"
+        [slot] = await drive("GET", path + "slots", record_id=item["id"])
+        target = dict(parent_item_id="Label", occurred_at="2026-02-01")
+        stay = await drive("POST", path + "install", target, record_id=part["id"])
+        await drive("GET", path + "tree", record_id="Label")
+        await drive(
+            "PATCH",
+            "/installations/{record_id}",
+            dict(opened_at="2026-01-01", reason="Receipt"),
+            record_id=stay["id"],
+        )
+        await drive("POST", path + "move", dict(target, slot_id=slot["id"]), record_id=part["id"])
+        await drive("POST", path + "remove", dict(place_id=ids["places"]), record_id=part["id"])
+
+        # Acquisitions (#261)
+        receipt = await drive(
+            "POST",
+            "/acquisitions",
+            dict(
+                kind="purchase",
+                currency="USD",
+                seller_party_id=ids["parties"],
+                lines=[dict(kind="item", amount="2", shares=[dict(item_id="Label")])],
+            ),
+        )
+        await drive("GET", "/acquisitions")
+        await drive("GET", "/acquisitions/{record_id}", record_id=receipt["id"])
+        await drive(
+            "PATCH",
+            "/acquisitions/{record_id}",
+            dict(
+                reason="Price",
+                lines=[
+                    dict(
+                        id=receipt["lines"][0]["id"],
+                        amount="3",
+                        shares=[dict(id=receipt["lines"][0]["shares"][0]["id"], allocated="3")],
+                    )
+                ],
+            ),
+            record_id=receipt["id"],
         )
     finally:
         event.remove(engine, "before_cursor_execute", observe)

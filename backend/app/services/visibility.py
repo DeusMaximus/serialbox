@@ -10,6 +10,11 @@ from app.models import Role
 ARCHIVED_STAGES = frozenset({"retired", "disposed"})
 
 
+def can_read_costs(principal: Principal) -> bool:
+    """Never expose even the presence of a receipt to a user with item access."""
+    return principal.role == Role.ADMINISTRATOR and principal.has_scope(Scope.READ)
+
+
 def visible(principal: Principal, model):
     """A SELECT restricted to the caller's membership. Archive state is a list
     filter, never a barrier to reading the history behind a link."""

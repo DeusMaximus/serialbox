@@ -13353,8 +13353,8 @@ CASES += [
         (
             "s14",
             _ITEMS259,
-            "when.latest < opening.occurred_at",
-            "False",
+            'await op.check_interval_dates([event.id], "occurred_at")',
+            "pass",
             "test_placement_intervals",
         ),
         (
@@ -13473,6 +13473,209 @@ CASES += [
     )
 ]
 
+# Containment (#260). Break each invariant independently, including the two
+# directions of a walk, the two ends of a link and shared event dates.
+_TREE260 = ROOT / "app/services/tree.py"
+_STAYS260 = ROOT / "app/services/containment.py"
+CASES += [
+    (
+        "contain260-" + label,
+        source,
+        anchor,
+        replacement,
+        "test_containment and " + test,
+        (f"tests/test_containment.py::{test}",),
+    )
+    for label, source, anchor, replacement, test in (
+        (
+            "gate",
+            _OP259,
+            "await acquire_write_gate(session, tenant_id=principal.tenant_id)",
+            "pass",
+            "test_race",
+        ),
+        ("part", _STAYS260, 'if part.form != "part":', "if False:", "test_forms"),
+        ("parent", _STAYS260, 'if parent.form == "accessory":', "if False:", "test_forms"),
+        ("s1", _TREE260, "if installing and any(", "if False and any(", "test_tree"),
+        (
+            "cycle-up",
+            _TREE260,
+            "if any(cycle for _, cycle in rows):",
+            "if False:",
+            "test_corrupt_loop",
+        ),
+        (
+            "cycle-down",
+            _TREE260,
+            "if any(row.is_cycle for row in rows):",
+            "if False:",
+            "test_corrupt_loop",
+        ),
+        ("s2", _STAYS260, '(Placement, "placement"),', "", "test_broken_root"),
+        ("s3", _STAYS260, '(Assignment, "assignment"),', "", "test_broken_root"),
+        (
+            "place",
+            _STAYS260,
+            "for model in (Placement, Assignment):",
+            "for model in (Assignment,):",
+            "test_lifecycle",
+        ),
+        (
+            "assignee",
+            _STAYS260,
+            "for model in (Placement, Assignment):",
+            "for model in (Placement,):",
+            "test_lifecycle",
+        ),
+        ("s6", _STAYS260, "await op.session.scalar(occupied) or ", "", "test_slots"),
+        ("s6-from", _STAYS260, "Link.from_slot_id == key,", "False,", "test_link_slots"),
+        ("s6-to", _STAYS260, "Link.to_slot_id == key", "False", "test_link_slots"),
+        ("s7-item", _STAYS260, "a.item_id == b.item_id", "False", "test_overlap"),
+        ("s7-slot", _STAYS260, "a.slot_id == b.slot_id", "False", "test_overlap"),
+        (
+            "s7-touch",
+            _STAYS260,
+            "a.starts_by < b.ends_from",
+            "a.starts_by <= b.ends_from",
+            "test_overlap",
+        ),
+        ("s7-shared", _STAYS260, "a.closed_event_id.in_(event_ids)", "False", "test_shared_move"),
+        (
+            "s14",
+            _OP259,
+            "if await self.session.scalar(reversed_dates):",
+            "if False:",
+            "test_interval_order",
+        ),
+        ("s18", _OP259, "if await self.session.scalar(orphan):", "if False:", "test_orphan"),
+        ("s19", _STAYS260, "if slot.removed_at is not None:", "if False:", "test_slots"),
+        ("parent-slot", _STAYS260, "if slot.item_id != parent.id:", "if False:", "test_slots"),
+        ("copy", _TREE260, "ProductSlot.archived_at.is_(None),", "", "test_slot_snapshots"),
+        ("accessory", _TREE260, ' or item.form == "accessory"', "", "test_slot_snapshots"),
+        ("correct", _STAYS260, "if change:", "if False:", "test_amend_slots_and_dates"),
+        (
+            "recording-root",
+            _OP259,
+            "system_item_id=system_item_id,",
+            "system_item_id=None,",
+            "test_backdated_recording",
+        ),
+        (
+            "retain-root",
+            _STAYS260,
+            "await _correct(op, event, payload.reason, **fields)",
+            "await _correct(op, event, payload.reason, system_item_id=None, **fields)",
+            "test_backdated_recording",
+        ),
+        (
+            "atomic",
+            _STAYS260,
+            "await op.update(old, closed_event_id=event.id)\n    else:",
+            "await op.update(old, closed_event_id=event.id)\n"
+            "        await op.session.commit()\n    else:",
+            "test_rollback",
+        ),
+    )
+]
+
+# PR #276. Certain spans must overlap. Uncertainty alone cannot prohibit a stay.
+CASES += [
+    (
+        "contain260-history-" + label,
+        source,
+        anchor,
+        replacement,
+        "test_containment and " + test,
+        (f"tests/test_containment.py::{test}",),
+    )
+    for label, source, anchor, replacement, test in (
+        (
+            "proposal",
+            _STAYS260,
+            "await tree.check_dated_loop(op, part, changes=changed, field=field)",
+            "pass",
+            "test_dated_loop",
+        ),
+        (
+            "open",
+            _STAYS260,
+            "await tree.check_dated_loop(op, part, parent=parent, start=when.latest)",
+            "pass",
+            "test_dated_loop",
+        ),
+        (
+            "shared",
+            _TREE260,
+            "e.closed_event_id.in_(changes)",
+            "False",
+            "test_shared_loop",
+        ),
+        (
+            "touch",
+            _TREE260,
+            "hi.is_(None), lo < hi",
+            "hi.is_(None), lo <= hi",
+            "test_dated_intersection",
+        ),
+        (
+            "approximate",
+            _STAYS260,
+            "if when.latest is not None:",
+            'if when.precision == "exact":',
+            "test_approximate_loop",
+        ),
+        (
+            "latest-start",
+            _STAYS260,
+            "parent=parent, start=when.latest",
+            "parent=parent, start=when.earliest",
+            "test_approximate_loop",
+        ),
+        (
+            "unknown-end",
+            _TREE260,
+            " & (e.closed_event_id.is_(None) | e.end_min.is_not(None))",
+            "",
+            "test_approximate_loop",
+        ),
+        (
+            "union",
+            _TREE260,
+            "hi = func.least(path.c.hi, e.end_min)",
+            "hi = func.greatest(path.c.hi, e.end_min)",
+            "test_disjoint_stays",
+        ),
+        (
+            "seed-end",
+            _TREE260,
+            'bound(Event.occurred_at, "earliest")',
+            'bound(Event.occurred_at, "latest")',
+            "test_tighten_loop",
+        ),
+        (
+            "ancestor-end",
+            _TREE260,
+            'closing.c.lo.label("end_min")',
+            'closing.c.hi.label("end_min")',
+            "test_ancestor_end",
+        ),
+        (
+            "visible-event",
+            _TREE260,
+            "op.visible(Event)",
+            "select(Event)",
+            "test_dated_loop_scope",
+        ),
+        (
+            "visible-stay",
+            _TREE260,
+            "op.visible(Installation)",
+            "select(Installation)",
+            "test_dated_loop_scope",
+        ),
+    )
+]
+
 # Last verified (#273): the future bound and the null no-op, broken separately.
 CASES += [
     ("item273-" + label, _ITEMS259, anchor, replacement, test, (f"tests/test_items.py::{test}",))
@@ -13524,6 +13727,162 @@ CASES += [
             "(day is None and stored is not None)",
             "(day is None)",
             "test_null_verification_on_an_item_never_verified",
+        ),
+    )
+]
+
+# Receipt invariants and the distinct unknowns in the read path (#261).
+_RECEIPTS = ROOT / "app/services/acquisitions.py"
+_COSTS = ROOT / "app/services/costs.py"
+CASES += [
+    ("acq261-" + label, source, anchor, replacement, test, (f"tests/test_acquisitions.py::{test}",))
+    for label, source, anchor, replacement, test in (
+        (
+            "fill",
+            _RECEIPTS,
+            "if old is None or old == new:",
+            "if old == new:",
+            "test_first_entry",
+        ),
+        (
+            "change",
+            _RECEIPTS,
+            "if old is None or old == new:",
+            "if old is None or old == new or new is not None:",
+            "test_recorded_share",
+        ),
+        (
+            "clear",
+            _RECEIPTS,
+            "if old is None or old == new:",
+            "if old is None or old == new or new is None:",
+            "test_recorded_share",
+        ),
+        (
+            "range-patch",
+            _RECEIPTS,
+            'if row is not None and row.acquired_precision == "approximate":',
+            "if False:",
+            "test_receipt_range_patch",
+        ),
+        (
+            "range-order",
+            _RECEIPTS,
+            "Acquisition.acquired_on_latest.desc().nulls_last(),",
+            "",
+            "test_receipt_range_order",
+        ),
+        ("s8-limit", _RECEIPTS, "sum(explicit) > amount", "False", "test_share_limits"),
+        (
+            "s8-unknown",
+            _RECEIPTS,
+            "amount is None or sum(explicit) > amount",
+            "amount is not None and sum(explicit) > amount",
+            "test_share_limits",
+        ),
+        (
+            "s8-edit",
+            _RECEIPTS,
+            "_check_shares(values, allocations)\n        for share in shares:",
+            "for share in shares:",
+            "test_concurrent_allocations",
+        ),
+        ("s10-assembly", _RECEIPTS, 'if item.form == "assembly":', "if False:", "test_funding"),
+        (
+            "s10-kind",
+            _RECEIPTS,
+            'if (values["kind"] == "item") != bool(allocations):',
+            "if False:",
+            "test_funding",
+        ),
+        (
+            "s16",
+            _RECEIPTS,
+            "if ref == currencies.code:",
+            "if False:",
+            "test_same_currency_snapshot",
+        ),
+        (
+            "s17",
+            _RECEIPTS,
+            "settings is None or not settings.reference_currency",
+            "settings is None",
+            "test_reference_required",
+        ),
+        (
+            "no-receipt",
+            _COSTS,
+            'Cost(reason="no_acquisition")',
+            'Cost(reason="no_acquisition", amount_minor=0)',
+            "test_unknown_costs",
+        ),
+        (
+            "no-line-amount",
+            _COSTS,
+            'Cost(**origin, reason="unknown_line")',
+            'Cost(**origin, reason="unknown_line", amount_minor=0)',
+            "test_unknown_costs",
+        ),
+        (
+            "no-share",
+            _COSTS,
+            "minor = share.allocated_minor",
+            "minor = share.allocated_minor or 0",
+            "test_unknown_costs",
+        ),
+        ("snapshot", _RECEIPTS, "or amount != old:", ":", "test_snapshot"),
+        (
+            "currency-image",
+            _OP259,
+            "if before_extra == after_extra and all(",
+            "if all(",
+            "test_currency_correction",
+        ),
+        (
+            "mask",
+            _ITEMS259,
+            "if visibility.can_read_costs(principal):",
+            "if True:",
+            "test_item_cost_mask",
+        ),
+    )
+]
+
+# Repairing a recorded receipt (#278). Break stored and proposed duplicates separately.
+CASES += [
+    (
+        "acq278-" + label,
+        _RECEIPTS,
+        anchor,
+        replacement,
+        test,
+        (f"tests/test_acquisitions.py::{test}",),
+    )
+    for label, anchor, replacement, test in (
+        (
+            "reason",
+            'for key in values.keys() | {"currency"}',
+            'for key in (values.keys() | {"currency"}) - {"item_id"}',
+            "test_repoint_reason",
+        ),
+        (
+            "funded",
+            "or await op.session.scalar(op.visible(Share).where(Share.item_id == item.id))",
+            "or False",
+            "test_repoint_funding",
+        ),
+        (
+            "proposed",
+            "item.id in claimed",
+            "False",
+            "test_repoint_funding",
+        ),
+        (
+            "append-sum",
+            "_check_shares(values, allocations)\n        line = await op.insert(",
+            "if not last_position:\n            _check_shares(values, allocations)\n"
+            "        line = await op.insert(",
+            "test_append_limits",
         ),
     )
 ]

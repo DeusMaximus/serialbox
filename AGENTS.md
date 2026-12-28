@@ -14,8 +14,8 @@ the whole thing ships as Docker images run with Compose. MIT licensed.
 
 **M1a is in progress.** Milestone M0 created the
 codebase: sign-in, tokens, the MCP endpoint, settings, every table in `docs/schema.md`,
-the packaged stack and CI. M0 is closed (2026-12-27). Reference records (#258)
-and items with asset tags (#259) have a REST API.
+the packaged stack and CI. M0 is closed (2026-12-27). Reference records (#258),
+items with asset tags (#259), containment (#260) and acquisitions (#261) have a REST API.
 M1 builds the inventory in four slices (`docs/m1.md`), and the first slice, M1a, is the first alpha.
 The repository is public and has no release.
 
@@ -106,13 +106,22 @@ mechanism.
    are roots, an accessory is only ever *used with* systems and has nothing installed
    in it, and an expansion is attached, never installed. Slots are optional at every
    level. *Used with* is a typed link, not containment, and may point at several
-   systems. (brief → *Rules*, 1; *Core concepts*; *Relationships and history*.)
+   systems. For installation writes, use `services.containment`. Walk the
+   current tree through `services.tree` and check the returned cycle marker
+   in both directions. Check a proposed stay for a loop over its whole
+   certain span, including both sides of a corrected move. Slots are the
+   parent item's own copies (#260).
+   (brief → *Rules*, 1; *Core concepts*; *Relationships and history*.)
    *Prevents:* an item counted in two systems; a cost roll-up or a "what's in ATLAS?"
    walk that never ends or returns a part twice; a system inside another system; a
    monitor that is part of a PC.
 2. **Moves are atomic.** Install, remove, move, move contents, replace, harvest,
    split a kit while installed, and attach or re-attach an expansion each close one
-   state and open the next in a single transaction, or nothing happens. (brief →
+   state and open the next in a single transaction, or nothing happens.
+   One move event closes the old installation and opens the next. Amending its
+   date checks both stays and records the correction on the event. Pass the
+   current root to `Operation.event` at entry. A backdated action or a date
+   correction leaves recorded systems alone (#260, #279). (brief →
    *Rules*, 2; *Relationships and history*.)
    *Prevents:* an item with no installation and no place halfway through a move; two
    open installations after a failure; a half-applied *move contents*.
@@ -128,6 +137,10 @@ mechanism.
    confirmed, it and everything in it can be discarded completely. Filling in an
    unknown identity fact is an ordinary audited update. Changing or clearing a
    recorded identity fact uses `audit_log.amended` with both images (#258).
+   Apply the same rule to each acquisition, line and share separately. A first
+   entry needs no reason. Changing or clearing a known fact does (#261).
+   Correct a share's item on the same row. Adding a missing line and its
+   shares is an audited creation (#278).
    (brief → *Rules*, 4; *Data entry through MCP*.)
    A verification date can advance. Taking one back needs a correction to the
    event, never a plain edit to the date (#259). It never advances past the
@@ -149,6 +162,9 @@ mechanism.
    ISO 4217 currency code, never floats. A converted figure is a snapshot taken at
    entry and never recalculated. An amount is rendered in the currency stored with it,
    never in the current reference currency. (brief → *Rules*, 7; *Cost*.)
+   Use `services.money` for decimal entry and display. A line or share takes
+   its receipt currency into each audit and correction image. Correcting that
+   currency requires re-entering known figures and clears omitted snapshots (#261).
    *Prevents:* float rounding; a settings change or a new rate that silently
    reinterprets historical money.
 8. **Nothing is counted twice.** *Inventory spending* sums acquisitions directly, and

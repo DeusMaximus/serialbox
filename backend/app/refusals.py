@@ -99,6 +99,43 @@ LIST_RULES: Mapping[str, str] = MappingProxyType(
     }
 )
 
+CONTAINMENT_RULES: Mapping[str, str] = MappingProxyType(
+    {
+        "loop": "S1: parent_item_id would create an installation loop.",
+        "dated_loop": "S1: these dates would create an installation loop.",
+        "integrity": "S1: integrity error, the stored installation tree contains a loop.",
+        "installed": "Rule 1: the item already has an open installation.",
+        "loose": "The item must have an open installation.",
+        "same": "A move must change parent_item_id or slot_id.",
+        "part": "Rule 1: only a part can be installed.",
+        "parent": "Rule 1: parent_item_id cannot name an accessory.",
+        "placement": "S2: an installed item cannot have its own placement.",
+        "assignment": "S3: an installed item cannot have its own assignment or support.",
+        "occupied": "S6: slot_id is occupied by another item.",
+        "overlap": "S7: known installation dates overlap for the item or slot.",
+        "order": "S14: an interval cannot end before it began.",
+        "orphan": "S18: an installed event must open an installation.",
+        "removed": "S19: an open installation cannot occupy a removed slot.",
+        "slot": "slot_id must belong to the parent.",
+        "open": "closed_at cannot be amended on an open installation.",
+        "archived": "An archived item cannot take part in this operation.",
+    }
+)
+
+
+ACQUISITION_RULES: Mapping[str, str] = MappingProxyType(
+    {
+        "currency": "Use a listed ISO 4217 currency with a defined minor unit.",
+        "decimal": "Use nonnegative decimal text within the currency's precision.",
+        "range": "The amount in minor units must fit a signed bigint.",
+        "shares": "S8: explicit shares require a known amount and must fit the line.",
+        "funding": "S10: only an item line funds items and it must fund at least one.",
+        "assembly": "S10: an assembly cannot be funded.",
+        "snapshot": "S16: the snapshot must be in a different currency from the receipt.",
+        "reference": "S17: the tenant must have a reference currency.",
+    }
+)
+
 ITEM_RULES: Mapping[str, str] = MappingProxyType(
     {
         "last_verified_on": "last_verified_on cannot be cleared or moved to an earlier day.",
