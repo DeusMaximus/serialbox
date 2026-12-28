@@ -6,6 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StringConstraints
 
+from app.schemas.money import Cost
 from app.schemas.records import Day, Input, Name
 
 Precision = Literal["unknown", "exact", "approximate"]
@@ -51,6 +52,7 @@ class EditItem(Details):
 
 
 class Item(BaseModel):
+    cost: Cost | None = None
     id: UUID
     section_id: UUID
     category_id: UUID | None

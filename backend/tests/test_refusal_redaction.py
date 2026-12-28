@@ -437,6 +437,29 @@ INVENTORY["PATCH", "/installations/{record_id}"] = Reads(
         reason="Correction",
     ),
 )
+_RECEIPT = dict(
+    kind="purchase",
+    currency="USD",
+    condition="used",
+    seller_type="unknown",
+    seller_party_id=None,
+    marketplace_party_id=None,
+    acquired_on=None,
+    acquired_on_latest=None,
+    order_reference=None,
+    notes=None,
+)
+INVENTORY["GET", "/acquisitions"] = Reads(query=("offset", "limit"))
+INVENTORY["GET", "/acquisitions/{record_id}"] = Reads(path=("record_id",))
+INVENTORY["POST", "/acquisitions"] = Reads(
+    body=dict(_RECEIPT, lines=[dict(kind="shipping", amount="1")]),
+    state="signed in",
+)
+INVENTORY["PATCH", "/acquisitions/{record_id}"] = Reads(
+    body=dict(_RECEIPT, lines=[], notes="Corrected", reason="Typo"),
+    path=("record_id",),
+    state="signed in",
+)
 BODY_ROUTES = [
     (method, path, reads) for (method, path), reads in INVENTORY.items() if reads.body is not None
 ]
@@ -561,11 +584,11 @@ def test_the_inventory_is_the_route_table_in_oidc_mode():
 
 def test_the_inventory_drives_every_state():
     """Counted off the literal, so no mutant can empty a parametrize below."""
-    assert len(INVENTORY) == 63
-    assert len(BODY_ROUTES) == 25
+    assert len(INVENTORY) == 67
+    assert len(BODY_ROUTES) == 27
     assert {reads.state for _, _, reads in BODY_ROUTES} == set(STATES)
-    assert len(PLACEMENTS) == 210
-    assert len(VALID_PLACEMENTS) == 160 * len(SHAPE_VALUES) + 16
+    assert len(PLACEMENTS) == 237
+    assert len(VALID_PLACEMENTS) == 183 * len(SHAPE_VALUES) + 16
 
 
 def _probe_app(kind: str) -> tuple[FastAPI, dict[tuple[str, str], Reads]]:
@@ -894,7 +917,8 @@ async def _target(client, origin, path, body, field=None):
         created = await client.post(collection, json=initial, headers=origin)
         assert created.status_code == 201, created.text
         path = path.replace("{record_id}", created.json()["id"])
-        body.pop("name" if field == "rename" else "rename")
+        if "rename" in body:
+            body.pop("name" if field == "rename" else "rename")
     return path
 
 

@@ -69,7 +69,7 @@ class Operation:
     def visible(self, model):
         return visibility.visible(self.principal, model).execution_options(populate_existing=True)
 
-    async def insert(self, model, **values):
+    async def insert(self, model, *, image_extra=None, **values):
         row = model(tenant_id=self.principal.tenant_id, **values)
         self.session.add(row)
         await self.session.flush()
@@ -80,15 +80,18 @@ class Operation:
                 entity_type=model.__tablename__,
                 entity_id=row.id,
                 summary=f"{model.__name__} created",
-                after=audit_log.image(row),
+                after=audit_log.image(row, **(image_extra or {})),
             )
         )
         return row
 
-    async def update(self, row, **values):
-        if all(getattr(row, key) == value for key, value in values.items()):
+    async def update(self, row, *, before_extra=None, after_extra=None, **values):
+        # A currency change corrects even an unchanged minor-unit integer.
+        if before_extra == after_extra and all(
+            getattr(row, key) == value for key, value in values.items()
+        ):
             return None
-        before = audit_log.image(row)
+        before = audit_log.image(row, **(before_extra or {}))
         for key, value in values.items():
             setattr(row, key, value)
         await self.session.flush()
@@ -105,7 +108,7 @@ class Operation:
             entity_id=key,
             summary=f"{model.__name__} updated",
             before=before,
-            after=audit_log.image(stored),
+            after=audit_log.image(stored, **(after_extra or {})),
         )
         self.writes.append(change)
         return change

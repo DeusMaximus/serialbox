@@ -440,7 +440,7 @@ async def test_amend_slots_and_dates(api):
             await api.patch(path, json=dict(slot_id=a, reason=reason)),
             422,
             "reason",
-            "reason is required for a correction",
+            "reason is required to correct a recorded fact",
         )
     await _act(api, part, action="remove", occurred_at=C)
     ids = {e.id for e in await _rows(Event)}
