@@ -111,3 +111,12 @@ class Header(BaseModel):
 
 class Acquisition(Header):
     lines: list[Line]
+
+
+class ReferenceCurrency(BaseModel):
+    """What a receipt's conversion is into. Null: nobody has chosen one yet.
+    `supported` is false for a null code and for a code with no entry in the
+    scale table, which no snapshot can be entered in."""
+
+    reference_currency: str | None
+    supported: bool

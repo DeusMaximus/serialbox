@@ -49,8 +49,7 @@ export function PeopleList() {
       add={{ label: t("people.add"), to: "/people/new" }}
       rows={data}
       error={error}
-      includeArchived={includeArchived}
-      onIncludeArchivedChange={setIncludeArchived}
+      archive={{ includeArchived, onIncludeArchivedChange: setIncludeArchived }}
       href={(person) => `/people/${person.id}`}
       name={(person) => person.name}
       filterText={(person) => `${person.name} ${person.notes ?? ""}`}

@@ -33,6 +33,11 @@ _DIGITS = MappingProxyType(
 )
 
 
+def supported(code: str | None) -> bool:
+    """Whether an amount can be entered in this code: the scale table lists it."""
+    return code is not None and code in _DIGITS
+
+
 def currency(value: str | None, field: str = "currency") -> str:
     if not value or not REFERENCE_CURRENCY_RE.fullmatch(value) or value.upper() not in _DIGITS:
         _invalid(field, ACQUISITION_RULES["currency"])

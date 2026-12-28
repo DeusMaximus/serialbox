@@ -98,6 +98,7 @@ ROUTERS = (
     items.router,
     containment.router,
     acquisitions.router,
+    acquisitions.reference_router,
 )
 
 _DOMAIN_STATUS: dict[type[DomainError], int] = {

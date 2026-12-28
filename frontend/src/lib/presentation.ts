@@ -89,6 +89,8 @@ export function usePresentationVersion(): number {
       return () => listeners.delete(onChange);
     },
     () => version,
+    // A render with no browser (the components' unit tests) reads the same.
+    () => version,
   );
 }
 

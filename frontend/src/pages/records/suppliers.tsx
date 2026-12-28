@@ -62,8 +62,7 @@ export function SuppliersList() {
       add={{ label: t("suppliers.add"), to: "/suppliers/new" }}
       rows={data}
       error={error}
-      includeArchived={includeArchived}
-      onIncludeArchivedChange={setIncludeArchived}
+      archive={{ includeArchived, onIncludeArchivedChange: setIncludeArchived }}
       href={(party) => `/suppliers/${party.id}`}
       name={(party) => party.name}
       filterText={(party) => `${party.name} ${party.url ?? ""}`}

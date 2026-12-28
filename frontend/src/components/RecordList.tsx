@@ -20,15 +20,19 @@ import { ButtonLink, Chip, EmptyState, ErrorBanner, Input, PageTitle } from "./u
  *  A row is a link with its facts inside it, not a table row: a table's columns
  *  do not fit a phone, and a link in every cell would be one stop per cell for
  *  a keyboard. */
-export interface RecordListProps<T extends RecordBase> {
+/** A row: a reference record, or a record with no archive (a receipt). */
+export type ListRow = Pick<RecordBase, "id"> & { archived_at?: string | null };
+
+export interface RecordListProps<T extends ListRow> {
   title: string;
   description: string;
   /** The add action: its label and where it goes. */
   add: { label: string; to: string };
   rows: readonly T[] | undefined;
   error: unknown;
-  includeArchived: boolean;
-  onIncludeArchivedChange: (value: boolean) => void;
+  /** The "Show archived" toggle. Absent for records that are never archived
+   *  (a receipt is corrected, never hidden: rule 4). */
+  archive?: { includeArchived: boolean; onIncludeArchivedChange: (value: boolean) => void };
   /** Where a row goes. */
   href: (row: T) => string;
   /** The row's name, and the text the filter reads (name, path, model…). */
@@ -42,7 +46,7 @@ export interface RecordListProps<T extends RecordBase> {
   empty: string;
 }
 
-export function RecordList<T extends RecordBase>(props: RecordListProps<T>) {
+export function RecordList<T extends ListRow>(props: RecordListProps<T>) {
   usePresentationVersion();
   const { t } = useTranslation();
   const filterId = useId();
@@ -81,15 +85,17 @@ export function RecordList<T extends RecordBase>(props: RecordListProps<T>) {
             onChange={(event) => setQuery(event.target.value)}
           />
         </div>
-        <label className="flex items-center gap-2 text-sm text-text">
-          <input
-            type="checkbox"
-            className="size-4"
-            checked={props.includeArchived}
-            onChange={(event) => props.onIncludeArchivedChange(event.target.checked)}
-          />
-          {t("list.showArchived")}
-        </label>
+        {props.archive && (
+          <label className="flex items-center gap-2 text-sm text-text">
+            <input
+              type="checkbox"
+              className="size-4"
+              checked={props.archive.includeArchived}
+              onChange={(event) => props.archive?.onIncludeArchivedChange(event.target.checked)}
+            />
+            {t("list.showArchived")}
+          </label>
+        )}
       </div>
       <ErrorBanner message={loadError} />
       {shown === undefined ? (
@@ -97,7 +103,7 @@ export function RecordList<T extends RecordBase>(props: RecordListProps<T>) {
       ) : rows?.length === 0 ? (
         <EmptyState>
           {props.empty}
-          {!props.includeArchived && <span className="mt-1 block">{t("list.emptyArchivedHint")}</span>}
+          {props.archive && !props.archive.includeArchived && <span className="mt-1 block">{t("list.emptyArchivedHint")}</span>}
         </EmptyState>
       ) : shown.length === 0 ? (
         <EmptyState>{t("list.noMatch")}</EmptyState>

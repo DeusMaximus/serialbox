@@ -13,6 +13,15 @@ from app.services import acquisitions
 from app.services.read_snapshot import begin_read_snapshot
 
 router = APIRouter(prefix="/acquisitions", tags=["acquisitions"])
+# The receipt form's conversion target. Tagged as the receipts are, so it takes
+# their read policy: whoever may read costs and acquisitions, and nobody else.
+reference_router = APIRouter(tags=["acquisitions"])
+
+
+@reference_router.get("/tenant-settings")
+async def reference(request: Request, session: SessionDep) -> schema.ReferenceCurrency:
+    await begin_read_snapshot(session)
+    return await acquisitions.reference(session, _caller(request))
 
 
 @router.post("", status_code=201)

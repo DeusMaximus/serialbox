@@ -42,6 +42,40 @@ Template:
 
 ---
 
+## 2026-12-28 — Claude (Opus 5.5), worker, lane 2 — #265 acquisition screens (PR #281)
+- **Merged:** as `4c30a3c` on the owner's word (orchestrator, Claude Fable 5.2), at head
+  `75cb3fd`. #265 is closed. Codex's two passes found things, so it went to briefed rounds
+  (GPT-6.1 Sol): NO-GO at `9e02377`, NO-GO at `7021467`, GO at `1f5c141`, and a follow-up GO
+  at `75cb3fd` after `main` was merged in (2,729 backend tests there; the frontend is
+  byte-identical to `1f5c141`). After round 2 **the owner cut the read-back**: after a write
+  whose answer never came, the order forms say the outcome is unknown, keep the draft and
+  link the receipt; they conclude nothing and never send again. A server-side idempotency
+  key is a line on #257 for M1b. The owner approved at merge: `GET /tenant-settings`
+  (reference currency and the supported list), the cut and its limit, the Purchases tab and
+  item cost shipped as unmounted components (#264 mounts them), receipt currency not
+  correctable from the screen, and `docs/design.md`'s Orders section. Lines from all three
+  rounds are on #257. Not measured at the merged head: the frontend and e2e suites (last
+  run at `1f5c141`), the packaged stack's nginx, round 1's user-role and cache checks.
+- **Done:** The Orders list, a receipt's page, and the record, edit, add-lines and
+  correct-line forms. Merged `c56b99c` into `1f5c141` with merge commit `75cb3fd`; the only
+  conflict was the inventory counts in `test_refusal_redaction.py` (68 routes, 27 with a
+  body, placements 238 and 184).
+- **State:** CI green at `75cb3fd`. Backend part 3 flaked once on `test_outside_logging`'s
+  child-too-large case (empty stderr), passed on retry and three times locally: a line on
+  #257. Lane databases dropped. Worktree and branch removed after the merge. The
+  `265-screenshots` branch is kept: the merged PR's images are served from it.
+- **In flight (orchestrator, 2026-12-29):**
+  - **#262 lists and search, PR #282** (Astra, lane 3): `GET /api/items` and
+    `GET /api/item-counts`, no screens, no migration. At `b5b3d6b` CI was 11 of 11 and Codex
+    and Greptile found nothing; the orchestrator re-ran the 19 `list262-` mutants: all
+    killed. **The owner has approved the merge once it is green on the new `main`**: the
+    worker is merging `4c30a3c` in (inventory counts again). Check the new head is that
+    merge and nothing else, then merge at that head.
+  - Lanes 1 and 2 are free.
+- **Waiting on the owner:** the word to start #277. Nothing else.
+- **Next:** merge #282. Then #264 (a Claude model, it is UI; mounts #265's components, uses
+  #262's search for the picker), #266 (after #262), #277 (unblocked), then #267 (`owner`).
+
 ## 2026-12-28 — Codex (GPT-6.3 Astra), lane 1 — #260 containment, PR #276
 - **Merged:** as `c56b99c` on the owner's word (orchestrator, Claude Fable 5.2), at head
   `5bc6425`. #260 is closed; #23 stays open (the PR was part of it). Three briefed rounds
@@ -174,26 +208,3 @@ Template:
   that: #264 (after #260 and #262; a Claude model, it is UI), #265 (after #261, #278), #266
   (after #262), #277, then #267 (`owner`).
 
-## 2026-12-27 — Codex (GPT-6.3 Astra), worker, lane 1 — #259: items, with tags, owner, assignee and place (PR #272)
-- **Merged:** `c583e69` at head `7030514`, on the owner's word, after a briefed GO at
-  round 2 (Claude Opus 5.5, six P3s). Round 1 was GO at `687dd68` with six P3s, and the
-  owner had three fixed in the PR first (last verified cleared or back-dated, the
-  unknown-condition event at creation, a case-only tag change refused) and chose
-  ASCII-only tags over a Unicode-normalising migration. CI green on all ten checks. The
-  orchestrator re-ran all 26 `item259-` mutants at `7030514`: all killed. No migration:
-  one Alembic head, 004. Round 2's findings 1 and 2 are **#273** (a future "last
-  verified" day is accepted and can then never be moved back; null on a never-verified
-  item is refused), an M1a `bug` owing the automatic reviews, to land before the alpha.
-  Eleven lines are on #257, among them the notes for #260 and M1b. The owner approved at
-  merge: tag allocation at direct creation, what a tag may be (printable ASCII, one URL
-  segment, up to 200 characters), "last verified" only moving forward, the owner and
-  assignee defaults, and several items created in one operation. The item routes were
-  not measured through the packaged stack's nginx by anyone.
-  **In flight:** #260 (containment) and #261 (acquisitions) start side by side, and #273
-  takes the third lane. **Next:** #262 when a lane frees; #264 after #260 and #262. The
-  lines below are the worker's as written, before round 2 and the merge.
-- **Done:** Merged main in `972a4d6`. Fixed verification history, initial unknown-condition events, case-only tag edits and printable ASCII enforcement in `7030514`. Added the retired-tag audit regression. Answered all six findings.
-- **Decisions:** Verification dates only advance. Unknown initial condition creates no observation. Case-only tag edits preserve spelling. Labels and prefixes accept printable ASCII, retain interior spaces and trim outer spaces. Names and notes retain Unicode.
-- **State:** All ten hosted checks green. Locally 13,704 backend passes, four skips and one expected failure, 452 frontend tests, 50 Playwright tests and 26 killed mutants. No migration. Lane databases and temporary worktree removed.
-- **Waiting on the owner:** Merge after a briefed GO at the current head.
-- **Next:** Orchestrator starts round two on `687dd68..7030514` and records the remaining backlog lines on #257.

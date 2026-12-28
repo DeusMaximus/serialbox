@@ -78,8 +78,7 @@ export function PlacesList() {
       add={{ label: t("places.add"), to: "/locations/new" }}
       rows={rows}
       error={error}
-      includeArchived={includeArchived}
-      onIncludeArchivedChange={setIncludeArchived}
+      archive={{ includeArchived, onIncludeArchivedChange: setIncludeArchived }}
       href={(place) => `/locations/${place.id}`}
       name={(place) => place.name}
       filterText={(place) => `${joinPath(paths.get(place.id))} ${placeKindLabel(place.kind)}`}
