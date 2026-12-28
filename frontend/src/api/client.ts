@@ -1,5 +1,11 @@
 import type {
   AccessToken,
+  Acquisition,
+  AcquisitionCreate,
+  AcquisitionEdit,
+  AcquisitionPage,
+  Item,
+  ReferenceCurrency,
   AccessTokenCreate,
   AccessTokenMinted,
   AuthSession,
@@ -196,6 +202,48 @@ export const recordKeys = {
   one: (kind: RecordKind, id: string) => ["records", kind, "one", id] as const,
   slots: (productId: string, includeArchived: boolean) =>
     ["records", "productSlots", productId, includeArchived] as const,
+};
+
+/** Receipts (#261, #278). A PATCH that appends lines is not idempotent: each
+ *  submission appends again, so a caller reads the receipt back before it
+ *  offers to retry an uncertain write (`docs/m1.md`). */
+export const acquisitions = {
+  list: (query: { offset?: number; limit?: number } = {}) =>
+    request<AcquisitionPage>(`/acquisitions${listQuery(query)}`),
+  create: (data: AcquisitionCreate) => request<Acquisition>("/acquisitions", post(data)),
+  get: (id: string) => request<Acquisition>(`/acquisitions/${encodeURIComponent(id)}`),
+  update: (id: string, data: AcquisitionEdit) =>
+    request<Acquisition>(`/acquisitions/${encodeURIComponent(id)}`, patch(data)),
+  reference: () => request<ReferenceCurrency>("/tenant-settings"),
+};
+
+/** Every receipt header, newest first, read whole as the Records lists are. */
+export async function listAllAcquisitions(): Promise<AcquisitionPage["items"]> {
+  const rows: AcquisitionPage["items"] = [];
+  const limit = 100;
+  for (let offset = 0; ; offset += limit) {
+    const page = await acquisitions.list({ offset, limit });
+    rows.push(...page.items);
+    if (!page.has_more) return rows;
+  }
+}
+
+/** An item by its UUID or asset tag, encoded as one URL segment (#259). */
+export const items = {
+  get: (reference: string) => request<Item>(`/items/${encodeURIComponent(reference)}`),
+};
+
+export const acquisitionKeys = {
+  all: ["acquisitions"] as const,
+  list: () => ["acquisitions", "list"] as const,
+  one: (id: string) => ["acquisitions", "one", id] as const,
+  reference: () => ["acquisitions", "reference"] as const,
+};
+
+/** Items are read by the receipt screens and, from #264, by their own pages. */
+export const itemKeys = {
+  all: ["items"] as const,
+  one: (reference: string) => ["items", "one", reference] as const,
 };
 
 export const api = {

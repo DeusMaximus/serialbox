@@ -344,3 +344,191 @@ export interface ProductSlotEdit extends RecordEdit {
 export interface ProductSlotListQuery extends RecordListQuery {
   product_id?: string;
 }
+
+/* ---------------------------------------------------------------------------
+ * Items (#259) and receipts (#261, #278): `backend/app/schemas/items.py` and
+ * `acquisitions.py`. Money is decimal text the server rendered beside integer
+ * minor units: the browser sends and shows the text, never a float (rule 7),
+ * and never reads a scale from its locale.
+ * ------------------------------------------------------------------------- */
+
+export const ITEM_FORMS = ["device", "assembly", "part", "accessory", "expansion"] as const;
+
+export type ItemForm = (typeof ITEM_FORMS)[number];
+
+/** An amount with the currency stored beside it. */
+export interface Money {
+  currency: string;
+  amount_minor: number;
+  amount: string;
+}
+
+/** Why an item has no figure of its own (`Cost.reason`). */
+export const COST_REASONS = ["assembly", "no_acquisition", "unknown_line", "unknown_share"] as const;
+
+export type CostReason = (typeof COST_REASONS)[number];
+
+/** An item's own cost: its share of the line that funded it, or why there is
+ *  none. Absent from an item read the principal may not see costs on (rule 11). */
+export interface Cost {
+  acquisition_id?: string | null;
+  line_id?: string | null;
+  currency?: string | null;
+  amount_minor?: number | null;
+  amount?: string | null;
+  /** The share's part of its line's entry snapshot, rounded down. */
+  snapshot?: Money | null;
+  reason?: CostReason | null;
+}
+
+/** The fields of an item the receipt screens show. */
+export interface Item {
+  id: string;
+  form: ItemForm;
+  name: string | null;
+  serial: string | null;
+  stage: string;
+  asset_tag?: string | null;
+  product_id: string | null;
+  cost?: Cost;
+}
+
+/** What a receipt creates in place: the POST /items body, as the form sends it. */
+export interface NewItem {
+  form: ItemForm;
+  stage: string;
+  name?: string | null;
+  serial?: string | null;
+  product_id?: string | null;
+}
+
+export const ACQUISITION_KINDS = ["purchase", "gift", "trade", "warranty_replacement", "harvest"] as const;
+
+export type AcquisitionKind = (typeof ACQUISITION_KINDS)[number];
+
+/** The kinds a person records here (`_header`): the other two come from a
+ *  claim and a harvest, which are M1c's. */
+export const RECORDABLE_KINDS = ["purchase", "gift", "trade"] as const;
+
+export const SELLER_TYPES = ["business", "private", "unknown"] as const;
+
+export const ACQUISITION_CONDITIONS = ["new", "used", "refurbished", "unknown"] as const;
+
+export const LINE_KINDS = ["item", "coverage", "shipping", "discount", "untracked"] as const;
+
+export type LineKind = (typeof LINE_KINDS)[number];
+
+/** The stages an item bought on a receipt can arrive in. */
+export const ARRIVAL_STAGES = ["ordered", "in_transit", "in_hand"] as const;
+
+export interface Share {
+  id: string;
+  item_id: string;
+  allocated_minor: number | null;
+  allocated: string | null;
+}
+
+export interface Line {
+  id: string;
+  position: number;
+  kind: LineKind;
+  description: string | null;
+  amount_minor: number | null;
+  amount: string | null;
+  snapshot: Money | null;
+  shares: Share[];
+  /** What the line's explicit shares leave over. Null: not an item line, or
+   *  its amount is unknown. */
+  unallocated_minor: number | null;
+  unallocated: string | null;
+}
+
+export interface AcquisitionHeader {
+  id: string;
+  kind: AcquisitionKind;
+  currency: string;
+  acquired_on: string | null;
+  acquired_on_latest: string | null;
+  acquired_precision: DatePrecision;
+  seller_party_id: string | null;
+  marketplace_party_id: string | null;
+  seller_type: (typeof SELLER_TYPES)[number];
+  condition: (typeof ACQUISITION_CONDITIONS)[number];
+  order_reference: string | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Acquisition extends AcquisitionHeader {
+  lines: Line[];
+}
+
+export interface SnapshotEntry {
+  currency: string;
+  amount: string;
+}
+
+export interface NewShare {
+  item_id?: string;
+  new_item?: NewItem;
+  /** Omitted: a sole item takes the whole line; in a bundle the share is unknown. */
+  allocated?: string | null;
+}
+
+export interface NewLine {
+  kind: LineKind;
+  description?: string | null;
+  amount?: string | null;
+  snapshot?: SnapshotEntry | null;
+  shares?: NewShare[];
+}
+
+export interface AcquisitionDetails {
+  acquired_on?: string | null;
+  acquired_on_latest?: string | null;
+  seller_party_id?: string | null;
+  marketplace_party_id?: string | null;
+  seller_type?: string;
+  condition?: string;
+  order_reference?: string | null;
+  notes?: string | null;
+}
+
+export interface AcquisitionCreate extends AcquisitionDetails {
+  kind: string;
+  currency: string;
+  lines: NewLine[];
+}
+
+export interface EditShare {
+  id: string;
+  allocated?: string | null;
+  item_id?: string;
+}
+
+export interface EditLine {
+  id: string;
+  description?: string | null;
+  amount?: string | null;
+  snapshot?: SnapshotEntry | null;
+  shares?: EditShare[];
+}
+
+export interface AcquisitionEdit extends AcquisitionDetails {
+  reason?: string;
+  kind?: string;
+  currency?: string;
+  lines?: EditLine[];
+  add_lines?: NewLine[];
+}
+
+/** `GET /tenant-settings`: what a snapshot converts into. `supported` is false
+ *  when there is no code, or one with no scale the server holds. */
+export interface ReferenceCurrency {
+  reference_currency: string | null;
+  supported: boolean;
+}
+
+/** Paged headers, as `GET /acquisitions` answers. */
+export type AcquisitionPage = RecordPage<AcquisitionHeader>;

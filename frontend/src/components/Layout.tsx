@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 
 import { authSessionQuery, settingsQuery } from "../api/client";
-import { MENU_GROUPS, useCollapsedGroup, type MenuGroup } from "../lib/menu";
+import { menuFor, useCollapsedGroup, type MenuGroup } from "../lib/menu";
 import { applyInstanceSettings } from "../lib/presentation";
 import { useSignOut } from "../lib/signOut";
 import { ThemeSwitch } from "./ThemeSwitch";
@@ -34,6 +34,7 @@ export function Layout() {
   }, [settings]);
 
   const { t } = useTranslation();
+  const { data: session } = useQuery(authSessionQuery);
   const menuId = useId();
   const [open, setOpen] = useState(false);
   const location = useLocation();
@@ -86,7 +87,7 @@ export function Layout() {
               </NavLink>
             </li>
           </ul>
-          {MENU_GROUPS.map((group) => (
+          {menuFor(session?.role ?? null).map((group) => (
             <MenuGroupSection key={group.id} group={group} />
           ))}
         </nav>
