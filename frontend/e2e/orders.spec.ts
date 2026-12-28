@@ -230,3 +230,38 @@ test("a line left off the receipt is added, and a bundle's share is filled in", 
     await api.dispose();
   }
 });
+
+test("an item already recorded is picked by its ID, read back by name, and paid for", async ({ page }) => {
+  const stamp = `${Date.now()}`;
+  const api = await apiContext();
+  const sellerName = `E2E Example Outlet ${stamp}`;
+  const seller = await (await api.post("/parties", { data: { name: sellerName } })).json();
+  const itemName = `E2E spare cable ${stamp}`;
+  const item = await (
+    await api.post("/items", { data: { form: "part", stage: "in_hand", name: itemName } })
+  ).json();
+  try {
+    await page.goto("/orders/new");
+    await page.getByLabel(label("Currency")).fill("AUD");
+    await page.getByLabel(/^Seller(?! type)/).selectOption({ label: sellerName });
+    const line = page.getByTestId("line").nth(0);
+    await line.getByLabel(label("Amount, in AUD")).fill("15.00");
+    const share = line.getByTestId("share").nth(0);
+    await share.getByLabel("An item already recorded").check();
+    // Typed a character at a time, as a person types: each keystroke is kept.
+    const reference = share.getByLabel(label("Item"));
+    await reference.pressSequentially(item.id);
+    await expect(reference).toHaveValue(item.id);
+    await share.getByRole("button", { name: "Find" }).click();
+    await expect(share.getByText(`Found: ${itemName}`)).toBeVisible();
+    await expect(reference).toHaveValue(item.id);
+    await page.getByRole("button", { name: "Record order" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: sellerName })).toBeVisible();
+    await expect(page.getByTestId("receipt-share").filter({ hasText: itemName })).toContainText("AUD 15.00");
+    const cost = (await (await api.get(`/items/${item.id}`)).json()).cost;
+    expect(cost).toMatchObject({ amount: "15.00", currency: "AUD" });
+  } finally {
+    await api.patch(`/parties/${seller.id}`, { data: { archived: true } });
+    await api.dispose();
+  }
+});

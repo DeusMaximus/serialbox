@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ApiError, items } from "../../api/client";
@@ -11,20 +11,26 @@ import { itemText } from "./text";
  *  before anything is saved, so the person sees which item it is. The lookup
  *  is one call (`GET /items/{reference}`): searching by name waits for the item
  *  lists and search (#262), and that can replace the lookup here without
- *  changing what the form receives, the item's id and a label. */
+ *  changing what the form receives, the item's id and a label.
+ *
+ *  A change is one call carrying both the text and what it resolves to, so a
+ *  parent that rebuilds its draft from the value it rendered never loses one
+ *  to the other. A lookup's answer goes to the newest `onChange` and only
+ *  while the text is still the one looked up: typing during the lookup keeps
+ *  what was typed and attaches nothing found for older text. */
+export type PickerChange = { reference: string; resolved: { id: string; label: string } | null };
+
 export function ItemPicker({
   value,
-  onChange,
   resolved,
-  onResolved,
+  onChange,
   current = null,
   error,
   label,
 }: {
   value: string;
-  onChange: (value: string) => void;
   resolved: { id: string; label: string } | null;
-  onResolved: (item: { id: string; label: string } | null) => void;
+  onChange: (change: PickerChange) => void;
   /** The item a share pays for now, which it may keep. */
   current?: string | null;
   error?: string;
@@ -34,18 +40,26 @@ export function ItemPicker({
   const hint = useId();
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const latest = useRef({ value, onChange });
+  useLayoutEffect(() => {
+    latest.current = { value, onChange };
+  });
   const find = async () => {
-    const reference = stored(value);
-    onResolved(null);
+    const typed = value;
+    const reference = stored(typed);
+    if (resolved) onChange({ reference: typed, resolved: null });
     setProblem(null);
     if (reference === null) return;
     setPending(true);
+    const stillTyped = () => latest.current.value === typed;
     try {
       const item = await items.get(reference);
+      if (!stillTyped()) return;
       const why = unfundable(item, current);
       if (why) setProblem(t(`purchases.picker.${why}`));
-      else onResolved({ id: item.id, label: itemText(item) });
+      else latest.current.onChange({ reference: typed, resolved: { id: item.id, label: itemText(item) } });
     } catch (err) {
+      if (!stillTyped()) return;
       setProblem(
         err instanceof ApiError && err.status === 404 ? t("purchases.picker.missing") : t("purchases.picker.failed"),
       );
@@ -69,8 +83,7 @@ export function ItemPicker({
             className="font-mono"
             aria-describedby={hint}
             onChange={(event) => {
-              onChange(event.target.value);
-              onResolved(null);
+              onChange({ reference: event.target.value, resolved: null });
               setProblem(null);
             }}
             onKeyDown={(event) => {

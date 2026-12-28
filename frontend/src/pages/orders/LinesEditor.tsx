@@ -295,9 +295,8 @@ function ShareFields({
       ) : (
         <ItemPicker
           value={share.reference}
-          onChange={(reference) => onChange({ ...share, reference })}
           resolved={share.resolved}
-          onResolved={(resolved) => onChange({ ...share, resolved })}
+          onChange={(change) => onChange({ ...share, ...change })}
           error={at(errors, `${path}.reference`)}
         />
       )}

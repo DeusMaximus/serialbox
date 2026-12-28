@@ -388,9 +388,8 @@ function LineForm({
                     label={t("orders.otherItem")}
                     value={entry.reference}
                     current={share.item_id}
-                    onChange={(value) => setShare(index, { reference: value })}
                     resolved={entry.resolved}
-                    onResolved={(resolved) => setShare(index, { resolved })}
+                    onChange={(change) => setShare(index, change)}
                     error={at(errors, `shares.${index}.reference`)}
                   />
                 </div>
