@@ -431,7 +431,7 @@ INVENTORY["POST", "/acquisitions"] = Reads(
     state="signed in",
 )
 INVENTORY["PATCH", "/acquisitions/{record_id}"] = Reads(
-    body=dict(_RECEIPT, lines=[], notes="Corrected", reason="Typo"),
+    body=dict(_RECEIPT, lines=[], add_lines=[], notes="Corrected", reason="Typo"),
     path=("record_id",),
     state="signed in",
 )
@@ -562,8 +562,8 @@ def test_the_inventory_drives_every_state():
     assert len(INVENTORY) == 61
     assert len(BODY_ROUTES) == 23
     assert {reads.state for _, _, reads in BODY_ROUTES} == set(STATES)
-    assert len(PLACEMENTS) == 208
-    assert len(VALID_PLACEMENTS) == 162 * len(SHAPE_VALUES) + 16
+    assert len(PLACEMENTS) == 209
+    assert len(VALID_PLACEMENTS) == 163 * len(SHAPE_VALUES) + 16
 
 
 def _probe_app(kind: str) -> tuple[FastAPI, dict[tuple[str, str], Reads]]:
