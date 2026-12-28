@@ -163,7 +163,7 @@ async def amended(
     """Record the correction from the update's exact images. Return its own audit write."""
     if not reason or not reason.strip():
         raise InvalidInputError(
-            "reason is required to correct an identity fact.",
+            "reason is required to correct a recorded fact.",
             code=error_codes.RECORD_INVALID,
             params={"field": "reason"},
         )

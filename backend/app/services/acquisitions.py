@@ -258,6 +258,13 @@ def _changes(edits, rows, field):
     return by_id
 
 
+def _replaces_fact(field, old, new):
+    if old is None or old == new:
+        return False
+    # Only vocabulary fields use a sentinel. A note can literally say "unknown".
+    return not (field in ("seller_type", "condition", "acquired_precision") and old == "unknown")
+
+
 async def _amend(op, row, reason, values, currencies=None):
     context = {}
     if currencies:
@@ -266,7 +273,11 @@ async def _amend(op, row, reason, values, currencies=None):
             after_extra={"currency": currencies.code},
         )
     change = await op.update(row, **context, **values)
-    if change:
+    # Compare the submitted facts and their currency, never bookkeeping like updated_at.
+    if change and any(
+        _replaces_fact(key, change.before[key], change.after[key])
+        for key in values.keys() | {"currency"}
+    ):
         op.writes.append(
             await audit_log.amended(
                 op.session,

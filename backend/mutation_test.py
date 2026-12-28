@@ -13535,6 +13535,27 @@ CASES += [
     ("acq261-" + label, source, anchor, replacement, test, (f"tests/test_acquisitions.py::{test}",))
     for label, source, anchor, replacement, test in (
         (
+            "fill",
+            _RECEIPTS,
+            "if old is None or old == new:",
+            "if old == new:",
+            "test_first_entry",
+        ),
+        (
+            "change",
+            _RECEIPTS,
+            "if old is None or old == new:",
+            "if old is None or old == new or new is not None:",
+            "test_recorded_share",
+        ),
+        (
+            "clear",
+            _RECEIPTS,
+            "if old is None or old == new:",
+            "if old is None or old == new or new is None:",
+            "test_recorded_share",
+        ),
+        (
             "range-patch",
             _RECEIPTS,
             'if row is not None and row.acquired_precision == "approximate":',

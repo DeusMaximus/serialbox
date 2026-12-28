@@ -1894,6 +1894,13 @@ identity fact, after it is confirmed:
   it in for the first time is an ordinary audited update. This includes an item's
   serial, a product's model number or manufacturer, and a slot's type. A rename,
   a note or a preference is also an ordinary audited update.
+- Within `acquisitions`, `acquisition_lines` and `acquisition_line_items`, decide
+  for each row separately. Filling a null field for the first time is an ordinary
+  audited update, including a first amount, snapshot or allocation. The same
+  holds for an unknown date, seller type or condition. Changing or clearing any
+  recorded fact, including a note or an allocation of zero, is an `amended`
+  correction with both images and a reason. The receipt currency is a recorded
+  fact in line and share images too ([Money](#money)).
 
 **What a correction cannot remove.** An item, product, party, acquisition, person or
 place that anything refers to: the foreign keys refuse it. A `removed` correction

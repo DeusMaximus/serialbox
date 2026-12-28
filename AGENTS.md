@@ -128,6 +128,8 @@ mechanism.
    confirmed, it and everything in it can be discarded completely. Filling in an
    unknown identity fact is an ordinary audited update. Changing or clearing a
    recorded identity fact uses `audit_log.amended` with both images (#258).
+   Apply the same rule to each acquisition, line and share separately. A first
+   entry needs no reason. Changing or clearing a known fact does (#261).
    (brief → *Rules*, 4; *Data entry through MCP*.)
    A verification date can advance. Taking one back needs a correction to the
    event, never a plain edit to the date (#259). It never advances past the

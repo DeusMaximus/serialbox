@@ -65,6 +65,12 @@ async def cost(client, share):
     return (await _get(client, "/items/" + share["item_id"]))["cost"]
 
 
+async def receipt_updates():
+    return [
+        a for a in await _rows(AuditLog, action="update") if a.entity_type.startswith("acquisition")
+    ]
+
+
 async def test_receipt_and_operation(writer):
     seller = await _create(writer, "parties", "Example seller")
     market = await _create(writer, "parties", "Example market")
@@ -239,7 +245,7 @@ async def test_corrections(writer):
     result = await _post(
         writer,
         "acquisitions",
-        **receipt(bundle("6", "4", snapshot=dict(currency="AUD", amount="12"))),
+        **receipt(bundle("6", "4", snapshot=dict(currency="AUD", amount="12")), condition="used"),
     )
     path = PATH + "/" + result["id"]
     [line] = result["lines"]
@@ -540,7 +546,9 @@ async def test_concurrent_allocations(writer):
     accepted, refused = sorted(responses, key=lambda r: r.status_code)
     assert accepted.status_code == 200 and accepted.json() == await _get(writer, path)
     _refused(refused, 422, "allocated", "S8")
-    assert len(await _rows(Correction)) == 1
+    [entry] = await receipt_updates()
+    assert entry.before["allocated_minor"] is None and entry.after["allocated_minor"] == 600
+    assert not await _rows(Correction)
 
 
 async def test_line_changes(writer):
@@ -615,7 +623,7 @@ async def test_unknown_share_amendment(writer):
         )
         assert (await cost(writer, a))["amount_minor"] == expected
         assert (await cost(writer, b))["reason"] == "unknown_share"
-    assert len(await _rows(Correction)) == 3
+    assert len(await _rows(Correction)) == 2
 
 
 async def test_edit_single(writer):
@@ -657,7 +665,9 @@ async def test_receipt_range_patch(writer):
     result = await _post(
         writer,
         "acquisitions",
-        **receipt(dict(kind="coverage"), acquired_on=first, acquired_on_latest=last),
+        **receipt(
+            dict(kind="coverage"), acquired_on=first, acquired_on_latest=last, notes="Original"
+        ),
     )
     path = PATH + "/" + result["id"]
     repeated = await _patch(writer, path, acquired_on=first, notes="Corrected", reason="Notes")
@@ -714,3 +724,143 @@ async def test_receipt_range_order(writer):
     assert page["items"][0]["id"] == ids[1] and page["has_more"]
     rest = await _get(writer, PATH + "?offset=1")
     assert [r["acquired_on_latest"] for r in rest["items"]] == [first, None]
+
+
+@pytest.mark.parametrize(
+    "code,amount,ref,converted", [("JPY", "500", "AUD", "5.25"), ("AUD", "5.25", "JPY", "500")]
+)
+async def test_snapshot_rendering(writer, code, amount, ref, converted):
+    async with session_scope() as s:
+        await s.execute(text("UPDATE tenant_settings SET reference_currency=:ref"), {"ref": ref})
+        await s.commit()
+    snapshot = dict(currency=ref, amount=converted)
+    body = receipt(bundle(amount, amount=amount, snapshot=snapshot))
+    body["currency"] = code
+    created = await _post(writer, "acquisitions", **body)
+    async with session_scope() as s:
+        await s.execute(text("UPDATE tenant_settings SET reference_currency='BHD'"))
+        await s.commit()
+    stored = await _get(writer, PATH + "/" + created["id"])
+    [line] = stored["lines"]
+    [share] = line["shares"]
+    view = await cost(writer, share)
+    assert stored["currency"] == view["currency"] == code
+    assert line["amount"] == share["allocated"] == view["amount"] == amount
+    for rendered in (line["snapshot"], view["snapshot"]):
+        assert (rendered["currency"], rendered["amount"]) == (ref, converted)
+
+
+@pytest.mark.parametrize("field", ["notes", "share"])
+async def test_first_entry(writer, field):
+    result = await _post(writer, "acquisitions", **receipt(bundle(None, None)))
+    path = PATH + "/" + result["id"]
+    [line] = result["lines"]
+    share = line["shares"][0]
+    if field == "notes":
+        edit = dict(notes="Example")
+        target, column, expected = result, "notes", "Example"
+    else:
+        edit = dict(lines=[change(line, shares=[change(share, allocated="0")])])
+        target, column, expected = share, "allocated_minor", 0
+    updated = await _patch(writer, path, **edit)
+    assert updated == await _get(writer, path)
+    [audit] = await _rows(AuditLog, entity_id=UUID(target["id"]), action="update")
+    assert audit.before[column] is None and audit.after[column] == expected
+    assert not await _rows(Correction)
+
+
+async def test_first_entries_across_receipt(writer):
+    seller = await _create(writer, "parties", "Example seller")
+    market = await _create(writer, "parties", "Example market")
+    result = await _post(
+        writer, "acquisitions", **receipt(bundle(None, amount=None), dict(kind="coverage"))
+    )
+    path = PATH + "/" + result["id"]
+    line, coverage = result["lines"]
+    [share] = line["shares"]
+    rows = [result, line, coverage, share]
+    before = {}
+    for row in rows:
+        [created] = await _rows(AuditLog, entity_id=UUID(row["id"]), action="create")
+        before[row["id"]] = created.after
+    edit = dict(
+        seller_party_id=seller["id"],
+        marketplace_party_id=market["id"],
+        seller_type="private",
+        condition="used",
+        acquired_on="2022-01-01",
+        acquired_on_latest="2022-01-31",
+        order_reference="Example",
+        notes="unknown",
+        lines=[
+            change(
+                line, description="Example line", amount="3", shares=[change(share, allocated="3")]
+            ),
+            change(coverage, amount="0"),
+        ],
+    )
+    filled = await _patch(writer, path, **edit)
+    assert filled == await _get(writer, path)
+    assert all(filled[k] == v for k, v in edit.items() if k != "lines")
+    assert filled["acquired_precision"] == "approximate"
+    item, cover = filled["lines"]
+    assert (item["description"], item["amount"], cover["amount"]) == (
+        "Example line",
+        "3.00",
+        "0.00",
+    )
+    assert (await cost(writer, share))["amount"] == "3.00"
+    assert await _patch(writer, path, **edit) == filled
+    audits = await receipt_updates()
+    assert len(audits) == 4 and len({a.operation_id for a in audits}) == 1
+    assert {str(a.entity_id): a.before for a in audits} == before
+    for a in audits:
+        assert a.after == dict(await _image(a.entity_type, str(a.entity_id)), currency="USD")
+    snapshot = dict(currency="AUD", amount="4.00")
+    await _patch(writer, path, lines=[change(line, snapshot=snapshot)], reason="Extra detail")
+    assert (await cost(writer, share))["snapshot"] == dict(**snapshot, amount_minor=400)
+    assert not await _rows(Correction)
+    # A literal note saying "unknown" is a recorded value, unlike the vocabulary defaults.
+    for amendment in [
+        dict(notes=" "),
+        dict(seller_type="unknown"),
+        dict(condition="new"),
+        dict(acquired_on="2022-01-01", acquired_on_latest="2022-01-02"),
+        dict(lines=[change(line, snapshot=None)]),
+        dict(lines=[change(coverage, amount="1")]),
+    ]:
+        _refused(await writer.patch(path, json=amendment), 422, "reason")
+    assert len(await receipt_updates()) == 5
+    assert not await _rows(Correction)
+
+
+@pytest.mark.parametrize("replacement", ["2", None], ids=["change", "clear"])
+async def test_recorded_share(writer, replacement):
+    result = await _post(writer, "acquisitions", **receipt(bundle("0", None)))
+    path = PATH + "/" + result["id"]
+    [line] = result["lines"]
+    known, missing = sorted(line["shares"], key=lambda s: s["allocated"] is None)
+    edit = dict(
+        notes="Example",
+        lines=[
+            change(
+                line,
+                description="Example",
+                shares=[change(known, allocated=replacement), change(missing, allocated="1")],
+            )
+        ],
+    )
+    _refused(await writer.patch(path, json=edit), 422, "reason")
+    assert await _get(writer, path) == result
+    assert not await receipt_updates()
+    assert not await _rows(Correction)
+    updated = await _patch(writer, path, reason="Allocation", **edit)
+    assert updated == await _get(writer, path)
+    [correction] = await _rows(Correction)
+    assert correction.entity_id == UUID(known["id"]) and correction.reason == "Allocation"
+    assert correction.before["allocated_minor"] == 0
+    assert correction.after["allocated_minor"] == (200 if replacement else None)
+    updates = await _rows(AuditLog, action="update", operation_id=correction.operation_id)
+    assert {str(a.entity_id) for a in updates} == {r["id"] for r in (result, line, known, missing)}
+    [audit] = [a for a in updates if a.entity_id == correction.entity_id]
+    assert (audit.before, audit.after) == (correction.before, correction.after)
