@@ -380,6 +380,10 @@ _ITEM = dict(
     place_id=None,
     position=None,
 )
+INVENTORY["GET", "/items"] = Reads(
+    query=_PAGE + ("section_id", "entry", "parts", "role", "q", "all_sections")
+)
+INVENTORY["GET", "/item-counts"] = Reads(query=("section_id",))
 INVENTORY["POST", "/items"] = Reads(
     body=dict(
         _ITEM,
@@ -585,7 +589,7 @@ def test_the_inventory_is_the_route_table_in_oidc_mode():
 
 def test_the_inventory_drives_every_state():
     """Counted off the literal, so no mutant can empty a parametrize below."""
-    assert len(INVENTORY) == 68
+    assert len(INVENTORY) == 70
     assert len(BODY_ROUTES) == 27
     assert {reads.state for _, _, reads in BODY_ROUTES} == set(STATES)
     assert len(PLACEMENTS) == 238

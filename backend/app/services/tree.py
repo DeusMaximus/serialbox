@@ -7,6 +7,7 @@ from app.exceptions import ConflictError
 from app.models import Event, Installation, Item, ItemSlot, ProductSlot
 from app.refusals import CONTAINMENT_RULES
 from app.schemas.containment import Node
+from app.schemas.item_lists import Parent
 from app.services import visibility
 
 
@@ -44,12 +45,13 @@ async def copy_slots(op, item):
         )
 
 
-def _walk(principal, start, *, down):
+def _walk(principal, start_ids, *, down):
     # A visible anchor and visible edges, including on the recursive term.
     seed = (
         visibility.visible(principal, Item)
-        .where(Item.id == start.id)
+        .where(Item.id.in_(start_ids))
         .with_only_columns(
+            Item.id.label("start_id"),
             Item.id.label("item_id"),
             null().cast(Installation.id.type).label("edge_id"),
             literal(0).label("depth"),
@@ -61,15 +63,49 @@ def _walk(principal, start, *, down):
         source, target = target, source
     step = (
         visibility.visible(principal, Installation)
-        .with_only_columns(target, Installation.id, path.c.depth + 1)
+        .with_only_columns(path.c.start_id, target, Installation.id, path.c.depth + 1)
         .join(path, source == path.c.item_id)
         .where(Installation.closed_event_id.is_(None))
     )
     return path.union_all(step).suffix_with("CYCLE item_id SET is_cycle USING visited")
 
 
+async def parent_paths(session, principal, part_ids):
+    """Walk all page parts together. Each step names the parent and its occupied slot."""
+    paths = {key: [] for key in part_ids}
+    if not paths:
+        return paths
+    path = _walk(principal, part_ids, down=False)
+    parents = visibility.visible(principal, Item).subquery()
+    slots = visibility.visible(principal, ItemSlot).subquery()
+    query = (
+        visibility.visible(principal, Installation)
+        .join(path, path.c.edge_id == Installation.id)
+        .outerjoin(parents, parents.c.id == path.c.item_id)
+        .outerjoin(slots, slots.c.id == Installation.slot_id)
+        .with_only_columns(
+            path.c.start_id,
+            parents.c.id.label("item_id"),
+            parents.c.name,
+            slots.c.id.label("slot_id"),
+            slots.c.name.label("slot"),
+            literal_column("walk.is_cycle").label("is_cycle"),
+        )
+        .order_by(path.c.depth)
+    )
+    for row in (await session.execute(query)).mappings():
+        if row.is_cycle:
+            conflict("id", "integrity")
+        # A hidden intermediate parent must not reveal the root or its placement.
+        if row.item_id is None:
+            paths[row.start_id] = None
+        elif paths[row.start_id] is not None:
+            paths[row.start_id].append(Parent.model_validate(row))
+    return paths
+
+
 async def root(session, principal, item, *, installing=None):
-    path = _walk(principal, item, down=False)
+    path = _walk(principal, [item.id], down=False)
     query = (
         visibility.visible(principal, Item)
         .join(path, Item.id == path.c.item_id)
@@ -85,7 +121,7 @@ async def root(session, principal, item, *, installing=None):
 
 
 async def composition(session, principal, item):
-    path = _walk(principal, item, down=True)
+    path = _walk(principal, [item.id], down=True)
     edges = visibility.visible(principal, Installation).subquery()
     slots = visibility.visible(principal, ItemSlot).subquery()
     query = (

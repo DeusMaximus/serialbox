@@ -15,7 +15,8 @@ the whole thing ships as Docker images run with Compose. MIT licensed.
 **M1a is in progress.** Milestone M0 created the
 codebase: sign-in, tokens, the MCP endpoint, settings, every table in `docs/schema.md`,
 the packaged stack and CI. M0 is closed (2026-12-27). Reference records (#258),
-items with asset tags (#259), containment (#260) and acquisitions (#261) have a REST API.
+items with asset tags (#259), containment (#260), acquisitions (#261) and
+lists and search (#262) have a REST API.
 M1 builds the inventory in four slices (`docs/m1.md`), and the first slice, M1a, is the first alpha.
 The repository is public and has no release.
 
@@ -202,7 +203,9 @@ mechanism.
     record the principal can't see is masked. Users never see costs, acquisitions,
     receipts or evidence, even with read-all access. Sensitive fields need the
     sensitive scope. Token scopes narrow a principal and never widen it. Start each
-    inventory query with `visibility.visible(principal, Model)` (#258). (brief →
+    inventory query with `visibility.visible(principal, Model)` (#258). Use
+    `costs.own_by_item` for item detail and pages so the same decision masks
+    the entire cost, including receipt links (#262). (brief →
     *Rules*, 11; *Users and permissions*.)
     *Prevents:* a path that filters on its own and drifts; an export, digest or MCP
     answer that shows what the browser hides; a record leaking through a link.

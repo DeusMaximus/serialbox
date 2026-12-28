@@ -52,6 +52,7 @@ _CLEANUP = (
     "DELETE FROM audit_log",
     "DELETE FROM corrections",
     "DELETE FROM asset_tags",
+    "DELETE FROM role_periods",
     "DELETE FROM assignments",
     "DELETE FROM ownerships",
     "DELETE FROM placements",
@@ -73,7 +74,8 @@ _CLEANUP = (
     "DELETE FROM categories",
     "DELETE FROM places",
     "UPDATE sections SET asset_tags_in_use = NULL WHERE asset_tags_in_use IS NOT NULL",
-    "DELETE FROM sections WHERE tenant_id IN (SELECT id FROM tenant WHERE NOT is_default)",
+    "DELETE FROM sections WHERE key <> 'devices' "
+    "OR tenant_id IN (SELECT id FROM tenant WHERE NOT is_default)",
     "DELETE FROM security_event",
     "DELETE FROM session",
     "DELETE FROM personal_access_token",
