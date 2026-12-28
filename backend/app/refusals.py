@@ -95,10 +95,6 @@ CONTAINMENT_RULES: Mapping[str, str] = MappingProxyType(
     {
         "loop": "S1: parent_item_id would create an installation loop.",
         "dated_loop": "S1: these dates would create an installation loop.",
-        "system": (
-            "System attribution: the recorded dates do not settle which system the item was in. "
-            "Correct the move's date first."
-        ),
         "integrity": "S1: integrity error, the stored installation tree contains a loop.",
         "installed": "Rule 1: the item already has an open installation.",
         "loose": "The item must have an open installation.",

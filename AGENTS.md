@@ -119,11 +119,9 @@ mechanism.
    split a kit while installed, and attach or re-attach an expansion each close one
    state and open the next in a single transaction, or nothing happens.
    One move event closes the old installation and opens the next. Amending its
-   date checks both stays and records the correction on the event. Use
-   `Operation.event` with the immediate parent at each containment boundary.
-   Use the current root for a new event or the recorded root for a
-   correction only if the dates allow it. Otherwise use the only possible
-   root or refuse if the dates do not settle it (#260). (brief →
+   date checks both stays and records the correction on the event. Pass the
+   current root to `Operation.event` at entry. A backdated action or a date
+   correction leaves recorded systems alone (#260, #279). (brief →
    *Rules*, 2; *Relationships and history*.)
    *Prevents:* an item with no installation and no place halfway through a move; two
    open installations after a failure; a half-applied *move contents*.

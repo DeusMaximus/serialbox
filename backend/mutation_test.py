@@ -13554,11 +13554,18 @@ CASES += [
         ("accessory", _TREE260, ' or item.form == "accessory"', "", "test_slot_snapshots"),
         ("correct", _STAYS260, "if change:", "if False:", "test_amend_slots_and_dates"),
         (
-            "timeline",
+            "recording-root",
+            _OP259,
+            "system_item_id=system_item_id,",
+            "system_item_id=None,",
+            "test_backdated_recording",
+        ),
+        (
+            "retain-root",
             _STAYS260,
-            "roots = await tree.corrected_roots(op, part, changed, field)",
-            "roots = {}",
-            "test_corrected_timeline",
+            "await _correct(op, event, payload.reason, **fields)",
+            "await _correct(op, event, payload.reason, system_item_id=None, **fields)",
+            "test_backdated_recording",
         ),
         (
             "atomic",
@@ -13571,7 +13578,7 @@ CASES += [
     )
 ]
 
-# PR #276, automatic and briefed review. Check spans separately from attribution.
+# PR #276. Certain spans must overlap. Uncertainty alone cannot prohibit a stay.
 CASES += [
     (
         "contain260-history-" + label,
@@ -13582,41 +13589,6 @@ CASES += [
         (f"tests/test_containment.py::{test}",),
     )
     for label, source, anchor, replacement, test in (
-        (
-            "current",
-            _TREE260,
-            "return _choose(rows, item.id, current, field)",
-            "return current",
-            "test_backdated_attribution",
-        ),
-        (
-            "destination",
-            _STAYS260,
-            "parent_id=parent.id",
-            "parent_id=None",
-            "test_backdated_attribution",
-        ),
-        (
-            "departure",
-            _STAYS260,
-            "parent_id=old.parent_item_id",
-            "parent_id=None",
-            "test_backdated_attribution",
-        ),
-        (
-            "bounds",
-            _TREE260,
-            'bounds = "()" if certain else "[]"',
-            'bounds = "()"',
-            "test_historical_bounds",
-        ),
-        (
-            "baseline",
-            _TREE260,
-            "not roots and any(row.cycle for row in rows)",
-            "False",
-            "test_repair_history",
-        ),
         (
             "proposal",
             _STAYS260,
@@ -13646,53 +13618,60 @@ CASES += [
             "test_dated_intersection",
         ),
         (
-            "excluded",
-            _TREE260,
-            "if root_id not in roots:",
-            "if False:",
-            "test_historical_bounds",
+            "approximate",
+            _STAYS260,
+            "if when.latest is not None:",
+            'if when.precision == "exact":',
+            "test_approximate_loop",
         ),
         (
-            "guess",
-            _TREE260,
-            "if len(roots) != 1:",
-            "if not roots:",
-            "test_unsettled_move",
+            "latest-start",
+            _STAYS260,
+            "parent=parent, start=when.latest",
+            "parent=parent, start=when.earliest",
+            "test_approximate_loop",
         ),
         (
-            "keep",
+            "unknown-end",
             _TREE260,
-            "event.system_item_id, field)",
-            "None, field)",
-            "test_recorded_root",
-        ),
-        (
-            "descendant",
-            _TREE260,
-            "and not any(node.item_id == part.id for node in rows)",
+            " & (e.closed_event_id.is_(None) | e.end_min.is_not(None))",
             "",
-            "test_descendant_ambiguity",
+            "test_approximate_loop",
         ),
         (
-            "common-day",
+            "union",
             _TREE260,
-            "path.c.event_id, overlap, edge.parent_item_id",
-            "path.c.event_id, path.c.days, edge.parent_item_id",
-            "test_common_day",
+            "hi = func.least(path.c.hi, e.end_min)",
+            "hi = func.greatest(path.c.hi, e.end_min)",
+            "test_disjoint_stays",
         ),
         (
-            "continuous",
+            "seed-end",
             _TREE260,
-            "func.min(c.start_max).over(partition_by=c.first)",
-            "func.first_value(c.start_max).over(**forward)",
-            "test_continuous_moves",
+            'bound(Event.occurred_at, "earliest")',
+            'bound(Event.occurred_at, "latest")',
+            "test_tighten_loop",
         ),
         (
-            "other-stay",
+            "ancestor-end",
             _TREE260,
-            "func.coalesce(occupied, func.datemultirange())",
-            "func.datemultirange()",
-            "test_certain_previous_stay",
+            'closing.c.lo.label("end_min")',
+            'closing.c.hi.label("end_min")',
+            "test_ancestor_end",
+        ),
+        (
+            "visible-event",
+            _TREE260,
+            "op.visible(Event)",
+            "select(Event)",
+            "test_dated_loop_scope",
+        ),
+        (
+            "visible-stay",
+            _TREE260,
+            "op.visible(Installation)",
+            "select(Installation)",
+            "test_dated_loop_scope",
         ),
     )
 ]

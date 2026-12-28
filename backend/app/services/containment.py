@@ -165,9 +165,7 @@ async def _open(op, part, old, payload):
     when = Dates.take(payload.model_dump(exclude_unset=True), "occurred_at")
     if when.latest is not None:
         await tree.check_dated_loop(op, part, parent=parent, start=when.latest)
-    event = await op.event(
-        part, "moved" if old else "installed", when, system_item_id=host.id, parent_id=parent.id
-    )
+    event = await op.event(part, "moved" if old else "installed", when, system_item_id=host.id)
     if old:
         await op.update(old, closed_event_id=event.id)
     else:
@@ -205,9 +203,7 @@ async def remove(op: Operation, reference, payload: schema.Removal):
     part, old = await _current(op, reference, require_installed=True)
     host = await tree.root(op.session, op.principal, part)
     when = Dates.take(payload.model_dump(exclude_unset=True), "occurred_at")
-    event = await op.event(
-        part, "removed", when, system_item_id=host.id, parent_id=old.parent_item_id
-    )
+    event = await op.event(part, "removed", when, system_item_id=host.id)
     await op.update(old, closed_event_id=event.id)
     await _check_dates(op, old, [event.id], "occurred_at")
     if payload.place_id or payload.position:
@@ -264,9 +260,6 @@ async def amend(op: Operation, key, payload: schema.Amendment):
         field = name
     if changed:
         await tree.check_dated_loop(op, part, changes=changed, field=field)
-        roots = await tree.corrected_roots(op, part, changed, field)
-        for event, system in roots.items():
-            updates.setdefault(event, {})["system_item_id"] = system
         for event, fields in updates.items():
             await _correct(op, event, payload.reason, **fields)
     await _check_dates(op, row, list(changed), field)
