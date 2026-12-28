@@ -130,7 +130,8 @@ mechanism.
    recorded identity fact uses `audit_log.amended` with both images (#258).
    (brief → *Rules*, 4; *Data entry through MCP*.)
    A verification date can advance. Taking one back needs a correction to the
-   event, never a plain edit to the date (#259).
+   event, never a plain edit to the date (#259). It never advances past the
+   server's UTC date plus one day (#273).
    *Prevents:* a delete that orphans history; a correction that reads as something
    that happened to the hardware.
 5. **Every event has two dates:** when it happened (`occurred_at`: exact,
