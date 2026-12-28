@@ -2,14 +2,10 @@
 
 from datetime import UTC, datetime, timedelta
 
-from app import error_codes
-from app.exceptions import ConflictError
 from app.models import (
     VOCABULARIES,
     Assignment,
     Category,
-    Event,
-    Installation,
     Item,
     Membership,
     Ownership,
@@ -24,6 +20,7 @@ from app.schemas import items as schema
 from app.services import asset_tags, audit_log, costs, visibility
 from app.services.operations import Dates, Operation
 from app.services.records import _check_rename, _day, _invalid, _missing, _one
+from app.services.tree import copy_slots, root
 
 _SYSTEMS = {"device", "assembly"}
 _FACTS = ("manufactured", "original_purchase")
@@ -38,29 +35,9 @@ def _latest_verification():
     return _now().astimezone(UTC).date() + timedelta(days=1)
 
 
-async def resolve(session, principal, reference):
-    key = await asset_tags.resolve(session, principal, reference)
-    return await _one(session, principal, Item, key)
-
-
-async def root(session, principal, item):
-    """Follow only current installations. A closed edge is history."""
-    seen = set()
-    while item.id not in seen:
-        seen.add(item.id)
-        edge = await session.scalar(
-            visibility.visible(principal, Installation).where(
-                Installation.item_id == item.id, Installation.closed_event_id.is_(None)
-            )
-        )
-        if edge is None:
-            return item
-        item = await _one(session, principal, Item, edge.parent_item_id)
-    raise ConflictError(
-        "S1: the installation tree contains a loop.",
-        code=error_codes.RECORD_CONFLICT,
-        params={"field": "id"},
-    )
+async def resolve(session, principal, reference, *, field="id"):
+    key = await asset_tags.resolve(session, principal, reference, field=field)
+    return await _one(session, principal, Item, key, field)
 
 
 async def _open(session, principal, model, item):
@@ -268,13 +245,10 @@ async def place(op, item, place_id, position, when):
         return
     if place_id:
         await _one(op.session, op.principal, Place, place_id, "place_id", current=True)
-    if old:
-        opening = await _one(op.session, op.principal, Event, old.opened_event_id)
-        if when.latest and opening.occurred_at and when.latest < opening.occurred_at:
-            _invalid("occurred_at", "S14: a placement cannot end before it began.")
     event = await op.event(item, "placed", when)
     if old:
         await op.update(old, closed_event_id=event.id)
+        await op.check_interval_dates([event.id], "occurred_at")
     if place_id:
         await op.insert(
             Placement,
@@ -312,6 +286,7 @@ async def create(op: Operation, payload: schema.NewItem):
         _invalid("form", "The assembly form requires a section with system features.")
     category = await _links(op, None, section, values)
     item = await op.insert(Item, section_id=section.id, **values)
+    await copy_slots(op, item)
     await asset_tags.assign(op, item, category, section, payload, creating=True)
     await _events(op, item, {}, when)
     await _people(op, item, section, payload, when)
@@ -340,6 +315,8 @@ async def edit(op: Operation, reference, payload: schema.EditItem):
             await audit_log.amended(op.session, change, operation_id=op.id, reason=payload.reason)
         )
     if change:
+        if change.before["product_id"] != change.after["product_id"]:
+            await copy_slots(op, item)
         await _events(op, item, change.before, when)
     await asset_tags.assign(op, item, category, section, payload, creating=False)
     if "place_id" in payload.model_fields_set:

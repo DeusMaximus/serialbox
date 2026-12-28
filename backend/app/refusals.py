@@ -91,6 +91,30 @@ UNRECOGNISED_VERSION = "unrecognised"
 
 #: Fixed service refusals under record.invalid. These depend on stored state or
 #: the final label and do not add request-validator types to RULES.
+CONTAINMENT_RULES: Mapping[str, str] = MappingProxyType(
+    {
+        "loop": "S1: parent_item_id would create an installation loop.",
+        "dated_loop": "S1: these dates would create an installation loop.",
+        "integrity": "S1: integrity error, the stored installation tree contains a loop.",
+        "installed": "Rule 1: the item already has an open installation.",
+        "loose": "The item must have an open installation.",
+        "same": "A move must change parent_item_id or slot_id.",
+        "part": "Rule 1: only a part can be installed.",
+        "parent": "Rule 1: parent_item_id cannot name an accessory.",
+        "placement": "S2: an installed item cannot have its own placement.",
+        "assignment": "S3: an installed item cannot have its own assignment or support.",
+        "occupied": "S6: slot_id is occupied by another item.",
+        "overlap": "S7: known installation dates overlap for the item or slot.",
+        "order": "S14: an interval cannot end before it began.",
+        "orphan": "S18: an installed event must open an installation.",
+        "removed": "S19: an open installation cannot occupy a removed slot.",
+        "slot": "slot_id must belong to the parent.",
+        "open": "closed_at cannot be amended on an open installation.",
+        "archived": "An archived item cannot take part in this operation.",
+    }
+)
+
+
 ACQUISITION_RULES: Mapping[str, str] = MappingProxyType(
     {
         "currency": "Use a listed ISO 4217 currency with a defined minor unit.",

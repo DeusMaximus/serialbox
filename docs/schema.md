@@ -1735,7 +1735,7 @@ It is a rule about one write, held by the one path that writes `asset_tags`
 | `recorded_at` | timestamptz, default `now()` | no | When it was recorded. For a record a changeset created, the moment of confirmation. |
 | `operation_id` | uuid | no | Shared by every event of one operation, and by that operation's audit rows. A move of contents is one operation and many events. |
 | `seq` | integer, default `0` | no | Order within the operation, which is also the order within a day. |
-| `system_item_id` | uuid | yes | The root of the tree the item was in when it happened, as recorded. Null: the item was not installed in anything, or the item is itself the root. → `items`. |
+| `system_item_id` | uuid | yes | The system at recording time (#260, #279). Null: the item was itself the root at entry. → `items`. |
 | `from_stage` | text, `item_stage` | yes | `stage_changed` only: the stage before. Null on the event that records an item's first stage. |
 | `to_stage` | text, `item_stage` | yes | `stage_changed` only: the stage after. |
 | `to_disposition` | text, `item_disposition` | yes | `stage_changed` only: the disposition after. Null: none. |
@@ -1812,16 +1812,21 @@ operation and perhaps a dozen events, and the timeline shows it as one change. T
 same id is on the operation's audit rows, so the review of what an agent did and the
 history of the hardware can be read side by side.
 
-**`system_item_id`** records which system the item was part of when the event
-happened: the root of its tree at that time. It is what makes a system's timeline one
-indexed read ("everything that happened to pve02 or in it": the events whose `item_id`
-or `system_item_id` is pve02), and it is stored
-because it cannot be derived later when dates are approximate or unknown. A correction
-that changes when an installation began or ended, or what the item was installed in,
-resets it on the affected events, in the same transaction.
+**`system_item_id`** records the root of the item's tree when the event
+is entered (#260). An installation or move names the destination's current
+root. A removal names the root the part is leaving. An event on a loose
+item or on the root itself has a null system. A system's timeline reads
+events whose `item_id` or `system_item_id` is that system.
 
-**What `system_item_id` does not answer.** It is the root at the moment of an event,
-and an event is written for the item whose own state changed. When a populated item
+**Basis and limit (rule 9).** This is the system at recording time. A
+backdated event can name a system the item was not in on the occurrence
+date. Entering a later backdated action or correcting an installation's
+dates leaves the recorded system untouched, including on descendant events.
+A timeline must make that basis clear. Historical attribution belongs with
+M1c's event corrections (#279).
+
+**What `system_item_id` does not answer.** An event is written for the
+item whose own state changed. When a populated item
 goes into a system (a board with its processor already in it), the board gets an
 `installed` event naming the system, and the processor gets no event: its
 installation did not change. So this column alone does not answer "has this item
@@ -2037,17 +2042,20 @@ Rejected:
   race it appears to close.
 
 **Every walk carries a `CYCLE` clause, selects `is_cycle`, and the service checks it.**
-A loop cannot be written through the service. If one ever existed anyway, a walk stops
-at it: the row that closes the loop comes back once, with `is_cycle` true. The service
+In the current tree or a shared certain span a loop cannot be written through
+the service. If one ever existed anyway, a walk stops at it: the row that closes the loop comes back once, with `is_cycle` true. The service
 raises an integrity error on any such row and returns nothing else. So no read can run
 forever, and none can hand a caller a part twice. A query that dropped the column
 would return that closing row as if it were a part, which is why every walk in this
 document selects it.
 
-**The past is checked less than the present.** Rule 1 is about open installations, and
-the database and the loop check hold it exactly. For closed installations entered by
-backdating, the service refuses two installations of one item whose known date ranges
-overlap. The same check applies to a slot: two installations in one slot whose known
+**The past is checked less than the present.** Open installations are checked
+regardless of their dates. S1 also refuses a loop wherever the stays have a
+common certain span. Check this when opening a stay and when changing a
+boundary, on both sides of a shared move. A correction may repair a corrupt
+history. Judge the proposed spans directly, even where there is no event
+inside them. For closed installations entered by backdating, the service
+refuses two installations of one item whose known date ranges overlap. The same check applies to a slot: two installations in one slot whose known
 ranges overlap are refused, because slot history is read from exactly these rows.
 Where a range is unknown it cannot be compared and is accepted: an unknown date is
 not a contradiction (rule 6).
@@ -4146,7 +4154,7 @@ from the code.
 
 | | Invariant | Read set | Rule |
 | --- | --- | --- | --- |
-| S1 | Open installations form no loop. | `installations.item_id`, `installations.parent_item_id`, `installations.closed_event_id` | 1 |
+| S1 | Neither open installations nor stays sharing a certain span form a loop. | `installations.item_id`, `installations.parent_item_id`, `installations.opened_event_id`, `installations.closed_event_id`, `events.occurred_at`, `events.occurred_at_latest` | 1 |
 | S2 | No item has an open installation and an open placement. | `installations.item_id`, `installations.closed_event_id`, `placements.item_id`, `placements.closed_event_id` | 2 |
 | S3 | No installed item has an open assignment or an open support period of its own. | `installations.item_id`, `installations.closed_event_id`, `assignments.item_id`, `assignments.closed_event_id`, `support_periods.item_id`, `support_periods.closed_event_id` | None numbered |
 | S4 | *Held by the database since revision 002, and no longer a service check.* No item at either end of an *attached to* link has an installation. | None: `ck_links_ends_by_type` and `ck_installations_only_a_part_is_installed` | 1, 8 |
@@ -4163,6 +4171,8 @@ from the code.
 | S15 | A `select` value is one of its field's options. | `product_field_values.field_id`, `product_field_values.value_text`, `fields.data_type`, `fields.options` | None numbered |
 | S16 | A line's snapshot is in another currency than its acquisition's. | `acquisition_lines.ref_currency`, `acquisition_lines.acquisition_id`, `acquisitions.currency` | 7 |
 | S17 | A tenant with an administrator has a reference currency. | The rows of `membership`, `membership.role`, the rows of `tenant_settings`, `tenant_settings.reference_currency` | 6, 7 |
+| S18 | Every installed event opens an installation. | `events.type`, `installations.opened_event_id` | 1, 2 |
+| S19 | A removed slot holds no open installation. | `item_slots.removed_at`, `installations.slot_id`, `installations.closed_event_id` | 1 |
 
 The [rule map](#the-rule-map) says which constraint holds each rule that is not in this
 table. A rule about one write alone, such as "no writer supplies a recorded time", is
@@ -4189,6 +4199,24 @@ WITH RECURSIVE walk AS (
                       AND i.closed_event_id IS NULL
 ) CYCLE at_item SET is_cycle USING path
 SELECT DISTINCT tenant_id, start_item AS item_id FROM walk WHERE at_item = start_item;
+
+-- S1: intersect the certain spans, using an unbounded end only for an open stay
+WITH RECURSIVE stays AS (
+  SELECT i.tenant_id, i.item_id, i.parent_item_id,
+         a.occurred_at_latest AS lo, b.occurred_at AS hi
+  FROM installations i
+  JOIN events a ON a.tenant_id = i.tenant_id AND a.id = i.opened_event_id
+  LEFT JOIN events b ON b.tenant_id = i.tenant_id AND b.id = i.closed_event_id
+  WHERE a.occurred_at_latest IS NOT NULL
+    AND (i.closed_event_id IS NULL OR a.occurred_at_latest < b.occurred_at)
+), spans AS (
+  SELECT tenant_id, item_id AS start_item, parent_item_id AS at_item, lo, hi FROM stays
+  UNION ALL
+  SELECT p.tenant_id, p.start_item, s.parent_item_id, greatest(p.lo, s.lo), least(p.hi, s.hi)
+  FROM spans p JOIN stays s ON s.tenant_id = p.tenant_id AND s.item_id = p.at_item
+  WHERE least(p.hi, s.hi) IS NULL OR greatest(p.lo, s.lo) < least(p.hi, s.hi)
+) CYCLE at_item SET is_cycle USING path
+SELECT DISTINCT tenant_id, start_item AS item_id, is_cycle FROM spans WHERE at_item = start_item;
 ```
 
 ```sql
@@ -4423,6 +4451,29 @@ WHERE m.role = 'administrator'
                     AND s.reference_currency IS NOT NULL);
 ```
 
+```sql
+-- S18: an installed event without its installation
+SELECT e.tenant_id, e.id
+FROM events e
+WHERE e.type = 'installed'
+  AND NOT EXISTS (
+    SELECT 1 FROM installations i
+    WHERE i.tenant_id = e.tenant_id AND i.opened_event_id = e.id
+  );
+```
+
+```sql
+-- S19: an open installation in a removed slot
+SELECT i.tenant_id, i.id
+FROM installations i
+JOIN item_slots s ON s.tenant_id = i.tenant_id AND s.id = i.slot_id
+WHERE i.closed_event_id IS NULL AND s.removed_at IS NOT NULL;
+```
+
+S18 is checked after the operation has written its intervals, before audit and
+commit. S19 permits the history of a slot that is now gone. A later slot removal
+must check the same rule under the gate.
+
 Seven notes on what these say:
 
 - **S6 counts the item a link is a fact about.** A port named as `to_slot_id` is used by
@@ -4520,7 +4571,8 @@ says, or said. None is held equal by a query, and the table says why and what ke
 | Column | What it repeats | Why it is stored | What keeps it |
 | --- | --- | --- | --- |
 | `product_field_values.data_type`, `audit_log.changeset_status`, `installations.item_form` and `parent_form`, `links.from_form` and `to_form`, `role_periods.item_form` | A column of the row it points at | To be the third column of a key | The key: the database holds them equal. The five form keys are `ON UPDATE CASCADE`, so a corrected form reaches its copies |
-| `events.system_item_id`, `cases.system_item_id` | The root of the item's tree, as it was at that moment | It cannot be derived later when dates are approximate or unknown ([Events are where dates live](#events-are-where-dates-live)) | A correction that changes when an installation began or ended, or what the item was installed in, resets it on the affected events and cases in the same transaction |
+| `events.system_item_id` | The system at recording time | The current tree can change after entry | The event writer stores the root once. Installation amendments leave it untouched (#260, #279) |
+| `cases.system_item_id` | The root of the item's tree at the time of the case | It cannot be derived later when dates are approximate or unknown ([Events are where dates live](#events-are-where-dates-live)) | A correction that changes when an installation began or ended, or what the item was installed in, resets it on the affected cases in the same transaction |
 | `events.from_stage`, `from_condition`, `from_section_id` | What the item's column held when the event was written | A backdated event has no chronological predecessor to read it from | Nothing compares it with an earlier event. It is a record of the write, not a link in a chain |
 | `items.stage`, `disposition`, `condition`, `section_id`, `last_verified_on` | The newest value among the item's events of that kind | "Newest" is not decidable by date when dates are approximate, and every read needs the present | One mutation path writes the column and its event together (rule 16). A correction to the event that set the present value corrects the column in the same transaction |
 | `item_slots.name` and `slot_type`, and the terms on `coverages` | The product slot or the coverage template it was made from | A copy taken once, free to differ afterwards: this board has a slot its model does not | Nothing, by design. `product_slot_id` and `template_id` say where the row came from, and are not held to the item's present product |
@@ -4570,14 +4622,13 @@ here, with its query and read set, in the PR that builds the write it guards.
 
 | Rule | What is not held | Why it waits |
 | --- | --- | --- |
-| The type of the event a row points at | `disposals.event_id` should be a `stage_changed` event to `disposed`, and `cases.failure_event_id` a `condition_changed` event to `failed`. The keys hold each to its own item, and nothing holds the type. An `installed` event can also be left naming no installation | Each is written by one operation that writes both rows. The predicate is a join on `events.type` |
+| The type of the event a row points at | `disposals.event_id` should be a `stage_changed` event to `disposed`, and `cases.failure_event_id` a `condition_changed` event to `failed`. The keys hold each to its own item, and nothing holds the type. S18 holds the installation case | Each is written by one operation that writes both rows. The predicate is a join on `events.type` |
 | What may be at each end of a link | Revision 002 holds the three types that name their forms, and holds an accessory out of the other three (`ck_links_ends_by_type`). What else may be at each end of a *connected to*, *uplinks to* or *powered by* link is held by nothing | They say where a plug goes, and M2's Infrastructure section is the first to use two of them |
 | A section's `system_features` against its items | Nothing stops a role, an assembly, an accessory, a *used with* link or the building stage in a section whose flag says it has none, or the flag being turned off under them | M2 builds the Infrastructure section, the first with the flag off |
 | History in the other six interval tables | S7 compares the past of installations only. Two closed ownerships of one item can overlap, and so can a closed placement and an installation. The one-open indexes hold the present | The brief's reads use the present. The first read of this history is historical spending (#11) |
 | A reserved tag or a staged file against its changeset's status | A reserved tag, or a `changeset_files` row, can be left on a confirmed changeset. Confirm turns reservations into assigned tags and files into attachments, and nothing refuses a leftover | It is the last step of confirm, which M1 builds |
 | A principal against a tenant | A principal with a credential and no membership resolves to no tenant. A principal named on a tenant's row (`audit_log`, `changesets`, `alert_states`) is not held to that tenant | One tenant, one administrator. A key through the membership arrives with the second membership ([Tenancy and sign-in](#tenancy-and-sign-in)) |
 | Seed rows that must exist | A tenant with no `tenant_settings` row, no default tenant, an empty `instance_settings`: the constraints say "at most one", and nothing says "one" | Revision 001 seeds them and nothing deletes them. A missing row is a failed read, not a wrong answer |
-| Slots | A slot with `removed_at` set can still hold an open installation, and `item_slots.product_slot_id` is not held to the item's present product | Slots are optional at every level, and no figure reads either |
 | A claim's coverage | The coverage a claim names should cover the case's item or the system it was in. "Or the system it was in" needs the tree as it was | M1's claim operation proposes the coverages that apply |
 | A place's kind against its parent's | "Site, then room, then rack, shelf or box" is the usual order, and a site inside a box is accepted | The order is a default for the picker, not a rule the brief gives |
 
