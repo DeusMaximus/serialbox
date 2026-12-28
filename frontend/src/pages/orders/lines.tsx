@@ -7,7 +7,7 @@ import { acquisitionKeys, acquisitions } from "../../api/client";
 import type { Acquisition, Product, ReferenceCurrency } from "../../api/types";
 import { ItemPicker } from "../../components/purchases/ItemPicker";
 import { useAcquisition, useItems } from "../../components/purchases/data";
-import { MoneyText, UnknownAmount } from "../../components/purchases/Money";
+import { MoneyText, SnapshotText, UnknownAmount } from "../../components/purchases/Money";
 import { itemText, lineKindLabel } from "../../components/purchases/text";
 import { Card, Field, Input, Textarea } from "../../components/ui";
 import {
@@ -15,6 +15,8 @@ import {
   conversion,
   lineBody,
   lineEditDraft,
+  snapshotElsewhere,
+  snapshotShown,
   linesErrors,
   newLine,
   planLineEdit,
@@ -237,6 +239,7 @@ function LineForm({
   const [pending, setPending] = useState(false);
   const to = conversion(reference, receipt.currency);
   const plan = planLineEdit(line, draft, changed, to);
+  const elsewhere = snapshotElsewhere(line, to);
   const swaps: DraftErrors = {};
   draft.shares.forEach((entry, index) => {
     if (entry.resolved && entry.resolved.id !== line.shares[index].item_id) {
@@ -316,12 +319,9 @@ function LineForm({
               className="font-mono"
               onChange={(event) => {
                 mark("amount");
-                // A changed amount clears the old conversion: it was of the old amount.
-                if (line.snapshot && !changed.has("snapshot")) {
-                  setDraft({ ...draft, amount: event.target.value, snapshot: "" });
-                } else {
-                  setDraft({ ...draft, amount: event.target.value });
-                }
+                // A changed amount clears the old conversion, which was of the old
+                // amount: the field empties until one is entered again.
+                setDraft({ ...draft, amount: event.target.value });
               }}
             />
           </Field>
@@ -333,7 +333,9 @@ function LineForm({
               className="flex-[1_1_12rem] sm:max-w-64"
             >
               <Input
-                value={draft.snapshot}
+                value={
+                  changed.has("snapshot") ? draft.snapshot : plan.snapshotCleared ? "" : snapshotShown(line, to)
+                }
                 inputMode="decimal"
                 autoComplete="off"
                 className="font-mono"
@@ -345,6 +347,14 @@ function LineForm({
             </Field>
           )}
         </div>
+        {elsewhere && (
+          <p className="text-xs text-muted">
+            <SnapshotText snapshot={elsewhere} />{" "}
+            {to.offered
+              ? t("orders.snapshotElsewhere", { currency: elsewhere.currency, reference: to.currency })
+              : t("orders.snapshotKept", { currency: elsewhere.currency })}
+          </p>
+        )}
         <ConversionNote to={to} currency={receipt.currency} />
         {line.shares.length > 0 && (
           <fieldset className="space-y-3">

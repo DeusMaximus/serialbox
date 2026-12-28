@@ -444,6 +444,8 @@
     "snapshotHint": "What it came to in your reference currency when it was entered. Kept as entered and never recalculated.",
     "snapshotCleared": "The amount changed, so the old conversion will be cleared. Enter one again for the new amount, or leave it blank.",
     "snapshotAt": "Converted when entered:",
+    "snapshotElsewhere": "It is in {{currency}}, the reference currency then, so it isn’t shown as {{reference}}. A conversion entered above is in {{reference}} and replaces it.",
+    "snapshotKept": "It is in {{currency}}, as it was entered.",
     "conversion": {
       "offered": "Each line can carry what it came to in {{currency}}, your reference currency.",
       "same": "This receipt is in {{currency}}, the reference currency, so there is nothing to convert.",

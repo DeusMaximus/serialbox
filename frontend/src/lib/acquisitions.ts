@@ -10,6 +10,7 @@ import type {
   ItemForm,
   Line,
   LineKind,
+  Money,
   NewLine,
   NewShare,
   ReferenceCurrency,
@@ -460,7 +461,7 @@ export function lineEditDraft(line: Line): LineEditDraft {
   return {
     description: line.description ?? "",
     amount: line.amount ?? "",
-    snapshot: line.snapshot?.amount ?? "",
+    snapshot: "",
     shares: line.shares.map((share) => ({
       id: share.id,
       allocated: share.allocated ?? "",
@@ -468,6 +469,22 @@ export function lineEditDraft(line: Line): LineEditDraft {
       resolved: null,
     })),
   };
+}
+
+/** What a line's conversion field shows before anyone types in it: the stored
+ *  snapshot only when it is in the currency a conversion is now entered in.
+ *  A snapshot in another currency, the reference currency when it was taken,
+ *  is never shown under the current one (rule 7): the form shows it in its own
+ *  currency beside an empty field. */
+export function snapshotShown(line: Pick<Line, "snapshot">, to: Conversion): string {
+  return to.offered && line.snapshot?.currency === to.currency ? line.snapshot.amount : "";
+}
+
+/** A stored snapshot the conversion field cannot show: in a currency other
+ *  than the one a conversion is now entered in, or none is offered. */
+export function snapshotElsewhere(line: Pick<Line, "snapshot">, to: Conversion): Money | null {
+  if (!line.snapshot) return null;
+  return to.offered && line.snapshot.currency === to.currency ? null : line.snapshot;
 }
 
 export interface LinePlan {
@@ -510,7 +527,11 @@ export function planLineEdit(
   }
   // A changed amount clears its snapshot unless one is entered with it: the
   // old conversion was of the old amount. The form clears the field to say so.
-  const snapshotWas = line.snapshot?.amount ?? null;
+  // What the field showed is what a typed-and-restored entry is judged against;
+  // replacing or clearing a snapshot that was recorded, in any currency, is a
+  // correction (rule 4).
+  const snapshotWas = line.snapshot ? `${line.snapshot.currency} ${line.snapshot.amount}` : null;
+  const shown = amountText(snapshotShown(line, to));
   const snapshot = to.offered ? amountText(draft.snapshot) : null;
   let snapshotCleared = false;
   const sendSnapshot = () => {
@@ -522,9 +543,10 @@ export function planLineEdit(
   if (amountChanged) {
     if (to.offered && changed.has("snapshot") && snapshot !== null) sendSnapshot();
     else snapshotCleared = snapshotWas !== null;
-  } else if (to.offered && changed.has("snapshot") && snapshot !== snapshotWas) {
+  } else if (to.offered && changed.has("snapshot") && !sameDecimal(snapshot, shown)) {
     sendSnapshot();
-    if (replacesFact("snapshot", snapshotWas, snapshot)) corrections.push("snapshot");
+    const next = snapshot === null ? null : `${to.currency} ${snapshot}`;
+    if (replacesFact("snapshot", snapshotWas, next)) corrections.push("snapshot");
   }
   const shares: EditShare[] = [];
   line.shares.forEach((share: Share, index) => {
@@ -576,21 +598,49 @@ export function uncertain(error: unknown, status: number | null): boolean {
   return status === 502 || status === 503 || status === 504;
 }
 
+/** Two decimal texts as one number, or both unknown. */
+function sameDecimal(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (a == null || b == null) return a == null && b == null;
+  if (!isDecimalText(a) || !isDecimalText(b)) return a === b;
+  const scale = places([a, b]);
+  return toScaled(a, scale) === toScaled(b, scale);
+}
+
+/** Whether a line read back is the one sent: its kind, description, amount
+ *  and snapshot, and as many shares, naming every existing item sent. A share's
+ *  allocation is not compared: the server fills a sole share's, so it says
+ *  nothing about who wrote the line. */
+function sameLine(line: Line, sent: NewLine): boolean {
+  if (line.kind !== sent.kind) return false;
+  if (line.description !== (sent.description ?? null)) return false;
+  if (!sameDecimal(line.amount, sent.amount)) return false;
+  const snapshot = sent.snapshot ?? null;
+  if ((line.snapshot === null) !== (snapshot === null)) return false;
+  if (line.snapshot && snapshot) {
+    if (line.snapshot.currency !== snapshot.currency || !sameDecimal(line.snapshot.amount, snapshot.amount)) return false;
+  }
+  const shares = sent.shares ?? [];
+  if (line.shares.length !== shares.length) return false;
+  const items = new Set(line.shares.map((share) => share.item_id));
+  return shares.every((share) => share.item_id === undefined || items.has(share.item_id));
+}
+
 /** What reading the receipt back says about lines appended without an answer:
- *  `saved` when the receipt now ends with as many more lines as were sent, of
- *  the same kinds in order; `absent` when it has the lines it had; `changed`
- *  otherwise, when someone else wrote too and nothing can be assumed. */
+ *  `saved` when the receipt now ends with exactly the lines sent, in order and
+ *  with what each was sent with; `absent` when it has the lines it had;
+ *  `changed` otherwise, when someone else wrote too and nothing can be
+ *  assumed, so nothing is retried and nothing is taken as saved. */
 export function appendOutcome(
   before: Pick<Acquisition, "lines">,
   after: Pick<Acquisition, "lines">,
-  sent: Pick<NewLine, "kind">[],
+  sent: NewLine[],
 ): "saved" | "absent" | "changed" {
   const had = before.lines.map((line) => line.id);
   const now = after.lines.map((line) => line.id);
   if (now.length === had.length && now.every((id, index) => id === had[index])) return "absent";
   const tail = after.lines.slice(had.length);
   const kept = had.every((id, index) => now[index] === id);
-  if (kept && tail.length === sent.length && tail.every((line, index) => line.kind === sent[index].kind)) {
+  if (kept && tail.length === sent.length && tail.every((line, index) => sameLine(line, sent[index]))) {
     return "saved";
   }
   return "changed";

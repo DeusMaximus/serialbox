@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { ApiError } from "../api/client";
-import type { Acquisition, Item, Line, ReferenceCurrency } from "../api/types";
+import type { Acquisition, Item, Line, NewLine, ReferenceCurrency } from "../api/types";
 import {
   acquiredBody,
   appendOutcome,
@@ -14,6 +14,8 @@ import {
   newShare,
   planHeaderEdit,
   planLineEdit,
+  snapshotElsewhere,
+  snapshotShown,
   receiptBody,
   receiptErrors,
   receiptsOf,
@@ -306,6 +308,38 @@ describe("correcting a line", () => {
     expect(again.snapshotCleared).toBe(false);
   });
 
+  // A snapshot taken when the reference currency was AUD, read after it became GBP.
+  const gbp = { offered: true, currency: "GBP" } as const;
+  const inAud = line({ kind: "shipping", amount: "10", snapshot: { currency: "AUD", amount: "150", amount_minor: 15000 } });
+
+  it("never puts a snapshot under a currency it is not in (rule 7)", () => {
+    expect(lineEditDraft(inAud).snapshot).toBe("");
+    // Focused, typed into and put back to what it showed: nothing is sent.
+    expect(planLineEdit(inAud, { ...lineEditDraft(inAud), snapshot: "" }, new Set(["snapshot"]), gbp).body).toEqual({});
+    // A conversion into today's reference currency replaces the old one: a correction.
+    const replaced = planLineEdit(inAud, { ...lineEditDraft(inAud), snapshot: "160" }, new Set(["snapshot"]), gbp);
+    expect(replaced.body).toEqual({ lines: [{ id: "line-1", snapshot: { currency: "GBP", amount: "160" } }] });
+    expect(replaced.corrections).toEqual(["snapshot"]);
+  });
+
+  it("judges a snapshot in the reference currency against what the field showed", () => {
+    const inGbp = line({ kind: "shipping", amount: "10", snapshot: { currency: "GBP", amount: "15", amount_minor: 1500 } });
+    // The same figure written another way is no change.
+    expect(planLineEdit(inGbp, { ...lineEditDraft(inGbp), snapshot: "15.00" }, new Set(["snapshot"]), gbp).body).toEqual({});
+    const cleared = planLineEdit(inGbp, { ...lineEditDraft(inGbp), snapshot: "" }, new Set(["snapshot"]), gbp);
+    expect(cleared.body).toEqual({ lines: [{ id: "line-1", snapshot: null }] });
+    expect(cleared.corrections).toEqual(["snapshot"]);
+  });
+
+  it("shows a stored snapshot in the field only in the currency a conversion is entered in", () => {
+    expect(snapshotShown(inAud, gbp)).toBe("");
+    expect(snapshotElsewhere(inAud, gbp)).toEqual(inAud.snapshot);
+    expect(snapshotShown(inAud, { offered: true, currency: "AUD" })).toBe("150");
+    expect(snapshotElsewhere(inAud, { offered: true, currency: "AUD" })).toBeNull();
+    expect(snapshotElsewhere(inAud, { offered: false, why: "same" })).toEqual(inAud.snapshot);
+    expect(snapshotElsewhere(line(), gbp)).toBeNull();
+  });
+
   it("refuses a cleared amount on a line that exists only to hold one", () => {
     const shipping = line({ kind: "shipping", amount: "10" });
     expect(planLineEdit(shipping, { ...lineEditDraft(shipping), amount: "" }, new Set(["amount"]), to).errors).toEqual({
@@ -340,8 +374,41 @@ describe("an append whose answer never came", () => {
     ["nothing was added", before.lines, "absent"],
     ["someone else appended something else", [...before.lines, line({ id: "c", kind: "item" })], "changed"],
     ["it was appended twice", [...before.lines, line({ id: "c", kind: "shipping" }), line({ id: "d", kind: "shipping" })], "changed"],
-  ])("reads %s as %s", (_, lines, expected) => {
+  ])("reads that %s", (_, lines, expected) => {
     expect(appendOutcome(before, { lines }, sent)).toBe(expected);
+  });
+
+  // What was sent: shipping of 12.50 with a conversion, and an existing item.
+  const sentFully: NewLine[] = [
+    { kind: "shipping", description: "Courier", amount: "12.50", snapshot: { currency: "AUD", amount: "19.00" } },
+    { kind: "item", amount: "40", shares: [{ item_id: "i1" }] },
+  ];
+  const shipped = (fields: Partial<Line> = {}) =>
+    line({
+      id: "c",
+      kind: "shipping",
+      description: "Courier",
+      amount: "12.50",
+      snapshot: { currency: "AUD", amount: "19.00", amount_minor: 1900 },
+      ...fields,
+    });
+  const bought = (fields: Partial<Line> = {}) =>
+    line({ id: "d", kind: "item", amount: "40.00", shares: [share("s9", "i1", "40.00")], ...fields });
+
+  it.each([
+    ["the lines as sent, the amounts in the server's scale", [shipped({ amount: "12.5" }), bought()], "saved"],
+    ["someone else's shipping of another amount", [shipped({ amount: "99.00" }), bought()], "changed"],
+    ["another description", [shipped({ description: "Post" }), bought()], "changed"],
+    ["no description", [shipped({ description: null }), bought()], "changed"],
+    ["another conversion", [shipped({ snapshot: { currency: "AUD", amount: "20.00", amount_minor: 2000 } }), bought()], "changed"],
+    ["no conversion", [shipped({ snapshot: null }), bought()], "changed"],
+    ["a conversion in another currency", [shipped({ snapshot: { currency: "NZD", amount: "19.00", amount_minor: 1900 } }), bought()], "changed"],
+    ["another item", [shipped(), bought({ shares: [share("s9", "i2", "40.00")] })], "changed"],
+    ["an unknown amount", [shipped(), bought({ amount: null })], "changed"],
+    ["no shares", [shipped(), bought({ shares: [] })], "changed"],
+    ["the item sent and one more", [shipped(), bought({ shares: [share("s9", "i1", null), share("s10", "i3", null)] })], "changed"],
+  ])("reads back %s", (_, appended, expected) => {
+    expect(appendOutcome(before, { lines: [...before.lines, ...appended] }, sentFully)).toBe(expected);
   });
 });
 

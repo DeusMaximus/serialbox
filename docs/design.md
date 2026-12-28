@@ -367,15 +367,19 @@ Built by #265. Schema → *Acquisitions*, *Money*, *Where an item's cost comes f
   when a line pays for more than one item; a blank one stays unknown.
 - **A conversion is offered only into the reference currency,** and only when it can
   be: never when the reference currency is the receipt's own, is not yet chosen, or is
-  one the server cannot render. The form then says why instead of offering it.
+  one the server cannot render. The form then says why instead of offering it. A
+  snapshot recorded under an earlier reference currency is shown in its own currency,
+  never in the conversion field under today's: one entered there replaces it, as a
+  correction.
 - **Correcting a receipt** follows the edit-form rule above: only changed fields are
   sent, and a reason is asked for only when a known fact is changed or cleared. A
   receipt's currency is not corrected from the header form: correcting it means
   re-entering every known figure, and that flow isn't designed. Lines are added with
   Add lines and corrected one at a time; removing a line or a share is not offered.
 - **An append is not repeated blindly.** When the answer to Add lines is lost, the page
-  reads the receipt back: lines that arrived are not sent again, and a receipt that
-  changed in some other way is shown rather than retried.
+  reads the receipt back: lines that arrived, with what they were sent with, are not
+  sent again, and a receipt that changed in any other way is shown rather than
+  retried or taken as saved.
 - **An item's own cost and its Purchases tab** are components ready for the item and
   system pages (#264): the cost with its basis and a link to its receipt, and a card
   per receipt with that item's shares. Neither is shown to a principal who cannot read
