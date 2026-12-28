@@ -629,11 +629,13 @@ export function takesFundedItem(receipt: Acquisition, shareId: string, itemId: s
 }
 
 /* ----------------------------------------------------------------------------
- * An append whose answer did not arrive. */
+ * A write whose answer did not arrive. */
 
 /** Whether a failure leaves the write's outcome unknown: no answer at all (the
  *  network, a timeout), or a gateway's that may have come after the API
- *  committed. A refusal the API wrote is certain: nothing was saved. */
+ *  committed. A refusal the API wrote is certain: nothing was saved. An
+ *  unknown outcome is never decided by reading the receipt back: matching
+ *  contents can't say which request made them (the owner's decision, #265). */
 export function uncertain(error: unknown, status: number | null): boolean {
   if (status === null) return !(error instanceof DOMException && error.name === "AbortError");
   return status === 502 || status === 503 || status === 504;
@@ -645,115 +647,6 @@ function sameDecimal(a: string | null | undefined, b: string | null | undefined)
   if (!isDecimalText(a) || !isDecimalText(b)) return a === b;
   const scale = places([a, b]);
   return toScaled(a, scale) === toScaled(b, scale);
-}
-
-/* What `saved` has to prove, for every line sent, against the line read back
- * in its place (#265, the briefed round's third finding):
- *
- *  - every line: the same kind; the same description, none when none was
- *    sent; the same amount by value, unknown when none was sent; the same
- *    conversion by currency and value, none when none was sent;
- *  - its shares: as many as were sent, paired one to one, each pair proving:
- *    - an existing item sent: the share names that item;
- *    - a new item sent: the share's item was read back, is no item the
- *      receipt already held nor one another appended share names, and has
- *      the form, stage, name, serial and product sent (an omitted one is
- *      none);
- *    - an allocation typed (only a bundle's): the same figure by value;
- *    - none typed in a bundle: the share is unknown;
- *    - none typed for a sole share: nothing, since the server fills it from
- *      the line and a figure there says nothing about who wrote it.
- *
- * Whatever can't be proved (an item that couldn't be read) is not saved. */
-
-/** The items a read-back has to read before it can say `saved`: those the
- *  appended lines' shares name and the lines sent didn't. */
-export function itemsToRead(before: Pick<Acquisition, "lines">, after: Pick<Acquisition, "lines">, sent: NewLine[]): string[] {
-  const named = new Set(sent.flatMap((line) => (line.shares ?? []).flatMap((share) => (share.item_id ? [share.item_id] : []))));
-  const tail = after.lines.slice(before.lines.length);
-  return [...new Set(tail.flatMap((line) => line.shares.map((share) => share.item_id)))].filter((id) => !named.has(id));
-}
-
-/** Items read back by id. Absent: not read, so nothing about it is known. */
-export type ReadItems = ReadonlyMap<string, Pick<Item, "id" | "form" | "stage" | "name" | "serial" | "product_id">>;
-
-function sameShare(share: Share, sent: NewShare, sole: boolean, items: ReadItems, held: ReadonlySet<string>): boolean {
-  if (sent.item_id !== undefined) {
-    if (share.item_id !== sent.item_id) return false;
-  } else if (sent.new_item) {
-    const item = items.get(share.item_id);
-    const wanted = sent.new_item;
-    if (!item || held.has(share.item_id)) return false;
-    if (item.form !== wanted.form || item.stage !== wanted.stage) return false;
-    if (item.name !== (wanted.name ?? null) || item.serial !== (wanted.serial ?? null)) return false;
-    if (item.product_id !== (wanted.product_id ?? null)) return false;
-  } else {
-    return false;
-  }
-  if (sent.allocated != null) return sameDecimal(share.allocated, sent.allocated);
-  return sole || share.allocated === null;
-}
-
-/** A one-to-one pairing of the shares read back with the shares sent:
- *  shares come back in the server's order, not the order typed. */
-function sharesPair(shares: Share[], sent: NewShare[], items: ReadItems, held: ReadonlySet<string>): boolean {
-  if (shares.length !== sent.length) return false;
-  const sole = sent.length === 1;
-  const owner: (number | null)[] = shares.map(() => null);
-  const fits = sent.map((entry) => shares.map((share) => sameShare(share, entry, sole, items, held)));
-  const place = (index: number, seen: boolean[]): boolean => {
-    for (let at_ = 0; at_ < shares.length; at_++) {
-      if (!fits[index][at_] || seen[at_]) continue;
-      seen[at_] = true;
-      const other = owner[at_];
-      if (other === null || place(other, seen)) {
-        owner[at_] = index;
-        return true;
-      }
-    }
-    return false;
-  };
-  return sent.every((_, index) => place(index, shares.map(() => false)));
-}
-
-/** Whether a line read back is the one sent, by the list above. */
-function sameLine(line: Line, sent: NewLine, items: ReadItems, held: ReadonlySet<string>): boolean {
-  if (line.kind !== sent.kind) return false;
-  if (line.description !== (sent.description ?? null)) return false;
-  if (!sameDecimal(line.amount, sent.amount)) return false;
-  const snapshot = sent.snapshot ?? null;
-  if ((line.snapshot === null) !== (snapshot === null)) return false;
-  if (line.snapshot && snapshot) {
-    if (line.snapshot.currency !== snapshot.currency || !sameDecimal(line.snapshot.amount, snapshot.amount)) return false;
-  }
-  return sharesPair(line.shares, sent.shares ?? [], items, held);
-}
-
-/** What reading the receipt back says about lines appended without an answer:
- *  `saved` when the receipt now ends with exactly the lines sent, in order,
- *  each proved by the list above; `absent` when it has the lines it had;
- *  `changed` otherwise, when someone else wrote too or what arrived can't be
- *  shown to be what was sent, so nothing is retried and nothing is taken as
- *  saved. */
-export function appendOutcome(
-  before: Pick<Acquisition, "lines">,
-  after: Pick<Acquisition, "lines">,
-  sent: NewLine[],
-  items: ReadItems = new Map(),
-): "saved" | "absent" | "changed" {
-  const had = before.lines.map((line) => line.id);
-  const now = after.lines.map((line) => line.id);
-  if (now.length === had.length && now.every((id, index) => id === had[index])) return "absent";
-  const tail = after.lines.slice(had.length);
-  const kept = had.every((id, index) => now[index] === id);
-  const held = new Set(before.lines.flatMap((line) => line.shares.map((share) => share.item_id)));
-  // One item can't be two of the items sent: the server never pays for one twice.
-  const appended = tail.flatMap((line) => line.shares.map((share) => share.item_id));
-  if (new Set(appended).size !== appended.length) return "changed";
-  if (kept && tail.length === sent.length && tail.every((line, index) => sameLine(line, sent[index], items, held))) {
-    return "saved";
-  }
-  return "changed";
 }
 
 /* ----------------------------------------------------------------------------

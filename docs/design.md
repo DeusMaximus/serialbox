@@ -376,22 +376,24 @@ Built by #265. Schema → *Acquisitions*, *Money*, *Where an item's cost comes f
   receipt's currency is not corrected from the header form: correcting it means
   re-entering every known figure, and that flow isn't designed. Lines are added with
   Add lines and corrected one at a time; removing a line or a share is not offered.
-- **A write whose answer is lost is never sent again from the same form.** Neither a
-  new receipt nor an append carries a key the server could recognise a copy by, so a
-  second send while the first is still on its way records it twice. When the answer
-  to Add lines is lost, the page reads the receipt back. It is taken as saved only when
-  every line sent is there as it was sent: its kind, description, amount and
-  conversion, each existing item's share, each new item's attributes as read back, and
-  each allocation that was typed. A receipt that cannot be shown to hold them, or that
-  changed in any other way, is shown rather than taken as saved. Lines not there yet
-  are never called unsaved: the request may still be waiting for the write gate, which
-  a read doesn't take. The page keeps the draft and offers to check again and to open
-  the receipt, never to send again. After a lost answer to Record order the form keeps
-  the draft and points at Orders, with no way to send it again.
+- **A write whose answer is lost is never sent again, and nothing is concluded
+  from it.** Neither a new receipt nor an append carries a key the server could
+  recognise a copy by, so a second send while the first is still on its way records
+  it twice. Reading the receipt back can't settle it either: another writer's
+  identical lines look the same as this form's, and a request the gateway gave up
+  on can still be waiting for the write gate, which a read doesn't take. So after
+  a lost answer to Record order or Add lines the form says the outcome is unknown,
+  keeps the draft, and links Orders or the receipt in a new tab, so the draft stays
+  where it is while the person looks. It never says saved or not saved, never moves
+  on by itself, and offers no way to send again. If what was sent isn't there, the
+  person records it from a new form. Two writers can still each add the same line:
+  a retry is the person's, made after looking, until the server can recognise a
+  repeated request.
 - **A conversion belongs to the currency it was typed under.** The reference currency
   can change while a form is open. A conversion typed before the change is set aside
-  with a notice, never sent or shown under the new code, and the field is empty until
-  it is entered again.
+  with a notice, never sent or shown under the new code, and the field is empty under
+  it. Until a new figure is typed, the entry is kept with the currency it was typed
+  under: if that currency is offered again, the figure comes back as it was.
 - **An item's own cost and its Purchases tab** are components ready for the item and
   system pages (#264): the cost with its basis and a link to its receipt, and a card
   per receipt with that item's shares. Neither is shown to a principal who cannot read

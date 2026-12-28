@@ -229,8 +229,9 @@ function ReceiptForm({
       {unsure && (
         <div role="alert" className="rounded-sm border border-warning px-3 py-2 text-sm text-text">
           {t("orders.uncertainCreate")}{" "}
-          <Link to="/orders" className="text-accent hover:underline">
-            {t("orders.title")}
+          {/* In a new tab, so this form and its draft stay where they are. */}
+          <Link to="/orders" target="_blank" rel="noopener" className="text-accent hover:underline">
+            {t("orders.openOrdersNewTab")}
           </Link>
         </div>
       )}

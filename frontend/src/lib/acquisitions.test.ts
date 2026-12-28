@@ -1,12 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import { ApiError } from "../api/client";
-import type { Acquisition, Item, Line, NewLine, ReferenceCurrency } from "../api/types";
+import type { Acquisition, Item, Line, ReferenceCurrency } from "../api/types";
 import {
   acquiredBody,
-  appendOutcome,
   asShown,
-  itemsToRead,
   lineBody,
   liveSnapshot,
   snapshotTyped,
@@ -426,7 +424,7 @@ describe("a conversion belongs to the currency it was typed under", () => {
   });
 });
 
-describe("an append whose answer never came", () => {
+describe("a write whose answer never came", () => {
   it("is uncertain without an answer, or with a gateway's; certain when the API refused", () => {
     expect(uncertain(new TypeError("Failed to fetch"), null)).toBe(true);
     expect(uncertain(new ApiError(504, "Gateway Timeout"), 504)).toBe(true);
@@ -435,139 +433,6 @@ describe("an append whose answer never came", () => {
     expect(uncertain(new ApiError(500, "x"), 500)).toBe(false);
     // A request the page itself abandoned (the person left) is nobody's to retry.
     expect(uncertain(new DOMException("The operation was aborted.", "AbortError"), null)).toBe(false);
-  });
-
-  const before = { lines: [line({ id: "a" }), line({ id: "b", kind: "shipping" })] };
-  const sent = [{ kind: "shipping" as const }];
-
-  it.each([
-    ["the lines are there", [...before.lines, line({ id: "c", kind: "shipping" })], "saved"],
-    ["nothing was added", before.lines, "absent"],
-    ["someone else appended something else", [...before.lines, line({ id: "c", kind: "item" })], "changed"],
-    ["it was appended twice", [...before.lines, line({ id: "c", kind: "shipping" }), line({ id: "d", kind: "shipping" })], "changed"],
-  ])("reads that %s", (_, lines, expected) => {
-    expect(appendOutcome(before, { lines }, sent)).toBe(expected);
-  });
-
-  // What was sent: shipping of 12.50 with a conversion, and an existing item.
-  const sentFully: NewLine[] = [
-    { kind: "shipping", description: "Courier", amount: "12.50", snapshot: { currency: "AUD", amount: "19.00" } },
-    { kind: "item", amount: "40", shares: [{ item_id: "i1" }] },
-  ];
-  const shipped = (fields: Partial<Line> = {}) =>
-    line({
-      id: "c",
-      kind: "shipping",
-      description: "Courier",
-      amount: "12.50",
-      snapshot: { currency: "AUD", amount: "19.00", amount_minor: 1900 },
-      ...fields,
-    });
-  const bought = (fields: Partial<Line> = {}) =>
-    line({ id: "d", kind: "item", amount: "40.00", shares: [share("s9", "i1", "40.00")], ...fields });
-
-  it.each([
-    ["the lines as sent, the amounts in the server's scale", [shipped({ amount: "12.5" }), bought()], "saved"],
-    ["someone else's shipping of another amount", [shipped({ amount: "99.00" }), bought()], "changed"],
-    ["another description", [shipped({ description: "Post" }), bought()], "changed"],
-    ["no description", [shipped({ description: null }), bought()], "changed"],
-    ["another conversion", [shipped({ snapshot: { currency: "AUD", amount: "20.00", amount_minor: 2000 } }), bought()], "changed"],
-    ["no conversion", [shipped({ snapshot: null }), bought()], "changed"],
-    ["a conversion in another currency", [shipped({ snapshot: { currency: "NZD", amount: "19.00", amount_minor: 1900 } }), bought()], "changed"],
-    ["another item", [shipped(), bought({ shares: [share("s9", "i2", "40.00")] })], "changed"],
-    ["an unknown amount", [shipped(), bought({ amount: null })], "changed"],
-    ["no shares", [shipped(), bought({ shares: [] })], "changed"],
-    ["the item sent and one more", [shipped(), bought({ shares: [share("s9", "i1", null), share("s10", "i3", null)] })], "changed"],
-  ])("reads back %s", (_, appended, expected) => {
-    expect(appendOutcome(before, { lines: [...before.lines, ...appended] }, sentFully)).toBe(expected);
-  });
-});
-
-describe("what a read-back has to prove before it says saved", () => {
-  const before = { lines: [line({ id: "a", shares: [share("s0", "held")] })] };
-  type ReadItem = Pick<Item, "id" | "form" | "stage" | "name" | "serial" | "product_id">;
-  const drive: ReadItem = { id: "n1", form: "part", stage: "in_use", name: "Example intended drive", serial: "SN-1", product_id: null };
-  const readItems = (...list: ReadItem[]) => new Map(list.map((item) => [item.id, item]));
-  const newDrive: NewLine = {
-    kind: "item",
-    amount: "40",
-    shares: [{ new_item: { form: "part", stage: "in_use", name: "Example intended drive", serial: "SN-1" } }],
-  };
-  const arrived = (shares = [share("s1", "n1", "40.00")]) => line({ id: "c", kind: "item", amount: "40.00", shares });
-  const after = (appended: Line) => ({ lines: [...before.lines, appended] });
-
-  it("reads only the items the lines sent didn't name", () => {
-    const sent: NewLine[] = [{ kind: "item", amount: "40", shares: [{ item_id: "i1" }, { new_item: { form: "part", stage: "in_use" } }] }];
-    const appended = line({ id: "c", shares: [share("s1", "i1"), share("s2", "n1")] });
-    expect(itemsToRead(before, after(appended), sent)).toEqual(["n1"]);
-  });
-
-  it.each([
-    ["the new item as sent", readItems(drive), "saved"],
-    ["a different new item", readItems({ ...drive, name: "Example unrelated cable" }), "changed"],
-    ["another serial", readItems({ ...drive, serial: "SN-2" }), "changed"],
-    ["no serial", readItems({ ...drive, serial: null }), "changed"],
-    ["another form", readItems({ ...drive, form: "device" as never }), "changed"],
-    ["another stage", readItems({ ...drive, stage: "spare" }), "changed"],
-    ["a product nobody sent", readItems({ ...drive, product_id: "p1" }), "changed"],
-    ["an item that couldn't be read", readItems(), "changed"],
-  ])("a new item: %s", (_, items, expected) => {
-    expect(appendOutcome(before, after(arrived()), [newDrive], items)).toBe(expected);
-  });
-
-  it("never takes an item the receipt already held for the one it created", () => {
-    const held = { ...drive, id: "held" };
-    expect(appendOutcome(before, after(arrived([share("s1", "held", "40.00")])), [newDrive], readItems(held))).toBe("changed");
-  });
-
-  it("compares a product sent, and a name left out as none", () => {
-    const sent: NewLine[] = [{ kind: "item", amount: "40", shares: [{ new_item: { form: "part", stage: "in_use", product_id: "p1" } }] }];
-    const productOnly = { ...drive, name: null, serial: null, product_id: "p1" };
-    expect(appendOutcome(before, after(arrived()), sent, readItems(productOnly))).toBe("saved");
-    expect(appendOutcome(before, after(arrived()), sent, readItems({ ...productOnly, product_id: "p2" }))).toBe("changed");
-    expect(appendOutcome(before, after(arrived()), sent, readItems({ ...productOnly, name: "Example" }))).toBe("changed");
-  });
-
-  it("leaves a sole share's figure to the server: it fills it from the line", () => {
-    const filled = arrived([share("s1", "n1", "40.00")]);
-    const unfilled = arrived([share("s1", "n1", null)]);
-    expect(appendOutcome(before, after(filled), [newDrive], readItems(drive))).toBe("saved");
-    expect(appendOutcome(before, after(unfilled), [newDrive], readItems(drive))).toBe("saved");
-  });
-
-  const bundle: NewLine[] = [{ kind: "item", amount: "100", shares: [{ item_id: "i1", allocated: "60" }, { item_id: "i2" }] }];
-  it.each([
-    ["the figures sent, in the server's order", [share("s2", "i2", null), share("s1", "i1", "60.00")], "saved"],
-    ["another figure for the share typed", [share("s1", "i1", "70.00"), share("s2", "i2", null)], "changed"],
-    ["a figure for the share left blank", [share("s1", "i1", "60.00"), share("s2", "i2", "40.00")], "changed"],
-    ["the figures on the other items", [share("s1", "i1", null), share("s2", "i2", "60.00")], "changed"],
-    ["the typed share unknown", [share("s1", "i1", null), share("s2", "i2", null)], "changed"],
-  ])("a bundle: %s", (_, shares, expected) => {
-    expect(appendOutcome(before, after(line({ id: "c", kind: "item", amount: "100.00", shares })), bundle)).toBe(expected);
-  });
-
-  it("pairs new items one to one, whatever order the server returns them in", () => {
-    const cable = { ...drive, id: "n2", name: "Example cable", serial: null };
-    const sent: NewLine[] = [
-      {
-        kind: "item",
-        amount: "50",
-        shares: [
-          { new_item: { form: "part", stage: "in_use", name: "Example intended drive", serial: "SN-1" }, allocated: "30" },
-          { new_item: { form: "part", stage: "in_use", name: "Example cable" }, allocated: "20" },
-        ],
-      },
-    ];
-    const shares = [share("s1", "n2", "20.00"), share("s2", "n1", "30.00")];
-    const appended = line({ id: "c", kind: "item", amount: "50.00", shares });
-    expect(appendOutcome(before, after(appended), sent, readItems(drive, cable))).toBe("saved");
-    // The figures swapped between the two items: not what was sent.
-    const swapped = line({ id: "c", kind: "item", amount: "50.00", shares: [share("s1", "n2", "30.00"), share("s2", "n1", "20.00")] });
-    expect(appendOutcome(before, after(swapped), sent, readItems(drive, cable))).toBe("changed");
-    // Two shares of one item can't stand for two items sent alike.
-    const twins: NewLine[] = [{ kind: "item", amount: "50", shares: [{ new_item: { form: "part", stage: "in_use", name: "Example intended drive", serial: "SN-1" } }, { new_item: { form: "part", stage: "in_use", name: "Example intended drive", serial: "SN-1" } }] }];
-    const once = line({ id: "c", kind: "item", amount: "50.00", shares: [share("s1", "n1"), share("s2", "n1")] });
-    expect(appendOutcome(before, after(once), twins, readItems(drive))).toBe("changed");
   });
 });
 

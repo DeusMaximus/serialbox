@@ -3,8 +3,8 @@ import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useParams } from "react-router-dom";
 
-import { acquisitionKeys, acquisitions, itemKeys, items } from "../../api/client";
-import type { Acquisition, Item, NewLine, Product, ReferenceCurrency } from "../../api/types";
+import { acquisitions } from "../../api/client";
+import type { Acquisition, Product, ReferenceCurrency } from "../../api/types";
 import { ItemPicker } from "../../components/purchases/ItemPicker";
 import { useAcquisition, useItems } from "../../components/purchases/data";
 import { MoneyText, SnapshotText, StaleSnapshotNote, UnknownAmount } from "../../components/purchases/Money";
@@ -12,8 +12,6 @@ import { ShareItem } from "../../components/purchases/ShareItem";
 import { lineKindLabel } from "../../components/purchases/text";
 import { Card, Field, Input, Textarea } from "../../components/ui";
 import {
-  appendOutcome,
-  itemsToRead,
   conversion,
   lineBody,
   lineEditDraft,
@@ -67,13 +65,8 @@ export function AddLinesPage() {
 }
 
 /** An append is not idempotent: each submission adds the lines again. So after
- *  a failure with no answer the receipt is read back first, and a retry is
- *  offered only when that shows the lines are not there (`docs/m1.md`). */
-/** A write whose answer never came: being read back, read back without the
- *  lines yet, or read back changed by someone else. `sent` is what was sent,
- *  to read back against again. */
-type Unsure = { state: "checking" | "absent" | "changed"; sent: NewLine[] };
-
+ *  a failure with no answer the form concludes nothing and sends nothing more:
+ *  the person reads the receipt before adding anything again (`docs/m1.md`). */
 function AddLinesForm({
   receipt: opened,
   products,
@@ -91,7 +84,7 @@ function AddLinesForm({
   const [submitted, setSubmitted] = useState(false);
   const [serverErrors, setServerErrors] = useState<DraftErrors>({});
   const [failure, setFailure] = useState<string | null>(null);
-  const [unsure, setUnsure] = useState<Unsure | null>(null);
+  const [unsure, setUnsure] = useState(false);
   const [pending, setPending] = useState(false);
   const to = conversion(reference, receipt.currency);
   const checks = linesErrors(lines, to, "add_lines");
@@ -103,46 +96,11 @@ function AddLinesForm({
   }
   const errors = submitted ? { ...serverErrors, ...checks } : serverErrors;
 
-  /** Reads the receipt back after a write with no answer. Lines that aren't
-   *  there yet may still arrive: a request the gateway gave up on can still
-   *  be waiting for the write gate, which a read doesn't take. So "absent" is
-   *  never "not added": it is read again on request, and this form never
-   *  sends the lines a second time. An append has no key the server could
-   *  recognise a copy by, so a second send while the first is still on its
-   *  way adds them twice. */
-  const readBack = async (sent: NewLine[]) => {
-    setUnsure({ state: "checking", sent });
-    try {
-      const now = await queryClient.fetchQuery({
-        queryKey: acquisitionKeys.one(receipt.id),
-        queryFn: () => acquisitions.get(receipt.id),
-        staleTime: 0,
-      });
-      // A new item is proved by reading it: its attributes are not on the receipt.
-      const read = new Map<string, Item>();
-      for (const id of itemsToRead(receipt, now, sent)) {
-        try {
-          read.set(id, await queryClient.fetchQuery({ queryKey: itemKeys.one(id), queryFn: () => items.get(id), staleTime: 0 }));
-        } catch {
-          // Unread is unproved: the outcome below can't be `saved`.
-        }
-      }
-      const outcome = appendOutcome(receipt, now, sent, read);
-      if (outcome === "saved") {
-        await receiptSaved(queryClient, now);
-        navigate(`/orders/${now.id}`);
-        return;
-      }
-      setUnsure({ state: outcome, sent });
-    } catch {
-      // Still no answer: nothing is known, so nothing is offered again.
-      setUnsure({ state: "changed", sent });
-    }
-  };
-
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    // Once a send has gone unanswered, this form sends nothing more.
+    // Once a send has gone unanswered, this form sends nothing more: an
+    // append has no key the server could recognise a copy by, so a second
+    // send while the first is still on its way adds the lines twice.
     if (pending || unsure) return;
     setSubmitted(true);
     setFailure(null);
@@ -155,7 +113,9 @@ function AddLinesForm({
       navigate(`/orders/${saved.id}`);
     } catch (err) {
       if (uncertain(err, statusOf(err))) {
-        await readBack(sent);
+        // Nothing is concluded: reading the receipt back can't say which
+        // request made what it holds (the owner's decision, #265).
+        setUnsure(true);
       } else if (itemMissing(err)) {
         const shares = lines.flatMap((line, index) =>
           line.shares.map((share, at_) => ({ path: `add_lines.${index}.shares.${at_}.reference`, share })),
@@ -191,28 +151,16 @@ function AddLinesForm({
       </Card>
       {unsure && (
         <div role="alert" className="rounded-sm border border-warning px-3 py-2 text-sm text-text">
-          {t(`orders.uncertainAppend.${unsure.state}`)}{" "}
-          {unsure.state !== "checking" && (
-            <span className="inline-flex flex-wrap gap-3">
-              {unsure.state === "absent" && (
-                <button
-                  type="button"
-                  className="text-accent hover:underline"
-                  onClick={() => void readBack(unsure.sent)}
-                >
-                  {t("orders.checkAgain")}
-                </button>
-              )}
-              <Link to={`/orders/${receipt.id}`} className="text-accent hover:underline">
-                {t("orders.openReceipt")}
-              </Link>
-            </span>
-          )}
+          {t("orders.uncertainAppend")}{" "}
+          {/* In a new tab, so this form and its draft stay where they are. */}
+          <Link to={`/orders/${receipt.id}`} target="_blank" rel="noopener" className="text-accent hover:underline">
+            {t("orders.openReceiptNewTab")}
+          </Link>
         </div>
       )}
       <ErrorBanner message={failure} />
       {submitted && Object.keys(checks).length > 0 && <ErrorBanner message={t("orders.fixBelow")} />}
-      {unsure === null && (
+      {!unsure && (
         <FormActions pending={pending} cancelTo={`/orders/${receipt.id}`} saveLabel={t("orders.addLines")} />
       )}
     </form>

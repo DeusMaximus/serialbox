@@ -471,14 +471,10 @@
     "sellersAreSuppliers": "Sellers and marketplaces are chosen from Suppliers. Add one there first if it isn’t listed:",
     "record": "Record order",
     "fixBelow": "Some of the order needs attention: see the messages above.",
-    "uncertainCreate": "No answer came back, so the order may or may not have been recorded, and this form won’t send it again: a second copy would be a second order. Look in Orders, and if it isn’t there once the request has had time to arrive, record it from a new form:",
-    "uncertainAppend": {
-      "checking": "No answer came back. Reading the receipt again to see whether the lines were added…",
-      "absent": "No answer came back, and the receipt doesn’t have the new lines yet. The request may still be on its way, so this form won’t send them again: that could add them twice. Check again in a moment, or open the receipt:",
-      "changed": "No answer came back, and the receipt has changed since this form opened, so it can’t be told whether the lines were added. Open the receipt and check before adding anything again:"
-    },
-    "openReceipt": "Open the receipt",
-    "checkAgain": "Check again",
+    "uncertainCreate": "No answer came back, so it isn’t known whether the order was recorded. This form won’t send it again: a second copy would be a second order. Look in Orders before recording it again. If it isn’t there, give the request a moment to arrive and look again, then record it from a new form. What you typed stays here while you look.",
+    "openOrdersNewTab": "Open Orders in a new tab",
+    "uncertainAppend": "No answer came back, so it isn’t known whether the lines were added. This form won’t send them again: they could be added twice. Open the receipt and see whether the lines are there. If they aren’t, give the request a moment to arrive and look again, then add them from a new Add lines form. What you typed stays here while you look.",
+    "openReceiptNewTab": "Open the receipt in a new tab",
     "unknown": "Unknown",
     "lineAmountUnknown": "The receipt line’s amount wasn’t recorded.",
     "shareWhy": {
