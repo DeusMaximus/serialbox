@@ -42,6 +42,36 @@ Template:
 
 ---
 
+## 2026-12-29 — Codex (GPT-6.3 Astra), worker, lane 3 — #262 lists and search (PR #282)
+- **Merged:** as `bbae667` on the owner's word (orchestrator, Claude Fable 5.2), at head
+  `1a878c4`. #262 is closed. Automatic reviews only: Codex and Greptile found nothing at
+  `b5b3d6b`. The orchestrator re-ran the 19 `list262-` mutants there: all killed. `1a878c4`
+  is `b5b3d6b` merged with `21ce563`; the orchestrator checked it differs from the
+  mechanical merge only in the two resolved route inventories (70 routes). CI 10 of 10 at
+  `1a878c4`; the worker ran the backend suite there (14,440 passed, 4 skipped, 1 xfail).
+  The owner approved at merge: literal substring search over names, serials and the tag
+  ledger (model search is out of scope), Parts opening on Spare with a count of installed
+  and spare, a hidden ancestor masking the whole path and inherited placement, and a
+  substring search that can still scan a section. Not measured by the orchestrator: the
+  worker's packaged-stack run through nginx, the six older mutants it also ran.
+- **Done:** `GET /api/items` and `GET /api/item-counts` under the existing read policy;
+  `tree.py` walks a page of starting ids; `costs.py` shares the cost read and mask between
+  pages and detail; `docs/m1.md` records the collection and counts contract. No screens,
+  MCP tools or migration (one head, 004).
+- **State:** `main` is at `bbae667` plus this entry. No PR is open, no worker or reviewer
+  is running, all three lanes are free. Lane and orchestrator test databases dropped;
+  worktrees and branches removed. The dev database `serialbox` is empty and unclaimed at
+  revision 004. The `263-screenshots` and `265-screenshots` branches are kept: merged PRs'
+  images are served from them.
+- **Waiting on the owner:** the word to start the next issues (they said: this afternoon).
+- **Next:** M1a has three issues left before the alpha. #264 (Devices lists and item
+  pages: a Claude model, it is UI; mounts #265's `components/purchases/`, uses #262's
+  search for the picker), #266 (MCP read tools) and #277 (future-dated events,
+  `briefed-review`) are all unblocked and can run in parallel, one per lane. Then #267
+  (`owner`). Small open items: `.agents/testing-and-review.md` → "Which reviewer" is stale
+  (a line on #257); AGENTS.md's status line does not yet name #262 or #265; file the
+  M1b to M1d issues when M1a is near done.
+
 ## 2026-12-28 — Claude (Opus 5.5), worker, lane 2 — #265 acquisition screens (PR #281)
 - **Merged:** as `4c30a3c` on the owner's word (orchestrator, Claude Fable 5.2), at head
   `75cb3fd`. #265 is closed. Codex's two passes found things, so it went to briefed rounds
@@ -177,34 +207,4 @@ Template:
 - **Next:** round 3 on #276, then the owner's merge and #262 resumes. Then #264 (after #260
   and #262; a Claude model, it is UI), #265 (after #261, #278), #266 (after #262), #277 (after
   #260), then #267 (`owner`).
-
-## 2026-12-28 — Claude (Opus 5.5), worker, lane 3 — #273: last verified, future bound and null no-op (PR #274)
-- **Merged:** as `f895078` on the owner's word (orchestrator, Claude Fable 5.2), at the head the
-  automatic reviews covered, `b159f86`. The orchestrator re-ran `mutation_test.py -k item273-`
-  at that head: 8 of 8 killed. Not measured: the real process clock, the packaged nginx.
-- **Done:** PR #274 at head `b159f86`, one commit. `items._details` refuses a `last_verified_on` past the server's UTC date + 1 day on POST and PATCH (`ITEM_RULES["last_verified_on_future"]`), through a patchable `items._now`. Null on a never-verified item is a no-op. Null on a verified item and an earlier day are still refused. Repeating the stored day is a no-op whatever the clock. `docs/m1.md` and AGENTS.md rule 4 updated. The redaction inventory's item PATCH body is back to null.
-- **Decisions:** process clock in UTC, not the database's. One day's allowance for everyone. A sentence of its own. Two `item259-verification-*` mutants re-anchored (same property, still killed). All listed under Deliberate calls.
-- **State:** CI green on all 11 checks. Codex (on open, `b159f86`) and Greptile (5/5) found nothing, so no re-review. Locally 13,710 passed, 4 skipped, 1 xfailed; 8/8 `item273-` and 2/2 re-anchored mutants killed. Negative control: 8 red on `main`. No migration. Lane database dropped; worktree and branch removed after the merge.
-- **In flight (orchestrator, 2026-12-28), three lanes:**
-  - **#260 containment, PR #276** (Astra, lane 1): briefed round 1 was NO-GO at `8c34758` (two
-    P2s). The worker is fixing both. The owner's rule for the second: when an event's dates
-    exclude the current system and leave more than one possible, **refuse the write**, never
-    guess; a date correction that makes an existing event undecidable is refused unless its
-    recorded system is still possible. Round 2 (Claude Opus 5.5) is owed on the new commits.
-    A second NO-GO, or a finding in the functions the fix touched, stops the PR and goes to the
-    owner with a scope cut.
-  - **#261 acquisitions, PR #275** (Astra, lane 2): briefed round 1 was GO at `c4daaa2`. On the
-    owner's word the worker is changing one rule in the PR (filling an unknown share or note is
-    an ordinary audited update; only changing or clearing needs a reason) and adding the
-    cross-scale rendering test. That moves the head, so a short round 2 (Claude Opus 5.5) is owed.
-  - **#262 lists and search** (Astra, lane 3, branch `262-lists-search`): started from `f895078`.
-    It waits for #276 to merge before it writes the installed-part path, to use `tree.py`'s walk.
-- **Filed on the owner's word:** **#277** (refuse a future date on every item event, in
-  `operations.Dates`; after #260 and #261 merge) and **#278** (correct a share's item and add a
-  line on a recorded receipt; `briefed-review`; before #265). Both are M1a. The other
-  non-blocking findings from both rounds are lines on #257.
-- **Waiting on the owner:** nothing until a worker hands back.
-- **Next:** round 2 on #276 and on #275 when each hands back, then the owner's merge. After
-  that: #264 (after #260 and #262; a Claude model, it is UI), #265 (after #261, #278), #266
-  (after #262), #277, then #267 (`owner`).
 
