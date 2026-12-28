@@ -192,7 +192,7 @@ async def test_visible_product_and_placement(http_client, monkeypatch):
         "Rack",
         "U12",
     )
-    assert "cost" not in row and "notes" not in row
+    assert row["cost"]["reason"] == "no_acquisition" and "notes" not in row
     original = visibility.visible
     hidden = {"products", "places", "asset_tags", "role_periods"}
 
@@ -304,3 +304,126 @@ async def test_read_token_and_tag_named_counts(anon_client, admin):
     assert await _get(anon_client, "/item-counts") == {**EMPTY, "parts": 1}
     assert await _names(anon_client, q="COUNTS") == ["Cable"]
     assert (await _get(anon_client, "/items/counts"))["id"] == str(part["id"])
+
+
+async def test_path_and_inherited_place(http_client, monkeypatch):
+    async with get_engine().begin() as conn:
+        rows = await Rows.default(conn)
+        root = await rows.add("items", name="pve02", form="device")
+        rack = await rows.add("places", name="Rack")
+        await rows.add("placements", item_id=root["id"], place_id=rack["id"], position="U7")
+        tray = await rows.add("items", name="Tray")
+        board = await rows.add("items", name="Board")
+        drive = await rows.add("items", name="Drive")
+        bay = await rows.add("item_slots", item_id=board["id"], name="M.2 slot 2")
+        top = await rows.add("item_slots", item_id=root["id"], name="Bay 1")
+        for child, parent, slot in (
+            (tray, root, top["id"]),
+            (board, tray, None),
+            (drive, board, bay["id"]),
+        ):
+            await rows.add(
+                "installations", item_id=child["id"], parent_item_id=parent["id"], slot_id=slot
+            )
+        # A different former host has no bearing on today's path.
+        old = await rows.add("items", name="Old", form="device")
+        end = await rows.event(drive["id"])
+        await rows.add(
+            "installations",
+            item_id=drive["id"],
+            parent_item_id=old["id"],
+            closed_event_id=end["id"],
+        )
+
+    statements = []
+
+    def capture(conn, cursor, sql, parameters, context, many):
+        statements.append(sql)
+
+    engine = get_engine().sync_engine
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        installed = await _items(http_client, entry="parts", parts="installed")
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
+    assert len(statements) <= 5
+    assert [item["name"] for item in installed] == ["Board", "Drive", "Tray"]
+    expected = [
+        dict(item_id=str(board["id"]), name="Board", slot_id=str(bay["id"]), slot="M.2 slot 2"),
+        dict(item_id=str(tray["id"]), name="Tray", slot_id=None, slot=None),
+        dict(item_id=str(root["id"]), name="pve02", slot_id=str(top["id"]), slot="Bay 1"),
+    ]
+    for item, start in zip(installed, (1, 0, 2), strict=True):
+        assert item["path"] == expected[start:]
+        assert item["root_id"] == str(root["id"])
+        assert (item["place_id"], item["place_name"], item["position"]) == (
+            str(rack["id"]),
+            "Rack",
+            "U7",
+        )
+    [match] = await _items(http_client, q="Drive")
+    assert match == installed[1]
+    path = match["path"]
+    assert f"{path[0]['slot']} of {path[-1]['name']}" == "M.2 slot 2 of pve02"
+    [loose] = await _items(http_client, q="Old")
+    assert loose["path"] == [] and loose["root_id"] == loose["id"] and loose["place_id"] is None
+
+    original = visibility.visible
+    hidden = {bay["id"]}
+
+    def restrict(principal, model):
+        return original(principal, model).where(model.id.not_in(hidden))
+
+    monkeypatch.setattr(visibility, "visible", restrict)
+    [masked] = await _items(http_client, q="Drive")
+    assert masked["path"][0] == {**expected[0], "slot_id": None, "slot": None}
+    hidden.add(tray["id"])
+    [masked] = await _items(http_client, q="Drive")
+    for key in ("path", "root_id", "place_id", "place_name", "position"):
+        assert masked[key] is None
+
+
+async def test_path_cycle(http_client):
+    async with get_engine().begin() as conn:
+        rows = await Rows.default(conn)
+        one = await rows.add("items", name="One")
+        two = await rows.add("items", name="Two")
+        for child, parent in ((one, two), (two, one)):
+            await rows.add("installations", item_id=child["id"], parent_item_id=parent["id"])
+    _refused(await http_client.get("/items?q=One"), 409, "id", "S1")
+
+
+async def test_list_cost_parity(http_client, monkeypatch):
+    async with get_engine().begin() as conn:
+        rows = await Rows.default(conn)
+        order = await rows.add("acquisitions", currency="USD")
+        line = await rows.add(
+            "acquisition_lines",
+            acquisition_id=order["id"],
+            amount_minor=450,
+            ref_minor=600,
+            ref_currency="AUD",
+        )
+        for name, amount in (("Card", 300), ("Cable", 0), ("Case", None)):
+            item = await rows.add("items", name=name)
+            await rows.add("ownerships", item_id=item["id"])
+            await rows.add(
+                "acquisition_line_items",
+                line_id=line["id"],
+                item_id=item["id"],
+                allocated_minor=amount,
+            )
+
+    for filters in ({"entry": "parts"}, {"q": "Ca"}):
+        cable, card, case = await _items(http_client, **filters)
+        assert cable["cost"]["amount_minor"] == 0
+        assert card["cost"]["amount"] == "3.00" and card["cost"]["snapshot"]["amount"] == "4.00"
+        assert case["cost"]["amount"] is None and case["cost"]["reason"] == "unknown_share"
+        for item in (cable, card, case):
+            assert item["cost"] == (await _get(http_client, "/items/" + item["id"]))["cost"]
+
+    monkeypatch.setattr(visibility, "can_read_costs", lambda principal: False)
+    for filters in ({"entry": "parts"}, {"q": "Ca"}):
+        masked = await _items(http_client, **filters)
+        assert len(masked) == 3 and all("cost" not in row for row in masked)
+        assert str(order["id"]) not in str(masked) and str(line["id"]) not in str(masked)

@@ -13840,9 +13840,9 @@ CASES += [
         ),
         (
             "mask",
-            _ITEMS259,
-            "if visibility.can_read_costs(principal):",
-            "if True:",
+            _COSTS,
+            "if not visibility.can_read_costs(principal):",
+            "if False:",
             "test_item_cost_mask",
         ),
     )
@@ -13975,6 +13975,55 @@ CASES += [
             "has_more=len(found) > limit",
             "has_more=len(found) >= limit",
             "test_two_thousand_items_are_paged_in_sql",
+        ),
+    )
+]
+
+# Page-specific paths and the shared cost mask.
+CASES += [
+    ("list262-" + label, source, anchor, replacement, test, (f"tests/test_item_lists.py::{test}",))
+    for label, source, anchor, replacement, test in (
+        (
+            "path-order",
+            _TREE260,
+            ".order_by(path.c.depth)\n    )\n    for row",
+            ".order_by(path.c.depth.desc())\n    )\n    for row",
+            "test_path_and_inherited_place",
+        ),
+        (
+            "path-cycle",
+            _TREE260,
+            "if row.is_cycle:",
+            "if False:",
+            "test_path_cycle",
+        ),
+        (
+            "path-mask",
+            _TREE260,
+            "paths[row.start_id] = None",
+            "continue",
+            "test_path_and_inherited_place",
+        ),
+        (
+            "slot-mask",
+            _TREE260,
+            'slots.c.id.label("slot_id")',
+            'Installation.slot_id.label("slot_id")',
+            "test_path_and_inherited_place",
+        ),
+        (
+            "root-place",
+            ROOT / "app/services/item_lists.py",
+            "placements.get(root_id)",
+            "placements.get(item.id)",
+            "test_path_and_inherited_place",
+        ),
+        (
+            "cost-mask",
+            _COSTS,
+            "if not visibility.can_read_costs(principal):",
+            "if False:",
+            "test_list_cost_parity",
         ),
     )
 ]

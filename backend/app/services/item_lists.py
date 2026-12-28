@@ -16,7 +16,7 @@ from app.models import (
 from app.refusals import LIST_RULES
 from app.schemas.item_lists import Counts, Entry, Parts, Row
 from app.schemas.records import Page
-from app.services import visibility
+from app.services import costs, tree, visibility
 from app.services.records import _invalid, _missing
 from app.services.text import refuse_unstorable_text
 
@@ -87,16 +87,28 @@ async def _placements(session, principal, roots):
 async def _rows(session, principal, page):
     if not page:
         return []
-    placements = await _placements(session, principal, [item.id for item in page])
+    paths = await tree.parent_paths(session, principal, [i.id for i in page if i.form == "part"])
+    roots = {}
+    for item in page:
+        path = paths.get(item.id, [])
+        if path is not None:
+            roots[item.id] = path[-1].item_id if path else item.id
+    placements = await _placements(session, principal, set(roots.values()))
+    amounts = await costs.own_by_item(session, principal, page)
     rows = []
     for item in page:
-        place = placements.get(item.id)
+        root_id = roots.get(item.id)
+        place = placements.get(root_id)
         data = dict(item)
+        if item.id in amounts:
+            data["cost"] = amounts[item.id].model_dump()
         if data["asset_tag"] is None:
             del data["asset_tag"]
         rows.append(
             Row(
                 **data,
+                root_id=root_id,
+                path=paths.get(item.id, []),
                 place_id=place.id if place else None,
                 place_name=place.name if place else None,
                 position=place.position if place else None,
