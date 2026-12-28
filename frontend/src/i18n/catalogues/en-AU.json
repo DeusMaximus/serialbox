@@ -447,6 +447,9 @@
     "snapshotAt": "Converted when entered:",
     "snapshotElsewhere": "It is in {{currency}}, the reference currency then, so it isn’t shown as {{reference}}. A conversion entered above is in {{reference}} and replaces it.",
     "snapshotKept": "It is in {{currency}}, as it was entered.",
+    "snapshotStale": "The reference currency changed while this form was open, so the conversion typed in {{currency}} is set aside and won’t be sent:",
+    "snapshotStaleAgain": "Enter it again in {{currency}}, or leave it blank.",
+    "snapshotStaleNone": "No conversion is offered now.",
     "conversion": {
       "offered": "Each line can carry what it came to in {{currency}}, your reference currency.",
       "same": "This receipt is in {{currency}}, the reference currency, so there is nothing to convert.",
@@ -468,15 +471,14 @@
     "sellersAreSuppliers": "Sellers and marketplaces are chosen from Suppliers. Add one there first if it isn’t listed:",
     "record": "Record order",
     "fixBelow": "Some of the order needs attention: see the messages above.",
-    "uncertainCreate": "No answer came back, so the order may or may not have been recorded. Look in Orders before you record it again:",
+    "uncertainCreate": "No answer came back, so the order may or may not have been recorded, and this form won’t send it again: a second copy would be a second order. Look in Orders, and if it isn’t there once the request has had time to arrive, record it from a new form:",
     "uncertainAppend": {
       "checking": "No answer came back. Reading the receipt again to see whether the lines were added…",
-      "absent": "No answer came back, and the receipt doesn’t have the new lines yet. The request may still be on its way: check again in a moment. Sending them again before it arrives would add them twice.",
+      "absent": "No answer came back, and the receipt doesn’t have the new lines yet. The request may still be on its way, so this form won’t send them again: that could add them twice. Check again in a moment, or open the receipt:",
       "changed": "No answer came back, and the receipt has changed since this form opened, so it can’t be told whether the lines were added. Open the receipt and check before adding anything again:"
     },
     "openReceipt": "Open the receipt",
     "checkAgain": "Check again",
-    "sendAgain": "Send them again",
     "unknown": "Unknown",
     "lineAmountUnknown": "The receipt line’s amount wasn’t recorded.",
     "shareWhy": {

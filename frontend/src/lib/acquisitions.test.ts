@@ -6,6 +6,11 @@ import {
   acquiredBody,
   appendOutcome,
   asShown,
+  itemsToRead,
+  lineBody,
+  liveSnapshot,
+  snapshotTyped,
+  staleSnapshot,
   conversion,
   costState,
   lineEditDraft,
@@ -115,7 +120,7 @@ describe("a new receipt", () => {
   });
 
   it("sends a conversion only where one is offered, in the reference currency", () => {
-    const lines = [{ ...newLine("shipping"), amount: "10", snapshot: "15.20" }];
+    const lines = [{ ...newLine("shipping"), amount: "10", snapshot: "15.20", snapshotIn: "AUD" }];
     expect(receiptBody(draft({ lines }), AUD).lines[0].snapshot).toEqual({ currency: "AUD", amount: "15.20" });
     expect(receiptBody(draft({ lines, currency: "AUD" }), AUD).lines[0]).not.toHaveProperty("snapshot");
     expect(receiptBody(draft({ lines }), { reference_currency: null, supported: false }).lines[0]).not.toHaveProperty(
@@ -184,11 +189,11 @@ describe("what a receipt needs before it is sent", () => {
 
   it("holds one untracked line, and a conversion to a known amount", () => {
     const errors = receiptErrors(
-      draft({ lines: [{ ...newLine("untracked"), amount: "1" }, { ...newLine("untracked"), amount: "2" }, { ...newLine("coverage"), snapshot: "3" }] }),
+      draft({ lines: [{ ...newLine("untracked"), amount: "1" }, { ...newLine("untracked"), amount: "2" }, { ...newLine("coverage"), snapshot: "3", snapshotIn: "AUD" }] }),
       AUD,
     );
     expect(errors).toMatchObject({ "lines.1.kind": "untrackedTwice", "lines.2.snapshot": "snapshotWithoutAmount" });
-    expect(receiptErrors(draft({ lines: [{ ...newLine("shipping"), amount: "0", snapshot: "1" }] }), AUD)).toMatchObject({
+    expect(receiptErrors(draft({ lines: [{ ...newLine("shipping"), amount: "0", snapshot: "1", snapshotIn: "AUD" }] }), AUD)).toMatchObject({
       "lines.0.snapshot": "snapshotZero",
     });
   });
@@ -303,7 +308,7 @@ describe("correcting a line", () => {
     const cleared = planLineEdit(converted, { ...lineEditDraft(converted), amount: "11", snapshot: "" }, new Set(["amount"]), to);
     expect(cleared.snapshotCleared).toBe(true);
     expect(cleared.body).toEqual({ lines: [{ id: "line-1", amount: "11" }] });
-    const again = planLineEdit(converted, { ...lineEditDraft(converted), amount: "11", snapshot: "16.50" }, new Set(["amount", "snapshot"]), to);
+    const again = planLineEdit(converted, { ...lineEditDraft(converted), amount: "11", snapshot: "16.50", snapshotIn: "AUD" }, new Set(["amount", "snapshot"]), to);
     expect(again.body).toEqual({ lines: [{ id: "line-1", amount: "11", snapshot: { currency: "AUD", amount: "16.50" } }] });
     expect(again.snapshotCleared).toBe(false);
   });
@@ -315,9 +320,9 @@ describe("correcting a line", () => {
   it("never puts a snapshot under a currency it is not in (rule 7)", () => {
     expect(lineEditDraft(inAud).snapshot).toBe("");
     // Focused, typed into and put back to what it showed: nothing is sent.
-    expect(planLineEdit(inAud, { ...lineEditDraft(inAud), snapshot: "" }, new Set(["snapshot"]), gbp).body).toEqual({});
+    expect(planLineEdit(inAud, { ...lineEditDraft(inAud), snapshot: "", snapshotIn: "GBP" }, new Set(["snapshot"]), gbp).body).toEqual({});
     // A conversion into today's reference currency replaces the old one: a correction.
-    const replaced = planLineEdit(inAud, { ...lineEditDraft(inAud), snapshot: "160" }, new Set(["snapshot"]), gbp);
+    const replaced = planLineEdit(inAud, { ...lineEditDraft(inAud), snapshot: "160", snapshotIn: "GBP" }, new Set(["snapshot"]), gbp);
     expect(replaced.body).toEqual({ lines: [{ id: "line-1", snapshot: { currency: "GBP", amount: "160" } }] });
     expect(replaced.corrections).toEqual(["snapshot"]);
   });
@@ -325,8 +330,8 @@ describe("correcting a line", () => {
   it("judges a snapshot in the reference currency against what the field showed", () => {
     const inGbp = line({ kind: "shipping", amount: "10", snapshot: { currency: "GBP", amount: "15", amount_minor: 1500 } });
     // The same figure written another way is no change.
-    expect(planLineEdit(inGbp, { ...lineEditDraft(inGbp), snapshot: "15.00" }, new Set(["snapshot"]), gbp).body).toEqual({});
-    const cleared = planLineEdit(inGbp, { ...lineEditDraft(inGbp), snapshot: "" }, new Set(["snapshot"]), gbp);
+    expect(planLineEdit(inGbp, { ...lineEditDraft(inGbp), snapshot: "15.00", snapshotIn: "GBP" }, new Set(["snapshot"]), gbp).body).toEqual({});
+    const cleared = planLineEdit(inGbp, { ...lineEditDraft(inGbp), snapshot: "", snapshotIn: "GBP" }, new Set(["snapshot"]), gbp);
     expect(cleared.body).toEqual({ lines: [{ id: "line-1", snapshot: null }] });
     expect(cleared.corrections).toEqual(["snapshot"]);
   });
@@ -372,6 +377,52 @@ describe("correcting a line", () => {
     expect(takesFundedItem(receipt, "s1", "i2")).toBe(true);
     expect(takesFundedItem(receipt, "s1", "i1")).toBe(false);
     expect(takesFundedItem(receipt, "s1", "i9")).toBe(false);
+  });
+});
+
+describe("a conversion belongs to the currency it was typed under", () => {
+  const aud = { offered: true, currency: "AUD" } as const;
+  const gbp = { offered: true, currency: "GBP" } as const;
+  const none = { offered: false, why: "none" } as const;
+  const typed = { ...newLine(), kind: "shipping" as const, amount: "10", snapshot: "15", snapshotIn: "AUD" };
+
+  it("is sent and shown only under the currency it was typed under", () => {
+    expect(liveSnapshot(typed, aud)).toBe("15");
+    expect(lineBody(typed, aud).snapshot).toEqual({ currency: "AUD", amount: "15" });
+    for (const to of [gbp, none]) {
+      expect(liveSnapshot(typed, to)).toBe("");
+      expect(lineBody(typed, to).snapshot).toBeUndefined();
+    }
+  });
+
+  it("says what was set aside, and only when something was", () => {
+    expect(staleSnapshot(typed, aud)).toBeNull();
+    expect(staleSnapshot(typed, gbp)).toEqual({ currency: "AUD", amount: "15" });
+    expect(staleSnapshot(typed, none)).toEqual({ currency: "AUD", amount: "15" });
+    expect(staleSnapshot({ ...typed, snapshot: " " }, gbp)).toBeNull();
+    expect(staleSnapshot({ ...typed, snapshotIn: null }, gbp)).toBeNull();
+  });
+
+  it("refuses nothing it won't send", () => {
+    const wrong = { ...typed, snapshot: "abc" };
+    expect(receiptErrors({ ...newReceipt(), currency: "USD", lines: [wrong] }, { reference_currency: "AUD", supported: true })).toHaveProperty(
+      "lines.0.snapshot",
+    );
+    expect(receiptErrors({ ...newReceipt(), currency: "USD", lines: [wrong] }, { reference_currency: "GBP", supported: true })).not.toHaveProperty(
+      "lines.0.snapshot",
+    );
+  });
+
+  it("counts a correction's conversion as typed only under today's currency", () => {
+    const draft = { ...lineEditDraft(line({ kind: "shipping", amount: "10" })), snapshot: "15", snapshotIn: "AUD" };
+    const changed = new Set(["snapshot"]);
+    expect(snapshotTyped(draft, changed, aud)).toBe(true);
+    expect(snapshotTyped(draft, changed, gbp)).toBe(false);
+    expect(snapshotTyped(draft, changed, none)).toBe(false);
+    expect(snapshotTyped(draft, new Set(), aud)).toBe(false);
+    const shipping = line({ kind: "shipping", amount: "10" });
+    expect(planLineEdit(shipping, draft, changed, aud).body).toEqual({ lines: [{ id: "line-1", snapshot: { currency: "AUD", amount: "15" } }] });
+    expect(planLineEdit(shipping, draft, changed, gbp).body).toEqual({});
   });
 });
 
@@ -429,6 +480,94 @@ describe("an append whose answer never came", () => {
     ["the item sent and one more", [shipped(), bought({ shares: [share("s9", "i1", null), share("s10", "i3", null)] })], "changed"],
   ])("reads back %s", (_, appended, expected) => {
     expect(appendOutcome(before, { lines: [...before.lines, ...appended] }, sentFully)).toBe(expected);
+  });
+});
+
+describe("what a read-back has to prove before it says saved", () => {
+  const before = { lines: [line({ id: "a", shares: [share("s0", "held")] })] };
+  type ReadItem = Pick<Item, "id" | "form" | "stage" | "name" | "serial" | "product_id">;
+  const drive: ReadItem = { id: "n1", form: "part", stage: "in_use", name: "Example intended drive", serial: "SN-1", product_id: null };
+  const readItems = (...list: ReadItem[]) => new Map(list.map((item) => [item.id, item]));
+  const newDrive: NewLine = {
+    kind: "item",
+    amount: "40",
+    shares: [{ new_item: { form: "part", stage: "in_use", name: "Example intended drive", serial: "SN-1" } }],
+  };
+  const arrived = (shares = [share("s1", "n1", "40.00")]) => line({ id: "c", kind: "item", amount: "40.00", shares });
+  const after = (appended: Line) => ({ lines: [...before.lines, appended] });
+
+  it("reads only the items the lines sent didn't name", () => {
+    const sent: NewLine[] = [{ kind: "item", amount: "40", shares: [{ item_id: "i1" }, { new_item: { form: "part", stage: "in_use" } }] }];
+    const appended = line({ id: "c", shares: [share("s1", "i1"), share("s2", "n1")] });
+    expect(itemsToRead(before, after(appended), sent)).toEqual(["n1"]);
+  });
+
+  it.each([
+    ["the new item as sent", readItems(drive), "saved"],
+    ["a different new item", readItems({ ...drive, name: "Example unrelated cable" }), "changed"],
+    ["another serial", readItems({ ...drive, serial: "SN-2" }), "changed"],
+    ["no serial", readItems({ ...drive, serial: null }), "changed"],
+    ["another form", readItems({ ...drive, form: "device" as never }), "changed"],
+    ["another stage", readItems({ ...drive, stage: "spare" }), "changed"],
+    ["a product nobody sent", readItems({ ...drive, product_id: "p1" }), "changed"],
+    ["an item that couldn't be read", readItems(), "changed"],
+  ])("a new item: %s", (_, items, expected) => {
+    expect(appendOutcome(before, after(arrived()), [newDrive], items)).toBe(expected);
+  });
+
+  it("never takes an item the receipt already held for the one it created", () => {
+    const held = { ...drive, id: "held" };
+    expect(appendOutcome(before, after(arrived([share("s1", "held", "40.00")])), [newDrive], readItems(held))).toBe("changed");
+  });
+
+  it("compares a product sent, and a name left out as none", () => {
+    const sent: NewLine[] = [{ kind: "item", amount: "40", shares: [{ new_item: { form: "part", stage: "in_use", product_id: "p1" } }] }];
+    const productOnly = { ...drive, name: null, serial: null, product_id: "p1" };
+    expect(appendOutcome(before, after(arrived()), sent, readItems(productOnly))).toBe("saved");
+    expect(appendOutcome(before, after(arrived()), sent, readItems({ ...productOnly, product_id: "p2" }))).toBe("changed");
+    expect(appendOutcome(before, after(arrived()), sent, readItems({ ...productOnly, name: "Example" }))).toBe("changed");
+  });
+
+  it("leaves a sole share's figure to the server: it fills it from the line", () => {
+    const filled = arrived([share("s1", "n1", "40.00")]);
+    const unfilled = arrived([share("s1", "n1", null)]);
+    expect(appendOutcome(before, after(filled), [newDrive], readItems(drive))).toBe("saved");
+    expect(appendOutcome(before, after(unfilled), [newDrive], readItems(drive))).toBe("saved");
+  });
+
+  const bundle: NewLine[] = [{ kind: "item", amount: "100", shares: [{ item_id: "i1", allocated: "60" }, { item_id: "i2" }] }];
+  it.each([
+    ["the figures sent, in the server's order", [share("s2", "i2", null), share("s1", "i1", "60.00")], "saved"],
+    ["another figure for the share typed", [share("s1", "i1", "70.00"), share("s2", "i2", null)], "changed"],
+    ["a figure for the share left blank", [share("s1", "i1", "60.00"), share("s2", "i2", "40.00")], "changed"],
+    ["the figures on the other items", [share("s1", "i1", null), share("s2", "i2", "60.00")], "changed"],
+    ["the typed share unknown", [share("s1", "i1", null), share("s2", "i2", null)], "changed"],
+  ])("a bundle: %s", (_, shares, expected) => {
+    expect(appendOutcome(before, after(line({ id: "c", kind: "item", amount: "100.00", shares })), bundle)).toBe(expected);
+  });
+
+  it("pairs new items one to one, whatever order the server returns them in", () => {
+    const cable = { ...drive, id: "n2", name: "Example cable", serial: null };
+    const sent: NewLine[] = [
+      {
+        kind: "item",
+        amount: "50",
+        shares: [
+          { new_item: { form: "part", stage: "in_use", name: "Example intended drive", serial: "SN-1" }, allocated: "30" },
+          { new_item: { form: "part", stage: "in_use", name: "Example cable" }, allocated: "20" },
+        ],
+      },
+    ];
+    const shares = [share("s1", "n2", "20.00"), share("s2", "n1", "30.00")];
+    const appended = line({ id: "c", kind: "item", amount: "50.00", shares });
+    expect(appendOutcome(before, after(appended), sent, readItems(drive, cable))).toBe("saved");
+    // The figures swapped between the two items: not what was sent.
+    const swapped = line({ id: "c", kind: "item", amount: "50.00", shares: [share("s1", "n2", "30.00"), share("s2", "n1", "20.00")] });
+    expect(appendOutcome(before, after(swapped), sent, readItems(drive, cable))).toBe("changed");
+    // Two shares of one item can't stand for two items sent alike.
+    const twins: NewLine[] = [{ kind: "item", amount: "50", shares: [{ new_item: { form: "part", stage: "in_use", name: "Example intended drive", serial: "SN-1" } }, { new_item: { form: "part", stage: "in_use", name: "Example intended drive", serial: "SN-1" } }] }];
+    const once = line({ id: "c", kind: "item", amount: "50.00", shares: [share("s1", "n1"), share("s2", "n1")] });
+    expect(appendOutcome(before, after(once), twins, readItems(drive))).toBe("changed");
   });
 });
 

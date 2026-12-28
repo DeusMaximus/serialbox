@@ -89,10 +89,11 @@ function ReceiptForm({
 
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (pending) return;
+    // After a POST whose answer never came, nothing on this page sends another:
+    // a receipt has no key the server could recognise a second copy by.
+    if (pending || unsure) return;
     setSubmitted(true);
     setFailure(null);
-    setUnsure(false);
     if (Object.keys(checks).length > 0) return;
     setPending(true);
     try {
@@ -236,9 +237,11 @@ function ReceiptForm({
       <ErrorBanner message={failure} />
       {submitted && Object.keys(checks).length > 0 && <ErrorBanner message={t("orders.fixBelow")} />}
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" pending={pending}>
-          {pending ? t("records.saving") : t("orders.record")}
-        </Button>
+        {!unsure && (
+          <Button type="submit" pending={pending}>
+            {pending ? t("records.saving") : t("orders.record")}
+          </Button>
+        )}
         <Link
           to="/orders"
           className="inline-flex items-center rounded-sm px-3 py-1.5 text-sm font-medium text-muted hover:bg-chip hover:text-text"

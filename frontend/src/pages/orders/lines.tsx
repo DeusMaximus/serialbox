@@ -3,21 +3,24 @@ import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useParams } from "react-router-dom";
 
-import { acquisitionKeys, acquisitions } from "../../api/client";
-import type { Acquisition, NewLine, Product, ReferenceCurrency } from "../../api/types";
+import { acquisitionKeys, acquisitions, itemKeys, items } from "../../api/client";
+import type { Acquisition, Item, NewLine, Product, ReferenceCurrency } from "../../api/types";
 import { ItemPicker } from "../../components/purchases/ItemPicker";
 import { useAcquisition, useItems } from "../../components/purchases/data";
-import { MoneyText, SnapshotText, UnknownAmount } from "../../components/purchases/Money";
+import { MoneyText, SnapshotText, StaleSnapshotNote, UnknownAmount } from "../../components/purchases/Money";
 import { ShareItem } from "../../components/purchases/ShareItem";
 import { lineKindLabel } from "../../components/purchases/text";
 import { Card, Field, Input, Textarea } from "../../components/ui";
 import {
   appendOutcome,
+  itemsToRead,
   conversion,
   lineBody,
   lineEditDraft,
   snapshotElsewhere,
   snapshotShown,
+  snapshotTyped,
+  staleSnapshot,
   linesErrors,
   newLine,
   planLineEdit,
@@ -91,7 +94,7 @@ function AddLinesForm({
   const [unsure, setUnsure] = useState<Unsure | null>(null);
   const [pending, setPending] = useState(false);
   const to = conversion(reference, receipt.currency);
-  const checks = linesErrors(lines, to.offered, "add_lines");
+  const checks = linesErrors(lines, to, "add_lines");
   // At most one untracked line on the whole receipt, counting what it has.
   if (receipt.lines.some((line) => line.kind === "untracked")) {
     lines.forEach((line, index) => {
@@ -103,8 +106,10 @@ function AddLinesForm({
   /** Reads the receipt back after a write with no answer. Lines that aren't
    *  there yet may still arrive: a request the gateway gave up on can still
    *  be waiting for the write gate, which a read doesn't take. So "absent" is
-   *  never "not added": it is read again on request, and sending again is the
-   *  person's choice, made with that said. */
+   *  never "not added": it is read again on request, and this form never
+   *  sends the lines a second time. An append has no key the server could
+   *  recognise a copy by, so a second send while the first is still on its
+   *  way adds them twice. */
   const readBack = async (sent: NewLine[]) => {
     setUnsure({ state: "checking", sent });
     try {
@@ -113,7 +118,16 @@ function AddLinesForm({
         queryFn: () => acquisitions.get(receipt.id),
         staleTime: 0,
       });
-      const outcome = appendOutcome(receipt, now, sent);
+      // A new item is proved by reading it: its attributes are not on the receipt.
+      const read = new Map<string, Item>();
+      for (const id of itemsToRead(receipt, now, sent)) {
+        try {
+          read.set(id, await queryClient.fetchQuery({ queryKey: itemKeys.one(id), queryFn: () => items.get(id), staleTime: 0 }));
+        } catch {
+          // Unread is unproved: the outcome below can't be `saved`.
+        }
+      }
+      const outcome = appendOutcome(receipt, now, sent, read);
       if (outcome === "saved") {
         await receiptSaved(queryClient, now);
         navigate(`/orders/${now.id}`);
@@ -128,13 +142,13 @@ function AddLinesForm({
 
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (pending || unsure?.state === "checking" || unsure?.state === "changed") return;
+    // Once a send has gone unanswered, this form sends nothing more.
+    if (pending || unsure) return;
     setSubmitted(true);
     setFailure(null);
     if (Object.keys(checks).length > 0) return;
     const sent = lines.map((line) => lineBody(line, to));
     setPending(true);
-    setUnsure(null);
     try {
       const saved = await acquisitions.update(receipt.id, { add_lines: sent });
       await receiptSaved(queryClient, saved);
@@ -178,26 +192,28 @@ function AddLinesForm({
       {unsure && (
         <div role="alert" className="rounded-sm border border-warning px-3 py-2 text-sm text-text">
           {t(`orders.uncertainAppend.${unsure.state}`)}{" "}
-          {unsure.state === "changed" && (
-            <Link to={`/orders/${receipt.id}`} className="text-accent hover:underline">
-              {t("orders.openReceipt")}
-            </Link>
-          )}
-          {unsure.state === "absent" && (
-            <button type="button" className="text-accent hover:underline" onClick={() => void readBack(unsure.sent)}>
-              {t("orders.checkAgain")}
-            </button>
+          {unsure.state !== "checking" && (
+            <span className="inline-flex flex-wrap gap-3">
+              {unsure.state === "absent" && (
+                <button
+                  type="button"
+                  className="text-accent hover:underline"
+                  onClick={() => void readBack(unsure.sent)}
+                >
+                  {t("orders.checkAgain")}
+                </button>
+              )}
+              <Link to={`/orders/${receipt.id}`} className="text-accent hover:underline">
+                {t("orders.openReceipt")}
+              </Link>
+            </span>
           )}
         </div>
       )}
       <ErrorBanner message={failure} />
       {submitted && Object.keys(checks).length > 0 && <ErrorBanner message={t("orders.fixBelow")} />}
-      {unsure?.state !== "changed" && (
-        <FormActions
-          pending={pending || unsure?.state === "checking"}
-          cancelTo={`/orders/${receipt.id}`}
-          saveLabel={unsure?.state === "absent" ? t("orders.sendAgain") : t("orders.addLines")}
-        />
+      {unsure === null && (
+        <FormActions pending={pending} cancelTo={`/orders/${receipt.id}`} saveLabel={t("orders.addLines")} />
       )}
     </form>
   );
@@ -352,19 +368,23 @@ function LineForm({
             >
               <Input
                 value={
-                  changed.has("snapshot") ? draft.snapshot : plan.snapshotCleared ? "" : snapshotShown(line, to)
+                  snapshotTyped(draft, changed, to) ? draft.snapshot : plan.snapshotCleared ? "" : snapshotShown(line, to)
                 }
                 inputMode="decimal"
                 autoComplete="off"
                 className="font-mono"
                 onChange={(event) => {
                   mark("snapshot");
-                  setDraft({ ...draft, snapshot: event.target.value });
+                  setDraft({ ...draft, snapshot: event.target.value, snapshotIn: to.currency });
                 }}
               />
             </Field>
           )}
         </div>
+        <StaleSnapshotNote
+          stale={changed.has("snapshot") && !snapshotTyped(draft, changed, to) ? staleSnapshot(draft, to) : null}
+          to={to}
+        />
         {elsewhere && (
           <p className="text-xs text-muted">
             <SnapshotText snapshot={elsewhere} />{" "}

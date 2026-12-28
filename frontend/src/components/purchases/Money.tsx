@@ -33,3 +33,22 @@ export function UnknownAmount({ why }: { why: string }) {
     </span>
   );
 }
+
+/** A conversion typed under a reference currency that has since changed: set
+ *  aside, said in the currency it was typed under, and never sent (rule 7). */
+export function StaleSnapshotNote({
+  stale,
+  to,
+}: {
+  stale: { currency: string; amount: string } | null;
+  to: { offered: true; currency: string } | { offered: false };
+}) {
+  const { t } = useTranslation();
+  if (!stale) return null;
+  return (
+    <p role="status" className="text-xs text-text" data-testid="stale-snapshot">
+      {t("orders.snapshotStale", { currency: stale.currency })} <MoneyText currency={stale.currency} amount={stale.amount} />.{" "}
+      {to.offered ? t("orders.snapshotStaleAgain", { currency: to.currency }) : t("orders.snapshotStaleNone")}
+    </p>
+  );
+}

@@ -3,12 +3,15 @@ import { useTranslation } from "react-i18next";
 
 import { ARRIVAL_STAGES, ITEM_FORMS, LINE_KINDS, type LineKind, type Product } from "../../api/types";
 import { ItemPicker } from "../../components/purchases/ItemPicker";
+import { StaleSnapshotNote } from "../../components/purchases/Money";
 import { formLabel, lineKindLabel, stageLabel } from "../../components/purchases/text";
 import { Button, Field, Input, Select } from "../../components/ui";
 import {
+  liveSnapshot,
   newLine,
   newShare,
   soleShare,
+  staleSnapshot,
   type Conversion,
   type DayDraft,
   type DraftErrors,
@@ -153,15 +156,16 @@ function LineFields({
             className="flex-[1_1_12rem] sm:max-w-64"
           >
             <Input
-              value={line.snapshot}
+              value={liveSnapshot(line, to)}
               inputMode="decimal"
               autoComplete="off"
               className="font-mono"
-              onChange={(event) => onChange({ ...line, snapshot: event.target.value })}
+              onChange={(event) => onChange({ ...line, snapshot: event.target.value, snapshotIn: to.currency })}
             />
           </Field>
         )}
       </div>
+      <StaleSnapshotNote stale={staleSnapshot(line, to)} to={to} />
       {line.kind === "item" && (
         <div className="space-y-2">
           <p className="text-xs font-medium text-muted">{t("orders.itemsOnLine")}</p>
