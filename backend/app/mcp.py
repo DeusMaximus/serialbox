@@ -1,9 +1,7 @@
 """MCP tools — thin wrappers over the same service layer the REST API uses
 (rule 16), so agents hit identical business logic without any duplicated rules.
 
-The starter template mounts the server with no domain tools (#2): `get_meta` is
-the one tool, enough to prove the mount, the bearer and the per-tool scope check
-end to end. Tools are hand-curated, never generated from OpenAPI (AGENTS.md →
+Tools are hand-curated, never generated from OpenAPI (AGENTS.md →
 Settled decisions), and each one declares its scope in
 `app/auth/registry.MCP_TOOL_SCOPES`, or the enumeration test fails.
 """
@@ -16,6 +14,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
+from uuid import UUID
 
 import mcp.types as mt
 from fastmcp import FastMCP
@@ -26,11 +25,16 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import __version__
+from app.auth.mcp_auth import ToolScopeMiddleware, current_tool_principal
 from app.db import session_scope
 from app.exceptions import DomainError
 from app.refusals import NOTHING, Declared, declared, schema_names, sentence
 from app.schemas.base import RequestModel
+from app.schemas.item_lists import Entry, Parts
+from app.schemas.records import Limit, Name, Offset
+from app.services import acquisitions, containment, item_lists, items
 from app.services.meta import instance_meta
+from app.services.read_snapshot import begin_read_snapshot
 
 mcp = FastMCP(
     "serialbox",
@@ -43,7 +47,8 @@ mcp = FastMCP(
     mask_error_details=True,
     instructions=(
         "Serialbox is a self-hosted inventory for personal and household technology. "
-        "This build has no inventory tools yet; get_meta reports the version."
+        "Use search to find items, get_item for details, get_system for installed parts "
+        "and get_acquisition for a purchase. Inventory tools are read-only."
     ),
 )
 
@@ -105,8 +110,6 @@ mcp.add_middleware(ArgumentRefusals())
 # `tools/call` resolves a principal — the verified bearer over HTTP, the pytest
 # seam in memory — and a tool whose declared scope it lacks is refused before
 # the wrapper runs. One middleware, not thirty checks.
-from app.auth.mcp_auth import ToolScopeMiddleware  # noqa: E402
-
 mcp.add_middleware(ToolScopeMiddleware(mcp))
 
 # Test-only modern-hold instrumentation (upstream #244): off unless the environment arms
@@ -306,3 +309,70 @@ async def get_meta() -> dict:
     serves. The same function serves REST's GET /meta, so the two surfaces cannot
     disagree."""
     return (await instance_meta()).model_dump(mode="json")
+
+
+@asynccontextmanager
+async def _read_session() -> AsyncIterator[AsyncSession]:
+    """As on REST, pin the snapshot before the first service read."""
+    async with _tool_session() as session:
+        await begin_read_snapshot(session)
+        yield session
+
+
+@mcp.tool
+async def get_item(record_id: str) -> dict:
+    """Read one item by UUID or current or retired asset tag, including its
+    location, assignee and own cost where visible."""
+    async with _read_session() as session:
+        item = await items.read(session, current_tool_principal(), record_id)
+        return item.model_dump(mode="json", exclude_unset=True)
+
+
+@mcp.tool
+async def search(
+    q: Name | None = None,
+    offset: Offset = 0,
+    limit: Limit = 50,
+    include_archived: bool = False,
+    section_id: UUID | None = None,
+    entry: Entry | None = None,
+    parts: Parts | None = None,
+    role: str | None = None,
+    all_sections: bool = False,
+) -> dict:
+    """Find items by literal substring of name, serial or current or retired tag,
+    ignoring case. Omit q to list. Defaults to Devices. Use all_sections with a
+    nonblank q and no entry or section_id. Only the parts entry takes parts
+    (default spare). Advance offset by limit while has_more is true."""
+    async with _read_session() as session:
+        page = await item_lists.page(
+            session,
+            current_tool_principal(),
+            q=q,
+            offset=offset,
+            limit=limit,
+            include_archived=include_archived,
+            section_id=section_id,
+            entry=entry,
+            parts=parts,
+            role=role,
+            all_sections=all_sections,
+        )
+        return page.model_dump(mode="json", exclude_unset=True)
+
+
+@mcp.tool
+async def get_system(record_id: str) -> list[dict]:
+    """Read the installation tree by item UUID or current or retired asset tag.
+    The starting item is at depth zero. Each part names its parent and slot."""
+    async with _read_session() as session:
+        nodes = await containment.composition(session, current_tool_principal(), record_id)
+        return [node.model_dump(mode="json") for node in nodes]
+
+
+@mcp.tool
+async def get_acquisition(record_id: UUID) -> dict:
+    """Read an acquisition by UUID, including its lines, amounts and item shares."""
+    async with _read_session() as session:
+        receipt = await acquisitions.read(session, current_tool_principal(), record_id)
+        return receipt.model_dump(mode="json")

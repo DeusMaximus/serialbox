@@ -16,7 +16,8 @@ the whole thing ships as Docker images run with Compose. MIT licensed.
 codebase: sign-in, tokens, the MCP endpoint, settings, every table in `docs/schema.md`,
 the packaged stack and CI. M0 is closed (2026-12-27). Reference records (#258),
 items with asset tags (#259), containment (#260), acquisitions (#261) and
-lists and search (#262) have a REST API.
+lists and search (#262) have a REST API. MCP reads items, search results,
+installation trees and acquisitions (#266).
 M1 builds the inventory in four slices (`docs/m1.md`), and the first slice, M1a, is the first alpha.
 The repository is public and has no release.
 
@@ -847,6 +848,8 @@ don't design around it.
   ID is, resolved within the caller's tenant. (brief → *MCP interface*.)
   Tags and their prefix use printable ASCII. Compare through the ledger, including
   for a case-only edit, which preserves the original spelling (#259).
+  Inventory reads take flat arguments. Pass `current_tool_principal()` to
+  the same service as REST inside `_read_session()` (#266).
 - **Scheduled backups of the database and attachments are part of the product,** with
   a documented, tested restore. A sibling project had only a manual download, was
   never actually backed up, and was lost with a failed drive. (brief → *Deployment
@@ -978,7 +981,7 @@ backend/
                        #   audit (security events), audit log, tenant settings, instance
                        #   settings, write gate, read snapshot, text, records, visibility
     routers/           # REST endpoints, thin over services
-    mcp.py             # MCP tools, thin over services (get_meta only, for now)
+    mcp.py             # MCP metadata and inventory reads, thin over services
     mcp_transport.py   # the MCP transport's JSON-RPC errors, rebuilt by the refusal policy
     refusals.py        # what a refusal may say and what the server keeps of it (rule 20)
     log_hygiene.py     # what a log record may keep: access lines, library diagnostics
