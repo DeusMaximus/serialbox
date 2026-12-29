@@ -150,6 +150,14 @@ reviewer that changes nothing may symlink `backend/.venv` from another checkout 
 `UV_NO_SYNC=1`), but anything that runs e2e needs its own `npm ci`. When the session
 ends, drop its databases and remove its worktree.
 
+**Drop a database by its exact name, never by a prefix or a pattern.** A reviewer's `N`
+that began with the worker's (`26r1` beside `26`) lost its database mid-round to the
+worker's cleanup by prefix. So a reviewer's `N` also shares no prefix with any worker's:
+`rev264b` for round 2 on #264, not `264r2`. List what the session created
+(`serialbox_test_$N`, `serialbox_e2e_$N`, and `serialbox_e2e_${N}_first_claim` when the
+first-claim spec ran), drop each by name, and name them in the final message. The dev
+database (`POSTGRES_DB`) is never a lane's to migrate, run against or drop.
+
 ---
 
 ## Writing a regression test
@@ -752,6 +760,13 @@ The call is the `briefed-review` label on the issue, set at triage, or added onc
 work turns out bigger than it looked (`orchestration.md` → "A ready issue", and step 7
 of its loop). State the call and the reason in the hand-off entry.
 
+**For M1's feature work, the label is for what can damage recorded data** (the owner,
+2026-12-27): containment and moves, deletion and corrections, money, cost and lineage,
+the write gate, a changeset's confirm, and a migration. Other feature work in M1's
+slices rides on the automatic reviews, and gets a briefed round only when the Codex
+connector's second pass also finds something (below). `orchestration.md` → "A ready
+issue" holds the list, and the fuller one that decides for work outside M1's slices.
+
 ### Which reviewer
 
 **Every PR gets the automatic GitHub reviews. A PR whose issue carries
@@ -820,9 +835,19 @@ of its loop). State the call and the reason in the hand-off entry.
       TLS connections the author had not, against a Postgres of its own. Found by nothing
       else: a guard that keeps tests off the configured database, held by no test; then that
       the tests written for it fail falsely when that database's name is unusual (#248).
+    - PR #285 (#264, the Devices screens), two rounds, 2026-12-29: NO-GO on one P2 with
+      two P3s, then GO with three P3s. Found by nothing else: a tag settings control
+      that was edited and put back, then re-sent after another writer had moved it. The
+      fix redefined the form's draft, and round 2 found two smaller orderings in the same
+      draft and said they were one gap, wanting one model of the form's transitions
+      and not another patch. It replayed round 1's findings against a running API,
+      re-measured both negative controls, killed 12 mutants of its own and drove the
+      screens in a browser. It did not see the later merge with `main`.
   - **Claude Opus 5.5, high (the implementer's rule-by-rule check of a design),
     2026-11-21:** PR #6, at `1dc04d2`: two P2s and eleven P3s, none declined by the
     author. It tested rows in a database of its own.
+  - **Claude Opus 5.6, high,** has held both Opus seats since 2026-12-29 and has no
+    briefed round on record yet. Add its first here.
   - **Claude Opus 5.5, high (briefed rounds on GPT-6.3 Astra's PRs), 2026-12-14:**
     - PR #233 (#177), round 1: GO with three P3s. It ran the negative control, the
       race tests five times over and two mutants of its own, both of which survived
@@ -842,6 +867,8 @@ of its loop). State the call and the reason in the hand-off entry.
       backends just before COMMIT. Found by nothing else: an acceptance line the author had reported
       as met and was not (a password byte and a stored character printed by an encoding
       error), and a committed rebind that reported nothing.
+    - PR #280 (#278, receipt repairs), round 1, 2026-12-28: GO with four P3s, all lines
+      on the backlog issue.
   - **The Codex connector, 2026-11-21:** on code with tests it converged: three
     passes on PR #7 and four on PR #12, the last clean each time. On PR #6, a design,
     it made eleven passes and found something in seven, each in the place the last fix
@@ -917,7 +944,7 @@ bullets, which is where the findings come from. The reasons for the fixed parts:
 2. **Reproduce each finding at the reviewed head** before touching anything. Then fix
    it, then re-verify by mutating, not by reading.
 3. **Answer each finding** in the reviewer's numbering, and say what was done: fixed
-   at `<sha>`, filed as #N, or declined with the reason. When a finding is right about
+   at `<sha>`, a line on the backlog issue, filed as #N, or declined with the reason. When a finding is right about
    the defect and wrong about the remedy, say both halves.
 4. **Triage severity by real exposure, not by the bug's shape.** An unreleased project
    is a legitimate input to a P-level. Say so, rather than rating a shape.
@@ -929,11 +956,14 @@ bullets, which is where the findings come from. The reasons for the fixed parts:
 7. **A P3 alone isn't a NO-GO.** A reviewer whose every finding is a P3 and whose
    verdict is NO-GO must say, in each finding, why it can't merge and be fixed later in
    a separate issue, with a reason specific to this merge. Without that, the verdict is
-   GO and the P3s are follow-ups to file. Whether a justification holds is the owner's
-   call, not the author's, and a P3 the author can fix cheaply can still be fixed
-   before the merge.
-8. **File the siblings a review turns up** as issues of their own. Don't fold them in
-   unless they share the root cause and the branch says so.
+   GO and each P3 becomes a line on the rolling backlog issue (`AGENTS.md` → Workflow,
+   "Hardening is a backlog"), with the PR and the round it came from. Whether a
+   justification holds is the owner's call, not the author's, and a P3 the author can
+   fix cheaply can still be fixed before the merge, which moves the head and repeats
+   the round.
+8. **Record the siblings a review turns up** as lines on the backlog issue too. One
+   that loses or misstates recorded data is proposed to the owner as an issue of its
+   own. Don't fold a sibling in unless it shares the root cause and the branch says so.
 9. **Update the coverage record** in the PR body: what this round checked and at
    which head, what it opened, and what stays explicitly untested. The next reviewer
    reads it before the reply.
