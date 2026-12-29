@@ -124,7 +124,15 @@ export function ItemFormPage({ editing }: { editing: boolean }) {
           <p className="text-sm text-muted">{t("common.loading")}</p>
         )
       ) : (
-        <ItemForm_ item={editing ? (item.data ?? null) : null} form={form} choices={choices.ready!} />
+        // One form per record and kind: moving to another (Back, a link) starts a
+        // new form, and a save still on its way from the old one takes nobody
+        // anywhere (`useNavigateWhileShown`).
+        <ItemForm_
+          key={editing ? id : `new-${form}`}
+          item={editing ? (item.data ?? null) : null}
+          form={form}
+          choices={choices.ready!}
+        />
       )}
     </div>
   );
