@@ -163,6 +163,12 @@ function ItemForm_({ item: opened, form: requestedForm, choices }: { item: ItemD
   const [unknown, setUnknown] = useState(false);
   const [nameChange, setNameChange] = useState<NameChange | null>(null);
   const [nameChangeError, setNameChangeError] = useState<string | undefined>();
+  // Whether the person chose the category: they changed the category control
+  // themselves on this form, to a category or to "No category". Until then a
+  // new item's category follows its product's default (none without a product
+  // or a default). An edit never follows a default: the server applies one
+  // only on a create, so an edit's category is the item's until changed.
+  const [categoryChosen, setCategoryChosen] = useState(false);
   const [purchase, setPurchase] = useState<DayDraft>(() =>
     item ? dayDraft(dayOf(item.original_purchase_on, item.original_purchase_on_latest, item.original_purchase_precision)) : NO_DAY,
   );
@@ -388,11 +394,12 @@ function ItemForm_({ item: opened, form: requestedForm, choices }: { item: ItemD
                   {...track(
                     register("product_id", {
                       // A new item takes its product's default category unless the
-                      // person chose one. It is filled in here, so what is shown is
-                      // what is sent: the category is always sent on a create, null
-                      // for none, and the server never fills in one the form hid.
+                      // person chose one (`categoryChosen`). It is filled in here, so
+                      // what is shown is what is sent: the category is always sent on
+                      // a create, null for none, and the server never fills in one the
+                      // form hid.
                       onChange: (event: { target: { value: string } }) => {
-                        if (item || formState.dirtyFields.category_id) return;
+                        if (item || categoryChosen) return;
                         const product = choices.products.find((row) => row.id === event.target.value);
                         const fallback = product?.default_category_id ?? "";
                         setValue("category_id", choices.categories.some((row) => row.id === fallback) ? fallback : "");
@@ -449,7 +456,7 @@ function ItemForm_({ item: opened, form: requestedForm, choices }: { item: ItemD
           </div>
           {choices.categories.length > 0 && (
             <Field label={t("devices.facts.category")}>
-              <Select {...track(register("category_id"))}>
+              <Select {...track(register("category_id", { onChange: () => setCategoryChosen(true) }))}>
                 <option value="">{t("devices.noCategory")}</option>
                 {choices.categories.map((category) => (
                   <option key={category.id} value={category.id}>

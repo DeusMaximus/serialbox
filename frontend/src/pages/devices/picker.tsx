@@ -75,9 +75,10 @@ export function ItemSearchPicker({
         {sent !== "" &&
           (pages.isLoading ? (
             <p className="text-xs text-muted">{t("common.loading")}</p>
-          ) : pages.error ? (
+          ) : pages.error && !pages.data ? (
+            // The first page failed: there is nothing to show beside it.
             <p className="text-xs text-danger">{t("devices.picker.failed")}</p>
-          ) : found.length === 0 && !pages.hasNextPage ? (
+          ) : found.length === 0 && !pages.hasNextPage && !pages.isFetchNextPageError ? (
             <p className="text-xs text-muted">{t("devices.picker.none")}</p>
           ) : (
             <div className="space-y-1.5">
@@ -103,6 +104,9 @@ export function ItemSearchPicker({
                   );
                 })}
               </ul>
+              {/* A later page that failed is said beside what was read, and
+                  "Show more" stays to try it again. */}
+              {pages.isFetchNextPageError && <p className="text-xs text-danger">{t("devices.picker.failed")}</p>}
               {pages.hasNextPage && (
                 <Button type="button" variant="secondary" pending={pages.isFetchingNextPage} onClick={() => void pages.fetchNextPage()}>
                   {t("devices.list.more")}

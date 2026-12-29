@@ -663,3 +663,121 @@ test("a tag settings save answered under a newer edit says the newer edit isn't 
     await api.dispose();
   }
 });
+
+test("a category the person chose is kept when the product changes; one they never touched follows it", async ({ page }) => {
+  const stamp = Date.now();
+  const api = await apiContext();
+  const storage = await post(api, "/categories", { name: `E2E Storage ${stamp}` });
+  const memory = await post(api, "/categories", { name: `E2E Memory ${stamp}` });
+  const ssd = await post(api, "/products", { name: `E2E Example SSD ${stamp}`, default_category_id: storage.id });
+  const dimm = await post(api, "/products", { name: `E2E Example DIMM ${stamp}`, default_category_id: memory.id });
+  const plain = await post(api, "/products", { name: `E2E Example bracket ${stamp}` });
+  const existing = await post(api, "/items", { form: "part", stage: "in_hand", name: `E2E loose part ${stamp}` });
+  try {
+    const product = () => page.getByLabel(label("Product"));
+    const category = () => page.getByLabel(label("Category"));
+    const open = async () => {
+      await page.goto("/items/new?form=part");
+      await expect(page.getByRole("heading", { level: 1, name: "Add an item" })).toBeVisible();
+    };
+
+    // Never touched: the category follows each product, and none without one.
+    await open();
+    await product().selectOption({ label: ssd.name });
+    await expect(category()).toHaveValue(storage.id);
+    await product().selectOption({ label: dimm.name });
+    await expect(category()).toHaveValue(memory.id);
+    await product().selectOption({ label: plain.name });
+    await expect(category()).toHaveValue("");
+    await product().selectOption({ label: dimm.name });
+    await expect(category()).toHaveValue(memory.id);
+    await product().selectOption({ label: "No product" });
+    await expect(category()).toHaveValue("");
+
+    // Chosen as "No category" after a default was filled in: kept through a
+    // change of product, and sent as none (Greptile's sequence).
+    await open();
+    await page.getByLabel(label("Name")).fill(`E2E chosen none ${stamp}`);
+    await product().selectOption({ label: ssd.name });
+    await category().selectOption({ label: "No category" });
+    await product().selectOption({ label: dimm.name });
+    await expect(category()).toHaveValue("");
+    const none = page.waitForRequest((request) => request.method() === "POST" && new URL(request.url()).pathname.endsWith("/items"));
+    await page.getByRole("button", { name: "Add an item" }).click();
+    expect((await none).postDataJSON()).toMatchObject({ product_id: dimm.id, category_id: null });
+    await expect(page.getByRole("heading", { level: 1, name: `E2E chosen none ${stamp}` })).toBeVisible();
+    expect((await (await api.get(`/items/${page.url().split("/items/")[1]}`)).json()).category_id).toBeNull();
+
+    // Chosen as a category: kept through a change of product and a cleared product.
+    await open();
+    await category().selectOption({ label: storage.name });
+    await product().selectOption({ label: dimm.name });
+    await expect(category()).toHaveValue(storage.id);
+    await product().selectOption({ label: "No product" });
+    await expect(category()).toHaveValue(storage.id);
+
+    // An edit never follows a default: the item's category stays, and is not sent.
+    await page.goto(`/items/${existing.id}/edit`);
+    await expect(page.getByRole("heading", { level: 1, name: "Edit item" })).toBeVisible();
+    await product().selectOption({ label: ssd.name });
+    await expect(category()).toHaveValue("");
+    const edited = page.waitForRequest((request) => request.method() === "PATCH");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    expect((await edited).postDataJSON()).toEqual({ product_id: ssd.id });
+  } finally {
+    for (const row of [ssd, dimm, plain]) await api.patch(`/products/${row.id}`, { data: { archived: true } });
+    for (const row of [storage, memory]) await api.patch(`/categories/${row.id}`, { data: { archived: true } });
+    await api.dispose();
+  }
+});
+
+test("a later page of a picker's search that fails keeps what was read, and can be tried again", async ({ page }) => {
+  const stamp = `${Date.now()} retry`;
+  const api = await apiContext();
+  const loose = await post(api, "/items", { form: "part", stage: "in_hand", name: `E2E loose part ${stamp}` });
+  try {
+    const probe = `zz-retry-probe-${Date.now()}`;
+    const fake = (id: string, name: string) => ({
+      id,
+      section_id: loose.section_id,
+      form: "part",
+      role: null,
+      name,
+      serial: null,
+      product_id: null,
+      product_name: null,
+      stage: "in_hand",
+      disposition: null,
+      path: [],
+      root_id: id,
+      place_id: null,
+      place_name: null,
+      position: null,
+    });
+    let failing = true;
+    await page.route("**/api/items?*", async (route) => {
+      const url = new URL(route.request().url());
+      if (url.searchParams.get("q") !== probe) return route.fallback();
+      const offset = Number(url.searchParams.get("offset") ?? "0");
+      const limit = Number(url.searchParams.get("limit") ?? "50");
+      if (offset > 0 && failing) return route.fulfill({ status: 500, json: { detail: "unavailable" } });
+      const items = offset === 0 ? [fake("00000000-0000-4000-8000-000000000011", "E2E page one")] : [fake("00000000-0000-4000-8000-000000000012", "E2E page two")];
+      await route.fulfill({ json: { items, offset, limit, has_more: offset === 0 } });
+    });
+    await page.goto(`/items/${loose.id}`);
+    await page.getByTestId("installation").getByRole("button", { name: "Install it" }).click();
+    const install = page.getByTestId("install-form");
+    await install.getByLabel(label("Or into another item")).fill(probe);
+    await expect(install.getByRole("button", { name: /^E2E page one/ })).toBeVisible();
+    await install.getByRole("button", { name: "Show more" }).click();
+    await expect(install.getByText("The search couldn't be read. Try again.")).toBeVisible();
+    await expect(install.getByRole("button", { name: /^E2E page one/ })).toBeVisible();
+    failing = false;
+    await install.getByRole("button", { name: "Show more" }).click();
+    await expect(install.getByRole("button", { name: /^E2E page two/ })).toBeVisible();
+    await expect(install.getByText("The search couldn't be read. Try again.")).toHaveCount(0);
+    await expect(install.getByRole("button", { name: /^E2E page one/ })).toBeVisible();
+  } finally {
+    await api.dispose();
+  }
+});
