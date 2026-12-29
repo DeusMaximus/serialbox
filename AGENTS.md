@@ -16,7 +16,8 @@ the whole thing ships as Docker images run with Compose. MIT licensed.
 codebase: sign-in, tokens, the MCP endpoint, settings, every table in `docs/schema.md`,
 the packaged stack and CI. M0 is closed (2026-12-27). Reference records (#258),
 items with asset tags (#259), containment (#260), acquisitions (#261) and
-lists and search (#262) have a REST API.
+lists and search (#262) have a REST API. MCP reads items, search results,
+installation trees and acquisitions (#266).
 M1 builds the inventory in four slices (`docs/m1.md`), and the first slice, M1a, is the first alpha.
 The repository is public and has no release.
 
@@ -150,7 +151,10 @@ mechanism.
    that happened to the hardware.
 5. **Every event has two dates:** when it happened (`occurred_at`: exact,
    approximate or unknown) and when it was recorded. Backdating is a normal
-   operation, not an edit. (brief → *Rules*, 5.)
+   operation, not an edit. Read event dates through `operations.Dates.take`,
+   including amendments to an installation. An exact day or a range's later
+   end may be at most one day ahead of the server's UTC date, the same limit
+   as verification (`operations.latest_event_day`, #277). (brief → *Rules*, 5.)
    *Prevents:* a backdated event losing when it was entered; invented precision for
    "late 2025".
 6. **Unknown is not zero.** An unknown cost isn't 0, unknown coverage isn't
@@ -847,6 +851,8 @@ don't design around it.
   ID is, resolved within the caller's tenant. (brief → *MCP interface*.)
   Tags and their prefix use printable ASCII. Compare through the ledger, including
   for a case-only edit, which preserves the original spelling (#259).
+  Inventory reads take flat arguments. Pass `current_tool_principal()` to
+  the same service as REST inside `_read_session()` (#266).
 - **Scheduled backups of the database and attachments are part of the product,** with
   a documented, tested restore. A sibling project had only a manual download, was
   never actually backed up, and was lost with a failed drive. (brief → *Deployment
@@ -978,7 +984,7 @@ backend/
                        #   audit (security events), audit log, tenant settings, instance
                        #   settings, write gate, read snapshot, text, records, visibility
     routers/           # REST endpoints, thin over services
-    mcp.py             # MCP tools, thin over services (get_meta only, for now)
+    mcp.py             # MCP metadata and inventory reads, thin over services
     mcp_transport.py   # the MCP transport's JSON-RPC errors, rebuilt by the refusal policy
     refusals.py        # what a refusal may say and what the server keeps of it (rule 20)
     log_hygiene.py     # what a log record may keep: access lines, library diagnostics
@@ -1076,7 +1082,7 @@ docs/design.md         # the UI direction: principles, visual language, shell, s
   ```markdown
   **Claude (Anthropic) — response to the Codex review, at head `9d751ca`.**
   …
-  — **Claude Opus 5.5 (Anthropic)**, via Claude Code
+  — **Claude Opus 5.6 (Anthropic)**, via Claude Code
   ```
 
   Docs carry no attribution line: `README.md`, `docs/*`, `AGENTS.md`, `.agents/*` and
@@ -1085,7 +1091,7 @@ docs/design.md         # the UI direction: principles, visual language, shell, s
   number in parentheses: `An expansion re-attaches in one transaction (#41)`.
   Bookkeeping commits start `docs: hand-off — …`. A commit an agent wrote ends with a
   `Co-Authored-By:` trailer naming the model, such as
-  `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. A PR body written through
+  `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`. A PR body written through
   Claude Code ends with its "Generated with Claude Code" line, after the sign-off.
 - **`Closes #A, closes #B`:** one closing verb per reference, because GitHub binds
   only the first otherwise. A closing verb beside an issue closes it whatever the

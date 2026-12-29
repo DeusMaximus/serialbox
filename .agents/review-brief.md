@@ -206,7 +206,7 @@ stashes, worktrees, ports, databases, temp directories. If the round finds somet
 real, the record still has to reach the PR: fix it, and note the pre-review and its
 finding in the PR body's coverage record.
 
-**Claude Code (Opus or Fable),** for a PR GPT-6.3 Astra wrote (Opus 5.5, high: the
+**Claude Code (Opus or Fable),** for a PR GPT-6.3 Astra wrote (Opus 5.6, high: the
 roster's seat) and for one the refusal fallback model wrote part of
 (`orchestration.md` → "When a model refuses"). Then the author is from the Codex
 reviewer's family, and a Claude model that didn't write the PR reviews it instead.
@@ -214,7 +214,7 @@ Say in the brief which model wrote which commits.
 
 ```
 **Claude (Anthropic) — independent review of PR #‹N›, at head `‹sha›`.**
-— **Claude ‹Opus 5.5 / Fable 5.2› (Anthropic)**, via Claude Code
+— **Claude ‹Opus 5.6 / Fable 5.2› (Anthropic)**, via Claude Code
 ```
 
 ---

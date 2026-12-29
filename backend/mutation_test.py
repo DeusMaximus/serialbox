@@ -13678,56 +13678,80 @@ CASES += [
 
 # Last verified (#273): the future bound and the null no-op, broken separately.
 CASES += [
-    ("item273-" + label, _ITEMS259, anchor, replacement, test, (f"tests/test_items.py::{test}",))
-    for label, anchor, replacement, test in (
+    ("item273-" + label, source, anchor, replacement, test, (f"tests/test_items.py::{test}",))
+    for label, source, anchor, replacement, test in (
         (
             "future-unchecked",
-            "and day > _latest_verification():",
+            _ITEMS259,
+            "and day > latest_event_day():",
             "and False:",
             "test_verification_cannot_be_in_the_future",
         ),
         (
             "no-allowance",
+            _OP259,
             "+ timedelta(days=1)",
             "+ timedelta(days=0)",
             "test_verification_cannot_be_in_the_future",
         ),
         (
             "two-days",
+            _OP259,
             "+ timedelta(days=1)",
             "+ timedelta(days=2)",
             "test_verification_cannot_be_in_the_future",
         ),
         (
             "local-date",
+            _OP259,
             "_now().astimezone(UTC).date()",
             "_now().date()",
             "test_verification_cannot_be_in_the_future",
         ),
         (
             "post-unchecked",
+            _ITEMS259,
             "if day is not None and day != stored and",
             "if item is not None and day is not None and day != stored and",
             "test_verification_cannot_be_in_the_future",
         ),
         (
             "patch-unchecked",
+            _ITEMS259,
             "if day is not None and day != stored and",
             "if item is None and day is not None and day != stored and",
             "test_verification_cannot_be_in_the_future",
         ),
         (
             "repeat-refused",
+            _ITEMS259,
             "if day is not None and day != stored and",
             "if day is not None and",
             "test_verification_cannot_be_in_the_future",
         ),
         (
             "null-refused",
+            _ITEMS259,
             "(day is None and stored is not None)",
             "(day is None)",
             "test_null_verification_on_an_item_never_verified",
         ),
+    )
+]
+
+# Event dates (#277). Let an exact day through, then check only a range's first day.
+CASES += [
+    (
+        "event277-" + label,
+        _OP259,
+        "if end > limit:",
+        replacement,
+        "test_future_event_dates",
+        ("tests/test_items.py::test_future_event_dates",),
+    )
+    for label, replacement in (
+        ("exact", "if start != end and end > limit:"),
+        ("range", "if start > limit:"),
     )
 ]
 
@@ -14024,6 +14048,67 @@ CASES += [
             "if not visibility.can_read_costs(principal):",
             "if False:",
             "test_list_cost_parity",
+        ),
+    )
+]
+
+# #266: Each inventory read has its own scope and its own call into the service.
+CASES += [
+    (
+        f"mcp266-scope-{tool}",
+        _REGISTRY,
+        f'"{tool}": Scope.READ,',
+        f'"{tool}": Scope.WRITE,',
+        "test_every_read_tool_serves_a_read_grant",
+        ("tests/test_auth_tokens.py::test_every_read_tool_serves_a_read_grant",),
+    )
+    for tool in ("get_item", "search", "get_system", "get_acquisition")
+]
+
+CASES += [
+    ("mcp266-" + label, _MCP, anchor, replacement, test, (f"tests/test_mcp.py::{test}",))
+    for label, anchor, replacement, test in (
+        (
+            "item-mask",
+            'item.model_dump(mode="json", exclude_unset=True)',
+            'item.model_dump(mode="json")',
+            "test_masked_cost",
+        ),
+        (
+            "search-mask",
+            'page.model_dump(mode="json", exclude_unset=True)',
+            'page.model_dump(mode="json")',
+            "test_masked_cost",
+        ),
+        (
+            "search-tags",
+            "q=q,",
+            "q=None,",
+            "test_tenant_resolution",
+        ),
+        (
+            "search-parts",
+            "parts=parts,",
+            "parts=None,",
+            "test_search_filters",
+        ),
+        (
+            "tree-depth",
+            "for node in nodes]",
+            "for node in nodes if node.depth < 2]",
+            "test_inventory_parity",
+        ),
+        (
+            "acquisition-lines",
+            'receipt.model_dump(mode="json")',
+            'receipt.model_dump(mode="json", exclude={"lines"})',
+            "test_inventory_parity",
+        ),
+        (
+            "argument-bound",
+            "q: Name | None = None,",
+            "q: str | None = None,",
+            "test_argument_refusals",
         ),
     )
 ]

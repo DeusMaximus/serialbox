@@ -1,9 +1,8 @@
 """Reference record routes. Each collection has its own request and response models."""
 
-from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Request
 
 from app import models
 from app.auth.dependency import REQUEST_PRINCIPAL_ATTR
@@ -12,8 +11,6 @@ from app.schemas import records as schema
 from app.services import records
 
 router = APIRouter(tags=["references"])
-Offset = Annotated[int, Query(ge=0, le=2**31 - 1)]
-Limit = Annotated[int, Query(ge=1, le=100)]
 
 
 def _caller(request: Request):
@@ -33,8 +30,8 @@ def _collection(path, model, new, edit, response):
         async def list_records(
             request: Request,
             session: SessionDep,
-            offset: Offset = 0,
-            limit: Limit = 50,
+            offset: schema.Offset = 0,
+            limit: schema.Limit = 50,
             include_archived: bool = False,
         ):
             return await records.page(
@@ -72,8 +69,8 @@ _collection("/product-fields", models.Field, schema.NewField, None, schema.Produ
 async def list_slots(
     request: Request,
     session: SessionDep,
-    offset: Offset = 0,
-    limit: Limit = 50,
+    offset: schema.Offset = 0,
+    limit: schema.Limit = 50,
     include_archived: bool = False,
     product_id: UUID | None = None,
 ):

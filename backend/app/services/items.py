@@ -1,7 +1,5 @@
 """Item state and its history. The caller owns the transaction and audit operation."""
 
-from datetime import UTC, datetime, timedelta
-
 from app.models import (
     VOCABULARIES,
     Assignment,
@@ -18,21 +16,12 @@ from app.models import (
 from app.refusals import ITEM_RULES
 from app.schemas import items as schema
 from app.services import asset_tags, audit_log, costs, visibility
-from app.services.operations import Dates, Operation
+from app.services.operations import Dates, Operation, latest_event_day
 from app.services.records import _check_rename, _day, _invalid, _missing, _one
 from app.services.tree import copy_slots, root
 
 _SYSTEMS = {"device", "assembly"}
 _FACTS = ("manufactured", "original_purchase")
-
-
-def _now() -> datetime:
-    return datetime.now(UTC)
-
-
-def _latest_verification():
-    """The server's UTC date plus one day, for a person ahead of UTC (#273)."""
-    return _now().astimezone(UTC).date() + timedelta(days=1)
 
 
 async def resolve(session, principal, reference, *, field="id"):
@@ -154,7 +143,7 @@ def _details(payload, item=None):
         ):
             _invalid("last_verified_on", ITEM_RULES["last_verified_on"])
         # Repeating the stored day claims nothing new, whatever the clock says now.
-        if day is not None and day != stored and day > _latest_verification():
+        if day is not None and day != stored and day > latest_event_day():
             _invalid("last_verified_on", ITEM_RULES["last_verified_on_future"])
         values["last_verified_on"] = day
     if item is None:
