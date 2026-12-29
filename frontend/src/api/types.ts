@@ -381,7 +381,35 @@ export interface Cost {
   reason?: CostReason | null;
 }
 
-/** The fields of an item the receipt screens show. */
+/** The server's item stages, in its order. The last two archive an item and
+ *  are M1c's to reach; nothing here writes them. */
+export const ITEM_STAGES = [
+  "planned",
+  "ordered",
+  "in_transit",
+  "in_hand",
+  "building",
+  "in_service",
+  "retired",
+  "disposed",
+] as const;
+
+export type ItemStage = (typeof ITEM_STAGES)[number];
+
+/** The stages an item can be given here: the archived two are M1c's. */
+export const WRITABLE_STAGES = ["planned", "ordered", "in_transit", "in_hand", "building", "in_service"] as const;
+
+export const ITEM_CONDITIONS = ["working", "degraded", "failed", "unknown"] as const;
+
+export type ItemCondition = (typeof ITEM_CONDITIONS)[number];
+
+export const ITEM_DISPOSITIONS = ["sold", "given_away", "recycled", "lost", "returned_in_claim"] as const;
+
+/** An item as `GET /items/{id}` answers (`schemas/items.py` → `Item`). An
+ *  installed item reports its root's place and primary assignment; `root_id`
+ *  is its own id when it is loose. `asset_tag` is absent when the item has
+ *  none and its kind does not use tags, null when it has none and could.
+ *  `cost` is absent for a principal who may not see costs (rule 11). */
 export interface Item {
   id: string;
   form: ItemForm;
@@ -391,6 +419,238 @@ export interface Item {
   asset_tag?: string | null;
   product_id: string | null;
   cost?: Cost;
+  section_id?: string;
+  category_id?: string | null;
+  unit_count?: number;
+  disposition?: string | null;
+  condition?: string;
+  last_verified_on?: string | null;
+  original_purchase_on?: string | null;
+  original_purchase_on_latest?: string | null;
+  original_purchase_precision?: DatePrecision;
+  manufactured_on?: string | null;
+  manufactured_on_latest?: string | null;
+  manufactured_precision?: DatePrecision;
+  notes?: string | null;
+  owner_id?: string;
+  assignee_person_id?: string | null;
+  assignee_place_id?: string | null;
+  root_id?: string;
+  place_id?: string | null;
+  position?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+/** An item read whole: every field `GET /items/{id}` sends. */
+export type ItemDetail = Item & Required<Omit<Item, "asset_tag" | "cost">>;
+
+/** The facts an item create and an item edit share (`Details`). Dates are a
+ *  day, a range (`_latest`), or both null for unknown. */
+export interface ItemDetails {
+  category_id?: string | null;
+  product_id?: string | null;
+  name?: string | null;
+  serial?: string | null;
+  unit_count?: number;
+  stage?: string;
+  condition?: string;
+  last_verified_on?: string | null;
+  original_purchase_on?: string | null;
+  original_purchase_on_latest?: string | null;
+  manufactured_on?: string | null;
+  manufactured_on_latest?: string | null;
+  notes?: string | null;
+  /** Omitted: follow auto-increment on create, keep the tag on edit. Null:
+   *  no tag. */
+  asset_tag?: string | null;
+  place_id?: string | null;
+  position?: string | null;
+  occurred_at?: string | null;
+  occurred_at_latest?: string | null;
+}
+
+export interface ItemCreate extends ItemDetails {
+  form: ItemForm;
+  stage: string;
+  section_id?: string;
+  owner_id?: string;
+  assignee_person_id?: string;
+  assignee_place_id?: string;
+}
+
+export interface ItemEdit extends ItemDetails {
+  rename?: string;
+  reason?: string;
+}
+
+/** The menu's entries under Devices (#262): views of one table. */
+export const DEVICE_ENTRIES = ["systems", "phones_tablets", "parts", "accessories", "expansions"] as const;
+
+export type DeviceEntry = (typeof DEVICE_ENTRIES)[number];
+
+export type ItemCounts = Record<DeviceEntry, number>;
+
+export const PARTS_FILTERS = ["spare", "installed", "all"] as const;
+
+export type PartsFilter = (typeof PARTS_FILTERS)[number];
+
+export interface ItemListQuery {
+  offset?: number;
+  limit?: number;
+  include_archived?: boolean;
+  entry?: DeviceEntry;
+  parts?: PartsFilter;
+  q?: string;
+  all_sections?: boolean;
+}
+
+/** One step of an installed item's path, from its parent up to the root. */
+export interface PathStep {
+  item_id: string;
+  name: string | null;
+  slot_id: string | null;
+  slot: string | null;
+}
+
+/** A row of `GET /items` (`schemas/item_lists.py` → `Row`). A hidden parent
+ *  masks `path`, `root_id` and the placement with nulls; a loose item has an
+ *  empty path and is its own root. */
+export interface ItemRow {
+  id: string;
+  section_id: string;
+  form: ItemForm;
+  role: string | null;
+  name: string | null;
+  serial: string | null;
+  asset_tag?: string;
+  product_id: string | null;
+  product_name: string | null;
+  stage: string;
+  disposition: string | null;
+  cost?: Cost;
+  path: PathStep[] | null;
+  root_id: string | null;
+  place_id: string | null;
+  place_name: string | null;
+  position: string | null;
+}
+
+/** An item's own copy of a slot (#260). */
+export interface ItemSlot {
+  id: string;
+  product_slot_id: string | null;
+  name: string;
+  slot_type: string | null;
+  sort_order: number;
+}
+
+/** A row of `GET /items/{id}/tree`: flat, the requested item first at depth 0. */
+export interface TreeNode {
+  item_id: string;
+  name: string | null;
+  form: ItemForm;
+  parent_item_id: string | null;
+  installation_id: string | null;
+  slot_id: string | null;
+  slot: string | null;
+  purpose: string | null;
+  depth: number;
+}
+
+/** An installation as install, move and remove answer. */
+export interface Stay {
+  id: string;
+  item_id: string;
+  parent_item_id: string;
+  slot_id: string | null;
+  purpose: string | null;
+  opened_event_id: string;
+  opened_at: string | null;
+  opened_at_latest: string | null;
+  closed_event_id: string | null;
+  closed_at: string | null;
+  closed_at_latest: string | null;
+}
+
+export interface Occurrence {
+  occurred_at?: string | null;
+  occurred_at_latest?: string | null;
+}
+
+export interface Destination extends Occurrence {
+  parent_item_id: string;
+  slot_id?: string | null;
+  purpose?: string | null;
+}
+
+export interface Removal extends Occurrence {
+  place_id?: string | null;
+  position?: string | null;
+}
+
+/** `GET` and `PATCH /asset-tag-settings`. */
+export interface TagSettings {
+  asset_tag_auto: boolean;
+  asset_tag_digits: number;
+  asset_tag_next: number;
+  asset_tag_prefix: string;
+  asset_tags_systems: boolean;
+  asset_tags_parts: boolean;
+  asset_tags_accessories: boolean;
+  asset_tags_expansions: boolean;
+  sections: { section_id: string; asset_tags_in_use: boolean | null }[];
+}
+
+export type TagSettingsEdit = Partial<Omit<TagSettings, "sections">>;
+
+/** A link a history row names. A null id and name: the record is there and
+ *  the caller cannot see it (rule 11). */
+export interface ItemLink {
+  item_id: string | null;
+  name: string | null;
+  form: ItemForm | null;
+  asset_tag: string | null;
+  product: string | null;
+}
+
+export interface StayLink {
+  item_id: string | null;
+  name: string | null;
+  asset_tag: string | null;
+  product: string | null;
+  slot_id: string | null;
+  slot: string | null;
+}
+
+export interface PlaceLink {
+  place_id: string | null;
+  name: string | null;
+  position: string | null;
+}
+
+/** A row of `GET /items/{id}/events` (#264). */
+export interface HistoryEvent {
+  id: string;
+  type: string;
+  item: ItemLink;
+  occurred_at: string | null;
+  occurred_at_latest: string | null;
+  occurred_precision: DatePrecision;
+  recorded_at: string;
+  system: ItemLink | null;
+  from_stage: string | null;
+  to_stage: string | null;
+  to_disposition: string | null;
+  from_condition: string | null;
+  to_condition: string | null;
+  notes: string | null;
+  installed_in: StayLink | null;
+  removed_from: StayLink | null;
+  placed_at: PlaceLink | null;
+  left_place: PlaceLink | null;
+  owner: { person_id: string | null; name: string | null } | null;
+  assignee: { person_id: string | null; place_id: string | null; name: string | null } | null;
 }
 
 /** What a receipt creates in place: the POST /items body, as the form sends it. */

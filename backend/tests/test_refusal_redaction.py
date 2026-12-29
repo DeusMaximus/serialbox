@@ -396,6 +396,9 @@ INVENTORY["POST", "/items"] = Reads(
     state="signed in",
 )
 INVENTORY["GET", "/items/{record_id}"] = Reads(path=("record_id",))
+INVENTORY["GET", "/items/{record_id}/events"] = Reads(
+    path=("record_id",), query=("offset", "limit")
+)
 INVENTORY["PATCH", "/items/{record_id}"] = Reads(
     body=dict(_ITEM, reason="Corrected", rename=None),
     path=("record_id",),
@@ -589,7 +592,7 @@ def test_the_inventory_is_the_route_table_in_oidc_mode():
 
 def test_the_inventory_drives_every_state():
     """Counted off the literal, so no mutant can empty a parametrize below."""
-    assert len(INVENTORY) == 70
+    assert len(INVENTORY) == 71
     assert len(BODY_ROUTES) == 27
     assert {reads.state for _, _, reads in BODY_ROUTES} == set(STATES)
     assert len(PLACEMENTS) == 238

@@ -7,6 +7,7 @@ import { PageTitle } from "../../components/ui";
  *  stay canonical and untranslated; only the labels go through the catalogue. */
 const SECTIONS = [
   { to: "language", label: "settings.sections.language" },
+  { to: "tags", label: "settings.sections.tags" },
   { to: "tokens", label: "settings.sections.tokens" },
   { to: "about", label: "settings.sections.about" },
 ] as const;

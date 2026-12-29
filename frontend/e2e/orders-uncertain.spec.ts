@@ -166,7 +166,8 @@ async function concludesNothing(page: Page, alert: Locator, sent: () => number):
   const before = sent();
   await page.clock.fastForward(120_000);
   await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
-  await page.locator("form").evaluate((form: HTMLFormElement) => form.requestSubmit());
+  // The page's own form, not the search box every page has (#264).
+  await page.locator("form:not([role=search])").evaluate((form: HTMLFormElement) => form.requestSubmit());
   await page.clock.fastForward(5_000);
   await expect(alert).toBeVisible();
   expect(page.url()).toBe(url);

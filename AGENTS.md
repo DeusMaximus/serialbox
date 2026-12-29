@@ -1013,21 +1013,25 @@ frontend/
   src/
     api/               # hand-typed API client and types mirroring the backend schemas
     i18n/              # language manifest + en-AU catalogue (the canonical one)
-    components/        # the shell and side menu (Layout), RecordList (the list every
-                       #   menu entry opens), AuthGate, ThemeSwitch, ui; purchases/
-                       #   holds an item's own cost and its Purchases tab, ready to mount
+    components/        # the shell, side menu and search box (Layout), RecordList (the
+                       #   list each Records entry opens), AuthGate, ThemeSwitch, ui;
+                       #   purchases/ holds an item's own cost and its Purchases tab
     lib/               # API errors, formatting, theme, sign-out, the menu, what an edit
                        #   form sends (records.ts), the sign-in name, password,
                        #   token-name and reference-currency checks, money (decimal
-                       #   text as the server renders it) and a receipt's drafts and edits
-                       #   (acquisitions.ts);
+                       #   text as the server renders it), a receipt's drafts and edits
+                       #   (acquisitions.ts) and what the Devices screens decide: the
+                       #   menu's empty entries, the tag field, the tree (items.ts);
                        #   __fixtures__/ holds the fixtures the backend suite reads too
     pages/             # Home (a placeholder), records/ (locations, people, products,
-                       #   suppliers), orders/ (the list, a receipt, its forms) and
-                       #   settings/ (language, tokens, about)
+                       #   suppliers), orders/ (the list, a receipt, its forms),
+                       #   devices/ (the Devices lists, search, an item's page, its
+                       #   Parts tree and forms) and settings/ (language, asset tags,
+                       #   tokens, about)
   e2e/                 # Playwright: setup claims and signs in; a first claim through the
                        #   real setup form on its own API; auth, the setup form, tokens,
-                       #   settings, theme, the Records lists at two widths, orders
+                       #   settings, theme, the Records lists at two widths, orders,
+                       #   the Devices screens at two widths
 deploy/caddy/          # the reference TLS front end the deployment gate runs against
 docs/brief.md          # the frozen project brief (revision 12)
 docs/schema.md         # the M0 schema spec: every table, the rule map, the worked examples

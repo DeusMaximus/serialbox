@@ -4,7 +4,20 @@ import type {
   AcquisitionCreate,
   AcquisitionEdit,
   AcquisitionPage,
-  Item,
+  Destination,
+  HistoryEvent,
+  ItemCounts,
+  ItemCreate,
+  ItemDetail,
+  ItemEdit,
+  ItemListQuery,
+  ItemRow,
+  ItemSlot,
+  Removal,
+  Stay,
+  TagSettings,
+  TagSettingsEdit,
+  TreeNode,
   ReferenceCurrency,
   AccessTokenCreate,
   AccessTokenMinted,
@@ -228,9 +241,45 @@ export async function listAllAcquisitions(): Promise<AcquisitionPage["items"]> {
   }
 }
 
-/** An item by its UUID or asset tag, encoded as one URL segment (#259). */
+/** `GET /items`'s query string: only the parameters given, so every default
+ *  stays the server's. */
+function itemListQuery(query: ItemListQuery): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value === undefined || value === false || value === "") continue;
+    params.set(key, String(value));
+  }
+  const text = params.toString();
+  return text ? `?${text}` : "";
+}
+
+const itemPath = (reference: string, action = "") =>
+  `/items/${encodeURIComponent(reference)}${action ? `/${action}` : ""}`;
+
+/** Items (#259), their lists and search (#262), containment (#260) and
+ *  history (#264). A reference is a UUID or an asset tag, encoded as one URL
+ *  segment. Install, move and remove are not idempotent: a second send after
+ *  a lost answer is a second operation, so no caller sends one by itself. */
 export const items = {
-  get: (reference: string) => request<Item>(`/items/${encodeURIComponent(reference)}`),
+  get: (reference: string) => request<ItemDetail>(itemPath(reference)),
+  list: (query: ItemListQuery = {}) => request<RecordPage<ItemRow>>(`/items${itemListQuery(query)}`),
+  counts: () => request<ItemCounts>("/item-counts"),
+  create: (data: ItemCreate) => request<ItemDetail>("/items", post(data)),
+  update: (reference: string, data: ItemEdit) => request<ItemDetail>(itemPath(reference), patch(data)),
+  slots: (reference: string) => request<ItemSlot[]>(itemPath(reference, "slots")),
+  tree: (reference: string) => request<TreeNode[]>(itemPath(reference, "tree")),
+  events: (reference: string, query: { offset?: number; limit?: number } = {}) =>
+    request<RecordPage<HistoryEvent>>(`${itemPath(reference, "events")}${listQuery(query)}`),
+  install: (reference: string, data: Destination) => request<Stay>(itemPath(reference, "install"), post(data)),
+  move: (reference: string, data: Destination) => request<Stay>(itemPath(reference, "move"), post(data)),
+  remove: (reference: string, data: Removal) => request<Stay>(itemPath(reference, "remove"), post(data)),
+};
+
+/** The tag settings (#259): read by every item form, changed from Settings by
+ *  an administrator's session. */
+export const tagSettings = {
+  get: () => request<TagSettings>("/asset-tag-settings"),
+  update: (data: TagSettingsEdit) => request<TagSettings>("/asset-tag-settings", patch(data)),
 };
 
 export const acquisitionKeys = {
@@ -240,10 +289,18 @@ export const acquisitionKeys = {
   reference: () => ["acquisitions", "reference"] as const,
 };
 
-/** Items are read by the receipt screens and, from #264, by their own pages. */
+/** Items are read by the receipt screens and by their own pages. Every key is
+ *  under `["items"]`, so an item write that invalidates the root refreshes the
+ *  lists, the menu's counts, every tree and every history at once. */
 export const itemKeys = {
   all: ["items"] as const,
   one: (reference: string) => ["items", "one", reference] as const,
+  list: (query: ItemListQuery) => ["items", "list", query] as const,
+  counts: () => ["items", "counts"] as const,
+  slots: (reference: string) => ["items", "slots", reference] as const,
+  tree: (reference: string) => ["items", "tree", reference] as const,
+  events: (reference: string) => ["items", "events", reference] as const,
+  tagSettings: () => ["items", "tag-settings"] as const,
 };
 
 export const api = {

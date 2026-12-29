@@ -124,11 +124,14 @@ the top of every page and takes a name, a tag or a serial.
 
 - **An entry is in the menu once the list it opens exists** (#263). Until then it is
   left out, never shown disabled or empty, and a group with no entries is left out
-  with them. In M1a's first screens that is the Records group's Locations, People,
-  Products and Suppliers, and Orders from #265; the Devices entries and search arrive
-  with #264, Changesets with M1b, Coverage and claims with M1c, and the Home count with
-  M1d. Search's place at the top of the page is left empty until then, rather than
-  drawn as a box that finds nothing.
+  with them. In M1a that is the Records group's Locations, People, Products and
+  Suppliers, Orders from #265, and the Devices entries and search from #264;
+  Changesets arrive with M1b, Coverage and claims with M1c, and the Home count with
+  M1d.
+- **Search** (#264) is one box at the top of every page. It finds an item by its
+  name, its asset tag or its serial, in the default section, and its results page has
+  a toggle to search every section. It opens a results page, never a list that
+  narrows as you type.
 - **Products and Suppliers are Records entries** (#263). A product and a party each
   need a list, so that a row opens the record and its edit form, and neither is
   anything the other entries hold. **Suppliers** is the menu's name for parties, the
@@ -196,7 +199,12 @@ it would list nothing: one household doesn't track phones, another has no media
 devices.
 
 - Each group ends with a "+ n empty" link that reveals its hidden entries in a muted
-  style.
+  style, and a "Hide empty" link that puts them away again. What it reveals isn't
+  remembered (#264).
+- **Each Devices entry shows its count,** from `GET /item-counts`. While the counts
+  are unknown (still loading, or unreadable) nothing is hidden: unknown is not zero
+  (rule 6). The entry whose list is open is never hidden, even when it is empty, so
+  following a link to an empty list never takes the entry out of the menu (#264).
 - An entry can be set to show even when empty. Where that choice is stored isn't
   decided (see [Where the design and the model differ](#where-the-design-and-the-model-differ)).
 - Adding an item always offers every kind, so a hidden entry never stops something
@@ -228,8 +236,17 @@ the one #263 built for the Records lists, and the Devices lists start from it.
   archived), has the filter and no toggle (#265).
 - **The Records lists are read whole,** every page of the API's, because a household
   has tens to hundreds of people, places, makers and models, and a place's path needs
-  every place. The Devices lists, with thousands of items, will need the server's
-  paging and search instead.
+  every place. **The Devices lists are read a page at a time** (#264), with "Show
+  more" for the next, because an inventory can hold thousands of items. Their filter
+  box asks the server, by name, tag or serial, and has no "Show archived" toggle in
+  M1a: nothing in M1a can archive an item (retiring and disposing are M1c's), so the
+  toggle would reveal nothing. It arrives with them.
+- **A Devices row** (#264) is the item's name, its tag beside it, and one muted line:
+  its product (when the item has a name of its own), its serial, and where it is ("M.2
+  slot 2 of Example board, in ATLAS", or a loose item's place and position). Its stage
+  is a chip unless it is in service. Parts opens on Spare, with Installed and All.
+- **An item with no name is called by its product, else its tag, else its kind**
+  ("Part, no name"), in every list, tree, picker, history row and heading (#264).
 
 - **Every menu entry opens a list of its records.** Systems shows every system owned
   or being built, and a build in the planned or building stage shows its stage as a
@@ -249,15 +266,26 @@ Brief → *Everyday experience*, System page. Schema → *Lineage and cost*,
 
 - **Header:** the name, the asset tag if it has one, the lifecycle stage as a chip, a
   one-line description, then the actions: Install part, Replace part, and a menu for
-  the rest.
-- **Facts row:** primary assignee, owner, place, built date, support and role.
+  the rest. M1a (#264) has Install part and Edit; Replace part is M1c's.
+- **Facts row:** primary assignee, owner, place, built date, support and role. M1a
+  (#264) shows the assignee, the owner and the place: nothing in M1a records a role or
+  support, and the built date is a derived fact nobody has defined, so they wait for
+  the slices that record them.
 - **Tabs:** Overview, Parts, Used with, Coverage, Purchases, History, Files, each with
-  its count.
+  its count. M1a (#264) has Overview, Parts, Purchases (#265's) and History; the others
+  arrive with what they show. A count that is not known yet is drawn as nothing, and a
+  history longer than a page as "…", never as a number it isn't.
+- **History** (#264) is newest first by when it happened, with an undated event
+  after the dated ones, and says when each was recorded (rule 5). A system's history
+  includes what happened to its parts while they were in it, each row naming the
+  part. A record the reader cannot see is said to be hidden (rule 11).
 - **Overview, main column:** "At a glance", the specifications derived from the
   installed parts and labelled as derived. Below it, Coverage and Recent history side
-  by side.
+  by side. M1a (#264) has the item's facts and Recent history: derived specifications
+  and Coverage are later slices'.
 - **Overview, narrow column (300 px):** the photo, the hardware cost and the
-  used-with equipment.
+  used-with equipment. M1a (#264) has the item's own cost card (#265's), which for an
+  assembly says it has no cost of its own; the hardware cost below is M1d's.
 - **The cost card** leads with the system's own hardware cost (ATLAS: AUD 4,499.00)
   and breaks it down (case 189.00, installed parts 4,310.00). **That figure is the
   system's cost,** and it is the one used wherever a single cost for the system is
@@ -296,7 +324,10 @@ Schema → *The tree*, *Slots*, *What's in ATLAS?*.
 
 - **Tree view, the default:** one row per item, indented by containment. Columns:
   part, slot, serial, acquired, coverage, cost, and the row's menu. The hardware cost
-  total is the last row.
+  total is the last row. M1a (#264) draws the part, its slot and its serial, with Move
+  and Remove as two buttons on the row, which stay usable on a phone; acquired,
+  coverage, cost and the total are the slices that hold them (M1c, M1d). Each node's
+  children follow it, in the order of its slots.
 - **One row per item, even for identical parts.** ATLAS's three 120 mm fans are three
   rows, told apart by their slots.
 - **The tree is the containment tree as recorded.** A slot belongs to the item it is
@@ -312,6 +343,20 @@ Schema → *The tree*, *Slots*, *What's in ATLAS?*.
   is on the cost card.
 - **Free slots are shown,** with a shortcut to install into one. A part whose product
   lists no slots says that its free slots will appear once the product lists them.
+  M1a (#264) draws each free slot under its item with "Install here", and says of the
+  page's own item when it has no slots that parts still install into it (slots are
+  optional, rule 1).
+- **Install, Move and Remove** (#264) each open a form above the tree. Install takes a
+  spare part found by name, tag or serial, an item of the tree or one found by search,
+  a slot, and when it happened; Move the same without the part; Remove a place, a
+  position and when. A refusal from the service, such as an occupied slot or a loop, is
+  said beside the button in the catalogue's words. An answer that never arrived says
+  the outcome is unknown, links the item in a new tab, and is never sent again.
+- **An item page for a part, an accessory and an expansion** (#264) has the same
+  header, Overview, Purchases and History as a system's. A part's Overview leads with
+  where it is installed (the slot, the item and the system, with Move and Remove) or
+  that it isn't (with Install). An expansion has a Parts tab, and so does a part with
+  slots or something installed in it; a drive has none, and an accessory never does.
 - **Layout view:** the same tree drawn as nested boxes, each slot a cell.
 - **Show removed parts:** a "Previously installed" list with each part's slot, when it
   was removed, what replaced it and where it is now.
@@ -469,7 +514,9 @@ numbers below start again at 1.
 1. **One menu or a section switcher.** The brief puts a section switcher at the top of
    navigation, and search covers "the current section" (brief → *Everyday
    experience*). The design shows both sections as groups in one menu. With one menu,
-   what search's "current section" is needs saying (rule 12).
+   what search's "current section" is needs saying (rule 12). In M1a there is one
+   section, and search (#264) covers the default one with a toggle for every section;
+   what "current" means once Infrastructure exists is M2's.
 2. **Infrastructure's entries.** The design listed Network, Power, Telephony, IoT &
    smart home, Cameras, Printers and Media devices. The brief has four default
    categories, puts cameras under Network, and names neither printers nor media
@@ -542,8 +589,10 @@ wrote a draft may still be adding to it. The screen needs that state.
   tabs, menus, dialogs, side panels and the tree. They carry no styling, so they don't
   change the look. They are a new dependency, so adding one is a stack decision
   (`AGENTS.md` → Stack).
-- The item page and the "adding something" flow. The session designed neither. The
-  acquisition page is #265's ([Orders](#orders-the-list-a-receipts-page-and-its-forms)).
+- The "adding something" flow beyond the one form #264 built, which offers every
+  kind and a tag field where the kind uses tags. The item pages are #264's
+  ([System page](#system-page)), the acquisition page #265's
+  ([Orders](#orders-the-list-a-receipts-page-and-its-forms)).
 - Correcting a receipt's currency, which re-enters every known figure.
 - The flow for correcting a kind that was recorded wrongly, and how it shows what is
   in the way (schema → *A form never changes*).

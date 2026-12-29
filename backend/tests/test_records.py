@@ -538,6 +538,9 @@ async def test_every_registered_inventory_read_is_scoped_and_writes_take_the_gat
         )
         await drive("POST", path + "move", dict(target, slot_id=slot["id"]), record_id=part["id"])
         await drive("POST", path + "remove", dict(place_id=ids["places"]), record_id=part["id"])
+        # An item's history (#264): every read scoped, the related records too.
+        history = await drive("GET", path + "events", record_id="Label")
+        assert {row["type"] for row in history["items"]} >= {"installed", "moved", "removed"}
 
         # Acquisitions (#261)
         receipt = await drive(
