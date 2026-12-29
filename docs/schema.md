@@ -1771,6 +1771,13 @@ else.** An installation, a link, an assignment, an ownership, a support period a
 role each point at the event that opened them and the event that closed them, and
 hold no date of their own.
 
+The service accepts backdated and unknown events. For a known date the
+exact day or the later end of an approximate range must be no later than
+the server's UTC date plus one day, allowing for people ahead of UTC
+(#273, #277). This applies to verification and to both opening and closing
+dates when an installation is amended. The service sets no such limit on
+independent item, product or acquisition facts.
+
 *Rejected: dates on the interval rows, with the event table as a journal beside them.*
 The same date would then be in two rows, and a correction that reached one and not the
 other is a defect waiting for its day. *Rejected: no event table, with the timeline

@@ -150,7 +150,10 @@ mechanism.
    that happened to the hardware.
 5. **Every event has two dates:** when it happened (`occurred_at`: exact,
    approximate or unknown) and when it was recorded. Backdating is a normal
-   operation, not an edit. (brief → *Rules*, 5.)
+   operation, not an edit. Read event dates through `operations.Dates.take`,
+   including amendments to an installation. An exact day or a range's later
+   end may be at most one day ahead of the server's UTC date, the same limit
+   as verification (`operations.latest_event_day`, #277). (brief → *Rules*, 5.)
    *Prevents:* a backdated event losing when it was entered; invented precision for
    "late 2025".
 6. **Unknown is not zero.** An unknown cost isn't 0, unknown coverage isn't

@@ -136,6 +136,14 @@ ACQUISITION_RULES: Mapping[str, str] = MappingProxyType(
     }
 )
 
+EVENT_DATE_RULES: Mapping[str, str] = MappingProxyType(
+    {
+        field: f"{field} cannot be later than tomorrow in UTC."
+        for key in ("occurred_at", "opened_at", "closed_at")
+        for field in (key, key + "_latest")
+    }
+)
+
 ITEM_RULES: Mapping[str, str] = MappingProxyType(
     {
         "last_verified_on": "last_verified_on cannot be cleared or moved to an earlier day.",
