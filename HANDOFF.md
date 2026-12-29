@@ -74,8 +74,8 @@ Template:
   `render_ingress.py --check` pass. With several local Playwright workers a sign-in can be
   refused (`auth.spec.ts`'s deliberate wrong password shuts the gate for a second); CI runs
   one worker. Lane databases dropped, servers stopped, worktree and branch removed. The
-  `263-`, `264-` and `265-screenshots` branches remain on the remote: the PR bodies'
-  screenshots show only while they exist.
+  `263-`, `264-` and `265-screenshots` branches were deleted on the owner's word, so the
+  screenshots in those PR bodies no longer show.
 - **On #257:** the two tag-draft P3s and the reviewer's read that they are one gap; an
   archived category's tag override lost in Edit; the parallel-Playwright sign-in race;
   History's filter for secondary assignments unreachable in M1a; the orders `ItemPicker`
@@ -85,9 +85,11 @@ Template:
 - **Waiting on the owner:** starting #267.
 - **Next:** #267. The two tag-draft P3s want one model of the transitions (the read the form
   accepted, the edits, the request in flight and its outcome) with a browser test of the real
-  refusal and refetch order; a one-line patch would reopen the same gap. Small open items:
-  `.agents/testing-and-review.md` → "Which reviewer" is stale (a line on #257); file the M1b
-  to M1d issues; Opus 5.6 holds the Claude seats from here and has no review record yet.
+  refusal and refetch order; a one-line patch would reopen the same gap. Small open items: file the
+  M1b to M1d issues; Opus 5.6 holds the Claude seats from here and has no review record yet.
+  `.agents/testing-and-review.md` was brought up to date in `b5260da` (M1's
+  `briefed-review` rule, backlog lines for P3s, exact-name lane cleanup), and its two lines
+  on #257 are ticked.
 
 ## 2026-12-29 — Codex (GPT-6.3 Astra), worker, lane 2 — #266 MCP read tools (PR #284)
 - **Merged:** as `ad24fa9` on the owner's word (orchestrator, Claude Fable 5.2), at head
