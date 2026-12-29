@@ -272,6 +272,83 @@ export function tagSettingsEdit(saved: TagSettings, edits: Partial<TagSettingsDr
   return out;
 }
 
+/* ----------------------------------------------------------------------------
+ * The tag settings form's draft (#264).
+ *
+ * The draft is each control whose entered value differs from what is saved,
+ * compared as a save would send it. While a save is on its way, a control it
+ * sent stays in the draft whatever is entered: entering the saved value then
+ * undoes what that save stores, and is a decision of its own. Each step keeps
+ * that true:
+ *
+ * - an edit: kept if it differs from what is saved, or if its control is in the
+ *   save on its way; otherwise (an edit back to the saved value) dropped;
+ * - a refetch: each edit now equal to what is saved is dropped, except a
+ *   control in the save on its way;
+ * - a save sent: the draft is unchanged, and what was sent is remembered;
+ * - a save answered: the answer is what is saved; each control still as it was
+ *   sent is settled, and the refetch rule is applied to the rest;
+ * - a save refused: nothing was stored; what was sent is forgotten, and the
+ *   refetch rule is applied, so a control whose only difference was undoing
+ *   that save is dropped;
+ * - a save lost: the draft is kept as shown, with what was sent, and nothing
+ *   more is sent from the form.
+ *
+ * So a control edited and then put back is no longer in the draft, and a
+ * later refetch can't turn it into a change nobody asked for. */
+
+export interface TagDraft {
+  edits: Partial<TagSettingsDraft>;
+  /** What the save on its way sent, or null. */
+  sending: Partial<TagSettingsDraft> | null;
+}
+
+export const NO_TAG_DRAFT: TagDraft = { edits: {}, sending: null };
+
+type TagControl = keyof TagSettingsDraft;
+
+/** Whether a control's entered value is what is saved, as a save would send it:
+ *  a number by its value, everything else as it is. */
+function sameAsSaved(key: TagControl, value: TagSettingsDraft[TagControl], saved: TagSettings): boolean {
+  if (key === "asset_tag_digits" || key === "asset_tag_next") {
+    return typeof value === "string" && /^\d+$/.test(value) && Number(value) === saved[key];
+  }
+  return value === saved[key];
+}
+
+function pruned(edits: Partial<TagSettingsDraft>, saved: TagSettings, sending: Partial<TagSettingsDraft> | null): Partial<TagSettingsDraft> {
+  const out: Partial<TagSettingsDraft> = {};
+  for (const [key, value] of Object.entries(edits) as [TagControl, TagSettingsDraft[TagControl]][]) {
+    if ((sending && key in sending) || !sameAsSaved(key, value, saved)) (out as Record<string, unknown>)[key] = value;
+  }
+  return out;
+}
+
+export function tagDraftEdited(draft: TagDraft, saved: TagSettings, patch: Partial<TagSettingsDraft>): TagDraft {
+  return { ...draft, edits: pruned({ ...draft.edits, ...patch }, saved, draft.sending) };
+}
+
+export function tagDraftRead(draft: TagDraft, saved: TagSettings): TagDraft {
+  return { ...draft, edits: pruned(draft.edits, saved, draft.sending) };
+}
+
+/** The draft once its save is sent, and the body sent. */
+export function tagDraftSent(draft: TagDraft, saved: TagSettings): { draft: TagDraft; body: TagSettingsEdit } {
+  const body = tagSettingsEdit(saved, draft.edits);
+  const sending: Partial<TagSettingsDraft> = {};
+  for (const key of Object.keys(body) as TagControl[]) (sending as Record<string, unknown>)[key] = draft.edits[key];
+  return { draft: { ...draft, sending }, body };
+}
+
+export function tagDraftAnswered(draft: TagDraft, answer: TagSettings): TagDraft {
+  const edits = draft.sending ? settledEdits(draft.edits, draft.sending) : draft.edits;
+  return { edits: pruned(edits, answer, null), sending: null };
+}
+
+export function tagDraftRefused(draft: TagDraft, saved: TagSettings): TagDraft {
+  return { edits: pruned(draft.edits, saved, null), sending: null };
+}
+
 /** The edits left once a save of `sent` has been answered: each control edited
  *  again since it was sent stays edited; the rest now read as saved. */
 export function settledEdits(current: Partial<TagSettingsDraft>, sent: Partial<TagSettingsDraft>): Partial<TagSettingsDraft> {

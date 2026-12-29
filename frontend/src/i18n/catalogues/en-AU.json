@@ -879,6 +879,7 @@
       "asset_tags_expansions": "Expansions"
     },
     "uncertain": "The answer didn't arrive, so it isn't known whether the settings were saved. Open them again to check.",
-    "saved": "Saved."
+    "saved": "Saved.",
+    "savedSince": "What you sent is saved. What you have changed since isn't saved yet."
   }
 }

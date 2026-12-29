@@ -572,3 +572,94 @@ test("an action answered after another form replaced it leaves the new form open
     await api.dispose();
   }
 });
+
+/** The settings read again for real: past the query's stale time, a window
+ *  shown again refetches `GET /asset-tag-settings`. */
+async function refetchTagSettings(page: Page): Promise<void> {
+  const read = page.waitForResponse(
+    (response) => response.request().method() === "GET" && new URL(response.url()).pathname.endsWith("/asset-tag-settings"),
+  );
+  await page.waitForTimeout(5_500);
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await read;
+}
+
+test("a tag setting edited and put back is not sent after another writer moves it", async ({ page }) => {
+  const api = await apiContext();
+  const before = await (await api.get("/asset-tag-settings")).json();
+  const start = before.asset_tag_next as number;
+  try {
+    await page.goto("/settings/tags");
+    const next = page.getByLabel(label("Next number"));
+    await expect(next).toHaveValue(String(start));
+    await next.fill(String(start + 1));
+    await next.fill(String(start));
+    // Another writer moves the counter on; the open form reads it for real.
+    const moved = await api.patch("/asset-tag-settings", { data: { asset_tag_next: start + 30 } });
+    expect(moved.status()).toBe(200);
+    await refetchTagSettings(page);
+    await expect(next).toHaveValue(String(start + 30));
+    await page.getByRole("checkbox", { name: "Parts", exact: true }).setChecked(!before.asset_tags_parts);
+    const sent = page.waitForRequest((request) => request.method() === "PATCH" && request.url().endsWith("/asset-tag-settings"));
+    await page.getByRole("button", { name: "Save" }).click();
+    expect((await sent).postDataJSON()).toEqual({ asset_tags_parts: !before.asset_tags_parts });
+    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+    const after = await (await api.get("/asset-tag-settings")).json();
+    expect(after.asset_tag_next).toBe(start + 30);
+    expect(after.asset_tags_parts).toBe(!before.asset_tags_parts);
+
+    // An edit a refetch finds already saved is no longer an edit: when the
+    // counter moves on again, the form shows it, and a save leaves it alone.
+    await next.fill(String(start + 40));
+    expect((await api.patch("/asset-tag-settings", { data: { asset_tag_next: start + 40 } })).status()).toBe(200);
+    await refetchTagSettings(page);
+    expect((await api.patch("/asset-tag-settings", { data: { asset_tag_next: start + 50 } })).status()).toBe(200);
+    await refetchTagSettings(page);
+    await expect(next).toHaveValue(String(start + 50));
+    await page.getByRole("checkbox", { name: "Parts", exact: true }).setChecked(before.asset_tags_parts);
+    const again = page.waitForRequest((request) => request.method() === "PATCH" && request.url().endsWith("/asset-tag-settings"));
+    await page.getByRole("button", { name: "Save" }).click();
+    expect((await again).postDataJSON()).toEqual({ asset_tags_parts: before.asset_tags_parts });
+    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+    expect((await (await api.get("/asset-tag-settings")).json()).asset_tag_next).toBe(start + 50);
+  } finally {
+    await api.patch("/asset-tag-settings", { data: { asset_tags_parts: before.asset_tags_parts } });
+    await api.dispose();
+  }
+});
+
+test("a tag settings save answered under a newer edit says the newer edit isn't saved", async ({ page }) => {
+  const api = await apiContext();
+  const before = await (await api.get("/asset-tag-settings")).json();
+  try {
+    let committed: () => void = () => {};
+    const stored = new Promise<void>((resolve) => (committed = resolve));
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/api/asset-tag-settings", async (route) => {
+      if (route.request().method() !== "PATCH") return route.fallback();
+      const response = await route.fetch();
+      committed();
+      await held;
+      await route.fulfill({ response });
+    });
+    await page.goto("/settings/tags");
+    const prefix = page.getByLabel(label("Prefix"));
+    await expect(prefix).toHaveValue(before.asset_tag_prefix);
+    await prefix.fill("E2E-SENT-");
+    await page.getByRole("button", { name: "Save" }).click();
+    await stored;
+    await prefix.fill("E2E-UNSENT-");
+    release();
+    await expect(page.getByRole("status")).toHaveText("What you sent is saved. What you have changed since isn't saved yet.");
+    await expect(page.getByText("Saved.", { exact: true })).toHaveCount(0);
+    await expect(prefix).toHaveValue("E2E-UNSENT-");
+    expect((await (await api.get("/asset-tag-settings")).json()).asset_tag_prefix).toBe("E2E-SENT-");
+    // Putting it back to what is now saved leaves nothing unsaved.
+    await prefix.fill("E2E-SENT-");
+    await expect(page.getByRole("status")).toHaveCount(0);
+  } finally {
+    await api.patch("/asset-tag-settings", { data: { asset_tag_prefix: before.asset_tag_prefix } });
+    await api.dispose();
+  }
+});

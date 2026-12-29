@@ -15,7 +15,13 @@ import {
   shortPath,
   tagsInUse,
   takesParts,
+  NO_TAG_DRAFT,
   settledEdits,
+  tagDraftAnswered,
+  tagDraftEdited,
+  tagDraftRead,
+  tagDraftRefused,
+  tagDraftSent,
   tagSettingsEdit,
   treeRows,
   unitCount,
@@ -295,5 +301,87 @@ describe("a tag settings save settles only what it sent", () => {
     const now = { asset_tags_parts: true, asset_tag_prefix: "LABX", asset_tag_digits: "6" };
     expect(settledEdits(now, sent)).toEqual({ asset_tag_prefix: "LABX", asset_tag_digits: "6" });
     expect(settledEdits(sent, sent)).toEqual({});
+  });
+});
+
+describe("the tag settings draft: each control whose entered value differs from what is saved", () => {
+  const saved: TagSettings = {
+    asset_tag_auto: true,
+    asset_tag_prefix: "LAB",
+    asset_tag_digits: 5,
+    asset_tag_next: 148,
+    asset_tags_systems: true,
+    asset_tags_parts: false,
+    asset_tags_accessories: false,
+    asset_tags_expansions: false,
+    sections: [],
+  };
+  const advanced = { ...saved, asset_tag_next: 178 };
+
+  it("an edit is held; an edit back to the saved value is dropped, compared as sent", () => {
+    let draft = tagDraftEdited(NO_TAG_DRAFT, saved, { asset_tag_next: "149" });
+    expect(draft.edits).toEqual({ asset_tag_next: "149" });
+    draft = tagDraftEdited(draft, saved, { asset_tag_next: "0148" });
+    expect(draft.edits).toEqual({});
+    expect(tagDraftEdited(NO_TAG_DRAFT, saved, { asset_tag_next: "" }).edits).toEqual({ asset_tag_next: "" });
+    expect(tagDraftEdited(NO_TAG_DRAFT, saved, { asset_tags_parts: false }).edits).toEqual({});
+  });
+
+  it("a control put back is not sent after a refetch moves what is saved (the briefed round's sequence)", () => {
+    let draft = tagDraftEdited(NO_TAG_DRAFT, saved, { asset_tag_next: "149" });
+    draft = tagDraftEdited(draft, saved, { asset_tag_next: "148" });
+    draft = tagDraftRead(draft, advanced);
+    draft = tagDraftEdited(draft, advanced, { asset_tags_parts: true });
+    expect(tagDraftSent(draft, advanced).body).toEqual({ asset_tags_parts: true });
+  });
+
+  it("a refetch drops each edit it now equals, and keeps the rest", () => {
+    const draft = tagDraftEdited(NO_TAG_DRAFT, saved, { asset_tag_next: "178", asset_tag_prefix: "SRV" });
+    expect(tagDraftRead(draft, advanced).edits).toEqual({ asset_tag_prefix: "SRV" });
+  });
+
+  it("a save sent leaves the draft as shown and remembers what it sent", () => {
+    const draft = tagDraftEdited(NO_TAG_DRAFT, saved, { asset_tags_parts: true });
+    const sent = tagDraftSent(draft, saved);
+    expect(sent.body).toEqual({ asset_tags_parts: true });
+    expect(sent.draft).toEqual({ edits: { asset_tags_parts: true }, sending: { asset_tags_parts: true } });
+  });
+
+  it("while a save is on its way, putting a sent control back to the saved value is an undo, and survives", () => {
+    const sent = tagDraftSent(tagDraftEdited(NO_TAG_DRAFT, saved, { asset_tags_parts: true }), saved).draft;
+    const undone = tagDraftEdited(sent, saved, { asset_tags_parts: false });
+    expect(undone.edits).toEqual({ asset_tags_parts: false });
+    // A refetch while it is on its way does not take the undo either.
+    expect(tagDraftRead(undone, saved).edits).toEqual({ asset_tags_parts: false });
+    const answer = { ...saved, asset_tags_parts: true };
+    const after = tagDraftAnswered(undone, answer);
+    expect(after).toEqual({ edits: { asset_tags_parts: false }, sending: null });
+    expect(tagDraftSent(after, answer).body).toEqual({ asset_tags_parts: false });
+  });
+
+  it("while a save is on its way, an edit back to saved of a control it did not send is dropped", () => {
+    const sent = tagDraftSent(tagDraftEdited(NO_TAG_DRAFT, saved, { asset_tags_parts: true }), saved).draft;
+    const typed = tagDraftEdited(tagDraftEdited(sent, saved, { asset_tag_prefix: "X" }), saved, { asset_tag_prefix: "LAB" });
+    expect(typed.edits).toEqual({ asset_tags_parts: true });
+  });
+
+  it("a save answered settles what it sent, keeps what was edited since, and reads the answer", () => {
+    const sent = tagDraftSent(tagDraftEdited(NO_TAG_DRAFT, saved, { asset_tag_prefix: "SENT-" }), saved).draft;
+    const later = tagDraftEdited(sent, saved, { asset_tag_prefix: "UNSENT-" });
+    const answer = { ...saved, asset_tag_prefix: "SENT-" };
+    expect(tagDraftAnswered(sent, answer)).toEqual(NO_TAG_DRAFT);
+    expect(tagDraftAnswered(later, answer)).toEqual({ edits: { asset_tag_prefix: "UNSENT-" }, sending: null });
+  });
+
+  it("a save answered settles a control as sent even when the answer reads it otherwise", () => {
+    const sent = tagDraftSent(tagDraftEdited(NO_TAG_DRAFT, saved, { asset_tag_prefix: "SENT-" }), saved).draft;
+    expect(tagDraftAnswered(sent, { ...saved, asset_tag_prefix: "STORED-" })).toEqual(NO_TAG_DRAFT);
+  });
+
+  it("a save refused stores nothing: the draft stays, less an undo that only undid it", () => {
+    const sent = tagDraftSent(tagDraftEdited(NO_TAG_DRAFT, saved, { asset_tags_parts: true, asset_tag_prefix: "SRV" }), saved)
+      .draft;
+    const undone = tagDraftEdited(sent, saved, { asset_tags_parts: false });
+    expect(tagDraftRefused(undone, saved)).toEqual({ edits: { asset_tag_prefix: "SRV" }, sending: null });
   });
 });

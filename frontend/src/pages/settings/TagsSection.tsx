@@ -3,9 +3,21 @@ import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import { itemKeys, tagSettings } from "../../api/client";
-import type { TagSettings, TagSettingsEdit } from "../../api/types";
+import type { TagSettings } from "../../api/types";
 import { Button, Card, ErrorBanner, Field, Input } from "../../components/ui";
-import { nextTag, settledEdits, TAG_KINDS, tagSettingsEdit, tagSettingsShown, type TagSettingsDraft } from "../../lib/items";
+import {
+  NO_TAG_DRAFT,
+  nextTag,
+  TAG_KINDS,
+  tagDraftAnswered,
+  tagDraftEdited,
+  tagDraftRead,
+  tagDraftRefused,
+  tagDraftSent,
+  tagSettingsShown,
+  type TagDraft,
+  type TagSettingsDraft,
+} from "../../lib/items";
 import { answerLost, itemRefusal, useTagSettings } from "../devices/data";
 import { OutcomeUnknown } from "../devices/shared";
 import { SectionHeader } from "./SectionHeader";
@@ -37,11 +49,19 @@ export function TagsSection() {
 function TagsForm({ saved }: { saved: TagSettings }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  // Only what the person edited is held. Every other control shows the
-  // settings as last read, so a refetch (another tab advancing the next
-  // number) is adopted, and a change sends only the edited controls.
-  const [edits, setEdits] = useState<Partial<TagSettingsDraft>>({});
-  const draft: TagSettingsDraft = { ...tagSettingsShown(saved), ...edits };
+  // The draft, and each step it takes, is `TagDraft`'s (src/lib/items.ts):
+  // each control whose entered value differs from what is saved. Every other
+  // control shows the settings as last read, so a refetch is adopted.
+  const [state, setState] = useState<TagDraft>(NO_TAG_DRAFT);
+  const [read, setRead] = useState(saved);
+  if (read !== saved) {
+    // A refetch, or a save's answer put in the cache: the rule is applied once
+    // per new read, while rendering, so no edit equal to it outlives it.
+    setRead(saved);
+    setState((current) => tagDraftRead(current, saved));
+  }
+  const draft: TagSettingsDraft = { ...tagSettingsShown(saved), ...state.edits };
+  const unsaved = Object.keys(state.edits).length > 0;
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [done, setDone] = useState(false);
@@ -51,28 +71,30 @@ function TagsForm({ saved }: { saved: TagSettings }) {
   const digitsBad = !/^\d+$/.test(draft.asset_tag_digits) || digits < 1 || digits > 12;
   const nextBad = !/^\d+$/.test(draft.asset_tag_next) || next < 1 || !Number.isSafeInteger(next);
   const update = (patch: Partial<TagSettingsDraft>) => {
-    setEdits((current) => ({ ...current, ...patch }));
+    setState((current) => tagDraftEdited(current, saved, patch));
     setDone(false);
   };
-  const body = (): TagSettingsEdit => tagSettingsEdit(saved, edits);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (pending || unknown || digitsBad || nextBad) return;
-    const changes = body();
-    const sentEdits = edits;
-    if (Object.keys(changes).length === 0) return;
+    const sent = tagDraftSent(state, saved);
+    if (Object.keys(sent.body).length === 0) return;
+    setState(sent.draft);
     setPending(true);
     setFailure(null);
     try {
-      const result = await tagSettings.update(changes);
+      const result = await tagSettings.update(sent.body);
       queryClient.setQueryData(itemKeys.tagSettings(), result);
-      // Only what was sent is settled: an edit made while the save was on its
-      // way stays an edit.
-      setEdits((current) => settledEdits(current, sentEdits));
+      // Only what was sent is settled; an edit made while it was on its way
+      // stays, and the status then says so rather than "Saved.".
+      setState((current) => tagDraftAnswered(current, result));
       setDone(true);
     } catch (error) {
       if (answerLost(error)) setUnknown(true);
-      else setFailure(itemRefusal(error));
+      else {
+        setState((current) => tagDraftRefused(current, saved));
+        setFailure(itemRefusal(error));
+      }
     } finally {
       setPending(false);
     }
@@ -156,8 +178,8 @@ function TagsForm({ saved }: { saved: TagSettings }) {
       {unknown && <OutcomeUnknown message={t("tagSettings.uncertain")} to="/settings/tags" linkText={t("devices.openNewTab")} />}
       <ErrorBanner message={failure} />
       {done && (
-        <p role="status" className="text-sm text-success">
-          {t("tagSettings.saved")}
+        <p role="status" className={unsaved ? "text-sm text-text" : "text-sm text-success"}>
+          {unsaved ? t("tagSettings.savedSince") : t("tagSettings.saved")}
         </p>
       )}
       {!unknown && (
