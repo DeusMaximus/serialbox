@@ -24,7 +24,7 @@ from app.models import (
     Placement,
     Section,
 )
-from app.services import items as item_service
+from app.services import operations
 from app.services.write_gate import acquire_write_gate
 from tests.conftest import claim_principal, mint_bearer, second_tenant
 from tests.test_records import SECRET, _create, _get, _image, _patch, _post, _refused, _rows
@@ -765,12 +765,188 @@ async def test_verification_cannot_go_back(api, start, attempt):
 
 
 def _clock(monkeypatch, now):
-    monkeypatch.setattr(item_service, "_now", lambda: now)
+    monkeypatch.setattr(operations, "_now", lambda: now)
 
 
 # Every instant here falls on the UTC day 2024-03-10, except the next day's first.
 _DAY, _NEXT = date(2024, 3, 10), date(2024, 3, 11)
 _PLUS_14, _MINUS_12 = timezone(timedelta(hours=14)), timezone(timedelta(hours=-12))
+
+
+# Each writer gets both a single day and a range starting on a valid day.
+# The same request with a valid date must actually write the events under test.
+@pytest.mark.parametrize("upper", [False, True], ids=["exact", "range"])
+@pytest.mark.parametrize(
+    "now",
+    [datetime(2024, 3, 10, tzinfo=UTC), datetime(2024, 3, 10, 23, 59, 59, 999999, tzinfo=UTC)],
+)
+async def test_future_event_dates(api, monkeypatch, now, upper):
+    _clock(monkeypatch, now)
+    first = _DAY.isoformat()
+    limit = _NEXT.isoformat()
+    beyond = "2024-03-12"
+    field = "occurred_at_latest" if upper else "occurred_at"
+    bad = {"occurred_at": first, field: beyond} if upper else {field: beyond}
+    good = {**bad, field: limit}
+    place = (await _create(api, "places"))["id"]
+    body = dict(**DEVICE, condition="working", place_id=place, notes=SECRET)
+    before = await _history()
+    _future_refused(await api.post("/items", json={**body, **bad}), field)
+    assert await _history() == before and not await _rows(Item)
+
+    await _post(api, "items", **body, **good)
+    events = await _rows(Event)
+    assert sorted(e.type for e in events) == [
+        "assignment_changed",
+        "condition_changed",
+        "ownership_changed",
+        "placed",
+        "stage_changed",
+    ]
+    expected = (_DAY, _NEXT, "approximate") if upper else (_NEXT, _NEXT, "exact")
+    assert all(
+        (e.occurred_at, e.occurred_at_latest, e.occurred_precision) == expected for e in events
+    )
+
+
+@pytest.mark.parametrize("upper", [False, True], ids=["exact", "range"])
+@pytest.mark.parametrize(
+    "change,kind",
+    [
+        ({"stage": "in_service"}, "stage_changed"),
+        ({"condition": "failed"}, "condition_changed"),
+        ({"place_id": None}, "placed"),
+    ],
+)
+async def test_future_edit_dates(api, monkeypatch, change, kind, upper):
+    _clock(monkeypatch, datetime(2024, 3, 10, tzinfo=UTC))
+    place = (await _create(api, "places"))["id"]
+    item = await _new(api, condition="working", place_id=place)
+    path = "/items/" + item["id"]
+    field = "occurred_at_latest" if upper else "occurred_at"
+    before = await _history()
+    body = {**change, field: "2024-03-12"}
+    if upper:
+        body["occurred_at"] = EARLY
+    _future_refused(await api.patch(path, json=body), field)
+    assert await _history() == before and await _get(api, path) == item
+    body[field] = _NEXT.isoformat()
+    await _patch(api, path, **body)
+    [event] = [e for e in await _rows(Event) if e.id not in before[0]]
+    assert (event.type, event.occurred_at_latest) == (kind, _NEXT)
+
+
+async def _history():
+    # Read in fresh sessions. An amendment could change an existing event without adding one.
+    return (
+        {
+            e.id: (e.occurred_at, e.occurred_at_latest, e.occurred_precision)
+            for e in await _rows(Event)
+        },
+        {a.id for a in await _rows(AuditLog)},
+    )
+
+
+def _future_refused(response, field):
+    _refused(response, 422, field)
+    assert response.json()["detail"] == f"{field} cannot be later than tomorrow in UTC."
+
+
+async def test_event_date_controls(api, monkeypatch):
+    _clock(monkeypatch, datetime(2024, 3, 10, tzinfo=UTC))
+    # Editable facts are independent, even beside an unknown occurrence.
+    future = "2999-01-01"
+    item = await _new(
+        api,
+        occurred_at=None,
+        occurred_at_latest=None,
+        manufactured_on=future,
+        original_purchase_on=EARLY,
+        original_purchase_on_latest=future,
+    )
+    assert item["manufactured_on"] == item["original_purchase_on_latest"] == future
+    assert all(e.occurred_precision == "unknown" for e in await _rows(Event))
+    today = _DAY.isoformat()
+    await _patch(
+        api,
+        "/items/" + item["id"],
+        condition="working",
+        occurred_at=today,
+        occurred_at_latest=today,
+    )
+    [event] = await _rows(Event, type="condition_changed")
+    assert (event.occurred_at, event.occurred_at_latest, event.occurred_precision) == (
+        _DAY,
+        _DAY,
+        "exact",
+    )
+
+
+@pytest.mark.parametrize("action", ["install", "move", "remove", "opened_at", "closed_at"])
+@pytest.mark.parametrize("upper", [False, True], ids=["exact", "range"])
+async def test_future_containment_dates(api, monkeypatch, action, upper):
+    _clock(monkeypatch, datetime(2024, 3, 10, tzinfo=UTC))
+    part = (await _new(api, "part"))["id"]
+    path = f"/items/{part}/"
+    parent = (await _new(api))["id"]
+    if action != "install":
+        stay = await _post(api, f"items/{part}/install", parent_item_id=parent)
+    if action == "closed_at":
+        await _post(api, f"items/{part}/remove")
+
+    if action in ("opened_at", "closed_at"):
+        key = action
+        send, path, body = api.patch, "/installations/" + stay["id"], {"reason": SECRET}
+        if action == "closed_at":
+            body["opened_at"] = EARLY
+    else:
+        key = "occurred_at"
+        send, path = api.post, path + action
+        if action == "remove":
+            body = {"stage": "in_service", "place_id": (await _create(api, "places"))["id"]}
+        else:
+            body = {"parent_item_id": parent if action == "install" else (await _new(api))["id"]}
+    field = key + "_latest" if upper else key
+    before = await _history()
+    if upper:
+        body[key] = EARLY
+    _future_refused(await send(path, json={**body, field: "2024-03-12"}), field)
+    assert await _history() == before and not await _rows(Correction)
+    result = await send(path, json={**body, field: _NEXT.isoformat()})
+    assert result.status_code == (201 if key == "occurred_at" else 200), result.text
+    bound = "closed_at" if action in ("remove", "closed_at") else "opened_at"
+    assert result.json()[bound + "_latest"] == _NEXT.isoformat()
+
+
+@pytest.mark.parametrize("append", [False, True])
+@pytest.mark.parametrize("upper", [False, True], ids=["exact", "range"])
+async def test_future_receipt_item_dates(api, monkeypatch, append, upper):
+    _clock(monkeypatch, datetime(2024, 3, 10, tzinfo=UTC))
+    header = dict(
+        kind="purchase", currency="AUD", acquired_on=EARLY, acquired_on_latest="2999-01-01"
+    )
+    field = "occurred_at_latest" if upper else "occurred_at"
+    new = {**DEVICE, field: "2024-03-12"}
+    if upper:
+        new["occurred_at"] = EARLY
+    lines = [dict(kind="item", shares=[dict(new_item=DEVICE), dict(new_item=new)])]
+    if append:
+        receipt = await _post(api, "acquisitions", **header, lines=[dict(kind="coverage")])
+        send, path, body = api.patch, "/acquisitions/" + receipt["id"], dict(add_lines=lines)
+    else:
+        send, path, body = api.post, "/acquisitions", dict(**header, lines=lines)
+    before = await _history()
+    _future_refused(await send(path, json=body), field)
+    assert await _history() == before and not await _rows(Item)
+    if append:
+        assert await _get(api, path) == receipt
+    else:
+        assert not (await _get(api, path))["items"]
+    new[field] = _NEXT.isoformat()
+    response = await send(path, json=body)
+    assert response.status_code == (200 if append else 201), response.text
+    assert response.json()["acquired_on_latest"] == "2999-01-01"
+    assert len(await _rows(Event, occurred_at_latest=_NEXT)) == 3
 
 
 @pytest.mark.parametrize(

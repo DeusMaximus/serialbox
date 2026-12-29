@@ -124,18 +124,19 @@ result.
 
 ## Roster
 
-The owner's working experience, as of 2026-12-14. Edit in place when a seat changes or
+The owner's working experience, as of 2026-12-14; Opus 5.6 took both Opus seats from 5.5 on
+2026-12-29, the owner's word. Edit in place when a seat changes or
 a model surprises you in either direction. Each reviewer's measured record here starts
 in `.agents/testing-and-review.md` → "Which reviewer" once it has one.
 
 | Seat | Model | Use for |
 | --- | --- | --- |
 | Orchestrator | Claude Fable 5.2, high | The loop, triage, the shape of the work |
-| Implementer | Claude Opus 5.5, high | Every issue with code in it; the default |
+| Implementer | Claude Opus 5.6, high | Every issue with code in it; the default |
 | Second implementer | GPT-6.3 Astra through Codex, high | The hardest issues with code in them, under the rule below; never UI design (seated by the owner on 2026-12-14, after #177 and #235) |
 | Design and spec work | Claude Fable 5.2, high | Issues whose work is deciding what to build (the schema design), under the rule below for moving work up to Fable |
 | Briefed reviewer | GPT-6.1 Sol through Codex, high | Every briefed round on a PR a Claude model wrote |
-| Briefed reviewer for the second implementer | Claude Opus 5.5, high | Every briefed round on a PR GPT-6.3 Astra wrote |
+| Briefed reviewer for the second implementer | Claude Opus 5.6, high | Every briefed round on a PR GPT-6.3 Astra wrote |
 | Refusal fallback | GPT-6 Sol with Daybreak Blue through Codex, high | A review or work a model here has refused |
 
 - **Sonnet has no seat,** as in the sibling project this process comes from.

@@ -151,7 +151,10 @@ mechanism.
    that happened to the hardware.
 5. **Every event has two dates:** when it happened (`occurred_at`: exact,
    approximate or unknown) and when it was recorded. Backdating is a normal
-   operation, not an edit. (brief → *Rules*, 5.)
+   operation, not an edit. Read event dates through `operations.Dates.take`,
+   including amendments to an installation. An exact day or a range's later
+   end may be at most one day ahead of the server's UTC date, the same limit
+   as verification (`operations.latest_event_day`, #277). (brief → *Rules*, 5.)
    *Prevents:* a backdated event losing when it was entered; invented precision for
    "late 2025".
 6. **Unknown is not zero.** An unknown cost isn't 0, unknown coverage isn't
@@ -1075,7 +1078,7 @@ docs/design.md         # the UI direction: principles, visual language, shell, s
   ```markdown
   **Claude (Anthropic) — response to the Codex review, at head `9d751ca`.**
   …
-  — **Claude Opus 5.5 (Anthropic)**, via Claude Code
+  — **Claude Opus 5.6 (Anthropic)**, via Claude Code
   ```
 
   Docs carry no attribution line: `README.md`, `docs/*`, `AGENTS.md`, `.agents/*` and
@@ -1084,7 +1087,7 @@ docs/design.md         # the UI direction: principles, visual language, shell, s
   number in parentheses: `An expansion re-attaches in one transaction (#41)`.
   Bookkeeping commits start `docs: hand-off — …`. A commit an agent wrote ends with a
   `Co-Authored-By:` trailer naming the model, such as
-  `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. A PR body written through
+  `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`. A PR body written through
   Claude Code ends with its "Generated with Claude Code" line, after the sign-off.
 - **`Closes #A, closes #B`:** one closing verb per reference, because GitHub binds
   only the first otherwise. A closing verb beside an issue closes it whatever the

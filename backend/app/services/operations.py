@@ -1,7 +1,7 @@
 """One caller-owned transaction, event sequence and audit trail for an inventory operation."""
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from uuid import UUID, uuid4
 
 from sqlalchemy import or_, union_all
@@ -20,11 +20,20 @@ from app.models import (
     SupportPeriod,
     TenantSettings,
 )
-from app.refusals import CONTAINMENT_RULES
+from app.refusals import CONTAINMENT_RULES, EVENT_DATE_RULES
 from app.services import audit_log, visibility
 from app.services.records import _day, _invalid
 from app.services.tree import conflict
 from app.services.write_gate import acquire_write_gate
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def latest_event_day() -> date:
+    """The server's UTC date plus one day, for a person ahead of UTC (#273, #277)."""
+    return _now().astimezone(UTC).date() + timedelta(days=1)
 
 
 @dataclass(frozen=True)
@@ -49,6 +58,13 @@ class Dates:
         end = _day(upper, values.pop(upper, first))
         if (start is None) != (end is None) or (start and end < start):
             _invalid(upper, f"{upper} requires an ordered date range or two nulls.")
+        # Only event dates are bounded. Receipt, manufacture and purchase dates
+        # are independent facts. The ordered upper bound also covers an exact day.
+        if key in EVENT_DATE_RULES and end is not None:
+            limit = latest_event_day()
+            if end > limit:
+                field = key if start > limit else upper
+                _invalid(field, EVENT_DATE_RULES[field])
         return cls(start, end)
 
 
