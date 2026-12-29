@@ -9,7 +9,13 @@
     "people": "People",
     "products": "Products",
     "suppliers": "Suppliers",
-    "orders": "Orders"
+    "orders": "Orders",
+    "devices": "Devices",
+    "systems": "Systems",
+    "phonesTablets": "Phones & tablets",
+    "parts": "Parts",
+    "accessories": "Accessories",
+    "expansions": "Expansions"
   },
   "layout": {
     "description": "A self-hosted inventory for personal and household technology."
@@ -329,7 +335,8 @@
     "sections": {
       "language": "Language & region",
       "tokens": "Access tokens",
-      "about": "About"
+      "about": "About",
+      "tags": "Asset tags"
     },
     "tokens": {
       "createTitle": "Create a token",
@@ -580,5 +587,296 @@
       "assembly": "That’s an assembly, which is never paid for: its cost is its parts.",
       "funded": "That item is already paid for by a receipt line. An item is paid for once."
     }
+  },
+  "devices": {
+    "one": "Item",
+    "add": "Add an item",
+    "editTitle": "Edit item",
+    "kit_one": "Kit of {{count}}",
+    "kit_other": "Kit of {{count}}",
+    "unnamedParent": "an unnamed item",
+    "nameHint": "What you call it, such as ATLAS. A system with no name is listed by its tag or product.",
+    "assemblyHint": "An assembly has no serial of its own: its case, board and the rest are parts installed in it.",
+    "noProduct": "No product",
+    "archivedProduct": "Its product (archived)",
+    "noCategory": "The product's category",
+    "verifiedHint": "The last day someone checked it was there. It can move forward; taking it back needs a correction.",
+    "unitsHint": "More than one only for a kit kept together, such as a pair of memory sticks.",
+    "whoAndWhere": "Who and where",
+    "ownerHint": "Whose it is.",
+    "ownerDefault": "You",
+    "assigneeHint": "Who or where it's for. Left as it is, a system is assigned to its owner, or to its place in a section that assigns systems to places.",
+    "assigneeDefault": "Its owner",
+    "transferLater": "A change of owner or assignee is recorded as an event, which a later release adds.",
+    "noPlace": "Not recorded",
+    "placeFromRoot": "An installed item is where its system is: its place isn't recorded on it.",
+    "uncertainCreate": "The answer didn't arrive, so it isn't known whether the item was saved. Check the list before adding it again. What you entered is kept here.",
+    "uncertainEdit": "The answer didn't arrive, so it isn't known whether the change was saved. Open the item to check before saving again. What you entered is kept here.",
+    "uncertainAction": "The answer didn't arrive, so it isn't known whether this happened. Open the item to check its parts before trying again.",
+    "openNewTab": "Open it in a new tab",
+    "close": "Close",
+    "recentHistory": "Recent history",
+    "list": {
+      "filterLabel": "Filter",
+      "filterPlaceholder": "Name, tag or serial",
+      "noMatch": "Nothing here matches.",
+      "more": "Show more"
+    },
+    "parts": {
+      "legend": "Which parts",
+      "spare": "Spare",
+      "installed": "Installed",
+      "all": "All"
+    },
+    "search": {
+      "label": "Search",
+      "placeholder": "Search by name, tag or serial",
+      "submit": "Search",
+      "title": "Search",
+      "description": "Finds an item by its name, asset tag or serial.",
+      "allSections": "Search every section",
+      "prompt": "Type a name, a tag or a serial.",
+      "none": "Nothing matches “{{q}}”."
+    },
+    "menu": {
+      "emptyEntry": "(empty)",
+      "count": "{{count}} recorded",
+      "showEmpty_one": "+ {{count}} empty",
+      "showEmpty_other": "+ {{count}} empty",
+      "hideEmpty": "Hide empty"
+    },
+    "where": {
+      "slotOf": "{{slot}} of {{item}}",
+      "inOf": "In {{item}}, in {{root}}",
+      "in": "In {{item}}",
+      "placeAt": "{{place}}, {{position}}",
+      "place": "{{place}}"
+    },
+    "tabs": {
+      "overview": "Overview",
+      "parts": "Parts",
+      "purchases": "Purchases",
+      "history": "History",
+      "countUnknown": "…"
+    },
+    "facts": {
+      "form": "Kind",
+      "assignee": "Assigned to",
+      "owner": "Owner",
+      "place": "Place",
+      "placeOfRoot": "Place (its system's)",
+      "category": "Category",
+      "units": "Units",
+      "stage": "Stage",
+      "lastVerified": "Last verified",
+      "neverVerified": "Never verified",
+      "originalPurchase": "First bought",
+      "manufactured": "Manufactured"
+    },
+    "forms": {
+      "device": "A complete device, bought working as one thing: a laptop, a phone, a NAS.",
+      "assembly": "A system you built from parts. Its case is a part installed in it.",
+      "part": "Installed in something, or a spare: a drive, a board, memory, a case.",
+      "accessory": "Used with systems, never installed in one: a monitor, a keyboard, a dock.",
+      "expansion": "Attached to a system to extend it: a disk shelf, an expansion chassis."
+    },
+    "stages": {
+      "planned": "Planned",
+      "ordered": "Ordered",
+      "in_transit": "In transit",
+      "in_hand": "In hand",
+      "building": "Building",
+      "in_service": "In service",
+      "retired": "Retired",
+      "disposed": "Disposed"
+    },
+    "conditions": {
+      "working": "Working",
+      "degraded": "Degraded",
+      "failed": "Failed",
+      "unknown": "Not recorded"
+    },
+    "tag": {
+      "label": "Asset tag",
+      "autoHint": "Leave blank to take {{tag}}, the next number.",
+      "manualHint": "Tags are numbered by hand: leave blank for none.",
+      "editHint": "Clearing a tag frees it for another item.",
+      "offFor": "Tags are off for this kind of item ({{kind}}).",
+      "whereToSwitch": "Switch them on in Settings."
+    },
+    "refusal": {
+      "loop": "That would install the item inside itself, through what is installed in it.",
+      "dated_loop": "On these dates that would install the item inside itself.",
+      "integrity": "The recorded parts form a loop, so this can't be decided. Nothing was changed.",
+      "installed": "This part is already installed. Move it instead.",
+      "loose": "This part isn't installed, so there's nothing to move or remove it from.",
+      "same": "It's already there. Choose another item or slot.",
+      "part": "Only a part can be installed.",
+      "parent": "Nothing is installed in an accessory: it is used with a system.",
+      "placement": "An installed part is where its system is, so it can't have a place of its own.",
+      "assignment": "An installed part can't be assigned or supported on its own.",
+      "occupied": "That slot already has something in it. Choose another slot, or move what's there first.",
+      "overlap": "On these dates the part or the slot was already in use.",
+      "order": "It can't end before it began. Check the dates.",
+      "orphan": "That installation couldn't be recorded. Nothing was changed.",
+      "removed": "That slot has been removed from its item.",
+      "slot": "That slot belongs to another item. Choose the parent again.",
+      "open": "That installation is still open, so it has no end date to correct.",
+      "archived": "An archived item can't be installed, moved or removed.",
+      "tagTaken": "Another item already has that tag.",
+      "tagInvalid": "A tag uses printable characters only, with no spaces at either end.",
+      "verified": "Last verified can move forward only, and not past tomorrow. Taking it back needs a correction.",
+      "assignee": "Choose a person or a place, not both.",
+      "owner": "That person can't be found. Choose the owner again."
+    },
+    "install": {
+      "open": "Install a part",
+      "title": "Install a part",
+      "part": "Part",
+      "partHint": "A spare part. Search by name, tag or serial.",
+      "partRequired": "Choose the part to install.",
+      "parent": "Install into",
+      "parentRequired": "Choose what to install it into.",
+      "elsewhere": "Or into another item",
+      "elsewhereHint": "Search for an item outside this system.",
+      "slot": "Slot",
+      "noSlot": "No slot",
+      "noSlots": "It has no slots recorded, so the part goes in without one.",
+      "when": "When it was installed",
+      "submit": "Install",
+      "thisPart": "Installing {{part}}."
+    },
+    "move": {
+      "open": "Move",
+      "title": "Move {{part}}",
+      "when": "When it was moved",
+      "submit": "Move",
+      "labelFor": "Move {{part}}"
+    },
+    "remove": {
+      "open": "Remove",
+      "title": "Remove {{part}}",
+      "place": "Where it goes",
+      "placeHint": "Where the part is kept now, if you know.",
+      "noPlace": "Not recorded",
+      "position": "Position",
+      "when": "When it was removed",
+      "submit": "Remove",
+      "labelFor": "Remove {{part}}"
+    },
+    "tree": {
+      "nothing": "Nothing installed",
+      "count_one": "{{count}} part installed",
+      "count_other": "{{count}} parts installed",
+      "noSlotsOwn": "No slots are recorded for this item. Parts still install into it.",
+      "empty": "Nothing is installed yet.",
+      "noSlot": "No slot",
+      "free": "Free",
+      "installHere": "Install here",
+      "installInto": "Install into {{slot}} of {{item}}"
+    },
+    "installation": {
+      "title": "Installed in",
+      "of": "of",
+      "in": "in",
+      "system": "System:",
+      "loose": "Not installed in anything.",
+      "installIt": "Install it"
+    },
+    "picker": {
+      "change": "Change",
+      "hint": "Search by name, tag or serial.",
+      "failed": "The search couldn't be read. Try again.",
+      "none": "Nothing matches."
+    }
+  },
+  "deviceLists": {
+    "systems": {
+      "title": "Systems",
+      "description": "Complete devices and the assemblies you've built, with what is installed in them.",
+      "empty": "No systems recorded yet."
+    },
+    "phones_tablets": {
+      "title": "Phones & tablets",
+      "description": "Phones and tablets: the systems whose role is smartphone or tablet.",
+      "empty": "No phones or tablets recorded yet."
+    },
+    "parts": {
+      "title": "Parts",
+      "description": "Drives, boards, memory and the rest: spare, or installed in something.",
+      "empty": "No parts here."
+    },
+    "accessories": {
+      "title": "Accessories",
+      "description": "Monitors, docks, keyboards and other things used with a system rather than installed in it.",
+      "empty": "No accessories recorded yet."
+    },
+    "expansions": {
+      "title": "Expansions",
+      "description": "Things attached to a system, such as a disk shelf or a dock that extends it.",
+      "empty": "No expansions recorded yet."
+    }
+  },
+  "history": {
+    "hidden": "something you can't see",
+    "slotOf": "{{slot}} of {{item}}",
+    "installed": "Installed in {{where}}",
+    "moved": "Moved from {{from}} to {{to}}",
+    "removed": "Removed from {{from}}",
+    "andPlaced": "{{what}}, and put in {{place}}",
+    "placed": "Put in {{place}}",
+    "unplaced": "Taken from {{place}}",
+    "owner": "Owner set to {{name}}",
+    "assignee": "Assigned to {{name}}",
+    "stage": "Stage {{from}} → {{to}}",
+    "firstStage": "Stage set to {{to}}",
+    "condition": "Condition {{from}} → {{to}}",
+    "firstCondition": "Condition set to {{to}}",
+    "verified": "Verified as present",
+    "types": {
+      "installed": "Installed",
+      "removed": "Removed",
+      "moved": "Moved",
+      "linked": "Linked",
+      "unlinked": "Unlinked",
+      "placed": "Place changed",
+      "ownership_changed": "Owner changed",
+      "assignment_changed": "Assignment changed",
+      "support_started": "Support started",
+      "support_ended": "Support ended",
+      "role_changed": "Role changed",
+      "stage_changed": "Stage changed",
+      "condition_changed": "Condition changed",
+      "section_changed": "Section changed",
+      "verified": "Verified",
+      "rebuilt": "Rebuilt",
+      "note": "Note"
+    },
+    "dateNotRecorded": "Date not recorded",
+    "subjectSeparator": ": ",
+    "recorded": "recorded {{when}}",
+    "none": "Nothing has happened to it yet."
+  },
+  "tagSettings": {
+    "description": "How asset tags are numbered, and which kinds of item use them.",
+    "numberingTitle": "Numbering",
+    "numberingDescription": "With numbering on, a new item takes the next tag unless you give one.",
+    "auto": "Number tags automatically",
+    "prefix": "Prefix",
+    "digits": "Digits",
+    "digitsRule": "Between 1 and 12 digits.",
+    "next": "Next number",
+    "nextRule": "A whole number, 1 or more.",
+    "preview": "The next tag will be",
+    "kindsTitle": "Which items use tags",
+    "kindsDescription": "Switching a kind off hides the tag field for it. Tags already recorded are kept and still shown.",
+    "kinds": {
+      "asset_tags_systems": "Systems",
+      "asset_tags_parts": "Parts",
+      "asset_tags_accessories": "Accessories",
+      "asset_tags_expansions": "Expansions"
+    },
+    "uncertain": "The answer didn't arrive, so it isn't known whether the settings were saved. Open them again to check.",
+    "saved": "Saved."
   }
 }

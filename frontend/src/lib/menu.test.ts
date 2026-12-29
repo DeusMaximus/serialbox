@@ -4,6 +4,8 @@ import { MENU_GROUPS, menuFor, parseCollapsed, serializeCollapsed } from "./menu
 
 /** The menu's one remembered choice, and what it lists. */
 
+const DEVICES = ["/systems", "/phones-tablets", "/parts", "/accessories", "/expansions"];
+
 describe("the collapsed groups, as stored", () => {
   it.each([
     [null, []],
@@ -12,7 +14,8 @@ describe("the collapsed groups, as stored", () => {
     ["{}", []],
     ['"records"', []],
     ["[1, null]", []],
-    ['["devices"]', []],
+    ['["devices"]', ["devices"]],
+    ['["infrastructure"]', []],
     ['["records"]', ["records"]],
     ['["records", "records", "nope"]', ["records"]],
   ])("%j reads as %j", (raw, expected) => {
@@ -26,19 +29,19 @@ describe("the collapsed groups, as stored", () => {
 });
 
 it("the menu lists only entries whose lists exist, and every entry is unique", () => {
-  // A literal, not derived from the menu: Devices, Coverage and claims,
-  // Changesets and Infrastructure are left out until their issues build them.
+  // A literal, not derived from the menu: Coverage and claims, Changesets and
+  // Infrastructure are left out until their issues build them.
   const entries = MENU_GROUPS.flatMap((group) => group.entries.map((entry) => entry.to));
-  expect(entries).toEqual(["/orders", "/locations", "/people", "/products", "/suppliers"]);
-  expect(MENU_GROUPS.map((group) => group.id)).toEqual(["records"]);
+  expect(entries).toEqual([...DEVICES, "/orders", "/locations", "/people", "/products", "/suppliers"]);
+  expect(MENU_GROUPS.map((group) => group.id)).toEqual(["devices", "records"]);
 });
 
 it.each([
-  ["administrator", ["/orders", "/locations", "/people", "/products", "/suppliers"]],
+  ["administrator", [...DEVICES, "/orders", "/locations", "/people", "/products", "/suppliers"]],
   // A user never sees costs or receipts (rule 11): no Orders entry, not a disabled one.
-  ["user", ["/locations", "/people", "/products", "/suppliers"]],
-  [null, ["/locations", "/people", "/products", "/suppliers"]],
-  ["owner", ["/locations", "/people", "/products", "/suppliers"]],
+  ["user", [...DEVICES, "/locations", "/people", "/products", "/suppliers"]],
+  [null, [...DEVICES, "/locations", "/people", "/products", "/suppliers"]],
+  ["owner", [...DEVICES, "/locations", "/people", "/products", "/suppliers"]],
 ])("a %s is shown %j", (role, expected) => {
   expect(menuFor(role).flatMap((group) => group.entries.map((entry) => entry.to))).toEqual(expected);
 });

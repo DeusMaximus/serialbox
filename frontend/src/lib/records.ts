@@ -36,6 +36,10 @@ export const IDENTITY_FIELDS: ReadonlySet<string> = new Set([
   "slot_type",
 ]);
 
+/** An item's identity facts (#259): changing or clearing a recorded serial,
+ *  product or name is a correction and needs a reason. */
+export const ITEM_IDENTITY_FIELDS: ReadonlySet<string> = new Set(["name", "serial", "product_id"]);
+
 /** How a changed name is sent. `rename`: the record has a new name, which needs
  *  no reason. `correct`: the name was recorded wrongly, which is a correction
  *  and needs one. The person chooses; the form never guesses. */
@@ -81,6 +85,7 @@ export function planEdit(
   after: Record<string, string | number | boolean | null>,
   nameChange: NameChange,
   input: FormInput,
+  identity: ReadonlySet<string> = IDENTITY_FIELDS,
 ): EditPlan {
   const body: Record<string, unknown> = {};
   const corrections: string[] = [];
@@ -102,7 +107,7 @@ export function planEdit(
       continue;
     }
     body[field] = value;
-    if (IDENTITY_FIELDS.has(field) && recorded !== null) corrections.push(field);
+    if (identity.has(field) && recorded !== null) corrections.push(field);
   }
   return { body, corrections, nameChanged };
 }

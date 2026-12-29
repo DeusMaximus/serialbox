@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { api, ApiError, tokensQuery } from "../../api/client";
 import type { AccessToken, AccessTokenMinted, TokenScope } from "../../api/types";
 import { Button, Card, EmptyState, ErrorBanner, Field, Input, Select } from "../../components/ui";
+import i18n from "../../i18n";
 import { formatDateTime } from "../../lib/format";
 import { counted } from "../../lib/labels";
 import { usePresentationVersion } from "../../lib/presentation";
@@ -231,8 +232,11 @@ function tokenState(token: AccessToken) {
   return { revoked, expired, inactive: revoked || expired };
 }
 
-/** What a token's scopes grant, in words. */
-function accessLabel(scopes: TokenScope[], t: ReturnType<typeof useTranslation>["t"]): string {
+/** What a token's scopes grant, in words. `i18n.t`, not a `t` parameter:
+ *  typing a parameter as `useTranslation`'s `t` instantiates the whole
+ *  catalogue's key type, which outgrew TypeScript's depth limit (#264). */
+function accessLabel(scopes: TokenScope[]): string {
+  const t = i18n.t;
   const level = scopes.includes("write") ? t("settings.tokens.accessWrite") : t("settings.tokens.accessRead");
   return scopes.includes("sensitive")
     ? `${level}${t("common.dotSeparator")}${t("settings.tokens.accessSensitive")}`
@@ -266,7 +270,7 @@ function TokenRow({
         <div>
           <span className="font-mono">ptk_{token.token_prefix}_…</span>
           {t("common.dotSeparator")}
-          {accessLabel(token.scopes, t)}
+          {accessLabel(token.scopes)}
         </div>
         <div>{fact(t("settings.tokens.colCreated"), formatDateTime(token.created_at))}</div>
         <div>

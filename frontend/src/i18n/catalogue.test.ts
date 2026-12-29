@@ -25,9 +25,13 @@ import {
   ARRIVAL_STAGES,
   COST_REASONS,
   DATE_STYLES,
+  DEVICE_ENTRIES,
   HOUR_CYCLES,
+  ITEM_CONDITIONS,
   ITEM_FORMS,
+  ITEM_STAGES,
   LINE_KINDS,
+  PARTS_FILTERS,
   PLACE_KINDS,
   SELLER_TYPES,
 } from "../api/types";
@@ -42,7 +46,9 @@ import {
 import { formatNumber } from "../lib/format";
 import { counted, fieldLabel, placeKindLabel } from "../lib/labels";
 import { resetFormatPreferences, setFormatPreferences } from "../lib/presentation";
+import { conditionText, stageText } from "../pages/devices/labels";
 import apiErrorCodes from "../lib/__fixtures__/api-error-codes.json";
+import containmentRules from "../lib/__fixtures__/containment-rules.json";
 import registeredRules from "../lib/__fixtures__/registered-rules.json";
 import { camelizeKey } from "../lib/apiError";
 import enAU from "./catalogues/en-AU.json";
@@ -352,6 +358,66 @@ describe("dynamic keys resolve for every runtime enum member", () => {
   it.each(ARRIVAL_STAGES)("arrival stage %s has a label", (stage) => {
     expect(stageLabel(stage)).not.toBe(stage);
   });
+
+  // The item vocabularies in backend/app/models/vocabularies.py, restated as
+  // literals, each with its label function (#264).
+  const ITEM_VOCABULARIES = [
+    ["item_stage", ITEM_STAGES, ["planned", "ordered", "in_transit", "in_hand", "building", "in_service", "retired", "disposed"], stageText],
+    ["item_condition", ITEM_CONDITIONS, ["working", "degraded", "failed", "unknown"], conditionText],
+  ] as const;
+
+  it.each(ITEM_VOCABULARIES)("the browser's %s is the server's, and every member has a label", (_, runtime, server, label) => {
+    expect([...runtime]).toEqual(server);
+    for (const value of server) {
+      expect(label(value)).not.toBe(value);
+      expect(label(value)).not.toContain("devices.");
+    }
+    expect(label("future_value")).toBe("future_value");
+  });
+
+  it.each(ITEM_FORMS)("item form %s says what it is", (form) => {
+    expect(i18n.exists(`devices.forms.${form}`)).toBe(true);
+  });
+
+  // `event_type` in backend/app/models/vocabularies.py, restated as a literal:
+  // a row whose sentence the History tab does not build is named by its type.
+  const EVENT_TYPES = [
+    "installed", "removed", "moved", "linked", "unlinked", "placed", "ownership_changed",
+    "assignment_changed", "support_started", "support_ended", "role_changed", "stage_changed",
+    "condition_changed", "section_changed", "verified", "rebuilt", "note",
+  ];
+
+  it.each(EVENT_TYPES)("event type %s has a name", (type) => {
+    expect(i18n.exists(`history.types.${type}`)).toBe(true);
+  });
+
+  // The shared fixture is the subject: the backend suite pins it to
+  // `app.refusals.CONTAINMENT_RULES` (backend/tests/test_history.py).
+  it.each(Object.keys(containmentRules.rules))("containment rule %s has the browser's own words", (rule) => {
+    expect(i18n.exists(`devices.refusal.${rule}`)).toBe(true);
+  });
+
+  it("the containment fixture is not empty", () => {
+    expect(Object.keys(containmentRules.rules).length).toBeGreaterThan(10);
+  });
+
+  it.each(DEVICE_ENTRIES)("Devices entry %s has a title, a description and an empty state", (entry) => {
+    for (const part of ["title", "description", "empty"]) {
+      expect(i18n.exists(`deviceLists.${entry}.${part}`)).toBe(true);
+    }
+  });
+
+  it.each(PARTS_FILTERS)("parts filter %s has a label", (filter) => {
+    expect(i18n.exists(`devices.parts.${filter}`)).toBe(true);
+  });
+
+  // The four switches of `PATCH /settings/asset-tags` (schemas/items.py).
+  it.each(["asset_tags_systems", "asset_tags_parts", "asset_tags_accessories", "asset_tags_expansions"])(
+    "tag setting %s has a label",
+    (kind) => {
+      expect(i18n.exists(`tagSettings.kinds.${kind}`)).toBe(true);
+    },
+  );
 
   it.each(COST_REASONS)("cost reason %s says why", (reason) => {
     expect(i18n.exists(`purchases.why.${reason}`)).toBe(true);

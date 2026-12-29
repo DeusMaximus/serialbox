@@ -1,7 +1,7 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 
 import { acquisitionKeys, acquisitions, itemKeys, items, listAllAcquisitions } from "../../api/client";
-import type { Acquisition, Item } from "../../api/types";
+import type { Acquisition, ItemDetail } from "../../api/types";
 import { receiptsOf } from "../../lib/acquisitions";
 
 /** The reads the receipt screens and the Purchases tab share. Each key is
@@ -45,7 +45,7 @@ export function useItems(ids: readonly string[]) {
 export function usePurchases(itemIds: readonly string[]) {
   const itemQueries = useItems(itemIds);
   const loaded = itemQueries.every((query) => query.data !== undefined);
-  const rows = itemQueries.map((query) => query.data).filter((item): item is Item => item !== undefined);
+  const rows = itemQueries.map((query) => query.data).filter((item): item is ItemDetail => item !== undefined);
   const hidden = rows.some((item) => item.cost === undefined);
   const receiptIds = hidden ? [] : receiptsOf(rows.map((item) => item.cost));
   const receiptQueries = useQueries({
