@@ -271,3 +271,13 @@ export function tagSettingsEdit(saved: TagSettings, edits: Partial<TagSettingsDr
   }
   return out;
 }
+
+/** The edits left once a save of `sent` has been answered: each control edited
+ *  again since it was sent stays edited; the rest now read as saved. */
+export function settledEdits(current: Partial<TagSettingsDraft>, sent: Partial<TagSettingsDraft>): Partial<TagSettingsDraft> {
+  const out: Partial<TagSettingsDraft> = {};
+  for (const [key, value] of Object.entries(current) as [keyof TagSettingsDraft, TagSettingsDraft[keyof TagSettingsDraft]][]) {
+    if (!(key in sent) || sent[key] !== value) (out as Record<string, unknown>)[key] = value;
+  }
+  return out;
+}

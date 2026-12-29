@@ -12,7 +12,7 @@ import { nodeAndBelow, occurrence, takesParts, treeRows, type TreeRow } from "..
 import { placePaths } from "../../lib/records";
 import { DayFields } from "../orders/LinesEditor";
 import { errorText } from "../orders/data";
-import { useRecordRows } from "../records/data";
+import { useIsShown, useRecordRows } from "../records/data";
 import { answerLost, itemRefusal, itemsChanged, useNodeDetails, useSlotsOf, useTree } from "./data";
 import { ItemSearchPicker } from "./picker";
 import { rowName } from "./labels";
@@ -50,6 +50,9 @@ function dateError(draft: DayDraft): Partial<Record<"on" | "from" | "to", string
  *  refused (said beside the button), or unknown (said, and never sent again). */
 function useAction(onDone: () => void) {
   const queryClient = useQueryClient();
+  // An answer that returns after the person closed this form, or opened
+  // another in its place, refreshes the cache and touches nothing on screen.
+  const isShown = useIsShown();
   const [pending, setPending] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [unknown, setUnknown] = useState(false);
@@ -60,7 +63,7 @@ function useAction(onDone: () => void) {
     try {
       await send();
       await itemsChanged(queryClient);
-      onDone();
+      if (isShown()) onDone();
     } catch (error) {
       if (answerLost(error)) {
         setUnknown(true);

@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { itemKeys, tagSettings } from "../../api/client";
 import type { TagSettings, TagSettingsEdit } from "../../api/types";
 import { Button, Card, ErrorBanner, Field, Input } from "../../components/ui";
-import { nextTag, TAG_KINDS, tagSettingsEdit, tagSettingsShown, type TagSettingsDraft } from "../../lib/items";
+import { nextTag, settledEdits, TAG_KINDS, tagSettingsEdit, tagSettingsShown, type TagSettingsDraft } from "../../lib/items";
 import { answerLost, itemRefusal, useTagSettings } from "../devices/data";
 import { OutcomeUnknown } from "../devices/shared";
 import { SectionHeader } from "./SectionHeader";
@@ -59,13 +59,16 @@ function TagsForm({ saved }: { saved: TagSettings }) {
     event.preventDefault();
     if (pending || unknown || digitsBad || nextBad) return;
     const changes = body();
+    const sentEdits = edits;
     if (Object.keys(changes).length === 0) return;
     setPending(true);
     setFailure(null);
     try {
       const result = await tagSettings.update(changes);
       queryClient.setQueryData(itemKeys.tagSettings(), result);
-      setEdits({});
+      // Only what was sent is settled: an edit made while the save was on its
+      // way stays an edit.
+      setEdits((current) => settledEdits(current, sentEdits));
       setDone(true);
     } catch (error) {
       if (answerLost(error)) setUnknown(true);

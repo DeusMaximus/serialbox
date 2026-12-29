@@ -599,7 +599,7 @@
     "assemblyHint": "An assembly has no serial of its own: its case, board and the rest are parts installed in it.",
     "noProduct": "No product",
     "archivedProduct": "Its product (archived)",
-    "noCategory": "The product's category",
+    "noCategory": "No category",
     "verifiedHint": "The last day someone checked it was there. It can move forward; taking it back needs a correction.",
     "unitsHint": "More than one only for a kit kept together, such as a pair of memory sticks.",
     "unitsRule": "Enter a whole number, 1 or more.",

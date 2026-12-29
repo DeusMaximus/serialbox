@@ -256,7 +256,7 @@ function ItemForm_({ item: opened, form: requestedForm, choices }: { item: ItemD
       name: after.name,
       condition: values.condition,
       notes: after.notes,
-      ...(after.category_id ? { category_id: after.category_id } : {}),
+      category_id: after.category_id,
       ...(after.last_verified_on ? { last_verified_on: after.last_verified_on } : {}),
     };
     if (!assembly) {
@@ -376,7 +376,22 @@ function ItemForm_({ item: opened, form: requestedForm, choices }: { item: ItemD
           {!assembly && (
             <div className="flex flex-wrap gap-3">
               <Field label={t("fieldName.product_id")} className="min-w-0 flex-[1_1_14rem]">
-                <Select {...track(register("product_id"))}>
+                <Select
+                  {...track(
+                    register("product_id", {
+                      // A new item takes its product's default category unless the
+                      // person chose one. It is filled in here, so what is shown is
+                      // what is sent: the category is always sent on a create, null
+                      // for none, and the server never fills in one the form hid.
+                      onChange: (event: { target: { value: string } }) => {
+                        if (item || formState.dirtyFields.category_id) return;
+                        const product = choices.products.find((row) => row.id === event.target.value);
+                        const fallback = product?.default_category_id ?? "";
+                        setValue("category_id", choices.categories.some((row) => row.id === fallback) ? fallback : "");
+                      },
+                    }),
+                  )}
+                >
                   <option value="">{t("devices.noProduct")}</option>
                   {choices.products.map((product) => (
                     <option key={product.id} value={product.id}>

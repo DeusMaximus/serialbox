@@ -506,3 +506,69 @@ test("a kit's unit count is sent as typed or refused, never rounded or defaulted
     await api.dispose();
   }
 });
+
+test("a new item shows its product's default category, and sends the category it shows", async ({ page }) => {
+  const stamp = Date.now();
+  const api = await apiContext();
+  const category = await post(api, "/categories", { name: `E2E Storage ${stamp}` });
+  const product = await post(api, "/products", { name: `E2E Example SSD ${stamp}`, default_category_id: category.id });
+  try {
+    await page.goto("/items/new?form=part");
+    await expect(page.getByRole("heading", { level: 1, name: "Add an item" })).toBeVisible();
+    await page.getByLabel(label("Name")).fill(`E2E spare SSD ${stamp}`);
+    await page.getByLabel(label("Product")).selectOption({ label: product.name });
+    // The product's default is shown, so what is shown is what is sent.
+    await expect(page.getByLabel(label("Category"))).toHaveValue(category.id);
+    await page.getByLabel(label("Category")).selectOption({ label: "No category" });
+    const created = page.waitForRequest((request) => request.method() === "POST" && new URL(request.url()).pathname.endsWith("/items"));
+    await page.getByRole("button", { name: "Add an item" }).click();
+    expect((await created).postDataJSON()).toMatchObject({ product_id: product.id, category_id: null });
+    await expect(page.getByRole("heading", { level: 1, name: `E2E spare SSD ${stamp}` })).toBeVisible();
+    const id = page.url().split("/items/")[1];
+    expect((await (await api.get(`/items/${id}`)).json()).category_id).toBeNull();
+  } finally {
+    await api.patch(`/products/${product.id}`, { data: { archived: true } });
+    await api.patch(`/categories/${category.id}`, { data: { archived: true } });
+    await api.dispose();
+  }
+});
+
+test("an action answered after another form replaced it leaves the new form open", async ({ page }) => {
+  const stamp = `${Date.now()} late`;
+  const api = await apiContext();
+  const system = await post(api, "/items", { form: "assembly", stage: "building", name: `E2E ATLAS ${stamp}` });
+  const caseItem = await post(api, "/items", { form: "part", stage: "in_hand", name: `E2E case ${stamp}` });
+  const fan = await post(api, "/items", { form: "part", stage: "in_hand", name: `E2E fan ${stamp}` });
+  try {
+    await post(api, `/items/${caseItem.id}/install`, { parent_item_id: system.id });
+    await post(api, `/items/${fan.id}/install`, { parent_item_id: system.id });
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let answered: () => void = () => {};
+    const done = new Promise<void>((resolve) => (answered = resolve));
+    await page.route(`**/api/items/${fan.id}/move`, async (route) => {
+      await held;
+      await route.continue();
+      answered();
+    });
+    await page.goto(`/items/${system.id}?tab=parts`);
+    await page.getByRole("button", { name: `Move E2E fan ${stamp}`, exact: true }).click();
+    const move = page.getByTestId("move-form");
+    await move.getByLabel(label("Install into")).selectOption({ label: `\u2003E2E case ${stamp}` });
+    await move.getByRole("button", { name: "Move", exact: true }).click();
+    // While the move is on its way, another action replaces its form.
+    await page.getByRole("button", { name: `Remove E2E case ${stamp}`, exact: true }).click();
+    const remove = page.getByTestId("remove-form");
+    await expect(remove).toBeVisible();
+    await remove.getByRole("radio", { name: "On a day" }).check();
+    await remove.getByLabel(label("Day")).fill("2025-04-01");
+    release();
+    await done;
+    // The move landed (the tree reads it), and the form opened in its place is untouched.
+    await expect(page.getByTestId("tree-row").filter({ hasText: `E2E fan ${stamp}` })).toHaveAttribute("data-depth", "2");
+    await expect(remove).toBeVisible();
+    await expect(remove.getByLabel(label("Day"))).toHaveValue("2025-04-01");
+  } finally {
+    await api.dispose();
+  }
+});

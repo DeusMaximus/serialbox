@@ -15,6 +15,7 @@ import {
   shortPath,
   tagsInUse,
   takesParts,
+  settledEdits,
   tagSettingsEdit,
   treeRows,
   unitCount,
@@ -285,5 +286,14 @@ describe("a tag settings save sends only what was edited", () => {
       asset_tag_prefix: "",
       asset_tags_systems: false,
     });
+  });
+});
+
+describe("a tag settings save settles only what it sent", () => {
+  it("keeps a control edited while the save was on its way, and settles the rest", () => {
+    const sent = { asset_tags_parts: true, asset_tag_prefix: "LAB" };
+    const now = { asset_tags_parts: true, asset_tag_prefix: "LABX", asset_tag_digits: "6" };
+    expect(settledEdits(now, sent)).toEqual({ asset_tag_prefix: "LABX", asset_tag_digits: "6" });
+    expect(settledEdits(sent, sent)).toEqual({});
   });
 });
