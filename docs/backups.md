@@ -3,7 +3,7 @@
 Everything Serialbox stores is in the Postgres database inside the stack. The alpha
 keeps nothing anywhere else, and it does not back itself up: scheduled backups arrive
 in a later release. Until then the backup is yours to take and to schedule, with the
-commands below. Each was run against a packaged stack before this page was written,
+script and commands below. Each was run against a packaged stack before this page was written,
 and a restore is run again before every release.
 
 Run every command from the folder that holds `docker-compose.yml` and `.env`.
@@ -24,59 +24,70 @@ instance itself.
 A dump that sits on the same disk as the database is lost with that disk. Copy each
 backup to another machine.
 
-## Taking a dump
-
-```bash
-docker compose exec -T db sh -c \
-  'exec pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' \
-  > serialbox-$(date +%F).dump
-cp .env serialbox-$(date +%F).env
-```
-
-The quoted variables are read inside the database container, so the command follows
-the `POSTGRES_USER` and `POSTGRES_DB` in your `.env`. The instance can stay running:
-the dump is one consistent snapshot, taken when the command starts.
-
-## Scheduling it
+## Taking a backup
 
 Save this as `serialbox-backup.sh` and change its two paths:
 
 ```sh
 #!/bin/sh
-# One dated dump of the Serialbox database, with the .env beside it.
+# One backup of Serialbox: a folder holding the database dump and the .env.
 set -eu
 umask 077
 cd /srv/serialbox              # the folder holding docker-compose.yml and .env
 out=/srv/backups/serialbox     # where the backups are kept
 
-day=$(date +%F)
+mkdir -p "$out"
+part=$(mktemp -d "$out/part.XXXXXX")
 docker compose exec -T db sh -c 'exec pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' \
-  > "$out/serialbox-$day.dump.part"
-mv "$out/serialbox-$day.dump.part" "$out/serialbox-$day.dump"
-cp .env "$out/serialbox-$day.env"
+  > "$part/serialbox.dump"
+docker compose exec -T db pg_restore --list < "$part/serialbox.dump" > /dev/null
+cp .env "$part/env"
+mv "$part" "$out/serialbox-$(date +%F-%H%M%S)"
 ```
 
-Make it executable (`chmod +x serialbox-backup.sh`) and run it once by hand. Then
-have cron run it every night, from the crontab of a user who can run Docker
+Make it executable (`chmod +x serialbox-backup.sh`) and run it. Each run adds one
+folder, named for the date and time, holding `serialbox.dump` and `env`. The folder
+gets its name only after the dump has been written, read back and joined by the
+`.env`, so a folder called `serialbox-…` is a whole backup. A run that fails exits
+with an error and leaves a `part.…` folder, which is not a backup and can be deleted.
+
+The quoted variables are read inside the database container, so the dump follows
+the `POSTGRES_USER` and `POSTGRES_DB` in your `.env`. The instance can stay running:
+the dump is one consistent snapshot, taken when the command starts.
+
+## Scheduling it
+
+Have cron run the script every night, from the crontab of a user who can run Docker
 (`crontab -e`):
 
 ```
 15 3 * * * /srv/serialbox/serialbox-backup.sh
 ```
 
-A dump that fails leaves a `.dump.part` file and no `.dump`, and the script exits
-with an error. Nothing tells you when that happens unless your host sends cron's
-mail, so look in the folder now and then: a missing date means a night without a
-backup. The script never deletes an old backup. Pruning them, and copying them off
-the machine, are yours to add.
+Nothing tells you when a night fails unless your host sends cron's mail, so look in
+the folder now and then: a missing date means a night without a backup. The script
+never deletes an old backup. Pruning them, and copying them off the machine, are
+yours to add.
 
 ## Restoring
 
 A restore goes into an empty database. It replaces everything the instance holds
 with what the dump held, so anything entered after the dump was taken is gone.
 
-1. Put the `.env` from the backup in the folder, unless the one there is the same.
-2. Remove the stack and its database volume:
+1. **Check the backup first, while the database it replaces still exists.** If the
+   instance is running, take one more backup of it as it is now, then check that the
+   dump you mean to restore can be read:
+
+   ```bash
+   docker compose exec -T db pg_restore --list \
+     < /srv/backups/serialbox/serialbox-2026-12-30-031500/serialbox.dump > /dev/null \
+     && echo readable
+   ```
+
+   Go on only if it says `readable`. If the database is already lost, there is
+   nothing to check it with and nothing to lose: go on.
+2. Put the backup's `env` in the folder as `.env`, unless the one there is the same.
+3. Remove the stack and its database volume:
 
    ```bash
    docker compose down -v
@@ -84,21 +95,25 @@ with what the dump held, so anything entered after the dump was taken is gone.
 
    `-v` deletes the database. It is the only command here that destroys anything.
    Without `-v`, `down` stops the stack and keeps the data.
-3. Start the database alone and wait for it:
+4. Start the database alone and wait for it:
 
    ```bash
    docker compose up -d db --wait
    ```
 
-4. Load the dump:
+5. Load the dump:
 
    ```bash
    docker compose exec -T db sh -c \
-     'exec pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' \
-     < serialbox-2026-12-30.dump
+     'exec pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --single-transaction' \
+     < /srv/backups/serialbox/serialbox-2026-12-30-031500/serialbox.dump \
+     && echo restored
    ```
 
-5. Start everything:
+   It loads everything or nothing. If it does not say `restored`, the database is
+   still empty: do not start the stack. Read the error, and run this step again with
+   a dump that can be read.
+6. Start everything:
 
    ```bash
    docker compose up -d --wait

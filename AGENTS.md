@@ -75,8 +75,9 @@ and why each decision was made, and the rules below cite it by section heading
   the procedure, and `.agents/review-brief.md` is the brief.
 - **A change a user of the release would notice** adds its entry to
   `.agents/next-release.md` in the same PR. The README's user-facing sections and
-  `docs/backups.md` describe the published release, never `main`, so they change at
-  the release that ships the change (`.agents/releases.md`), not in its PR.
+  `docs/backups.md` describe a release, never `main` between releases, so they change
+  in the PR that prepares the release shipping the change (`.agents/releases.md`
+  step 3), not in the change's own PR.
 - **The owner merges.** An agent never merges on its own judgement.
 - **Session end:** add a `HANDOFF.md` entry using the template in its header, then
   rotate. A session working in a worktree for an orchestrator ends its final message

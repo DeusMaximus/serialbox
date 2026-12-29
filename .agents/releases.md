@@ -17,8 +17,16 @@ Every step that publishes waits for the owner's explicit word, each time
    `vX.Y.Z` or `vX.Y.Z-alpha[.N]`. A version bump is an ordinary reviewed PR. Check it
    without publishing anything:
    `python3 backend/release_artifacts.py version v0.1.0-alpha "$(git rev-parse HEAD)"`.
-3. **The README and `docs/backups.md` describe this release** (step 9 says how they
-   got there).
+3. **The README and `docs/backups.md` describe this release, in a reviewed PR merged
+   before the candidate.** The tag sits at the candidate's commit, so what that commit
+   says is what the release says. `.agents/next-release.md` is the list of what
+   changed for a user: make the README and backup-page changes its lines name, and
+   put the new version in the install command. Check the list against
+   `git log <previous tag>..HEAD` for a user-visible change with no entry, and read
+   the README's own claims (the two lists under "What the alpha does", the milestone
+   table) against what is being released. An entry's "README: nothing" was a guess
+   made when the change merged. If the gate later shows a page is wrong, fix the page
+   and dispatch a new candidate at the resulting commit before tagging.
 
 ## Candidate, gate, tag, promotion
 
@@ -45,14 +53,18 @@ Every step that publishes waits for the owner's explicit word, each time
    **A restore is part of the gate** (`.agents/testing-and-review.md` → "The release
    gate"). The gate's restores start from an instance with a sign-in, a token, a
    setting and an MCP link, and no inventory. Until the driver seeds some, a restore of
-   an instance that holds items, a tree and a receipt is run by hand on the candidate
-   and recorded in the notes (the first, for #267, is in that issue's PR).
-   **From the second release:** the update from the previous release's files, on the
-   gate host before it is reset. Install the previous release, claim it, enter
-   records, mint a token; replace the four files with the candidate's, keep `.env`,
-   check `SHA256SUMS`, `docker compose up -d --wait`. Then check the version, the
-   session, the token, the records, and that the database volume is the same one.
-   The README's Updating section is written from this run.
+   an instance that holds items, a tree and a receipt is run by hand **on the
+   candidate's files**, before the tag, and recorded in the notes. The run in #267's
+   PR was on a source build: a rehearsal of the commands, not this step.
+   **From the second release:** the update from the previous release's files, run
+   first, in a folder and Compose project of its own with no volume left from an
+   earlier run (`docker compose down -v` there, on the gate host, destroys only test
+   data). Install the previous release, claim it, enter records, mint a token. Then,
+   in the same folder and on the same volume, replace the four files with the
+   candidate's, keep `.env`, check `SHA256SUMS`, and `docker compose up -d --wait`.
+   Check the version, the session, the token, the records, and that the database
+   volume is the one the previous release created. The README's Updating section is
+   written from this run.
 7. **(owner's word)** Create and push the annotated tag at exactly the candidate's
    commit. It is never moved.
 8. **(owner's word)** Dispatch **Promote release candidate** on that tag, with the
@@ -63,26 +75,26 @@ Every step that publishes waits for the owner's explicit word, each time
    would. If that read-back fails the draft stays unpublished: inspect it, delete it,
    fix the cause and gate a new version. The tag and the version's image tags already
    exist and stay where they are.
-9. **Write the draft's notes, and bring the user-facing pages to this release.** The
-   notes lead with what alters data someone already has, and a migration that has to
-   guess says so, with what a downgrade loses. They carry the gate's results.
-   `.agents/next-release.md` is the list of what changed for a user: write the notes
-   from its **Release note** lines, and make the README and `docs/backups.md` changes
-   its other lines name. Check it against `git log <previous tag>..<tag>` for a
-   user-visible change with no entry, and read the README's own claims (the two lists
-   under "What the alpha does", the milestone table, the version in the install
-   command) against the release. An entry's "README: nothing" was a guess made when
-   the change merged.
+9. **Write the draft's notes,** from `.agents/next-release.md`'s **Release note** and
+   **Data** lines. They lead with what alters data someone already has, and a
+   migration that has to guess says so, with what a downgrade loses. They carry the
+   gate's results. No page changes here: the pages were settled at step 3, and an
+   edit now would not be in the tagged commit.
 10. **(owner's word)** Publish the draft. An alpha keeps the prerelease flag. Then a
     docs commit on `main` removes from `next-release.md` the entries the release
     shipped and keeps any merged after the tag.
 
-**A failed or partial run gets a new candidate, never a rerun of its jobs.** Promotion
-requires attempt 1, so that an old passing gate is never combined with newly built
-images. The bundle artifact is kept for 30 days: promote within them or gate a new
-candidate. Promotion resumes a partial copy of image tags only when every tag that
-exists already equals its candidate digest, and it never overwrites a draft or a
-release.
+**A candidate run that fails gets a new candidate, never a rerun of its jobs.**
+Promotion requires attempt 1, so that an old passing gate is never combined with newly
+built images. The bundle artifact is kept for 30 days: promote within them or gate a
+new candidate.
+
+**A promotion that stops partway is dispatched again, with the same run ID.** It may
+already have written a version's image tag, and a new candidate's digest would differ
+from it, which promotion refuses to overwrite. The second dispatch goes on only when
+every version tag that exists equals its candidate digest and there is no draft or
+release for the version. If there is a draft, inspect and delete it first. If the
+bundle has expired, the version is spent: gate a new one.
 
 ## The files and the version policy
 
