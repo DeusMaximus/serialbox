@@ -17,6 +17,11 @@ the always-loaded `AGENTS.md` so it costs context only when someone reads it.
 - `lessons.md` holds the case histories behind the rules in `AGENTS.md`: what a
   defect cost, what a test missed and why. It's append-only with stable headings, and
   it's empty until this repository earns its first lesson.
+- `releases.md` is the maintainer's release runbook and the version policy: candidate,
+  gate, tag, promotion, publication. Read it before any step of a release, each of
+  which waits for the owner's word.
+- `next-release.md` holds what the next release owes its notes, the README and the
+  backup page: one entry per user-visible change, written in the change's own PR.
 - `handoff/YYYY-MM.md` holds archived `HANDOFF.md` entries, verbatim, newest first,
   one file per month. `HANDOFF.md` in the repo root keeps the five newest, and its
   header has the rotation rule and the grep recipe. Grep an archive; never read one
@@ -33,8 +38,6 @@ repository.
 | File | Start it when | Holds |
 | --- | --- | --- |
 | `spikes/<issue>/` | an issue calls for a spike | the harness and raw output a later session can re-run, never code the app imports; the issue comment is the record |
-| `releases.md` | the first release candidate is built | the maintainer's release runbook and update policy: candidate, gate, tag, promotion, publication |
-| `next-release.md` | the first PR that changes user-visible behaviour after the first alpha | what the next release owes the release notes, the README and the docs site, one entry per change, written in the change's own PR |
 | `deployment-gate/` | the starter template brings the deployment gate over | what a prepared test host needs for the release gate's deployment phase |
 
 ## Where this process comes from
