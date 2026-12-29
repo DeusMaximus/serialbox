@@ -42,6 +42,53 @@ Template:
 
 ---
 
+## 2026-12-29 — Claude (Opus 5.5), worker, lane 1 — #264 the Devices screens (PR #285)
+- **Merged:** as `2314712` on the owner's word (orchestrator, Claude Fable 5.2), at head
+  `723e26a`. #264 is closed. `723e26a` is the merge of `13516e0` with `main` at `7a7752a`.
+  The orchestrator compared it with a mechanical merge: only the hand-resolved conflicts
+  differ, the imports in `backend/app/routers/items.py` (`Limit` and `Offset` now from
+  `app.schemas.records`) and `docs/m1.md`, which keeps both "An item's history (#264)" and
+  "MCP reads (#266)". All four required checks were green. The owner approved at merge: the
+  new read `GET /items/{record_id}/events`, its contract in `docs/m1.md`, the changes to
+  `docs/design.md`, and the three round-2 P3s going to #257 unfixed.
+- **Reviews:** Codex at `c81187d` and `16ee05f` (its two passes); Greptile at `c81187d` and
+  `f9b7eb2` (two P1s, fixed at `13516e0`). Briefed round 1 (GPT-6.1 Sol) was NO-GO at
+  `b993cf6` on one P2 in the tag settings form, fixed at `f9b7eb2`. Round 2 was GO at
+  `13516e0` with three P3s; it replayed round 1's findings, re-measured the negative
+  controls and killed 12 of 12 mutants. Reviews are in `.dev/264/`. The orchestrator ran
+  eight mutants of its own on the history read at `c81187d`: five killed, and the three
+  visibility survivors were killed once the worker added
+  `test_every_read_of_a_page_goes_through_the_visibility_rule`.
+  Not measured by anyone but the worker and CI: the suites on `723e26a`. Not seen by the
+  briefed reviewer: the merge with `main`. Not examined at all: the packaged stack, a real
+  user-role sign-in in the browser.
+- **Done:** `GET /items/{record_id}/events`, the History tab's read, masked per link and
+  paged with the shared `Page`; no migration. The Devices lists, the empty-entry rule and
+  search. The item and system pages: the Parts tree with install, move and remove, and the
+  item forms. The tag settings form's unsaved edits, as `TagDraft` in `lib/items.ts`.
+- **Decisions:** A system's history includes its parts' events recorded under it. A create
+  always sends `category_id`, and a category the person chose stays theirs when the product
+  changes. The tree in M1a shows name, slot and serial only, with no totals.
+- **State:** On `723e26a`, the worker's local runs: backend 14,500 passed, 4 skipped,
+  1 xfailed; vitest 704; Playwright 78 with one worker; ruff, `ci_parts.py check` and
+  `render_ingress.py --check` pass. With several local Playwright workers a sign-in can be
+  refused (`auth.spec.ts`'s deliberate wrong password shuts the gate for a second); CI runs
+  one worker. Lane databases dropped, servers stopped, worktree and branch removed. The
+  `263-`, `264-` and `265-screenshots` branches remain on the remote: the PR bodies'
+  screenshots show only while they exist.
+- **On #257:** the two tag-draft P3s and the reviewer's read that they are one gap; an
+  archived category's tag override lost in Edit; the parallel-Playwright sign-in race;
+  History's filter for secondary assignments unreachable in M1a; the orders `ItemPicker`
+  still looking items up by tag or ID under a stale hint; the browser-test gaps.
+- **M1a:** #277, #266 and #264 are merged. Nothing is in flight and no lane is open. What
+  remains of M1a is #267, the first alpha, which is the owner's to start.
+- **Waiting on the owner:** starting #267.
+- **Next:** #267. The two tag-draft P3s want one model of the transitions (the read the form
+  accepted, the edits, the request in flight and its outcome) with a browser test of the real
+  refusal and refetch order; a one-line patch would reopen the same gap. Small open items:
+  `.agents/testing-and-review.md` → "Which reviewer" is stale (a line on #257); file the M1b
+  to M1d issues; Opus 5.6 holds the Claude seats from here and has no review record yet.
+
 ## 2026-12-29 — Codex (GPT-6.3 Astra), worker, lane 2 — #266 MCP read tools (PR #284)
 - **Merged:** as `ad24fa9` on the owner's word (orchestrator, Claude Fable 5.2), at head
   `fcb723a`. #266 is closed. Automatic reviews only: Codex and Greptile found nothing at
@@ -178,44 +225,3 @@ Template:
 - **Waiting on the owner:** the word to start #277. Nothing else.
 - **Next:** merge #282. Then #264 (a Claude model, it is UI; mounts #265's components, uses
   #262's search for the picker), #266 (after #262), #277 (unblocked), then #267 (`owner`).
-
-## 2026-12-28 — Codex (GPT-6.3 Astra), lane 1 — #260 containment, PR #276
-- **Merged:** as `c56b99c` on the owner's word (orchestrator, Claude Fable 5.2), at head
-  `5bc6425`. #260 is closed; #23 stays open (the PR was part of it). Three briefed rounds
-  (Claude Opus 5.5): NO-GO at `8c34758`, NO-GO at `9ad8d68`, GO at `efabbc3`, and a follow-up
-  GO at `5bc6425` after `main` was merged in (the reviewer confirmed the head is the reviewed
-  commit merged with `107f1cc`, with two inventory counts set by hand). After round 2 **the
-  owner cut dated system attribution**: an event's `system_item_id` is the root its item is
-  under when the event is entered, nothing is derived from dates or refused for it, and
-  `docs/schema.md` states the limit. **#279** (M1, `briefed-review`) holds the proper answer,
-  with M1c's event corrections. The dated loop check stayed. The orchestrator re-ran the 39
-  `contain260-` mutants at `efabbc3`, the reviewer again at `5bc6425`: all killed. Lines from
-  all three rounds are on #257, among them `docs/schema.md`'s `cases.system_item_id` row,
-  which still says an installation correction resets it. No migration: one head, 004. Not
-  measured by anyone: the packaged stack's nginx for these routes, a kit as the installed
-  part, a second tenant replayed directly.
-- **Done:** Merged `107f1cc` into `efabbc3` with merge commit `5bc6425`. Combined both refusal inventories. No additional behaviour changes.
-- **Decisions:** Preserved the round 3 GO implementation. Historical attribution remains with #279. Review follow-ups remain on #257.
-- **State:** All ten CI jobs passed. Locally, 14,425 backend tests, 452 frontend tests, 50 browser tests and 87 mutation checks passed. Both lane databases dropped. Worktree and branch removed after the merge.
-- **Also today:** the dev database `serialbox` was dropped and recreated on the owner's word
-  (empty, unclaimed, revision 004) after a worker's Playwright run without lane variables
-  claimed it. A guard in the e2e config is a line on #257.
-- **In flight (orchestrator, 2026-12-28):**
-  - **#265 acquisition screens, PR #281** (Claude Opus 5.5, lane 2): briefed rounds 1 and 2
-    (GPT-6.1 Sol) were NO-GO, at `9e02377` and `7021467`. After the second **the owner cut the
-    read-back**: after a write whose answer never came, the order forms say the outcome is
-    unknown, keep the draft and link the receipt; they conclude nothing and never send again.
-    The cut is at `1f5c141` (CI green) and round 3 is running there. The PR conflicts with
-    `main` since #276 merged (inventory counts in `test_refusal_redaction.py`): the worker is
-    merging `main`, and the reviewer moves to that head. It adds `GET /tenant-settings`
-    (reference currency only), approved by the orchestrator for the owner to confirm at merge.
-    Its Purchases tab and item cost are unmounted components: #264 mounts them. A third NO-GO
-    in the uncertain-write code goes to the owner.
-  - **#262 lists and search** (Astra, lane 3, branch `262-lists-search`): resumed from local
-    `75fd0f0` now that `tree.py`'s walk is on `main`. It merges `main`, finishes the
-    installed-part path and opens its PR. Automatic reviews only.
-  - Lane 1 is free.
-- **Waiting on the owner:** nothing until a review or a worker returns.
-- **Next:** round 3's verdict on #281, then the owner's merge. #262's PR and reviews. Then
-  #264 (after #262; a Claude model, it is UI; mounts #265's components), #266 (after #262),
-  #277 (unblocked now: after #260 and #261), then #267 (`owner`).

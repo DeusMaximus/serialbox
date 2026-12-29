@@ -18,6 +18,8 @@ the packaged stack and CI. M0 is closed (2026-12-27). Reference records (#258),
 items with asset tags (#259), containment (#260), acquisitions (#261) and
 lists and search (#262) have a REST API. MCP reads items, search results,
 installation trees and acquisitions (#266).
+The browser has the acquisition screens (#265) and the Devices lists, search, and
+item and system pages (#264).
 M1 builds the inventory in four slices (`docs/m1.md`), and the first slice, M1a, is the first alpha.
 The repository is public and has no release.
 
