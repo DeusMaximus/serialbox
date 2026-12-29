@@ -42,6 +42,40 @@ Template:
 
 ---
 
+## 2026-12-29 — Codex (GPT-6.3 Astra), worker, lane 2 — #266 MCP read tools (PR #284)
+- **Merged:** as `ad24fa9` on the owner's word (orchestrator, Claude Fable 5.2), at head
+  `fcb723a`. #266 is closed. Automatic reviews only: Codex and Greptile found nothing at
+  `68b5840`. The orchestrator read the diff, ran `tests/test_mcp.py` and
+  `tests/test_auth_tokens.py` at `68b5840` (133 passed) and five mutants of its own
+  (`exclude_unset` dropped in `get_item` and in `search`; `include_archived`, `all_sections`
+  and `role` pinned): all killed. `fcb723a` is the merge of `68b5840` with `2586670`, and its
+  tree equals the mechanical merge; all four required checks were green on it. The owner
+  approved at merge: the acquisition read joins the M1a table in `docs/m1.md`. Not measured
+  by the orchestrator: the negative control (29 red of 34), the full suite, the packaged
+  stack, the worker's eleven tracked mutants. Two lines went to #257: `get_meta` should
+  expose the tag settings and their overrides (M1b), and a Backend part (1) job timeout on
+  PR #285 that passed on a rerun.
+- **Done:** Added `get_item`, `search`, `get_system` and `get_acquisition` with read scope and frozen argument declarations. All three acceptance criteria verified.
+- **Decisions:** Flat arguments, UUID or tag text for item references, shared REST services and pagination bounds, read-only snapshots. Added the acquisition read to the M1a table. No write tools or migration.
+- **State:** At `fcb723a`, CI passed 10/10. Local backend rerun 14,491 passed, 4 skipped, 1 expected failure. Killed all 11 `mcp266-` and both `event277-` mutants. Ruff and CI part assignment passed. Lane databases dropped. Worktree and branch removed after the merge.
+- **In flight (orchestrator, 2026-12-29):**
+  - **#264 Devices screens, PR #285** (Opus 5.5, lane 1): at `13516e0`, green. Briefed round
+    1 (GPT-6.1 Sol) was NO-GO at `b993cf6` on one P2 in the tag settings form (a control
+    edited and put back was re-sent after another writer moved it) with two P3s; saved as
+    `.dev/264/review-1.md`. `f9b7eb2` redefines that form's draft; Greptile then raised two
+    P1s on it (a chosen category overwritten by a product change; a failed later page of the
+    picker hiding the results), fixed at `13516e0`. Round 2 is running at `13516e0`, brief at
+    `.dev/264/review-brief-2.md`. A third round of findings in the tag settings draft or the
+    category handler goes to the owner with options, cutting the tag settings screen among
+    them. The branch conflicts with `main` since #284: after the verdict the worker merges
+    `main` in and imports `Offset` and `Limit` from `app.schemas.records`. Round 1's P3 on
+    an archived category's tag override is proposed for #257, not yet added. The PR adds one
+    backend read, `GET /items/{id}/events`, for the owner to approve at merge.
+- **Waiting on the owner:** nothing until #285's round 2.
+- **Next:** answer #285's round; then #267 (`owner`), the alpha. Small open items:
+  `.agents/testing-and-review.md` → "Which reviewer" is stale (a line on #257); `AGENTS.md`'s
+  status line does not yet name #265; file the M1b to M1d issues.
+
 ## 2026-12-29 — Codex (GPT-6.3 Astra), worker, lane 3 — #277 future event dates (PR #283)
 - **Merged:** as `2586670` on the owner's word (orchestrator, Claude Fable 5.2), at head
   `d8a1965`. #277 is closed. Automatic reviews only: Codex found nothing at `d8a1965`;
@@ -185,33 +219,3 @@ Template:
 - **Next:** round 3's verdict on #281, then the owner's merge. #262's PR and reviews. Then
   #264 (after #262; a Claude model, it is UI; mounts #265's components), #266 (after #262),
   #277 (unblocked now: after #260 and #261), then #267 (`owner`).
-
-## 2026-12-28 — Codex (GPT-6.3 Astra), worker, lane 2 — #278 receipt repairs (PR #280)
-- **Merged:** as `b373027` on the owner's word (orchestrator, Claude Fable 5.2), at head
-  `231f478`, after a briefed GO at round 1 (Claude Opus 5.5, four P3s, all lines on #257).
-  #278 is closed. CI green on all 11 checks; Codex and Greptile found nothing. The orchestrator
-  re-ran all 22 acquisition mutants (`acq261-`, `acq278-`) at that head: all killed. The owner
-  approved at merge: `docs/schema.md` no longer says a line's items are settled at entry.
-  Not measured by anyone: the full backend suite locally at the final head (CI ran it), a user
-  or narrowed-token principal on the PATCH, the packaged stack's nginx.
-- **Done:** Correct a share’s item and append missing receipt lines through one gated PATCH. Updated the schema spec, M1 contract, rule 4, regression tests and mutation harness.
-- **Decisions:** `add_lines` uses the POST line shape. Existing positions stay fixed. Changing an item requires a reason. New lines are audited creations. The receipt retains its 100-line limit. Shipping remains outside inventory spending. Removal stays out of scope.
-- **State:** Head `231f478`. All 11 hosted checks green. Both automatic reviews clean at that head. Locally, 12 negative controls reproduced, 2,314 focused tests passed after correcting the refusal inventory counts, 452 frontend tests and 50 browser tests passed, and 22 mutants were killed. No migration. Lane databases dropped. Worktree and branch removed after the merge.
-- **In flight (orchestrator, 2026-12-28):**
-  - **#260 containment, PR #276** (Astra, lane 1): rounds 1 and 2 were NO-GO. After the
-    second, **the owner cut dated attribution from the PR**: an event records the root its
-    item is under when the event is entered, `docs/schema.md` says so, nothing is refused for
-    attribution, and the dated loop check stays. **#279** (M1, `briefed-review`) holds the
-    proper answer. The worker made the cut at `efabbc3` (CI green; the orchestrator re-ran the
-    39 `contain260-` mutants: all killed). Briefed round 3 (Claude Opus 5.5) is running at
-    that head. A third NO-GO goes to the owner, not the author.
-  - **#262 lists and search** (Astra, lane 3, branch `262-lists-search`, local `75fd0f0`, no
-    PR): paused. It needs `tree.py`'s walk, so it resumes when #276 merges.
-  - **#265 acquisition screens** (Claude Opus 5.5, lane 2): starting from `b373027`. The item
-    and system pages are #264's and do not exist yet, so its Purchases tab is built as a
-    component and mounted by whichever of #264 and #265 merges second. For the receipt
-    screen: read back before retrying an uncertain append (it is not idempotent).
-- **Waiting on the owner:** nothing until round 3 returns.
-- **Next:** round 3's verdict on #276, then the owner's merge and #262 resumes. Then #264
-  (after #260 and #262; a Claude model, it is UI), #266 (after #262), #277 (after #260), then
-  #267 (`owner`).
