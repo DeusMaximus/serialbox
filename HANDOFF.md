@@ -42,6 +42,45 @@ Template:
 
 ---
 
+## 2026-12-29 — Codex (GPT-6.3 Astra), worker, lane 3 — #277 future event dates (PR #283)
+- **Merged:** as `2586670` on the owner's word (orchestrator, Claude Fable 5.2), at head
+  `d8a1965`. #277 is closed. Automatic reviews only: Codex found nothing at `d8a1965`;
+  Greptile raised one P1 (a placement already opened on a future day can no longer be closed
+  with a known date) and withdrew it after the author replayed it on the base and the head.
+  It is a line on #257 for M1c. The orchestrator read the diff, ran the PR's test file at
+  the head (97 passed) and five mutants of its own (wrong field named, twice; the bound on
+  `occurred_at` only; `closed_at` skipped; the limit off by one): all killed. The owner
+  approved at merge: purchase, manufacture, acquisition and product dates stay unbounded,
+  the bound is judged on the submitted dates even when an edit writes no event, and the
+  limit is in `docs/m1.md`, `docs/schema.md` and rule 5. Not measured by the orchestrator:
+  the negative control (24 red of 25), the full suite, the packaged stack, the worker's ten
+  tracked mutants. `main` had gained only the roster docs commit, so no suite ran on the
+  merged result.
+- **Done:** Shared the UTC date limit between event entry and verification. Covered item creation and edits, containment actions, installation amendments and nested receipt items. Updated the specs and rule 5.
+- **Decisions:** Editable purchase, manufacture, receipt and product dates remain independent. Existing future-dated history is untouched. Greptile withdrew its P1 after reproduction against both commits. Proposed the legacy correction path for #257 with M1c.
+- **State:** CI 11/11 at `d8a1965`. Locally 14,465 backend tests passed, four skipped, one expected failure. All ten selected mutants killed. Frontend 586 tests and 62 browser tests passed. Packaged integration passed. No migration, Alembic head 004. Lane databases dropped. Worktree and branch removed after the merge.
+- **Also today:** the roster seats Claude Opus 5.6 in both Opus seats (`53256b5`, the
+  owner's word). The #264 worker started on Opus 5.5 and stays on it.
+- **In flight (orchestrator, 2026-12-29):**
+  - **#266 MCP read tools, PR #284** (Astra, lane 2): approved by the owner to merge. Green
+    at `68b5840`, Codex and Greptile clean, five orchestrator mutants killed. The worker is
+    taking `2586670` in with a merge commit and re-running its suites; check the new head is
+    that merge and nothing else, then merge at that head. A #257 line is owed: `get_meta`
+    should expose the tag settings and their overrides (M1b).
+  - **#264 Devices screens, PR #285** (Opus 5.5, lane 1): at `b993cf6`. It adds one backend
+    read, `GET /items/{id}/events`, allowed by the orchestrator for the owner to approve at
+    merge. The automatic reviews raised P1s and P2s in both passes, all answered, so #264
+    now carries `briefed-review`: round 1 (GPT-6.1 Sol, lane 4) is running at `b993cf6`,
+    brief at `.dev/264/review-brief-1.md`. Three orchestrator mutants in
+    `services/history.py` survived at `c81187d` (the visibility filter removed for
+    `AssetTag`, for the interval rows, for `Event`); the worker and the reviewer both know.
+    When #284 merges first, #285's `events` route must import `Offset` and `Limit` from
+    `app.schemas.records`: the worker knows.
+- **Waiting on the owner:** nothing until #284's new head and #285's review.
+- **Next:** merge #284; answer #285's round; then #267 (`owner`), the alpha. Small open
+  items: `.agents/testing-and-review.md` → "Which reviewer" is stale (a line on #257);
+  `AGENTS.md`'s status line does not yet name #265; file the M1b to M1d issues.
+
 ## 2026-12-29 — Codex (GPT-6.3 Astra), worker, lane 3 — #262 lists and search (PR #282)
 - **Merged:** as `bbae667` on the owner's word (orchestrator, Claude Fable 5.2), at head
   `1a878c4`. #262 is closed. Automatic reviews only: Codex and Greptile found nothing at
@@ -176,35 +215,3 @@ Template:
 - **Next:** round 3's verdict on #276, then the owner's merge and #262 resumes. Then #264
   (after #260 and #262; a Claude model, it is UI), #266 (after #262), #277 (after #260), then
   #267 (`owner`).
-
-## 2026-12-28 — Codex (GPT-6.3 Astra), worker, lane 2 — #261: acquisitions and an item's own cost (PR #275)
-- **Merged:** as `b544a6a` on the owner's word (orchestrator, Claude Fable 5.2), at head
-  `bcf76b5`, after a briefed GO at round 2 (Claude Opus 5.5, two P3s). Round 1 was GO at
-  `c4daaa2`, and the owner had one rule changed in the PR first: a first entry is an ordinary
-  audited update, and only changing or clearing a known fact needs a reason. #261 and #71 are
-  closed. CI green on all ten checks. The orchestrator re-ran all 18 `acq261-` mutants at
-  `bcf76b5`: all killed. No migration: one Alembic head, 004. Four lines from round 2 are on
-  #257. Not measured by anyone: the packaged stack's nginx for these routes.
-- **Done:** Implemented receipt operations, exact minor-unit money, snapshots, allocations, item costs and correction images. Merged `main` in `418fd87`. Addressed both requested briefed-review follow-ups in `bcf76b5`.
-- **Decisions:** First entries are ordinary audited updates. Changing or clearing known facts requires a reason and correction images. Cross-scale rendering is tested in both JPY/AUD directions. Existing parties supply sellers. No migration.
-- **State:** All ten CI checks passed. Locally 14,054 backend tests passed, four skipped, one expected failure. Frontend 452 passed, Playwright 50 passed, all 18 acquisition mutants killed. Lane databases dropped. Worktree and branch removed after the merge.
-- **In flight (orchestrator, 2026-12-28), three lanes:**
-  - **#260 containment, PR #276** (Astra, lane 1): briefed round 2 was a second NO-GO, at
-    `9ad8d68`. Install, remove, move and the dated loop check held; both P2s were in working
-    out from dates which system an event's item was in. **The owner cut dated attribution from
-    the PR** (2026-12-28), which replaces the earlier "refuse, never guess" rule: an event
-    records the root its item is under when the event is entered, `docs/schema.md` says so, no
-    write is refused for attribution, and the loop check stays. **#279** (M1, `briefed-review`)
-    holds the proper answer, with M1c's event corrections. The worker is making the cut and
-    merging `main`. Briefed round 3 (Claude Opus 5.5) is owed at the new head. A third NO-GO
-    goes to the owner again.
-  - **#278 receipt repair** (Astra, lane 2, branch `278-receipt-repair`): started from
-    `b544a6a`. It owes the automatic reviews and a briefed round (Claude Opus 5.5).
-  - **#262 lists and search** (Astra, lane 3, branch `262-lists-search`, local `75fd0f0`, no
-    PR): paused. It needs `tree.py`'s walk for the installed-part path, so it resumes when
-    #276 merges.
-- **Waiting on the owner:** nothing until a worker hands back.
-- **Next:** round 3 on #276, then the owner's merge and #262 resumes. Then #264 (after #260
-  and #262; a Claude model, it is UI), #265 (after #261, #278), #266 (after #262), #277 (after
-  #260), then #267 (`owner`).
-
