@@ -50,15 +50,19 @@ export function dayText(on: string | null | undefined, latest: string | null | u
   return null;
 }
 
-/** Where an item is, in one line: "M.2 slot 2 of pve02", inside a part with
- *  no slot, or the place a loose item is at. Nothing when nothing is known. */
+/** Where an item is, in one line: "M.2 slot 2 of the board, in pve02", inside
+ *  a part with no slot, or the place a loose item is at. Nothing when nothing is known. */
 export function whereText(row: ItemRow): string | null {
   const t = i18n.t;
   const path = shortPath(row.path);
   if (path) {
-    const root = path.root ?? path.parent;
     const name = (value: string | null) => value ?? t("devices.unnamedParent");
-    if (path.slot) return t("devices.where.slotOf", { slot: path.slot, item: name(root) });
+    // A slot is its parent's own (rule 1): named under the parent, with the
+    // root beside it when they differ.
+    if (path.slot)
+      return path.root
+        ? t("devices.where.slotOfIn", { slot: path.slot, item: name(path.parent), root: name(path.root) })
+        : t("devices.where.slotOf", { slot: path.slot, item: name(path.parent) });
     return path.root
       ? t("devices.where.inOf", { item: name(path.parent), root: name(path.root) })
       : t("devices.where.in", { item: name(path.parent) });

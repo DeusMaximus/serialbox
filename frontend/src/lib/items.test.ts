@@ -15,7 +15,9 @@ import {
   shortPath,
   tagsInUse,
   takesParts,
+  tagSettingsEdit,
   treeRows,
+  unitCount,
 } from "./items";
 
 /** What the Devices screens decide before they draw or send anything (#264). */
@@ -235,5 +237,53 @@ describe("a containment refusal is matched to its rule by the server's exact sen
   it("the fixture is not empty", () => {
     expect(Object.keys(containmentRules.rules)).toContain("occupied");
     expect(Object.keys(containmentRules.rules)).toContain("loop");
+  });
+});
+
+describe("a kit's unit count as typed", () => {
+  it("takes a whole number from 1, digits only, between spaces", () => {
+    expect(unitCount("1")).toBe(1);
+    expect(unitCount(" 12 ")).toBe(12);
+    expect(unitCount("2147483647")).toBe(2_147_483_647);
+  });
+
+  it("refuses rather than rounds, truncates or defaults", () => {
+    for (const text of ["", "  ", "0", "00", "-1", "2.5", "2.0", "1e2", "0x10", "+3", "2147483648", "1 2"]) {
+      expect(unitCount(text), text).toBeNull();
+    }
+  });
+});
+
+describe("a tag settings save sends only what was edited", () => {
+  const saved: TagSettings = {
+    asset_tag_auto: true,
+    asset_tag_prefix: "LAB",
+    asset_tag_digits: 5,
+    asset_tag_next: 18,
+    asset_tags_systems: true,
+    asset_tags_parts: false,
+    asset_tags_accessories: false,
+    asset_tags_expansions: false,
+    sections: [],
+  };
+
+  it("leaves out a control the person did not touch, though another tab moved it", () => {
+    // Read when the next number was 17; another tab has since advanced it to 18.
+    expect(tagSettingsEdit(saved, { asset_tags_parts: true })).toEqual({ asset_tags_parts: true });
+  });
+
+  it("sends an edited number as a number, and nothing edited back to what is saved", () => {
+    expect(tagSettingsEdit(saved, { asset_tag_digits: "6", asset_tag_next: "18", asset_tag_prefix: "LAB" })).toEqual({
+      asset_tag_digits: 6,
+    });
+    expect(tagSettingsEdit(saved, {})).toEqual({});
+  });
+
+  it("sends a switch turned off, and an emptied prefix", () => {
+    expect(tagSettingsEdit(saved, { asset_tag_auto: false, asset_tag_prefix: "", asset_tags_systems: false })).toEqual({
+      asset_tag_auto: false,
+      asset_tag_prefix: "",
+      asset_tags_systems: false,
+    });
   });
 });

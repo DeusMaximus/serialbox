@@ -238,6 +238,54 @@ async def test_hidden_records_are_masked(api, monkeypatch):
     assert "Board model" not in str(rows)
 
 
+async def test_every_read_of_a_page_goes_through_the_visibility_rule(api, monkeypatch):
+    """The events, what each opened and closed, and a link's tag are each read
+    through `visibility.visible`, not beside it. Another tenant's rows cannot
+    reach these reads (their keys include the tenant), so the rule is held by
+    a predicate that hides one more kind of row each time (rule 11)."""
+    from app.models import AssetTag, Event, Placement
+
+    built = await _build(api)
+    drive = built["drive"]["id"]
+    original = visibility.visible
+    hide = {}
+
+    def restrict(principal, model):
+        query = original(principal, model)
+        return query.where(hide[model]) if model in hide else query
+
+    monkeypatch.setattr(visibility, "visible", restrict)
+    whole = (await _events(api, drive))["items"]
+    moved = next(row for row in whole if row["type"] == "moved")
+    removal = next(row for row in whole if row["type"] == "removed")
+    assert removal["system"]["asset_tag"], "the system's tag is read"
+    assert any(row["placed_at"] for row in whole)
+
+    # An event the rule hides is not on the page.
+    hide[Event] = Event.id != UUID(moved["id"])
+    rows = (await _events(api, drive))["items"]
+    assert moved["id"] not in {row["id"] for row in rows} and len(rows) == len(whole) - 1
+    del hide[Event]
+
+    # A placement the rule hides is not named, nor its place.
+    hide[Placement] = Placement.item_id != UUID(drive)
+    rows = (await _events(api, drive))["items"]
+    assert not any(row["placed_at"] or row["left_place"] for row in rows)
+    assert "Spares shelf" not in str(rows) and "Box 2" not in str(rows)
+    del hide[Placement]
+
+    # A tag the rule hides is left off a link to an item the caller can see.
+    hide[AssetTag] = AssetTag.item_id != UUID(built["atlas"]["id"])
+    rows = (await _events(api, drive))["items"]
+    system = next(row for row in rows if row["type"] == "removed")["system"]
+    assert system["item_id"] == built["atlas"]["id"] and system["name"] == "ATLAS"
+    assert system["asset_tag"] is None
+    # A tag is short and could sit inside a UUID, so each link is checked, not the text.
+    links = [row[key] for row in rows for key in ("item", "system") if row[key]]
+    atlas = built["atlas"]["id"]
+    assert {link["asset_tag"] for link in links if link["item_id"] == atlas} == {None}
+
+
 async def test_users_and_other_tenants_read_nothing(api, admin):
     built = await _build(api)
     drive = built["drive"]["id"]

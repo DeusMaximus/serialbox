@@ -38,7 +38,9 @@ export function ItemSearchPicker({
     return () => window.clearTimeout(timer);
   }, [text]);
   const pages = useItemPages({ ...query, q: sent }, sent !== "" && !chosen);
-  const found = (pages.data?.pages[0]?.items ?? []).filter((row) => !exclude?.has(row.id));
+  // Every page read so far, with a way to read the next: a match past the
+  // first page must still be choosable.
+  const found = (pages.data?.pages ?? []).flatMap((page) => page.items).filter((row) => !exclude?.has(row.id));
 
   if (chosen) {
     return (
@@ -75,31 +77,38 @@ export function ItemSearchPicker({
             <p className="text-xs text-muted">{t("common.loading")}</p>
           ) : pages.error ? (
             <p className="text-xs text-danger">{t("devices.picker.failed")}</p>
-          ) : found.length === 0 ? (
+          ) : found.length === 0 && !pages.hasNextPage ? (
             <p className="text-xs text-muted">{t("devices.picker.none")}</p>
           ) : (
-            <ul className="divide-y divide-rule rounded-sm border border-border bg-surface">
-              {found.map((row) => {
-                const where = whereText(row);
-                return (
-                  <li key={row.id}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onChoose(row);
-                        setText("");
-                      }}
-                      className="block w-full px-2.5 py-1.5 text-start text-sm hover:bg-chip focus-visible:bg-chip"
-                    >
-                      <span className="text-text">{rowName(row)}</span>
-                      <span className="ms-2 text-xs text-muted">
-                        {[formLabel(row.form), row.serial, where].filter(Boolean).join(t("common.dotSeparator"))}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+            <div className="space-y-1.5">
+              <ul className="divide-y divide-rule rounded-sm border border-border bg-surface">
+                {found.map((row) => {
+                  const where = whereText(row);
+                  return (
+                    <li key={row.id}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onChoose(row);
+                          setText("");
+                        }}
+                        className="block w-full px-2.5 py-1.5 text-start text-sm hover:bg-chip focus-visible:bg-chip"
+                      >
+                        <span className="text-text">{rowName(row)}</span>
+                        <span className="ms-2 text-xs text-muted">
+                          {[formLabel(row.form), row.serial, where].filter(Boolean).join(t("common.dotSeparator"))}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+              {pages.hasNextPage && (
+                <Button type="button" variant="secondary" pending={pages.isFetchingNextPage} onClick={() => void pages.fetchNextPage()}>
+                  {t("devices.list.more")}
+                </Button>
+              )}
+            </div>
           ))}
       </div>
     </div>

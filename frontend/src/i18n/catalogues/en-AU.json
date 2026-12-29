@@ -602,6 +602,7 @@
     "noCategory": "The product's category",
     "verifiedHint": "The last day someone checked it was there. It can move forward; taking it back needs a correction.",
     "unitsHint": "More than one only for a kit kept together, such as a pair of memory sticks.",
+    "unitsRule": "Enter a whole number, 1 or more.",
     "whoAndWhere": "Who and where",
     "ownerHint": "Whose it is.",
     "ownerDefault": "You",
@@ -647,6 +648,7 @@
     },
     "where": {
       "slotOf": "{{slot}} of {{item}}",
+      "slotOfIn": "{{slot}} of {{item}}, in {{root}}",
       "inOf": "In {{item}}, in {{root}}",
       "in": "In {{item}}",
       "placeAt": "{{place}}, {{position}}",

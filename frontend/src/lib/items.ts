@@ -7,6 +7,7 @@ import type {
   ItemSlot,
   PathStep,
   TagSettings,
+  TagSettingsEdit,
   TreeNode,
 } from "../api/types";
 import containmentRules from "./__fixtures__/containment-rules.json";
@@ -72,14 +73,26 @@ export function takesParts(form: ItemForm | null): boolean {
 /* ----------------------------------------------------------------------------
  * Rows and paths. */
 
-/** "M.2 slot 2 of pve02": the occupied slot of the first parent and the root,
- *  or the parent alone when the part is in no slot. Null for a loose item, and
+/** The occupied slot and the first parent, which owns the slot (rule 1), and
+ *  the root when it is another item. Null for a loose item, and
  *  for a masked path (a hidden parent masks all of it). */
 export function shortPath(path: readonly PathStep[] | null): { slot: string | null; parent: string | null; root: string | null } | null {
   if (!path || path.length === 0) return null;
   const first = path[0];
   const root = path[path.length - 1];
   return { slot: first.slot, parent: first.name, root: path.length > 1 ? root.name : null };
+}
+
+/** A kit's unit count as typed: a whole number from 1 to the column's
+ *  largest, digits only, or null. Nothing is rounded, truncated or defaulted:
+ *  "2.5", "1e2", "0" and a cleared field are refused, not sent as something
+ *  else. */
+export const MAX_UNIT_COUNT = 2_147_483_647;
+export function unitCount(text: string): number | null {
+  const trimmed = text.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const value = Number(trimmed);
+  return value >= 1 && value <= MAX_UNIT_COUNT ? value : null;
 }
 
 /** The tag field's rule (`asset_tags.enabled`): a category's own setting, else
@@ -215,4 +228,46 @@ const BY_SENTENCE = new Map(
  *  `CONTAINMENT_RULES` by the backend suite), so the match is exact. */
 export function containmentRule(detail: string | null | undefined): ContainmentRule | null {
   return detail ? (BY_SENTENCE.get(detail) ?? null) : null;
+}
+
+/** The tag settings' switches by kind, in the order Settings shows them. */
+export const TAG_KINDS = ["asset_tags_systems", "asset_tags_parts", "asset_tags_accessories", "asset_tags_expansions"] as const;
+
+/** The form's controls: the numbers as typed text, the switches as is. */
+export type TagSettingsDraft = {
+  asset_tag_auto: boolean;
+  asset_tag_prefix: string;
+  asset_tag_digits: string;
+  asset_tag_next: string;
+} & Record<(typeof TAG_KINDS)[number], boolean>;
+
+export function tagSettingsShown(saved: TagSettings): TagSettingsDraft {
+  return {
+    asset_tag_auto: saved.asset_tag_auto,
+    asset_tag_prefix: saved.asset_tag_prefix,
+    asset_tag_digits: String(saved.asset_tag_digits),
+    asset_tag_next: String(saved.asset_tag_next),
+    asset_tags_systems: saved.asset_tags_systems,
+    asset_tags_parts: saved.asset_tags_parts,
+    asset_tags_accessories: saved.asset_tags_accessories,
+    asset_tags_expansions: saved.asset_tags_expansions,
+  };
+}
+
+/** What a save sends: each edited control whose value differs from the
+ *  settings as last read, and nothing the person did not touch. */
+export function tagSettingsEdit(saved: TagSettings, edits: Partial<TagSettingsDraft>): TagSettingsEdit {
+  const out: TagSettingsEdit = {};
+  if (edits.asset_tag_auto !== undefined && edits.asset_tag_auto !== saved.asset_tag_auto) out.asset_tag_auto = edits.asset_tag_auto;
+  if (edits.asset_tag_prefix !== undefined && edits.asset_tag_prefix !== saved.asset_tag_prefix)
+    out.asset_tag_prefix = edits.asset_tag_prefix;
+  if (edits.asset_tag_digits !== undefined && Number(edits.asset_tag_digits) !== saved.asset_tag_digits)
+    out.asset_tag_digits = Number(edits.asset_tag_digits);
+  if (edits.asset_tag_next !== undefined && Number(edits.asset_tag_next) !== saved.asset_tag_next)
+    out.asset_tag_next = Number(edits.asset_tag_next);
+  for (const kind of TAG_KINDS) {
+    const value = edits[kind];
+    if (value !== undefined && value !== saved[kind]) out[kind] = value;
+  }
+  return out;
 }

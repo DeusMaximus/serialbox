@@ -84,8 +84,13 @@ function ItemView({ item }: { item: ItemDetail }) {
   // when it has slots or something installed in it: a drive has no Parts tab
   // (brief → *What may go in what*: no slots, no installed-parts panel).
   const [ownSlots] = useSlotsOf(item.form === "part" ? [item.id] : []);
-  const partsShown =
+  const partsHeld =
     holder && (item.form !== "part" || (ownSlots?.data?.length ?? 0) > 0 || (tree.data?.length ?? 0) > 1);
+  // Once shown, the tab stays for this visit: removing a part's last child
+  // must not take the tab, and an open form's warning, away with it.
+  const [partsSeen, setPartsSeen] = useState(false);
+  if (partsHeld && !partsSeen) setPartsSeen(true);
+  const partsShown = partsHeld || partsSeen;
   const events = useEvents(item.id);
   const eventCount = events.data
     ? events.data.pages.at(-1)?.has_more
@@ -293,7 +298,10 @@ function Installation({ item }: { item: ItemDetail }) {
   const slotMap = new Map<string, ItemSlot[] | undefined>(holders.map((id, index) => [id, slotQueries[index]?.data]));
   const rows = treeRows(nodes, slotMap);
   const free = new Map(rows.map((row) => [row.item_id, row.free]));
-  const [open, setOpen] = useState<"move" | "remove" | "install" | null>(null);
+  // The part an action is about is kept from when it opened: a lost answer
+  // refetches the tree, and the part may then be somewhere else or loose, but
+  // the form and its warning stay until the person closes it.
+  const [open, setOpen] = useState<{ kind: "move" | "remove"; node: TreeNode } | { kind: "install" } | null>(null);
   const nodeLink = (row: TreeNode) => (
     <Link to={`/items/${row.item_id}`} className="text-accent hover:underline">
       {itemText({ name: row.name, form: row.form })}
@@ -333,23 +341,23 @@ function Installation({ item }: { item: ItemDetail }) {
         <div className="flex flex-wrap gap-2">
           {installed ? (
             <>
-              <Button type="button" variant="secondary" onClick={() => setOpen("move")} disabled={!node}>
+              <Button type="button" variant="secondary" onClick={() => node && setOpen({ kind: "move", node })} disabled={!node}>
                 {t("devices.move.open")}
               </Button>
-              <Button type="button" variant="secondary" onClick={() => setOpen("remove")} disabled={!node}>
+              <Button type="button" variant="secondary" onClick={() => node && setOpen({ kind: "remove", node })} disabled={!node}>
                 {t("devices.remove.open")}
               </Button>
             </>
           ) : (
-            <Button type="button" variant="secondary" onClick={() => setOpen("install")}>
+            <Button type="button" variant="secondary" onClick={() => setOpen({ kind: "install" })}>
               {t("devices.installation.installIt")}
             </Button>
           )}
         </div>
       )}
-      {open === "move" && node && <MoveForm part={node} tree={rows} free={free} onClose={() => setOpen(null)} />}
-      {open === "remove" && node && <RemoveForm part={node} onClose={() => setOpen(null)} />}
-      {open === "install" && (
+      {open?.kind === "move" && <MoveForm part={open.node} tree={rows} free={free} onClose={() => setOpen(null)} />}
+      {open?.kind === "remove" && <RemoveForm part={open.node} onClose={() => setOpen(null)} />}
+      {open?.kind === "install" && (
         <InstallForm
           tree={[]}
           free={new Map()}

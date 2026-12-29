@@ -394,3 +394,115 @@ test("an edit sends only what changed: a new name is chosen as one, and a record
     await api.dispose();
   }
 });
+
+test("a nested slot is named under its parent, a lost answer keeps its warning, and a picker reads past its first page", async ({
+  page,
+}) => {
+  const stamp = `${Date.now()} lost`;
+  const api = await apiContext();
+  const board = await post(api, "/products", { name: `E2E Example board ${stamp}` });
+  await post(api, "/product-slots", { product_id: board.id, name: "M.2 slot 1" });
+  const system = await post(api, "/items", { form: "assembly", stage: "building", name: `E2E ATLAS ${stamp}` });
+  const boardItem = await post(api, "/items", { form: "part", stage: "in_hand", name: `E2E board ${stamp}`, product_id: board.id });
+  const drive = await post(api, "/items", { form: "part", stage: "in_hand", name: `E2E drive ${stamp}` });
+  try {
+    await post(api, `/items/${boardItem.id}/install`, { parent_item_id: system.id });
+    const slots = await (await api.get(`/items/${boardItem.id}/slots`)).json();
+    await post(api, `/items/${drive.id}/install`, { parent_item_id: boardItem.id, slot_id: slots[0].id });
+
+    // The slot is the board's own (rule 1), so a list names it under the board.
+    await page.goto("/parts");
+    await page.getByRole("radio", { name: "Installed" }).check();
+    await page.getByLabel(label("Filter")).fill(drive.name);
+    await expect(page.getByRole("main").getByText(`M.2 slot 1 of E2E board ${stamp}, in E2E ATLAS ${stamp}`)).toBeVisible();
+
+    // Remove from the drive's own page, its answer lost after the server took it.
+    let removals = 0;
+    await page.route(`**/api/items/${drive.id}/remove`, async (route) => {
+      removals += 1;
+      await route.fetch();
+      await route.fulfill({ status: 504, body: "" });
+    });
+    await page.goto(`/items/${drive.id}`);
+    const installation = page.getByTestId("installation");
+    await expect(installation).toContainText(`M.2 slot 1 of E2E board ${stamp}`);
+    await installation.getByRole("button", { name: "Remove", exact: true }).click();
+    const form = page.getByTestId("remove-form");
+    await form.getByRole("button", { name: "Remove", exact: true }).click();
+    // The page reads the item again and finds it loose; the form and its
+    // warning stay until closed, with no way to send it again.
+    await expect(installation).toContainText("Not installed in anything.");
+    await expect(form.getByText(/isn't known whether this happened/)).toBeVisible();
+    await expect(form.getByRole("button", { name: "Remove", exact: true })).toHaveCount(0);
+    expect(removals).toBe(1);
+    await form.getByRole("button", { name: "Close" }).click();
+    await expect(form).toHaveCount(0);
+
+    // A search past the first page: the next page is offered, not dropped.
+    const probe = `zz-page-probe-${Date.now()}`;
+    const fake = (id: string, name: string) => ({
+      id,
+      section_id: system.section_id,
+      form: "part",
+      role: null,
+      name,
+      serial: null,
+      product_id: null,
+      product_name: null,
+      stage: "in_hand",
+      disposition: null,
+      path: [],
+      root_id: id,
+      place_id: null,
+      place_name: null,
+      position: null,
+    });
+    await page.route("**/api/items?*", async (route) => {
+      const url = new URL(route.request().url());
+      if (url.searchParams.get("q") !== probe) return route.fallback();
+      const offset = Number(url.searchParams.get("offset") ?? "0");
+      const limit = Number(url.searchParams.get("limit") ?? "50");
+      const items = offset === 0 ? [fake("00000000-0000-4000-8000-000000000001", "E2E page one")] : [fake("00000000-0000-4000-8000-000000000002", "E2E page two")];
+      await route.fulfill({ json: { items, offset, limit, has_more: offset === 0 } });
+    });
+    await installation.getByRole("button", { name: "Install it" }).click();
+    const install = page.getByTestId("install-form");
+    await install.getByLabel(label("Or into another item")).fill(probe);
+    await expect(install.getByRole("button", { name: /^E2E page one/ })).toBeVisible();
+    await expect(install.getByRole("button", { name: /^E2E page two/ })).toHaveCount(0);
+    await install.getByRole("button", { name: "Show more" }).click();
+    await expect(install.getByRole("button", { name: /^E2E page two/ })).toBeVisible();
+    await expect(install.getByRole("button", { name: /^E2E page one/ })).toBeVisible();
+    await expect(install.getByRole("button", { name: "Show more" })).toHaveCount(0);
+  } finally {
+    await api.patch(`/products/${board.id}`, { data: { archived: true } });
+    await api.dispose();
+  }
+});
+
+test("a kit's unit count is sent as typed or refused, never rounded or defaulted", async ({ page }) => {
+  const stamp = Date.now();
+  const api = await apiContext();
+  const kit = await post(api, "/items", { form: "part", stage: "in_hand", name: `E2E memory kit ${stamp}`, unit_count: 2 });
+  try {
+    let patches = 0;
+    page.on("request", (request) => {
+      if (request.method() === "PATCH" && request.url().includes(kit.id)) patches += 1;
+    });
+    await page.goto(`/items/${kit.id}/edit`);
+    await expect(page.getByRole("heading", { level: 1, name: "Edit item" })).toBeVisible();
+    const units = page.getByLabel(label("Units"));
+    for (const typed of ["2.5", "0", ""]) {
+      await units.fill(typed);
+      await page.getByRole("button", { name: "Save changes" }).click();
+      await expect(page.getByText("Enter a whole number, 1 or more.")).toBeVisible();
+    }
+    expect(patches).toBe(0);
+    await units.fill("4");
+    const sent = page.waitForRequest((request) => request.method() === "PATCH");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    expect((await sent).postDataJSON()).toEqual({ unit_count: 4 });
+  } finally {
+    await api.dispose();
+  }
+});

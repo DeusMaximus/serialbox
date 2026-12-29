@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { itemKeys, tagSettings } from "../../api/client";
 import type { TagSettings, TagSettingsEdit } from "../../api/types";
 import { Button, Card, ErrorBanner, Field, Input } from "../../components/ui";
-import { nextTag } from "../../lib/items";
+import { nextTag, TAG_KINDS, tagSettingsEdit, tagSettingsShown, type TagSettingsDraft } from "../../lib/items";
 import { answerLost, itemRefusal, useTagSettings } from "../devices/data";
 import { OutcomeUnknown } from "../devices/shared";
 import { SectionHeader } from "./SectionHeader";
@@ -13,11 +13,9 @@ import { SectionHeader } from "./SectionHeader";
 /** The tag settings (`docs/design.md` → *Asset tags*, #259's
  *  `/asset-tag-settings`): auto-increment, the prefix, the number's length and
  *  the next number, and which kinds of item use tags. Switching a kind on
- *  fills nothing in. A change is sent only for what was changed. The section
+ *  fills nothing in. A change is sent only for the controls edited. The section
  *  and category overrides are the categories' and sections' own, and have no
  *  screen yet. */
-
-const KINDS = ["asset_tags_systems", "asset_tags_parts", "asset_tags_accessories", "asset_tags_expansions"] as const;
 
 export function TagsSection() {
   const { t } = useTranslation();
@@ -39,16 +37,11 @@ export function TagsSection() {
 function TagsForm({ saved }: { saved: TagSettings }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const [draft, setDraft] = useState({
-    asset_tag_auto: saved.asset_tag_auto,
-    asset_tag_prefix: saved.asset_tag_prefix,
-    asset_tag_digits: String(saved.asset_tag_digits),
-    asset_tag_next: String(saved.asset_tag_next),
-    asset_tags_systems: saved.asset_tags_systems,
-    asset_tags_parts: saved.asset_tags_parts,
-    asset_tags_accessories: saved.asset_tags_accessories,
-    asset_tags_expansions: saved.asset_tags_expansions,
-  });
+  // Only what the person edited is held. Every other control shows the
+  // settings as last read, so a refetch (another tab advancing the next
+  // number) is adopted, and a change sends only the edited controls.
+  const [edits, setEdits] = useState<Partial<TagSettingsDraft>>({});
+  const draft: TagSettingsDraft = { ...tagSettingsShown(saved), ...edits };
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [done, setDone] = useState(false);
@@ -57,19 +50,11 @@ function TagsForm({ saved }: { saved: TagSettings }) {
   const next = Number(draft.asset_tag_next);
   const digitsBad = !/^\d+$/.test(draft.asset_tag_digits) || digits < 1 || digits > 12;
   const nextBad = !/^\d+$/.test(draft.asset_tag_next) || next < 1 || !Number.isSafeInteger(next);
-  const update = (patch: Partial<typeof draft>) => {
-    setDraft((current) => ({ ...current, ...patch }));
+  const update = (patch: Partial<TagSettingsDraft>) => {
+    setEdits((current) => ({ ...current, ...patch }));
     setDone(false);
   };
-  const body = (): TagSettingsEdit => {
-    const out: TagSettingsEdit = {};
-    if (draft.asset_tag_auto !== saved.asset_tag_auto) out.asset_tag_auto = draft.asset_tag_auto;
-    if (draft.asset_tag_prefix !== saved.asset_tag_prefix) out.asset_tag_prefix = draft.asset_tag_prefix;
-    if (digits !== saved.asset_tag_digits) out.asset_tag_digits = digits;
-    if (next !== saved.asset_tag_next) out.asset_tag_next = next;
-    for (const kind of KINDS) if (draft[kind] !== saved[kind]) out[kind] = draft[kind];
-    return out;
-  };
+  const body = (): TagSettingsEdit => tagSettingsEdit(saved, edits);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (pending || unknown || digitsBad || nextBad) return;
@@ -80,6 +65,7 @@ function TagsForm({ saved }: { saved: TagSettings }) {
     try {
       const result = await tagSettings.update(changes);
       queryClient.setQueryData(itemKeys.tagSettings(), result);
+      setEdits({});
       setDone(true);
     } catch (error) {
       if (answerLost(error)) setUnknown(true);
@@ -151,7 +137,7 @@ function TagsForm({ saved }: { saved: TagSettings }) {
       </Card>
       <Card title={t("tagSettings.kindsTitle")} description={t("tagSettings.kindsDescription")}>
         <div className="space-y-2">
-          {KINDS.map((kind) => (
+          {TAG_KINDS.map((kind) => (
             <label key={kind} className="flex items-center gap-2 text-sm text-text">
               <input
                 type="checkbox"

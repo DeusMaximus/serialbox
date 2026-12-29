@@ -21,7 +21,7 @@ import {
 import { formLabel } from "../../components/purchases/text";
 import { Button, Card, Field, Input, Select, Textarea } from "../../components/ui";
 import { dayChoice, dayDraft, dayErrors, type DayDraft } from "../../lib/acquisitions";
-import { dayBody, dayOf, entryOf, entryPath, isSystem, nextTag, tagsInUse } from "../../lib/items";
+import { dayBody, dayOf, entryOf, entryPath, isSystem, nextTag, tagsInUse, unitCount } from "../../lib/items";
 import { ITEM_IDENTITY_FIELDS, placePaths, planEdit, stored, type NameChange } from "../../lib/records";
 import { DayFields } from "../orders/LinesEditor";
 import { errorText } from "../orders/data";
@@ -200,7 +200,7 @@ function ItemForm_({ item: opened, form: requestedForm, choices }: { item: ItemD
     serial: assembly ? null : stored(values.serial),
     product_id: assembly ? null : values.product_id || null,
     category_id: values.category_id || null,
-    unit_count: form === "part" ? Number.parseInt(values.unit_count, 10) || 1 : 1,
+    unit_count: form === "part" ? (unitCount(values.unit_count) ?? item?.unit_count ?? 1) : 1,
     stage: values.stage,
     condition: values.condition,
     last_verified_on: values.last_verified_on || null,
@@ -215,6 +215,7 @@ function ItemForm_({ item: opened, form: requestedForm, choices }: { item: ItemD
   const nameChanged = plan?.nameChanged === true && !clearsName;
   const corrections = [...(plan?.corrections ?? []), ...(clearsName && nameChange !== "correct" ? ["name"] : [])];
 
+  const unitsBad = form === "part" && unitCount(values.unit_count) === null;
   const dateErrors = {
     purchase: dayErrors(purchase),
     made: dayErrors(made),
@@ -293,6 +294,7 @@ function ItemForm_({ item: opened, form: requestedForm, choices }: { item: ItemD
       return;
     }
     if (!assembly && (Object.keys(dateErrors.purchase).length || Object.keys(dateErrors.made).length)) return;
+    if (unitsBad) return;
     try {
       let saved: ItemDetail;
       if (item) {
@@ -412,7 +414,12 @@ function ItemForm_({ item: opened, form: requestedForm, choices }: { item: ItemD
               </Select>
             </Field>
             {form === "part" && (
-              <Field label={t("devices.facts.units")} hint={t("devices.unitsHint")} className="min-w-0 flex-[1_1_8rem]">
+              <Field
+                label={t("devices.facts.units")}
+                hint={t("devices.unitsHint")}
+                error={submitted && unitsBad ? t("devices.unitsRule") : undefined}
+                className="min-w-0 flex-[1_1_8rem]"
+              >
                 <Input type="number" min={1} step={1} inputMode="numeric" {...track(register("unit_count"))} />
               </Field>
             )}
