@@ -204,7 +204,13 @@ async def test_a_well_formed_request_is_answered_as_before(anon_client):
             headers={**MCP_HEADERS, **bearer, "mcp-session-id": uuid.uuid4().hex},
         )
     [result] = _messages(listed)
-    assert [tool["name"] for tool in result["result"]["tools"]] == ["get_meta"]
+    assert sorted(tool["name"] for tool in result["result"]["tools"]) == [
+        "get_acquisition",
+        "get_item",
+        "get_meta",
+        "get_system",
+        "search",
+    ]
     assert gone.status_code == 404
     assert gone.json()["error"] == {"code": -32600, "message": "Session not found"}
 

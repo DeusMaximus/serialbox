@@ -6,9 +6,8 @@ from fastapi import APIRouter, Request
 
 from app.db import SessionDep
 from app.routers.items import _caller, _write
-from app.routers.records import Limit, Offset
 from app.schemas import acquisitions as schema
-from app.schemas.records import Page
+from app.schemas.records import Limit, Offset, Page
 from app.services import acquisitions
 from app.services.read_snapshot import begin_read_snapshot
 

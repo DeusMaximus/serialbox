@@ -9,6 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_serializer
 
 from app.schemas.base import RequestModel
 
+Offset = Annotated[int, Field(ge=0, le=2**31 - 1)]
+Limit = Annotated[int, Field(ge=1, le=100)]
 Name = Annotated[str, Field(max_length=200)]
 PlaceKind = Literal["site", "room", "rack", "shelf", "box", "other"]
 Order = Annotated[int, Field(strict=True, ge=-(2**31), le=2**31 - 1)]

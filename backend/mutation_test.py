@@ -14052,6 +14052,67 @@ CASES += [
     )
 ]
 
+# #266: Each inventory read has its own scope and its own call into the service.
+CASES += [
+    (
+        f"mcp266-scope-{tool}",
+        _REGISTRY,
+        f'"{tool}": Scope.READ,',
+        f'"{tool}": Scope.WRITE,',
+        "test_every_read_tool_serves_a_read_grant",
+        ("tests/test_auth_tokens.py::test_every_read_tool_serves_a_read_grant",),
+    )
+    for tool in ("get_item", "search", "get_system", "get_acquisition")
+]
+
+CASES += [
+    ("mcp266-" + label, _MCP, anchor, replacement, test, (f"tests/test_mcp.py::{test}",))
+    for label, anchor, replacement, test in (
+        (
+            "item-mask",
+            'item.model_dump(mode="json", exclude_unset=True)',
+            'item.model_dump(mode="json")',
+            "test_masked_cost",
+        ),
+        (
+            "search-mask",
+            'page.model_dump(mode="json", exclude_unset=True)',
+            'page.model_dump(mode="json")',
+            "test_masked_cost",
+        ),
+        (
+            "search-tags",
+            "q=q,",
+            "q=None,",
+            "test_tenant_resolution",
+        ),
+        (
+            "search-parts",
+            "parts=parts,",
+            "parts=None,",
+            "test_search_filters",
+        ),
+        (
+            "tree-depth",
+            "for node in nodes]",
+            "for node in nodes if node.depth < 2]",
+            "test_inventory_parity",
+        ),
+        (
+            "acquisition-lines",
+            'receipt.model_dump(mode="json")',
+            'receipt.model_dump(mode="json", exclude={"lines"})',
+            "test_inventory_parity",
+        ),
+        (
+            "argument-bound",
+            "q: Name | None = None,",
+            "q: str | None = None,",
+            "test_argument_refusals",
+        ),
+    )
+]
+
 #: The suites a case's `-k` expression selects from. The whole `tests/` tree, so
 #: a case never needs a file list kept beside it.
 TEST_FILES = ["tests"]

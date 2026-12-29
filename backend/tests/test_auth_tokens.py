@@ -996,7 +996,7 @@ async def test_mcp_tool_scope_over_http(client, admin):
 
 
 # --- the tool-scope middleware alone (in-memory, T6) --------------------------------
-# The starter template has one tool, a read (#2). The write half of the rule —
+# All shipped tools are reads (#266). The write half of the rule —
 # a read grant cannot call a write tool — is driven through a probe write tool
 # registered on the shipped server for the test's duration, with its scope
 # declared the way a real tool's would be.
@@ -1005,7 +1005,13 @@ async def test_mcp_tool_scope_over_http(client, admin):
 #: under test); the equality below is the drift guard.
 WRITE_TOOLS: list[str] = []
 
-READ_CALLS = [("get_meta", {})]
+READ_CALLS = [
+    ("get_meta", {}),
+    ("get_item", {"record_id": "Card"}),
+    ("get_system", {"record_id": "Card"}),
+    ("get_acquisition", {"record_id": "00000000-0000-4000-8000-000000000266"}),
+    ("search", {}),
+]
 
 
 def test_the_literal_tool_lists_match_the_registry():
@@ -1067,11 +1073,29 @@ async def test_a_user_role_narrows_a_write_grant_to_nothing(probe_write_tool):
 
 
 @pytest.mark.parametrize(("tool", "arguments"), READ_CALLS)
-async def test_every_read_tool_serves_a_read_grant(tool, arguments):
-    _inject_mcp(pat(write=False))
+async def test_every_read_tool_serves_a_read_grant(tool, arguments, admin):
+    from app.db import get_engine
+    from tests.db_rows import Rows
+
+    async with get_engine().begin() as conn:
+        rows = await Rows.default(conn)
+        card = await rows.add("items")
+        await rows.add("ownerships", item_id=card["id"])
+        await rows.add("asset_tags", item_id=card["id"], tag="Card")
+        await rows.add("acquisitions", id=uuid.UUID("00000000-0000-4000-8000-000000000266"))
+    _inject_mcp(pat(write=False, principal_id=admin.principal_id, tenant_id=admin.tenant_id))
     async with Client(mcp_server) as c:
         result = await c.call_tool(tool, arguments)
     assert result.is_error is False
+
+
+@pytest.mark.parametrize(("tool", "arguments"), READ_CALLS)
+async def test_every_read_tool_requires_read(tool, arguments):
+    _inject_mcp(pat(write=False, granted=frozenset({Scope.SENSITIVE})))
+    async with Client(mcp_server) as c:
+        with pytest.raises(ToolError) as refused:
+            await c.call_tool(tool, arguments)
+    assert str(refused.value) == f"read is required to call {tool}; this credential holds sensitive"
 
 
 async def test_in_memory_calls_with_no_principal_are_refused():

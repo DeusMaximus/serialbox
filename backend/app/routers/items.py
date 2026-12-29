@@ -6,10 +6,9 @@ from fastapi import APIRouter, Request
 
 from app.auth.dependency import REQUEST_PRINCIPAL_ATTR
 from app.db import SessionDep
-from app.routers.records import Limit, Offset
 from app.schemas import item_lists
 from app.schemas import items as schema
-from app.schemas.records import Name, Page
+from app.schemas.records import Limit, Name, Offset, Page
 from app.services import asset_tags, audit_log, items
 from app.services import item_lists as lists
 from app.services.operations import Operation

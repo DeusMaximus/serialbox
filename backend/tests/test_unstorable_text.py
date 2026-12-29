@@ -636,10 +636,21 @@ def test_every_text_query_parameter_is_one_this_suite_drives():
 async def test_every_flat_text_argument_of_an_mcp_tool_is_accounted_for():
     """The MCP side of the same question, and the place REST's base class does not
     reach: a flat argument goes to a service or into a schema inside the tool."""
-    # The template's one tool takes no argument (#2); each tool M1 adds is
-    # answered here, by name.
-    accounted_for: set[tuple[str, str]] = set()
-    assert set(await _mcp_tools()) == {"get_meta"}
+    # Item references go through asset_tags.resolve. Search checks q and
+    # the role vocabulary in item_lists.page. Driven in test_mcp.
+    accounted_for = {
+        ("get_item", "record_id"),
+        ("get_system", "record_id"),
+        ("search", "q"),
+        ("search", "role"),
+    }
+    assert set(await _mcp_tools()) == {
+        "get_meta",
+        "get_item",
+        "get_system",
+        "get_acquisition",
+        "search",
+    }
     found = set()
     for name, tool in (await _mcp_tools()).items():
         signature = inspect.signature(tool.fn)
@@ -655,5 +666,5 @@ async def test_every_mcp_body_type_comes_from_the_base():
     for tool in (await _mcp_tools()).values():
         for hint in typing.get_type_hints(tool.fn).values():
             models |= _models_in(hint)
-    # The template's one tool takes no body; the rule stands for the first that does.
+    # These reads take no body; the rule stands for the first that does.
     assert {m.__name__ for m in models if not issubclass(m, RequestModel)} == set()

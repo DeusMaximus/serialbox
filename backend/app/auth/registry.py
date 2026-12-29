@@ -672,13 +672,16 @@ def _classify_mounted(route: MountedRoute) -> RoutePolicy | None:
 # `tools/call` passes through. Read tools hold `read`; every mutating tool holds
 # `write`, so a read grant cannot mutate through a tool (upstream §5.6, scope
 # escalation); a tool that returns a sensitive field holds `sensitive`. The
-# starter template has one tool (#2). The enumeration test pairs this map against
-# the live tool registry and fails on a tool that is registered but unlisted, or
-# listed but gone.
+# enumeration test pairs this map against the live tool registry and fails
+# on a tool that is registered but unlisted, or listed but gone.
 
 MCP_TOOL_SCOPES: dict[str, Scope] = {
     # reads
     "get_meta": Scope.READ,
+    "get_item": Scope.READ,
+    "search": Scope.READ,
+    "get_system": Scope.READ,
+    "get_acquisition": Scope.READ,
 }
 
 
