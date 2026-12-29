@@ -1072,7 +1072,7 @@ docs/design.md         # the UI direction: principles, visual language, shell, s
   ```markdown
   **Claude (Anthropic) — response to the Codex review, at head `9d751ca`.**
   …
-  — **Claude Opus 5.5 (Anthropic)**, via Claude Code
+  — **Claude Opus 5.6 (Anthropic)**, via Claude Code
   ```
 
   Docs carry no attribution line: `README.md`, `docs/*`, `AGENTS.md`, `.agents/*` and
@@ -1081,7 +1081,7 @@ docs/design.md         # the UI direction: principles, visual language, shell, s
   number in parentheses: `An expansion re-attaches in one transaction (#41)`.
   Bookkeeping commits start `docs: hand-off — …`. A commit an agent wrote ends with a
   `Co-Authored-By:` trailer naming the model, such as
-  `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. A PR body written through
+  `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`. A PR body written through
   Claude Code ends with its "Generated with Claude Code" line, after the sign-off.
 - **`Closes #A, closes #B`:** one closing verb per reference, because GitHub binds
   only the first otherwise. A closing verb beside an issue closes it whatever the

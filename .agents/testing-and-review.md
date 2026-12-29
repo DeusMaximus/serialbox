@@ -780,7 +780,7 @@ of its loop). State the call and the reason in the hand-off entry.
     owner's to trigger, and the plan caps them each month.
   - Both are enabled on this repository (2026-11-21).
 - **A briefed round** is the review this repository relies on: Codex, GPT-6.1 Sol on
-  high, or Claude Opus 5.5 on high for a PR GPT-6.3 Astra wrote, started through T3
+  high, or Claude Opus 5.6 on high for a PR GPT-6.3 Astra wrote, started through T3
   Code (below). Browser and Docker legs run there, so the
   route doesn't depend on the kind of change. When you're unsure whether a PR owes
   one, run one.
@@ -858,7 +858,7 @@ orchestrator:
 2. Call `delegate_task` with `target` provider `codex`, model `gpt-6.1-sol`, option
    `reasoningEffort: high` (T3 Code's default for Sol is lower, so set it), `role:
    review` and `isolation: worktree`. For a PR GPT-6.3 Astra wrote, the target is
-   provider `claudeAgent`, model `claude-opus-5-5`, option `effort: high`. The task is the one line, *"Follow the review
+   provider `claudeAgent`, model `claude-opus-5-6`, option `effort: high`. The task is the one line, *"Follow the review
    brief at `<absolute path>`"*. The file stays in the main checkout, and the worktree
    reads it by that path. A round the reviewer's safety filter refused is run again on
    another target, without asking: `.agents/orchestration.md` → "When a model
