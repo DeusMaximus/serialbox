@@ -7,10 +7,11 @@ from fastapi import APIRouter, Request
 from app.auth.dependency import REQUEST_PRINCIPAL_ATTR
 from app.db import SessionDep
 from app.routers.records import Limit, Offset
+from app.schemas import history as history_schema
 from app.schemas import item_lists
 from app.schemas import items as schema
 from app.schemas.records import Name, Page
-from app.services import asset_tags, audit_log, items
+from app.services import asset_tags, audit_log, history, items
 from app.services import item_lists as lists
 from app.services.operations import Operation
 from app.services.read_snapshot import begin_read_snapshot
@@ -79,6 +80,18 @@ async def create(request: Request, session: SessionDep, payload: schema.NewItem)
 async def read(request: Request, session: SessionDep, record_id: str) -> schema.Item:
     await begin_read_snapshot(session)
     return await items.read(session, _caller(request), record_id)
+
+
+@router.get("/items/{record_id}/events", tags=["items"])
+async def events(
+    request: Request,
+    session: SessionDep,
+    record_id: str,
+    offset: Offset = 0,
+    limit: Limit = 50,
+) -> Page[history_schema.Event]:
+    await begin_read_snapshot(session)
+    return await history.page(session, _caller(request), record_id, offset=offset, limit=limit)
 
 
 @router.patch("/items/{record_id}", tags=["items"], response_model_exclude_unset=True)
