@@ -242,8 +242,12 @@ test("an item already recorded is picked by its ID, read back by name, and paid 
   ).json();
   try {
     await page.goto("/orders/new");
-    // The field starts as the reference currency (#288), so nothing is typed in it.
-    await expect(page.getByLabel(label("Currency"))).toHaveValue("AUD");
+    // The field starts as the instance's reference currency (#288), whatever that
+    // is. This receipt is in AUD, which is typed over it.
+    const settings = await (await api.get("/tenant-settings")).json();
+    expect(settings.supported).toBe(true);
+    await expect(page.getByLabel(label("Currency"))).toHaveValue(settings.reference_currency);
+    await page.getByLabel(label("Currency")).fill("AUD");
     await page.getByLabel(/^Seller(?! type)/).selectOption({ label: sellerName });
     const line = page.getByTestId("line").nth(0);
     await line.getByLabel(label("Amount, in AUD")).fill("15.00");

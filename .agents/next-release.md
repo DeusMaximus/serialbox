@@ -28,7 +28,14 @@ Shape:
 - **Backups page:** what it must say. Or "nothing".
 ```
 
-Nothing is owed yet: v0.1.0-alpha is the first release, and its README and backup
-page were written with it (#267).
+v0.1.0-alpha is the first release, and its README and backup page were written with
+it (#267). The entries below merged after those pages and before its candidate.
 
 ---
+
+## #288 — a new order's currency starts as the reference currency (PR #289)
+- **Release note:** Recording an order, the Currency field starts as the instance's
+  reference currency. It can still be changed for a receipt in another currency.
+- **Data:** nothing.
+- **README:** nothing.
+- **Backups page:** nothing.
