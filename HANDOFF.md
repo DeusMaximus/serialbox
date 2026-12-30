@@ -56,13 +56,21 @@ Template:
 - **State:** the owner's own instance exists and is in use (#267's first acceptance line is
   under way): a source checkout of `main` behind the reference Caddy front end with a DNS
   challenge, updated to `22f01ec` and healthy. The owner found #288 there. It has **no
-  backups scheduled yet**. Nothing about that host belongs in the repository. The lane's
+  backups scheduled yet** (since done, below). Nothing about that host belongs in the repository. The lane's
   worktree, branch and database are removed. Still open on #257 from #286 and #287: restore
   step 1 follows the backup's `COMPOSE_FILE`; the gate's driver seeds no inventory. The
-  README's download links 404 until the owner publishes. No step of `releases.md` has run.
-- **Waiting on the owner:** whether to schedule backups on their instance; any further
-  annoyance from real use; then the word for each of the candidate, the gate, the tag, the
-  promotion and the publication (`releases.md` steps 4 to 10), each asked for separately.
+  README's download links 404 until the owner publishes.
+- **The candidate (`releases.md` steps 1 to 5):** dispatched on the owner's word for
+  `v0.1.0-alpha` at `9a0ab7d`, run `52708689320`, attempt 1, every job green, both
+  Integration legs included (so the anonymous pull by digest worked). Step 3 needed no PR:
+  #288 is the only entry and owes the pages nothing. The bundle artifact lasts 30 days. The
+  tag, when it comes, goes at `9a0ab7d`, not at `main`'s tip. The owner's instance now has a
+  nightly dump with a seven-day prune, ahead of the host's own backup.
+- **Waiting on the owner:** any further
+  annoyance from real use; then the word for each of the gate, the tag, the
+  promotion and the publication (`releases.md` steps 6 to 10), each asked for separately.
+  The gate needs a fresh disposable host, two names for it, a DNS token and a tunnel route
+  (`.agents/deployment-gate/README.md` → "What the operator supplies").
   Unanswered: whether "Date not recorded" on an item's first history lines reads as wrong.
 - **Next:** nothing until the owner's word for the candidate; `releases.md` step 3 then takes
   `next-release.md`'s entries into the pages, and the restore is run on the candidate's files
