@@ -206,10 +206,17 @@ export function newLine(kind: LineKind = "item"): LineDraft {
   };
 }
 
-export function newReceipt(): ReceiptDraft {
+/** The currency a new receipt starts in: the reference currency, when one is
+ *  chosen and supported, since most receipts are in it. It is only where the
+ *  field starts. The receipt keeps what the form sends (rule 7). */
+export function startingCurrency(reference: ReferenceCurrency | undefined): string {
+  return reference?.supported && reference.reference_currency ? reference.reference_currency : "";
+}
+
+export function newReceipt(currency = ""): ReceiptDraft {
   return {
     kind: "purchase",
-    currency: "",
+    currency,
     sellerId: "",
     marketplaceId: "",
     sellerType: "unknown",
