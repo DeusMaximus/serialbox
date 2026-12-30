@@ -82,7 +82,8 @@ with what the dump held, so anything entered after the dump was taken is gone.
 
    ```bash
    test -s /srv/backups/serialbox/serialbox-2026-12-30-031500-k3Xq9a/env \
-     && docker compose run --rm --no-deps -T db pg_restore -f /dev/null \
+     && docker compose --env-file /srv/backups/serialbox/serialbox-2026-12-30-031500-k3Xq9a/env \
+       run --rm --no-deps -T db pg_restore -f /dev/null \
        < /srv/backups/serialbox/serialbox-2026-12-30-031500-k3Xq9a/serialbox.dump \
      && echo readable
    ```
@@ -90,8 +91,10 @@ with what the dump held, so anything entered after the dump was taken is gone.
    It reads the whole dump, unpacks every table's rows and writes nothing. Go on only
    if it says `readable`. That shows the dump is whole, not that it will load: the
    backup you have just taken is what you go back to if it does not (step 5). The
-   check runs in a container of its own, so it works whether the stack is running,
-   stopped or broken.
+   check starts a container of its own and takes its settings from the backup's
+   `env`, so it needs neither the stack running nor a `.env` in the folder. It does
+   need `docker-compose.yml` there, and the database image, which Docker downloads
+   if the machine does not have it.
 2. Put the backup's `env` in the folder as `.env`, unless the one there is the same.
 3. Remove the stack and its database volume:
 
