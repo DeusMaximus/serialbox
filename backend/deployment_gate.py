@@ -225,8 +225,9 @@ class Host:
         )
 
     def restore(self, remote_dump: str) -> None:
-        """`docs/backups.md` → "Restoring", steps 3 to 6: the four commands in the page's order, into
-        an empty database. A failed command raises, where the page checks for `restored`. `down -v` is what makes it the disaster-recovery path."""
+        """`docs/backups.md` → "Restoring", steps 3 to 6: the four commands in the page's
+        order, into an empty database. A failed command raises, where the page checks for
+        `restored`. `down -v` is what makes it the disaster-recovery path."""
         self.compose("down -v")
         self.compose("up -d db --wait")
         self.compose(
