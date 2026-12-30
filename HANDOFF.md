@@ -42,7 +42,7 @@ Template:
 
 ---
 
-## 2026-12-30 — Claude (Fable 5.2) — #267 the alpha's pages and release runbook (PR #286)
+## 2026-12-30 — Claude (Fable 5.2) — #267 the alpha's pages and release runbook (PRs #286, #287)
 - **Merged:** as `30f642f` on the owner's word, at head `93b8565`. **#267 stays open:** the PR
   was the documentation half. `README.md` now describes `v0.1.0-alpha` (what it does and does
   not, install from the release's four files, updating), `docs/backups.md` is new (a backup
@@ -62,19 +62,21 @@ Template:
   `.dev/267/`, with the PR body as merged.
 - **State:** the README's download links 404 and its status line names an unpublished
   release until the owner publishes. No step of `releases.md` has run. Open on #257 from
-  this PR: **restore step 1 reads the folder's `.env` before step 2 installs the backup's**
-  (fails safely on a new machine; measured remedy `--env-file <backup>/env`; four passes have
-  landed in step 1, so think about its shape before patching), and the deployment gate's
-  driver seeds no inventory before its dumps. Not measured anywhere: install from a
+  these PRs: **restore step 1 follows the backup's `COMPOSE_FILE`**, so a backup from a source
+  checkout fails the check in a folder holding a release's files (fails safely; a release's
+  own backups pass; five passes have landed in step 1, and the reviewer measured a plain
+  `docker run` of the Postgres image as the other shape), and the deployment gate's driver
+  seeds no inventory before its dumps. **PR #287** (merged as `0453fb2` on the owner's word,
+  at head `cfaad87`; Codex and Greptile clean, briefed round GO with that one P3) fixed
+  round 2's P3: step 1 now takes its settings from the backup's `env`. Not measured anywhere: install from a
   release's files, an update between two releases, the MCP link after a restore in OIDC
   mode, a native Linux host and real cron. The worktree, branch, lane stack and lane test
   database are removed.
 - **Waiting on the owner:** entering real items on their own instance from `main` (#267's
   first acceptance line), then the word for each of the candidate, the gate, the tag, the
   promotion and the publication (`releases.md` steps 4 to 10). Each is asked for separately.
-- **Next:** before the candidate, a small PR that fixes restore step 1 (`releases.md` step 3
-  is where page changes land) and has the restore run on the candidate's files (step 6).
-  Still unfiled: the M1b to M1d issues.
+- **Next:** nothing until the owner's word for the candidate; the restore is then run on the
+  candidate's files (`releases.md` step 6). Still unfiled: the M1b to M1d issues.
 
 ## 2026-12-29 — Claude (Opus 5.5), worker, lane 1 — #264 the Devices screens (PR #285)
 - **Merged:** as `2314712` on the owner's word (orchestrator, Claude Fable 5.2), at head
