@@ -42,6 +42,33 @@ Template:
 
 ---
 
+## 2026-12-30 — Claude (Fable 5.2) — #288 a new order's currency starts as the reference currency (PR #289)
+- **Done:** PR #289 merged as `22f01ec` on the owner's word, at head `008c3a9`; #288 is
+  closed. The new-order form's Currency field starts as the reference currency when one is
+  chosen and supported, and is empty otherwise (`startingCurrency` in
+  `frontend/src/lib/acquisitions.ts`, taken once as `ReceiptForm` mounts). The receipt keeps
+  what the form sends (rule 7). It is the first entry in `.agents/next-release.md`, which now
+  says its entries merged after the alpha's pages and before its candidate.
+- **Reviews:** Codex at `5bf0ab5` (one P1: the missing `next-release.md` entry) and clean at
+  `008c3a9`; Greptile one P1 (the e2e assertion assumed the instance's currency), fixed and
+  confirmed. #288 carries no `briefed-review`, so no briefed round. Not run: a mutation pass.
+  The "no reference currency" case is unit-tested only.
+- **State:** the owner's own instance exists and is in use (#267's first acceptance line is
+  under way): a source checkout of `main` behind the reference Caddy front end with a DNS
+  challenge, updated to `22f01ec` and healthy. The owner found #288 there. It has **no
+  backups scheduled yet**. Nothing about that host belongs in the repository. The lane's
+  worktree, branch and database are removed. Still open on #257 from #286 and #287: restore
+  step 1 follows the backup's `COMPOSE_FILE`; the gate's driver seeds no inventory. The
+  README's download links 404 until the owner publishes. No step of `releases.md` has run.
+- **Waiting on the owner:** whether to schedule backups on their instance; any further
+  annoyance from real use; then the word for each of the candidate, the gate, the tag, the
+  promotion and the publication (`releases.md` steps 4 to 10), each asked for separately.
+  Unanswered: whether "Date not recorded" on an item's first history lines reads as wrong.
+- **Next:** nothing until the owner's word for the candidate; `releases.md` step 3 then takes
+  `next-release.md`'s entries into the pages, and the restore is run on the candidate's files
+  (step 6). Warranty and coverage dates are M1c, not this alpha. Still unfiled: the M1b to
+  M1d issues.
+
 ## 2026-12-30 — Claude (Fable 5.2) — #267 the alpha's pages and release runbook (PRs #286, #287)
 - **Merged:** as `30f642f` on the owner's word, at head `93b8565`. **#267 stays open:** the PR
   was the documentation half. `README.md` now describes `v0.1.0-alpha` (what it does and does
@@ -199,34 +226,3 @@ Template:
 - **Next:** merge #284; answer #285's round; then #267 (`owner`), the alpha. Small open
   items: `.agents/testing-and-review.md` → "Which reviewer" is stale (a line on #257);
   `AGENTS.md`'s status line does not yet name #265; file the M1b to M1d issues.
-
-## 2026-12-29 — Codex (GPT-6.3 Astra), worker, lane 3 — #262 lists and search (PR #282)
-- **Merged:** as `bbae667` on the owner's word (orchestrator, Claude Fable 5.2), at head
-  `1a878c4`. #262 is closed. Automatic reviews only: Codex and Greptile found nothing at
-  `b5b3d6b`. The orchestrator re-ran the 19 `list262-` mutants there: all killed. `1a878c4`
-  is `b5b3d6b` merged with `21ce563`; the orchestrator checked it differs from the
-  mechanical merge only in the two resolved route inventories (70 routes). CI 10 of 10 at
-  `1a878c4`; the worker ran the backend suite there (14,440 passed, 4 skipped, 1 xfail).
-  The owner approved at merge: literal substring search over names, serials and the tag
-  ledger (model search is out of scope), Parts opening on Spare with a count of installed
-  and spare, a hidden ancestor masking the whole path and inherited placement, and a
-  substring search that can still scan a section. Not measured by the orchestrator: the
-  worker's packaged-stack run through nginx, the six older mutants it also ran.
-- **Done:** `GET /api/items` and `GET /api/item-counts` under the existing read policy;
-  `tree.py` walks a page of starting ids; `costs.py` shares the cost read and mask between
-  pages and detail; `docs/m1.md` records the collection and counts contract. No screens,
-  MCP tools or migration (one head, 004).
-- **State:** `main` is at `bbae667` plus this entry. No PR is open, no worker or reviewer
-  is running, all three lanes are free. Lane and orchestrator test databases dropped;
-  worktrees and branches removed. The dev database `serialbox` is empty and unclaimed at
-  revision 004. The `263-screenshots` and `265-screenshots` branches are kept: merged PRs'
-  images are served from them.
-- **Waiting on the owner:** the word to start the next issues (they said: this afternoon).
-- **Next:** M1a has three issues left before the alpha. #264 (Devices lists and item
-  pages: a Claude model, it is UI; mounts #265's `components/purchases/`, uses #262's
-  search for the picker), #266 (MCP read tools) and #277 (future-dated events) are all
-  unblocked and can run in parallel, one per lane. Then #267
-  (`owner`). Small open items: `.agents/testing-and-review.md` → "Which reviewer" is stale
-  (a line on #257); AGENTS.md's status line does not yet name #262 or #265; file the
-  M1b to M1d issues when M1a is near done.
-
