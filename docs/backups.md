@@ -40,7 +40,7 @@ mkdir -p "$out"
 part=$(mktemp -d "$out/part.XXXXXX")
 docker compose exec -T db sh -c 'exec pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' \
   > "$part/serialbox.dump"
-docker compose exec -T db pg_restore --list < "$part/serialbox.dump" > /dev/null
+docker compose exec -T db pg_restore -f /dev/null < "$part/serialbox.dump"
 cp .env "$part/env"
 mv "$part" "$out/serialbox-$(date +%F-%H%M%S)"
 ```
@@ -75,17 +75,22 @@ A restore goes into an empty database. It replaces everything the instance holds
 with what the dump held, so anything entered after the dump was taken is gone.
 
 1. **Check the backup first, while the database it replaces still exists.** If the
-   instance is running, take one more backup of it as it is now, then check that the
-   dump you mean to restore can be read:
+   instance is running, take one more backup of it as it is now. Then check that the
+   backup you mean to restore has its `env`, and that its dump can be read from
+   end to end:
 
    ```bash
-   docker compose exec -T db pg_restore --list \
-     < /srv/backups/serialbox/serialbox-2026-12-30-031500/serialbox.dump > /dev/null \
+   test -s /srv/backups/serialbox/serialbox-2026-12-30-031500/env \
+     && docker compose exec -T db pg_restore -f /dev/null \
+       < /srv/backups/serialbox/serialbox-2026-12-30-031500/serialbox.dump \
      && echo readable
    ```
 
-   Go on only if it says `readable`. If the database is already lost, there is
-   nothing to check it with and nothing to lose: go on.
+   It reads the whole dump, unpacks every table's rows and writes nothing. Go on only
+   if it says `readable`. That shows the dump is whole, not that it will load: the
+   backup you have just taken is what you go back to if it does not (step 5). If the
+   database is already lost, there is nothing to check it with and nothing to lose:
+   go on.
 2. Put the backup's `env` in the folder as `.env`, unless the one there is the same.
 3. Remove the stack and its database volume:
 
@@ -111,8 +116,9 @@ with what the dump held, so anything entered after the dump was taken is gone.
    ```
 
    It loads everything or nothing. If it does not say `restored`, the database is
-   still empty: do not start the stack. Read the error, and run this step again with
-   a dump that can be read.
+   still empty: do not start the stack. Read the error. To get back what the
+   instance held before you began, start again from step 2 with the backup you took
+   in step 1.
 6. Start everything:
 
    ```bash
