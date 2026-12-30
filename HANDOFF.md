@@ -42,6 +42,40 @@ Template:
 
 ---
 
+## 2026-12-30 — Claude (Fable 5.2) — #267 the alpha's pages and release runbook (PR #286)
+- **Merged:** as `30f642f` on the owner's word, at head `93b8565`. **#267 stays open:** the PR
+  was the documentation half. `README.md` now describes `v0.1.0-alpha` (what it does and does
+  not, install from the release's four files, updating), `docs/backups.md` is new (a backup
+  script, cron, a six-step restore), and `.agents/releases.md` (the runbook) and
+  `.agents/next-release.md` (what the next release owes its pages) start here.
+  `deployment_gate.py` and `ci.yml` restore with `--single-transaction`.
+- **Decisions (the owner, 2026-12-30):** the README's user-facing sections and
+  `docs/backups.md` describe a release, never `main` between releases; a user-visible change
+  adds its entry to `.agents/next-release.md` in its own PR, and the pages change in the PR
+  that prepares the release, merged before the candidate (`AGENTS.md` → Workflow,
+  `releases.md` step 3). The restore does not rehearse into a second volume. Round 1's three
+  P3s were fixed in the PR; round 2's one was not.
+- **Reviews:** Codex at `3afd12d` and `35eb1de` (both found something, so #267 got
+  `briefed-review`); Greptile at `3afd12d` (one P0, eight P1s). Briefed rounds (GPT-6.1 Sol):
+  GO at `3e7a4e8` with three P3s, GO at `93b8565` with one. Both replayed the backup and
+  restore on their own packaged stack: 56 of 56 tables identical. Briefs and reviews are in
+  `.dev/267/`, with the PR body as merged.
+- **State:** the README's download links 404 and its status line names an unpublished
+  release until the owner publishes. No step of `releases.md` has run. Open on #257 from
+  this PR: **restore step 1 reads the folder's `.env` before step 2 installs the backup's**
+  (fails safely on a new machine; measured remedy `--env-file <backup>/env`; four passes have
+  landed in step 1, so think about its shape before patching), and the deployment gate's
+  driver seeds no inventory before its dumps. Not measured anywhere: install from a
+  release's files, an update between two releases, the MCP link after a restore in OIDC
+  mode, a native Linux host and real cron. The worktree, branch, lane stack and lane test
+  database are removed.
+- **Waiting on the owner:** entering real items on their own instance from `main` (#267's
+  first acceptance line), then the word for each of the candidate, the gate, the tag, the
+  promotion and the publication (`releases.md` steps 4 to 10). Each is asked for separately.
+- **Next:** before the candidate, a small PR that fixes restore step 1 (`releases.md` step 3
+  is where page changes land) and has the restore run on the candidate's files (step 6).
+  Still unfiled: the M1b to M1d issues.
+
 ## 2026-12-29 — Claude (Opus 5.5), worker, lane 1 — #264 the Devices screens (PR #285)
 - **Merged:** as `2314712` on the owner's word (orchestrator, Claude Fable 5.2), at head
   `723e26a`. #264 is closed. `723e26a` is the merge of `13516e0` with `main` at `7a7752a`.
@@ -194,36 +228,3 @@ Template:
   (a line on #257); AGENTS.md's status line does not yet name #262 or #265; file the
   M1b to M1d issues when M1a is near done.
 
-## 2026-12-28 — Claude (Opus 5.5), worker, lane 2 — #265 acquisition screens (PR #281)
-- **Merged:** as `4c30a3c` on the owner's word (orchestrator, Claude Fable 5.2), at head
-  `75cb3fd`. #265 is closed. Codex's two passes found things, so it went to briefed rounds
-  (GPT-6.1 Sol): NO-GO at `9e02377`, NO-GO at `7021467`, GO at `1f5c141`, and a follow-up GO
-  at `75cb3fd` after `main` was merged in (2,729 backend tests there; the frontend is
-  byte-identical to `1f5c141`). After round 2 **the owner cut the read-back**: after a write
-  whose answer never came, the order forms say the outcome is unknown, keep the draft and
-  link the receipt; they conclude nothing and never send again. A server-side idempotency
-  key is a line on #257 for M1b. The owner approved at merge: `GET /tenant-settings`
-  (reference currency and the supported list), the cut and its limit, the Purchases tab and
-  item cost shipped as unmounted components (#264 mounts them), receipt currency not
-  correctable from the screen, and `docs/design.md`'s Orders section. Lines from all three
-  rounds are on #257. Not measured at the merged head: the frontend and e2e suites (last
-  run at `1f5c141`), the packaged stack's nginx, round 1's user-role and cache checks.
-- **Done:** The Orders list, a receipt's page, and the record, edit, add-lines and
-  correct-line forms. Merged `c56b99c` into `1f5c141` with merge commit `75cb3fd`; the only
-  conflict was the inventory counts in `test_refusal_redaction.py` (68 routes, 27 with a
-  body, placements 238 and 184).
-- **State:** CI green at `75cb3fd`. Backend part 3 flaked once on `test_outside_logging`'s
-  child-too-large case (empty stderr), passed on retry and three times locally: a line on
-  #257. Lane databases dropped. Worktree and branch removed after the merge. The
-  `265-screenshots` branch is kept: the merged PR's images are served from it.
-- **In flight (orchestrator, 2026-12-29):**
-  - **#262 lists and search, PR #282** (Astra, lane 3): `GET /api/items` and
-    `GET /api/item-counts`, no screens, no migration. At `b5b3d6b` CI was 11 of 11 and Codex
-    and Greptile found nothing; the orchestrator re-ran the 19 `list262-` mutants: all
-    killed. **The owner has approved the merge once it is green on the new `main`**: the
-    worker is merging `4c30a3c` in (inventory counts again). Check the new head is that
-    merge and nothing else, then merge at that head.
-  - Lanes 1 and 2 are free.
-- **Waiting on the owner:** the word to start #277. Nothing else.
-- **Next:** merge #282. Then #264 (a Claude model, it is UI; mounts #265's components, uses
-  #262's search for the picker), #266 (after #262), #277 (unblocked), then #267 (`owner`).
