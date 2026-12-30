@@ -1,9 +1,9 @@
 # Releasing
 
 The maintainer's procedure, from the commit to be released to a published release. The
-workflows and helpers were copied by #2 from a sibling project that has run them. **No
-step below has run in this repository yet.** v0.1.0-alpha (#267) is the first run, and
-what each step observes is written into this file then, in place.
+workflows and helpers were copied by #2 from a sibling project that has run them. **Run once
+so far, for v0.1.0-alpha (#267, 2026-12-30), from step 1 to step 10 with no step repeated.**
+What that run observed is under "The first run", at the end.
 
 Every step that publishes waits for the owner's explicit word, each time
 (`AGENTS.md` → Git conventions). They are marked **(owner's word)**.
@@ -117,3 +117,29 @@ never in a release.
 A registry administrator can still move a tag, and a checksum is not a signature.
 Installs pin digests and the promotion refuses to overwrite a version that differs.
 That is the whole of the claim.
+
+## The first run: v0.1.0-alpha, 2026-12-30
+
+Tag at `9a0ab7d`; candidate run `52708689320`; promotion run `52744855396`.
+
+- **Step 3** needed no PR: the one ledger entry (#288) owed the pages nothing.
+- **Step 4:** the two packages GHCR created were pullable anonymously without a change
+  to their visibility. The candidate took one dispatch.
+- **Step 6:** the gate host already held a sibling project's gate. Its stack and
+  Keycloak were stopped, not removed. Both projects keep their Keycloak fixture in a
+  folder called `keycloak`, so Compose gives them one project name: `host-prepare.sh`
+  was run with `COMPOSE_PROJECT_NAME` set, so that its `up` did not recreate the other
+  project's container. On a fresh host this does not arise. The tunnel phase was run
+  on its own after `--phase all`, with an existing route to the host's port 8080. Every
+  phase passed: 179, 181 and 86 matrix rows with none failing, and three restores.
+- **Step 6, the restore with inventory:** by hand, on the release's files. A seller, a
+  receipt with two shares and a shipping line, and a part installed in a system, were
+  entered through REST with the gate's access token. The measure was a row count and a
+  content hash for each of the 56 tables, and nine reads, taken after the backup and
+  again after the restore: all the same, and what was entered in between was gone.
+- **Step 8:** one dispatch. The draft's stock text was replaced by the notes at step 9.
+- **Step 9:** the gate's raw results name the host, the tunnel and addresses. Every one
+  was replaced before the block went into the notes, and the result was searched for a
+  remaining name or address.
+- **Step 10:** published with the prerelease flag. The README's download command, run
+  as written, fetched the four files and `SHA256SUMS` passed.

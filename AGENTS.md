@@ -12,7 +12,7 @@ Coverage, failures and claims stay with the physical item they concern. One serv
 layer serves the web UI, a REST API and an MCP server. Postgres stores the data, and
 the whole thing ships as Docker images run with Compose. MIT licensed.
 
-**M1a is built, and #267 releases it as the first alpha, v0.1.0-alpha.** Milestone M0 created the
+**M1a is built and released as the first alpha, v0.1.0-alpha (#267, 2026-12-30).** Milestone M0 created the
 codebase: sign-in, tokens, the MCP endpoint, settings, every table in `docs/schema.md`,
 the packaged stack and CI. M0 is closed (2026-12-27). Reference records (#258),
 items with asset tags (#259), containment (#260), acquisitions (#261) and
@@ -21,7 +21,7 @@ installation trees and acquisitions (#266).
 The browser has the acquisition screens (#265) and the Devices lists, search, and
 item and system pages (#264).
 M1 builds the inventory in four slices (`docs/m1.md`), and the first slice, M1a, is the first alpha.
-The repository is public, and has no release until the owner publishes that one.
+The repository is public, and v0.1.0-alpha is its one release.
 
 ## The brief and what binds
 

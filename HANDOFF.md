@@ -42,7 +42,7 @@ Template:
 
 ---
 
-## 2026-12-30 — Claude (Fable 5.2) — #288 a new order's currency starts as the reference currency (PR #289)
+## 2026-12-30 — Claude (Fable 5.2) — v0.1.0-alpha published (#267); #288 the order form's currency (PR #289)
 - **Done:** PR #289 merged as `22f01ec` on the owner's word, at head `008c3a9`; #288 is
   closed. The new-order form's Currency field starts as the reference currency when one is
   chosen and supported, and is empty otherwise (`startingCurrency` in
@@ -82,13 +82,22 @@ Template:
   `v0.1.0-alpha` is at `9a0ab7d`. Promotion run `52744855396` passed on its first attempt:
   the version's image tags equal the candidate's digests, and the **draft** prerelease
   holds the four files. Its notes are written (source in `.dev/267/gate/release-notes.md`).
-- **Waiting on the owner:** the word to publish the draft (step 10). After it: trim #288
-  from `next-release.md`, write what each step observed into `releases.md`, close #267.
+- **Published (step 10) on the owner's word, 2026-12-30: v0.1.0-alpha is out,** as a
+  prerelease. The README's download command fetches the four files and `SHA256SUMS`
+  passes. `next-release.md` is empty again, `releases.md` has what the run observed ("The
+  first run"), `AGENTS.md`'s status paragraph says the release exists, and #267 is closed.
+  **From here `main` is what a `git clone` gets:** a milestone whose PRs leave it in an
+  intermediate state lands through an integration branch (`AGENTS.md` → Git conventions),
+  and no revision is edited in place.
+- **Left on the gate host:** the candidate's stack and its Keycloak, running, test data
+  only; the sibling project's stack stopped. Tear-down is the owner's.
+- **Waiting on the owner:** nothing for the release. The owner's own instance runs a
+  source checkout of `main`, not the release's files.
   Unanswered: whether "Date not recorded" on an item's first history lines reads as wrong.
-- **Next:** nothing until the owner's word for the candidate; `releases.md` step 3 then takes
-  `next-release.md`'s entries into the pages, and the restore is run on the candidate's files
-  (step 6). Warranty and coverage dates are M1c, not this alpha. Still unfiled: the M1b to
-  M1d issues.
+- **Next:** M1b (`docs/m1.md`). Its issues, and M1c's and M1d's, are still unfiled. Warranty
+  and coverage dates are M1c, which the owner asked after. Open on #257 from this release:
+  restore step 1 follows the backup's `COMPOSE_FILE`; the gate's driver seeds no inventory,
+  so the restore with inventory is still a step by hand.
 
 ## 2026-12-30 — Claude (Fable 5.2) — #267 the alpha's pages and release runbook (PRs #286, #287)
 - **Merged:** as `30f642f` on the owner's word, at head `93b8565`. **#267 stays open:** the PR
