@@ -23,6 +23,7 @@ import {
   type Conversion,
   type DraftErrors,
   type ReceiptDraft,
+  startingCurrency,
 } from "../../lib/acquisitions";
 import { useNavigateWhileShown } from "../records/data";
 import { ErrorBanner, RecordHeading } from "../records/shared";
@@ -73,7 +74,9 @@ function ReceiptForm({
   const { t } = useTranslation();
   const navigate = useNavigateWhileShown();
   const queryClient = useQueryClient();
-  const [draft, setDraft] = useState<ReceiptDraft>(newReceipt);
+  // Taken once, as the form opens: a reference currency that changes while the
+  // form is open never overwrites what the field holds.
+  const [draft, setDraft] = useState<ReceiptDraft>(() => newReceipt(startingCurrency(reference)));
   const [submitted, setSubmitted] = useState(false);
   const [serverErrors, setServerErrors] = useState<DraftErrors>({});
   const [failure, setFailure] = useState<string | null>(null);

@@ -14,6 +14,7 @@ import {
   lineEditDraft,
   newLine,
   newReceipt,
+  startingCurrency,
   newShare,
   planHeaderEdit,
   planLineEdit,
@@ -468,5 +469,19 @@ describe("reading a receipt and an item's cost", () => {
     expect(unfundable(item({ cost: { acquisition_id: "r1" } }), null)).toBe("funded");
     expect(unfundable(item({ cost: { acquisition_id: "r1" } }), "i")).toBe(null);
     expect(unfundable(item({ cost: { reason: "no_acquisition" } }), null)).toBe(null);
+  });
+});
+
+describe("the currency a new receipt starts in (#288)", () => {
+  it("is the reference currency when one is chosen and supported", () => {
+    expect(startingCurrency({ reference_currency: "AUD", supported: true })).toBe("AUD");
+    expect(newReceipt(startingCurrency({ reference_currency: "AUD", supported: true })).currency).toBe("AUD");
+  });
+
+  it("is blank when nobody has chosen one, when it is not supported, and before it is known", () => {
+    expect(startingCurrency({ reference_currency: null, supported: false })).toBe("");
+    expect(startingCurrency({ reference_currency: "XTS", supported: false })).toBe("");
+    expect(startingCurrency(undefined)).toBe("");
+    expect(newReceipt().currency).toBe("");
   });
 });

@@ -242,7 +242,8 @@ test("an item already recorded is picked by its ID, read back by name, and paid 
   ).json();
   try {
     await page.goto("/orders/new");
-    await page.getByLabel(label("Currency")).fill("AUD");
+    // The field starts as the reference currency (#288), so nothing is typed in it.
+    await expect(page.getByLabel(label("Currency"))).toHaveValue("AUD");
     await page.getByLabel(/^Seller(?! type)/).selectOption({ label: sellerName });
     const line = page.getByTestId("line").nth(0);
     await line.getByLabel(label("Amount, in AUD")).fill("15.00");
