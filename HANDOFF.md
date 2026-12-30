@@ -78,9 +78,12 @@ Template:
   were stopped, not removed, and Serialbox's Keycloak ran under its own Compose project
   name (`COMPOSE_PROJECT_NAME`), since both fixtures sit in a folder called `keycloak`.
   Owed to `releases.md` once the run is over: what each step observed, written in place.
-- **Waiting on the owner:** any further annoyance from real use; then the word for each of
-  the tag (at `9a0ab7d`), the promotion (run `52708689320`) and the publication
-  (`releases.md` steps 7 to 10), each asked for separately.
+- **Tagged and promoted (steps 7 to 9), each on the owner's word:** the annotated tag
+  `v0.1.0-alpha` is at `9a0ab7d`. Promotion run `52744855396` passed on its first attempt:
+  the version's image tags equal the candidate's digests, and the **draft** prerelease
+  holds the four files. Its notes are written (source in `.dev/267/gate/release-notes.md`).
+- **Waiting on the owner:** the word to publish the draft (step 10). After it: trim #288
+  from `next-release.md`, write what each step observed into `releases.md`, close #267.
   Unanswered: whether "Date not recorded" on an item's first history lines reads as wrong.
 - **Next:** nothing until the owner's word for the candidate; `releases.md` step 3 then takes
   `next-release.md`'s entries into the pages, and the restore is run on the candidate's files
