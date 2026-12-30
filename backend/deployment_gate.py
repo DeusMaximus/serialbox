@@ -13,7 +13,7 @@ Caddyfile (`deploy/caddy/Caddyfile`) in front of the bundled stack on
 identity provider, and at `--remote-dir` either this working tree (`--source-build`)
 or a release's downloaded files (the default). Every host-side step
 runs over `ssh` as the operator would type it — the `.env` edits, `docker compose
-up -d`, the documented backup and restore commands verbatim — and every check is
+up -d`, the documented backup and restore commands — and every check is
 made from outside, through the TLS front. Phases, in the order `all` runs them:
 
   precheck        four healthy services; versions; the cloudflare module; the host
@@ -225,8 +225,8 @@ class Host:
         )
 
     def restore(self, remote_dump: str) -> None:
-        """`docs/backups.md` → "Restoring", steps 3 to 6: the four commands, verbatim, into an
-        empty database. `down -v` is what makes it the disaster-recovery path."""
+        """`docs/backups.md` → "Restoring", steps 3 to 6: the four commands in the page's order, into
+        an empty database. A failed command raises, where the page checks for `restored`. `down -v` is what makes it the disaster-recovery path."""
         self.compose("down -v")
         self.compose("up -d db --wait")
         self.compose(

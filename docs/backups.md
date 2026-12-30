@@ -42,11 +42,12 @@ docker compose exec -T db sh -c 'exec pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES
   > "$part/serialbox.dump"
 docker compose exec -T db pg_restore -f /dev/null < "$part/serialbox.dump"
 cp .env "$part/env"
-mv "$part" "$out/serialbox-$(date +%F-%H%M%S)"
+mv "$part" "$out/serialbox-$(date +%F-%H%M%S)-${part##*.}"
 ```
 
 Make it executable (`chmod +x serialbox-backup.sh`) and run it. Each run adds one
-folder, named for the date and time, holding `serialbox.dump` and `env`. The folder
+folder, named for the date, the time and six characters that keep two runs in one
+second apart, holding `serialbox.dump` and `env`. The folder
 gets its name only after the dump has been written, read back and joined by the
 `.env`, so a folder called `serialbox-…` is a whole backup. A run that fails exits
 with an error and leaves a `part.…` folder, which is not a backup and can be deleted.
@@ -80,17 +81,17 @@ with what the dump held, so anything entered after the dump was taken is gone.
    end to end:
 
    ```bash
-   test -s /srv/backups/serialbox/serialbox-2026-12-30-031500/env \
-     && docker compose exec -T db pg_restore -f /dev/null \
-       < /srv/backups/serialbox/serialbox-2026-12-30-031500/serialbox.dump \
+   test -s /srv/backups/serialbox/serialbox-2026-12-30-031500-k3Xq9a/env \
+     && docker compose run --rm --no-deps -T db pg_restore -f /dev/null \
+       < /srv/backups/serialbox/serialbox-2026-12-30-031500-k3Xq9a/serialbox.dump \
      && echo readable
    ```
 
    It reads the whole dump, unpacks every table's rows and writes nothing. Go on only
    if it says `readable`. That shows the dump is whole, not that it will load: the
-   backup you have just taken is what you go back to if it does not (step 5). If the
-   database is already lost, there is nothing to check it with and nothing to lose:
-   go on.
+   backup you have just taken is what you go back to if it does not (step 5). The
+   check runs in a container of its own, so it works whether the stack is running,
+   stopped or broken.
 2. Put the backup's `env` in the folder as `.env`, unless the one there is the same.
 3. Remove the stack and its database volume:
 
@@ -111,7 +112,7 @@ with what the dump held, so anything entered after the dump was taken is gone.
    ```bash
    docker compose exec -T db sh -c \
      'exec pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --single-transaction' \
-     < /srv/backups/serialbox/serialbox-2026-12-30-031500/serialbox.dump \
+     < /srv/backups/serialbox/serialbox-2026-12-30-031500-k3Xq9a/serialbox.dump \
      && echo restored
    ```
 

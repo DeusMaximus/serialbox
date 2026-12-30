@@ -61,8 +61,9 @@ and can:
   share of it was, in the currency on the receipt;
 - keep the people, locations, suppliers, categories and products those records name;
 - find an item by name, asset tag or serial, and read its history;
-- read all of it from a script through the REST API, or from an AI assistant through
-  the MCP server, with an access token.
+- read all of it from a script through the REST API, with an access token;
+- let an AI assistant look up an item, search, and read a system's tree and a
+  receipt through the MCP server, with an access token.
 
 It works in a phone's browser as well as a desktop's.
 
