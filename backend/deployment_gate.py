@@ -13,7 +13,7 @@ Caddyfile (`deploy/caddy/Caddyfile`) in front of the bundled stack on
 identity provider, and at `--remote-dir` either this working tree (`--source-build`)
 or a release's downloaded files (the default). Every host-side step
 runs over `ssh` as the operator would type it — the `.env` edits, `docker compose
-up -d`, the documented backup and restore commands verbatim — and every check is
+up -d`, the documented backup and restore commands — and every check is
 made from outside, through the TLS front. Phases, in the order `all` runs them:
 
   precheck        four healthy services; versions; the cloudflare module; the host
@@ -218,20 +218,21 @@ class Host:
         return [line for line in output.splitlines() if line.strip()]
 
     def dump(self, remote_path: str) -> None:
-        """The docs site's Backups page: the exact-restore dump."""
+        """`docs/backups.md` → "Taking a backup": the script's dump command."""
         self.compose(
             'exec -T db sh -c \'exec pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"\''
             f" > {shlex.quote(remote_path)}"
         )
 
     def restore(self, remote_dump: str) -> None:
-        """The docs site's "Restoring a dump": the four commands, verbatim, into an
-        empty database. `down -v` is what makes it the disaster-recovery path."""
+        """`docs/backups.md` → "Restoring", steps 3 to 6: the four commands in the page's
+        order, into an empty database. A failed command raises, where the page checks for
+        `restored`. `down -v` is what makes it the disaster-recovery path."""
         self.compose("down -v")
         self.compose("up -d db --wait")
         self.compose(
             'exec -T db sh -c \'exec pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
-            f" --clean --if-exists' < {shlex.quote(remote_dump)}"
+            f" --clean --if-exists --single-transaction' < {shlex.quote(remote_dump)}"
         )
         self.up()
 

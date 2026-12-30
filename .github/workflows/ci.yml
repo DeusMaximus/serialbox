@@ -357,7 +357,7 @@ jobs:
       - name: Exercise documented backup and restore commands
         run: |
           docker compose exec -T db sh -c 'exec pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' > /tmp/serialbox-ci.dump
-          docker compose exec -T db sh -c 'exec pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' < /tmp/serialbox-ci.dump
+          docker compose exec -T db sh -c 'exec pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --single-transaction' < /tmp/serialbox-ci.dump
 
       # The packaged stack comes up the way a fresh install does: an empty
       # volume, the migrate service from nothing, an unclaimed instance printing

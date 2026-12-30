@@ -12,7 +12,7 @@ Coverage, failures and claims stay with the physical item they concern. One serv
 layer serves the web UI, a REST API and an MCP server. Postgres stores the data, and
 the whole thing ships as Docker images run with Compose. MIT licensed.
 
-**M1a is in progress.** Milestone M0 created the
+**M1a is built, and #267 releases it as the first alpha, v0.1.0-alpha.** Milestone M0 created the
 codebase: sign-in, tokens, the MCP endpoint, settings, every table in `docs/schema.md`,
 the packaged stack and CI. M0 is closed (2026-12-27). Reference records (#258),
 items with asset tags (#259), containment (#260), acquisitions (#261) and
@@ -21,7 +21,7 @@ installation trees and acquisitions (#266).
 The browser has the acquisition screens (#265) and the Devices lists, search, and
 item and system pages (#264).
 M1 builds the inventory in four slices (`docs/m1.md`), and the first slice, M1a, is the first alpha.
-The repository is public and has no release.
+The repository is public, and has no release until the owner publishes that one.
 
 ## The brief and what binds
 
@@ -73,6 +73,11 @@ and why each decision was made, and the rules below cite it by section heading
   reviewer comes from outside the author's model family, and the verdict must be GO
   at the PR's current head. `.agents/testing-and-review.md` → "External review" is
   the procedure, and `.agents/review-brief.md` is the brief.
+- **A change a user of the release would notice** adds its entry to
+  `.agents/next-release.md` in the same PR. The README's user-facing sections and
+  `docs/backups.md` describe a release, never `main` between releases, so they change
+  in the PR that prepares the release shipping the change (`.agents/releases.md`
+  step 3), not in the change's own PR.
 - **The owner merges.** An agent never merges on its own judgement.
 - **Session end:** add a `HANDOFF.md` entry using the template in its header, then
   rotate. A session working in a worktree for an orchestrator ends its final message
@@ -948,7 +953,9 @@ rule 19), `upgrade head`, and run the suite, which migrates both directions. Rev
 001 creates every table in `docs/schema.md` at once, and revision 002 (#38) is the
 first to alter one. Revision 001 was edited in place once, with the owner's word (#58:
 it seeds no reference currency), and revision 003 brings a database an earlier 001
-built to the same shape. A vocabulary is a `text` column
+built to the same shape. From the first alpha no revision is edited in place: a
+schema change is a new revision that migrates forward, so what a release stored
+survives the next (`docs/m1.md` → "What a slice must leave true"). A vocabulary is a `text` column
 with a check `one_of` builds (`app/models/vocabularies.py`), so `alembic check` has no
 enum to misread and the suite's drift test is the same comparison. A database stamped
 with the template's removed provisional revision (`0a1b2c3d4e5f`) cannot migrate: drop
@@ -1039,6 +1046,7 @@ docs/brief.md          # the frozen project brief (revision 12)
 docs/schema.md         # the M0 schema spec: every table, the rule map, the worked examples
 docs/m1.md             # M1 in four slices: what each builds, and the order within M1a
 docs/design.md         # the UI direction: principles, visual language, shell, screens; no mock-ups yet
+docs/backups.md        # for whoever runs an instance: the dump, scheduling it, the restore
 .github/workflows/     # ci.yml (Changes, Backend, Frontend, Integration), release-candidate.yml
                        #   and release-promote.yml (workflow_dispatch only)
 .claude/               # the cloud-session start hook (a no-op on local machines)

@@ -986,8 +986,8 @@ verifies what a user would download; nothing is published automatically. The
 deployment gate (`backend/deployment_gate.py`, the host kit in
 `.agents/deployment-gate/`, the reference front end in `deploy/caddy/`) runs the
 candidate behind TLS on a disposable host, in local and OIDC mode, through the
-backup and restore phases. The first alpha is the gate's first run, and the runbook
-goes into `releases.md` then (`README.md` → "Add these when first needed").
+backup and restore phases. `releases.md` is the runbook, step by step. The first alpha
+is its first run, and what that run observes is written into it.
 
 Three rules hold from the first release:
 

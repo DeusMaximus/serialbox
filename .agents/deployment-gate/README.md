@@ -68,7 +68,7 @@ VISITOR=$(curl -s https://cloudflare.com/cdn-cgi/trace | sed -n 's/^ip=//p')
 
 ### Against a release's files
 
-A release is gated on what it ships (`.agents/releases.md` step 5), not on a source
+A release is gated on what it ships (`.agents/releases.md` step 6), not on a source
 tree: the downloaded `release-bundle` artifact, plus this directory and
 `deploy/caddy/` from the candidate commit, which the host script and the precheck
 read. No `backend/`, no `docker-compose.build.yml`, and `.env` comes from the
