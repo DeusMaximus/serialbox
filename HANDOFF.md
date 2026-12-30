@@ -66,11 +66,21 @@ Template:
   #288 is the only entry and owes the pages nothing. The bundle artifact lasts 30 days. The
   tag, when it comes, goes at `9a0ab7d`, not at `main`'s tip. The owner's instance now has a
   nightly dump with a seven-day prune, ahead of the host's own backup.
-- **Waiting on the owner:** any further
-  annoyance from real use; then the word for each of the gate, the tag, the
-  promotion and the publication (`releases.md` steps 6 to 10), each asked for separately.
-  The gate needs a fresh disposable host, two names for it, a DNS token and a tunnel route
-  (`.agents/deployment-gate/README.md` → "What the operator supplies").
+- **The deployment gate (step 6) passed** on the owner's word, 2026-12-30, on the owner's
+  test host against the candidate's release files: every phase, the tunnel included, 0
+  failing rows (179 local, 181 OIDC, 86 through the tunnel), three T13 restores. The restore
+  of an instance holding a system, an installed part and a receipt was run by hand on the
+  same files with `docs/backups.md` as written: 56 of 56 tables and every read identical,
+  what was entered afterwards gone. The results block for the notes, with placeholders for
+  every name and address, is `.dev/267/gate/results-for-notes.md` in the main checkout; the
+  raw results and logs beside it name the host and stay out of the repository. The gate
+  host shares a machine with a sibling project's gate: that project's stack and Keycloak
+  were stopped, not removed, and Serialbox's Keycloak ran under its own Compose project
+  name (`COMPOSE_PROJECT_NAME`), since both fixtures sit in a folder called `keycloak`.
+  Owed to `releases.md` once the run is over: what each step observed, written in place.
+- **Waiting on the owner:** any further annoyance from real use; then the word for each of
+  the tag (at `9a0ab7d`), the promotion (run `52708689320`) and the publication
+  (`releases.md` steps 7 to 10), each asked for separately.
   Unanswered: whether "Date not recorded" on an item's first history lines reads as wrong.
 - **Next:** nothing until the owner's word for the candidate; `releases.md` step 3 then takes
   `next-release.md`'s entries into the pages, and the restore is run on the candidate's files
